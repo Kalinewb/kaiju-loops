@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test';
 import { FakeNode } from './fake-page.ts';
 import { screenSettler } from './settle.ts';
 import type { Me } from '../../shared/api.ts';
+import type { NowAnswer } from '../../shared/now.ts';
 
 type Fn = (e: any) => void;
 
@@ -88,6 +89,10 @@ export async function resize(w: number) { width = w; await act(async () => { med
 /** What the page's fake server holds: the answers it gives and the requests it was sent. */
 export interface Net { sent: { method: string; path: string; body: any }[]; me: Me; routes: Map<string, (body: any) => Response | object | Promise<Response | object>>; on(key: string, answer: (body: any) => Response | object): void }
 
+const none = { tech: 'none', plain: 'None.' };
+/** What GET /api/now answers before there is a project. */
+const NOTHING_YET: NowAnswer = { projects: 0, since: 0, cards: [], red: [], moves: [], figures: { atWork: 0, engineers: 0, idle: none, tests: { count: 0, cause: none }, slot: { count: 0, cause: none }, mergedToday: 0 } };
+
 export const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
 // Never hand a page node to assert.equal or deepEqual: when it fails, Node prints both sides, and a node drags its page and
@@ -128,6 +133,7 @@ export async function mount(t: TestContext, element: () => ReactElement, opts: {
     if (custom) { const r = await custom(body); return r instanceof Response ? r : json(200, r); }
     if (method === 'GET' && url === '/api/me') return net.me ? json(200, net.me) : json(401, { error: 'Log in to continue.' });
     if (method === 'PATCH' && url === '/api/me/prefs') { net.me = { ...net.me!, ...body }; return json(200, net.me); }
+    if (method === 'GET' && url.startsWith('/api/now?')) return json(200, NOTHING_YET);
     return json(404, { error: 'Not found' });
   }) as typeof fetch;
 

@@ -1,0 +1,155 @@
+// GET /api/now (docs/ARCHITECTURE.md section 6): is it working, what is stuck, what did the team do. Reads only.
+// Everything worded here comes from what the engine recorded or from shared/words.ts, always in both wordings.
+import type { DatabaseSync } from 'node:sqlite';
+import type { Hono } from 'hono';
+import type { Words } from '../../shared/api.ts';
+import type { BoardCard } from '../../shared/board.ts';
+import type { NowAnswer } from '../../shared/now.ts';
+import type { NowFigures, RedMain, TeamMove, Waiting } from '../../shared/now-status.ts';
+import { compareTasks } from '../../shared/pick.ts';
+import type { PickTask, Priority } from '../../shared/pick.ts';
+import type { ProjectStage } from '../../shared/runner-api.ts';
+import { words } from '../../shared/words.ts';
+import type { WordCode, WordParams } from '../../shared/words.ts';
+import type { EngineContext } from '../engine/context.ts';
+import { HttpError } from '../http/errors.ts';
+import type { Env } from '../http/guard.ts';
+
+export const BAD_SINCE = 'VibMngr could not tell when your day began, so it cannot say what was merged today. Reload the page. If a program asked, it must send the start of the day as a whole number of milliseconds.';
+export const MOVES_MAX = 50;
+/** The latest moment a date can hold. */
+const LAST_MOMENT = 8.64e15;
+
+type BoardStage = 'ready' | 'building' | 'tests' | 'review' | 'merging' | 'merged';
+
+interface TaskRow {
+  id: string; title: string; kind: string; stage: BoardStage; stage_since: number; priority: Priority; severity: Priority | null;
+  queue_pin: number; assignee_owner: number; merged_at: number | null; merged_sha: string | null; goal_rank: number | null;
+  project_name: string; loop_state: string | null;
+  phase: string | null; phase_since: number | null; cause_code: string | null; cause_tech: string | null; cause_plain: string | null;
+  attempt_n: number | null; fail_code: string | null; fail_tech: string | null; fail_plain: string | null;
+}
+
+const say = (code: WordCode, params: WordParams = {}): Words => { const w = words(code, params); return { tech: w.tech, plain: w.plain }; };
+
+/** A recorded text, its gaps filled from its code; null when nothing was recorded. */
+function recorded(code: string | null, tech: string | null, plain: string | null): Words | null {
+  if (!code && !tech && !plain) return null;
+  const w = words(code ?? '');
+  return { tech: tech || w.tech || 'no technical text recorded', plain: plain || w.plain };
+}
+
+function startOfDay(sent: string | undefined): number {
+  const ms = sent !== undefined && /^\d+$/.test(sent) ? Number(sent) : NaN;
+  if (!(ms <= LAST_MOMENT)) throw new HttpError(400, BAD_SINCE);
+  return ms;
+}
+
+function boardTasks(db: DatabaseSync, since: number): TaskRow[] {
+  const rows = db.prepare(`SELECT t.id, t.title, t.kind, t.stage, t.stage_since, t.priority, t.severity, t.queue_pin, t.assignee_owner, t.merged_at, t.merged_sha,
+      g.rank AS goal_rank, p.name AS project_name, l.state AS loop_state,
+      ph.phase, ph.started_at AS phase_since, ph.cause_code, ph.cause_tech, ph.cause_plain,
+      (SELECT max(n) FROM attempts WHERE task_id=t.id) AS attempt_n, a.fail_code, a.fail_tech, a.fail_plain
+    FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.project_id=t.project_id LEFT JOIN goals g ON g.id=t.goal_id
+      LEFT JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
+      LEFT JOIN attempts a ON a.id=(SELECT id FROM attempts WHERE task_id=t.id AND ended_at IS NOT NULL ORDER BY n DESC LIMIT 1)
+    WHERE t.stage IN ('ready','building','tests','review','merging') OR (t.stage='merged' AND t.merged_at >= ?)
+    ORDER BY t.stage_since, t.id`).all(since) as unknown as TaskRow[];
+  const pick = (t: TaskRow): PickTask => ({
+    id: t.id, title: t.title, kind: t.kind, priority: t.priority, severity: t.severity, queuePin: t.queue_pin, goalRank: t.goal_rank, files: [], solo: false, since: t.stage_since,
+  });
+  // The loop never takes a task the owner keeps, so those come after the ones it will take.
+  const ready = rows.filter((t) => t.stage === 'ready').sort((a, b) => a.assignee_owner - b.assignee_owner || compareTasks(pick(a), pick(b)));
+  const merged = rows.filter((t) => t.stage === 'merged').sort((a, b) => b.merged_at! - a.merged_at!);
+  return [...ready, ...rows.filter((t) => t.stage !== 'ready' && t.stage !== 'merged'), ...merged];
+}
+
+const causeOf = (t: TaskRow) => recorded(t.cause_code, t.cause_tech, t.cause_plain);
+const waitOf = (t: TaskRow): Words => causeOf(t) ?? say('waiting_start');
+const minutesSince = (at: number, now: number) => Math.max(0, Math.floor((now - at) / 60_000));
+
+/** What is happening to a task and for how long. The board adds the project's name and, once merged, the time. */
+function statusOf(t: TaskRow, now: number): Words {
+  if (t.stage === 'merged') return say('status_merged', { sha: t.merged_sha ?? undefined });
+  if (t.stage === 'ready' && t.assignee_owner) return say('assign_owner');
+  const minutes = minutesSince(t.phase_since ?? t.stage_since, now);
+  if (t.stage !== 'ready' && !causeOf(t)) return say(`status_${t.stage}`, { n: t.attempt_n ?? undefined, minutes });
+  const wait = waitOf(t), lasted = say('status_lasted', { minutes });
+  return { tech: `${wait.tech} · ${lasted.tech}`, plain: `${wait.plain} ${lasted.plain}` };
+}
+
+function card(t: TaskRow, now: number): BoardCard {
+  const problem = t.stage === 'merged' ? null : recorded(t.fail_code, t.fail_tech, t.fail_plain);
+  return {
+    id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, now),
+    ...(problem && { problem }), ...(t.stage === 'merged' && { mergedAt: t.merged_at! }),
+  };
+}
+
+function redLines(db: DatabaseSync, now: number): RedMain[] {
+  const rows = db.prepare(`SELECT p.name, p.stage, p.red_since, p.red_code, p.red_tech, p.red_plain, r.id AS repair_id, r.title AS repair_title
+    FROM projects p LEFT JOIN tasks r ON r.id=(SELECT id FROM tasks WHERE project_id=p.id AND kind='repair' AND stage NOT IN ('merged','dropped') ORDER BY created_at DESC, seq DESC LIMIT 1)
+    WHERE p.red_since IS NOT NULL ORDER BY p.red_since, p.key`).all() as unknown as {
+    name: string; stage: ProjectStage; red_since: number; red_code: string | null; red_tech: string | null; red_plain: string | null; repair_id: string | null; repair_title: string | null;
+  }[];
+  return rows.map((p) => ({
+    projectName: p.name,
+    status: recorded(p.red_code, p.red_tech, p.red_plain) ?? say(`red_main_${p.stage}`, { project: p.name }),
+    why: say('red_main_why', { minutes: minutesSince(p.red_since, now), other: p.repair_id ?? undefined, otherTitle: p.repair_title ?? undefined }),
+  }));
+}
+
+/** How many tasks are in this wait, with the recorded cause of the one that has waited longest. */
+function waiting(tasks: TaskRow[], stage: BoardStage, phase: string): Waiting {
+  const all = tasks.filter((t) => t.stage === stage && t.phase === phase && !t.assignee_owner).sort((a, b) => a.phase_since! - b.phase_since!);
+  return { count: all.length, cause: all.length ? waitOf(all[0]) : say('waiting_nothing') };
+}
+
+/** Why nobody is at work. `tasks` has the ready ones in the order they are taken. */
+function idleWhy(db: DatabaseSync, tasks: TaskRow[]): Words {
+  const states = (db.prepare('SELECT DISTINCT state FROM loops').all() as { state: string }[]).map((l) => l.state);
+  if (!states.includes('running')) return say(states.includes('stopping') ? 'loop_stopping' : 'idle_no_loop');
+  const next = tasks.find((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
+  return next ? waitOf(next) : say('idle_nothing_ready');
+}
+
+function figures(db: DatabaseSync, tasks: TaskRow[]): NowFigures {
+  // An engineer builds or reviews, as the engine counts it; one whose work waits for something is not at work.
+  const atWork = tasks.filter((t) => t.loop_state === 'running' && (t.stage === 'building' || t.stage === 'review') && !causeOf(t)).length;
+  // Loops on one machine share its places.
+  const { engineers } = db.prepare(`SELECT coalesce(sum(n), 0) AS engineers FROM (SELECT min(sum(l.engineers_max), m.engineer_slots) AS n
+    FROM loops l JOIN projects p ON p.id=l.project_id JOIN machines m ON m.id=p.machine_id WHERE l.state='running' GROUP BY m.id)`).get() as { engineers: number };
+  return {
+    atWork, engineers,
+    idle: atWork ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks),
+    tests: waiting(tasks, 'tests', 'waiting_tests'),
+    slot: waiting(tasks, 'ready', 'waiting_slot'),
+    mergedToday: tasks.filter((t) => t.stage === 'merged').length,
+  };
+}
+
+/** The newest moves. A recorded text does not say which task it is about, so that is put in front. */
+function moves(db: DatabaseSync): TeamMove[] {
+  const rows = db.prepare(`SELECT e.at, e.kind, e.text_code, e.text_tech, e.text_plain, t.id AS task_id, t.title
+    FROM events e LEFT JOIN tasks t ON t.id=e.task_id ORDER BY e.at DESC, e.rowid DESC LIMIT ?`).all(MOVES_MAX) as unknown as {
+    at: number; kind: string; text_code: string | null; text_tech: string | null; text_plain: string | null; task_id: string | null; title: string | null;
+  }[];
+  return rows.map((e) => {
+    const text = recorded(e.text_code ?? e.kind, e.text_tech, e.text_plain)!;
+    return { at: e.at, text: e.task_id ? { tech: `${e.task_id}: ${text.tech}`, plain: `${e.title}: ${text.plain}` } : text };
+  });
+}
+
+export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
+  app.get('/api/now', (c) => {
+    const { db } = ctx;
+    const since = startOfDay(c.req.query('since'));
+    const now = ctx.now();
+    const tasks = boardTasks(db, since);
+    const answer: NowAnswer = {
+      projects: (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n,
+      since, cards: tasks.map((t) => card(t, now)), red: redLines(db, now), figures: figures(db, tasks), moves: moves(db),
+    };
+    return c.json(answer);
+  });
+}

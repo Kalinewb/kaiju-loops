@@ -17,6 +17,20 @@ const count = (v: unknown): number | undefined => (typeof v === 'number' && Numb
 const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 /** "about 12 minutes", or nothing when it is not known. */
 const aboutMinutes = (v: unknown): string => { const n = count(v); return n === undefined ? '' : n < 1 ? 'less than a minute' : `about ${plural(Math.round(n), 'minute', 'minutes')}`; };
+/** How long something has lasted: "2 h 5 min" (tech) or "2 hours" (plain), or nothing when it is not known. */
+const lastedTech = (v: unknown): string => {
+  const n = count(v); if (n === undefined) return '';
+  const m = Math.max(0, Math.floor(n)), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return m < 60 ? `${m} min` : h < 24 ? `${h} h ${m % 60} min` : `${d} d ${h % 24} h`;
+};
+const lastedPlain = (v: unknown): string => {
+  const n = count(v); if (n === undefined) return '';
+  const m = Math.floor(n), h = Math.floor(m / 60);
+  return m < 1 ? 'less than a minute' : m < 60 ? plural(m, 'minute', 'minutes') : h < 24 ? plural(h, 'hour', 'hours') : plural(Math.floor(h / 24), 'day', 'days');
+};
+/** " · attempt 2 · 14 min", each part only when it is known. */
+const progressTech = (p: WordParams) => `${count(p.n) === undefined ? '' : ` · attempt ${count(p.n)}`}${lastedTech(p.minutes) ? ` · ${lastedTech(p.minutes)}` : ''}`;
+const forPlain = (p: WordParams) => (lastedPlain(p.minutes) ? ` for ${lastedPlain(p.minutes)}` : '');
 /** "Attempt 2", or "This attempt". */
 const attempt = (v: unknown): string => { const n = count(v); return n === undefined ? 'This attempt' : `Attempt ${n}`; };
 const who = (v: unknown, fallback = 'The engineer') => text(v, fallback);
@@ -166,6 +180,49 @@ const T = {
     plain: () => 'On hold until you answer or decide. Nothing runs on it meanwhile.',
   },
 
+  // ---------- what is happening to a task on the board (GET /api/now) ----------
+  // tech: n, minutes.  plain: minutes.
+  status_building: {
+    tech: (p) => `building${progressTech(p)}`,
+    plain: (p) => `Being built${forPlain(p)}.`,
+  },
+  status_tests: {
+    tech: (p) => `tests running${progressTech(p)}`,
+    plain: (p) => (forPlain(p) ? `The tests have been running${forPlain(p)}.` : 'The tests are running.'),
+  },
+  status_review: {
+    tech: (p) => `in review${progressTech(p)}`,
+    plain: (p) => `With the reviewer${forPlain(p)}.`,
+  },
+  status_merging: {
+    tech: (p) => `merging${progressTech(p)}`,
+    plain: (p) => `Being merged into the main line${forPlain(p)}.`,
+  },
+  // The board shows the time beside it. tech: sha.  plain: none.
+  status_merged: {
+    tech: (p) => `merged${p.sha ? ` ${text(p.sha, '').slice(0, 12)}` : ''}`,
+    plain: () => 'Now part of the project.',
+  },
+  // Put after a wait's cause. tech: minutes.  plain: minutes.
+  status_lasted: {
+    tech: (p) => `for ${lastedTech(p.minutes) || 'an unknown time'}`,
+    plain: (p) => `${lastedPlain(p.minutes) ? `For ${lastedPlain(p.minutes)}` : 'For some time'} so far.`,
+  },
+
+  // ---------- why nobody is at work, or nothing waits (the figures on Now) ----------
+  idle_no_loop: {
+    tech: () => 'no loop running',
+    plain: () => 'No loop is running. Start one to get work going.',
+  },
+  idle_nothing_ready: {
+    tech: () => 'no ready task in a running loop',
+    plain: () => 'No task is ready to be built.',
+  },
+  waiting_nothing: {
+    tech: () => 'nothing waiting',
+    plain: () => 'Nothing is waiting.',
+  },
+
   // ---------- the red main line (projects.red) ----------
   // tech: since, failing, checks.  plain: project, since, failing.
   red_main_prototype: {
@@ -179,6 +236,12 @@ const T = {
   red_main_maintained: {
     tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · bisecting, then reverting the culprit`,
     plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. Nothing new is merged. The change that broke it is being found and taken back out.`,
+  },
+
+  // Behind "Why?" on the red line. tech: minutes, other.  plain: minutes, otherTitle.
+  red_main_why: {
+    tech: (p) => `red for ${lastedTech(p.minutes) || 'an unknown time'} · ${p.other ? `repair ${text(p.other, '')}` : 'no open repair task'}`,
+    plain: (p) => `The tests on the main line have been failing${forPlain(p)}. ${p.otherTitle ? `The task "${text(p.otherTitle, '')}" is there to repair it.` : 'There is no task to repair it yet.'}`,
   },
 
   // ---------- why a loop is in its state (loops.state_reason) ----------

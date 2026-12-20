@@ -16,6 +16,7 @@ import type { ManualCopy } from './backup.ts';
 import { engineContext } from './engine/context.ts';
 import type { EngineContext } from './engine/context.ts';
 import { feedbackRoutes } from './routes/feedback.ts';
+import { nowRoutes } from './routes/now.ts';
 import { runnerJoinRoute, runnerRoutes } from './routes/runner.ts';
 
 export interface AppOptions {
@@ -76,6 +77,9 @@ export function createApp(o: AppOptions) {
 
   // ---------- what the owner sends: ideas and feedback ----------
   feedbackRoutes(app, engine);
+
+  // ---------- the Now screen ----------
+  nowRoutes(app, engine);
 
   app.all('/api/*', (c) => c.json({ error: 'This address is not part of VibMngr. If a program sent it, update that program or check the address it uses.' }, 404));
 
