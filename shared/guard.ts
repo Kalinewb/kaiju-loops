@@ -1,0 +1,139 @@
+// The rules for what one attempt may change, ported from the loop's guard.sh (docs/ARCHITECTURE.md section 5):
+// protected paths, existing tests, append-only files, versions, home dotfiles and uncommitted work.
+// Pure: the runner reads the facts from git and passes them in; nothing here touches a file.
+//
+// No plain wording is written here. The server writes it from the `guard_blocked` words with the rule and the path.
+
+export type GuardRule =
+  | 'owner_only_path' | 'protected_path' | 'test_deleted' | 'test_lines_removed' | 'ledger_removed'
+  | 'version_changed' | 'dotfile_committed' | 'append_only_lost' | 'append_only_exit' | 'uncommitted';
+
+/** One file of the attempt's diff against its base, with renames off. A change of file type counts as 'M'. */
+export interface GuardChange {
+  status: 'A' | 'M' | 'D';
+  /** As git stores it, never quoted or escaped (read the diff with -z). */
+  path: string;
+  /** Of a modified file, the lines `git diff -U0` shows as removed and added, without their leading - or +. */
+  removedLines?: string[];
+  addedLines?: string[];
+}
+
+export interface GuardInput {
+  changes: GuardChange[];
+  /** The "version" of each manifest.json the diff touches, before and after; '' where there is none. */
+  versions?: { path: string; before: string; after: string }[];
+  /** Tracked files were left changed and not committed. */
+  uncommitted: boolean;
+  task: { allowPaths?: string[]; ownerAllowPaths?: string[]; allowTestEdits?: boolean };
+  config: {
+    /** A task opens these with allowPaths. */
+    protectedGlobs: string[];
+    /** Only ownerAllowPaths opens these. */
+    ownerOnlyGlobs: string[];
+    testGlobs: string[];
+    /** Files that may gain lines but never lose them, such as a test script that holds its own cases. */
+    appendOnlyGlobs?: string[];
+  };
+}
+
+export interface Block { rule: GuardRule; path?: string; tech: string }
+
+const LEDGER = 'UPSTREAM-LEDGER.md';
+/** Home dotfiles a tool can drop into a worktree. Only at the top of the repository. */
+const HOME_DOTFILES = ['.bashrc', '.bash_profile', '.profile', '.gitconfig', '.mcp.json', '.npmrc', '.claude/*', '.cache/*', '.npm/*', '.local/*'];
+
+/** Every rule the attempt breaks, in the order of its changes. An empty list means it is clean. */
+export function checkGuard({ changes, versions = [], uncommitted, task, config }: GuardInput): Block[] {
+  const blocks: Block[] = [];
+  const block = (rule: GuardRule, path: string, tech: string) => blocks.push({ rule, path, tech });
+
+  for (const { status, path, removedLines = [], addedLines = [] } of changes) {
+    const ownerOpened = matchesAny(path, task.ownerAllowPaths);
+    const removed = removedLines.length;
+
+    // The first of these that fits decides; the order is what lets a task open one kind of path and not another.
+    if (ownerOpened) {
+      // The owner opened it.
+    } else if (matchesAny(path, config.ownerOnlyGlobs)) {
+      block('owner_only_path', path, `owner-only path changed (${status}): ${path}`);
+    } else if (matchesAny(path, task.allowPaths)) {
+      // The task opened it.
+    } else if (status === 'M' && matchesAny(path, config.appendOnlyGlobs)) {
+      if (removed > 0) block('append_only_lost', path, `append-only runner lost ${removed} line(s): ${path}${lost(removedLines)}`);
+      // An exit at the top level would cut the run short, so the cases after it would never run.
+      if (addedLines.some((line) => /^(exit|return)\b/.test(line))) block('append_only_exit', path, `append-only runner gained a top-level exit/return: ${path}`);
+    } else if (matchesAny(path, config.protectedGlobs)) {
+      block('protected_path', path, `protected path changed (${status}): ${path}`);
+    }
+
+    // An existing test stays whole. A test file the owner opened may be rewritten.
+    if (status !== 'A' && !ownerOpened && task.allowTestEdits !== true && matchesAny(path, config.testGlobs)) {
+      if (status === 'D') block('test_deleted', path, `existing test deleted: ${path}`);
+      else if (removed > 0) block('test_lines_removed', path, `existing test lost ${removed} line(s): ${path}${lost(removedLines)}`);
+    }
+
+    if (matchesAny(path, HOME_DOTFILES)) block('dotfile_committed', path, `home dotfile committed: ${path}`);
+
+    if (path === LEDGER) {
+      if (status === 'D') block('ledger_removed', path, `${LEDGER} is append-only and was deleted`);
+      else if (status === 'M' && removed > 0) block('ledger_removed', path, `${LEDGER} is append-only (${removed} line(s) removed)`);
+    }
+
+    // Releases are the owner's: a version moves only when they move it.
+    if (status === 'M' && (path === 'manifest.json' || path.endsWith('/manifest.json'))) {
+      const version = versions.find((v) => v.path === path);
+      if (version && version.before !== version.after) block('version_changed', path, `version changed in ${path}: ${version.before} -> ${version.after}`);
+    }
+  }
+
+  // Uncommitted work is not part of the delivery, so nothing may slip past the review that way.
+  if (uncommitted) blocks.push({ rule: 'uncommitted', tech: 'uncommitted changes left in the worktree' });
+  return blocks;
+}
+
+/** The first removed lines, under the reason: the next attempt reads them to put them back. */
+const lost = (lines: string[]) => lines.slice(0, 8).map((line) => `\n  lost: ${line.slice(0, 200)}`).join('');
+
+const matchesAny = (path: string, globs: readonly string[] = []) => globs.some((glob) => matchesGlob(path, glob));
+
+/**
+ * Does the whole path match the glob, as in bash's `[[ $path == $glob ]]`? `*` is any run of characters, slashes
+ * too; `?` is one character; `[..]` is one of a class (`[!..]` or `[^..]`: none of it); `\` takes the next character
+ * as it is. Named classes such as `[[:digit:]]` and bash's extended groups such as `*(a|b)` are not read: a path
+ * rule needs neither, and a bracket in a folder name stays an ordinary sign.
+ */
+export function matchesGlob(path: string, glob: string): boolean {
+  let source = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    const set = c === '[' ? readClass(glob, i) : null;
+    if (set) { source += set.source; i = set.end; }
+    else if (c === '*') source += '.*';
+    else if (c === '?') source += '.';
+    else source += (c === '\\' && i + 1 < glob.length ? glob[++i] : c).replace(/[\^$\\.*+?()[\]{}|/]/, '\\$&');
+  }
+  return new RegExp(`^${source}$`, 'su').test(path);
+}
+
+/** The class that opens at `open`, as a regular expression, and where it closes. null: it never closes, so `[` is itself. */
+function readClass(glob: string, open: number): { source: string; end: number } | null {
+  let i = open + 1;
+  const negated = glob[i] === '!' || glob[i] === '^';
+  if (negated) i++;
+  const first = i;
+  const take = () => (glob[i] === '\\' && i + 1 < glob.length ? glob[++i] : glob[i]);
+  const literal = (c: string) => c.replace(/[\\[\]^-]/, '\\$&');
+  let body = '';
+  for (; i < glob.length; i++) {
+    // A `]` right at the start is one of the class, not its end.
+    if (glob[i] === ']' && i > first) return { source: `[${negated ? '^' : ''}${body}]`, end: i };
+    const from = take();
+    if (glob[i + 1] === '-' && i + 2 < glob.length && glob[i + 2] !== ']') {
+      i += 2;
+      const to = take();
+      // A range written backwards holds nothing, as in bash.
+      if (from <= to) body += `${literal(from)}-${literal(to)}`;
+    } else body += literal(from);
+  }
+  return null;
+}
