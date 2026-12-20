@@ -1,0 +1,143 @@
+// The Plan's three lists: goals in order, the queue of next tasks and the ideas the owner typed. Data and changes come
+// in as props; every change is made at once and offers Undo (UX: Flow, no confirmation dialogs). The queue shows a
+// handful with "Show all" (Miller, Chunking), each list is one region (Common Region), a goal shows how far it is
+// (show progress towards an end) and only an idea's "Shape it" is filled (Von Restorff). E-ink has pages instead of
+// scrolling.
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import type { Words } from '../../../../shared/api.ts';
+import { PRIORITY_LETTER } from '../../../../shared/board.ts';
+import type { Priority } from '../../../../shared/pick.ts';
+import type { Changed, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../../../server/routes/plan.ts';
+import { Button } from '../../components/Button.tsx';
+import { Chip } from '../../components/Chip.tsx';
+import type { Tone } from '../../components/Chip.tsx';
+import { Field } from '../../components/Field.tsx';
+import { Meter } from '../../components/Meter.tsx';
+import { Paged } from '../../components/Paged.tsx';
+import { useAppearance } from '../../lib/appearance.ts';
+import { useMode } from '../../lib/mode.ts';
+import { toast } from '../../lib/toast.ts';
+import { useOnce } from '../../lib/ui.ts';
+import { offerUndo } from '../../lib/undo.ts';
+
+export interface PlanListsProps {
+  /** The most important first, as the server gives them. */
+  goals: PlanGoal[];
+  /** The next one first. */
+  queue: QueueTask[];
+  /** The newest first. */
+  ideas: PlanIdea[];
+  /** To ask which project an idea is for, when it was typed for none. */
+  projects: PlanProject[];
+  onMove: (goalId: string, dir: 'up' | 'down') => Promise<Changed>;
+  onTop: (taskId: string) => Promise<Changed>;
+  onShape: (ideaId: string, projectId?: string) => Promise<Changed>;
+  onDrop: (ideaId: string) => Promise<Changed>;
+  onUndo: (changeId: string) => Promise<unknown>;
+}
+
+const QUEUE_SHOWN = 8;
+const TONE: Record<Priority, Tone> = { critical: 'bad', high: 'warn', medium: 'acc', low: 'neutral' };
+
+function Region({ title, empty, count, children }: { title: string; empty: string; count: number; children: ReactNode }) {
+  return (
+    <section aria-label={title} data-pick={`the ${title} list`} className="box space-y-3 p-4">
+      <h2 className="text-lg">{title}</h2>
+      {count === 0 ? <p className="text-mut">{empty}</p> : children}
+    </section>
+  );
+}
+
+export function PlanLists({ goals, queue, ideas, projects, onMove, onTop, onShape, onDrop, onUndo }: PlanListsProps) {
+  const simple = useMode() === 'simple';
+  const eink = useAppearance()[0] === 'eink';
+  const [busy, once] = useOnce();
+  const [all, setAll] = useState(false);
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const say = (w: Words) => (simple ? w.plain : <span className="mono">{w.tech}</span>);
+
+  const change = (job: () => Promise<Changed>) => once(async () => {
+    try {
+      const { changeId, note } = await job();
+      const text = simple ? note.plain : note.tech;
+      if (changeId) offerUndo(text, () => onUndo(changeId));
+      else toast(text);
+    } catch (x) {
+      toast((x as Error).message, { tone: 'bad' });
+    }
+  });
+
+  return (
+    <div className="space-y-4">
+      <Region title="Goals, in order" empty="No goals yet." count={goals.length}>
+        <Paged items={goals.map((g, i) => ({ g, i }))} pageSize={5} label="Goals">
+          {({ g, i }) => (
+            <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
+              <span className="figures w-6 text-mut">{i + 1}</span>
+              <div className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
+                <p className="font-medium">{g.title}</p>
+                <p className="text-sm text-mut">{g.project ? `${g.project} · ` : ''}{say(g.progress)}</p>
+                {g.total > 0 && <Meter label="Done" value={(g.merged / g.total) * 100} />}
+              </div>
+              <Button disabled={busy || i === 0} aria-label={`Move up: ${g.title}`} onClick={() => change(() => onMove(g.id, 'up'))}>Move up</Button>
+              <Button disabled={busy || i === goals.length - 1} aria-label={`Move down: ${g.title}`} onClick={() => change(() => onMove(g.id, 'down'))}>Move down</Button>
+            </div>
+          )}
+        </Paged>
+      </Region>
+
+      <Region title="Queue" empty="Nothing is waiting in the queue." count={queue.length}>
+        <Paged items={(eink || all ? queue : queue.slice(0, QUEUE_SHOWN)).map((t, i) => ({ t, i }))} pageSize={4} label="Queue">
+          {({ t, i }) => (
+            <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
+              <span className="figures w-6 text-mut">{i + 1}</span>
+              <div className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
+                <p className="font-medium">{!simple && <span className="mono text-sm text-mut">{t.id} </span>}{t.title}</p>
+                <p className="text-sm text-mut">{t.project}{t.why && <> · {say(t.why)}</>}</p>
+              </div>
+              <Chip tone={TONE[t.priority]}>{PRIORITY_LETTER[t.priority].word}</Chip>
+              <Button disabled={busy || i === 0} aria-label={`Top: ${t.title}`} onClick={() => change(() => onTop(t.id))}>Top</Button>
+            </div>
+          )}
+        </Paged>
+        {!eink && queue.length > QUEUE_SHOWN && (
+          <Button variant="quiet" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${queue.length}`}</Button>
+        )}
+      </Region>
+
+      <Region title="Ideas" empty="No ideas yet. Use “+ Idea” to add one." count={ideas.length}>
+        <Paged items={ideas} pageSize={4} label="Ideas">
+          {(idea) => {
+            const ask = !idea.projectId && projects.length > 1;
+            const project = chosen[idea.id] ?? projects[0]?.id;
+            return (
+              <div className="flex flex-wrap items-end gap-3 border-t border-line pt-2">
+                <div className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
+                  <p className="font-medium">{idea.text}</p>
+                  {idea.project && <p className="text-sm text-mut">{idea.project}</p>}
+                  {idea.status && <p className="text-sm text-mut" data-state="waiting">{say(idea.status)}</p>}
+                </div>
+                {idea.state === 'new' && (
+                  <>
+                    {ask && (
+                      <Field label="Project">
+                        {(control) => (
+                          <select {...control} value={project} onChange={(e) => setChosen({ ...chosen, [idea.id]: e.target.value })}>
+                            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                          </select>
+                        )}
+                      </Field>
+                    )}
+                    <Button variant="filled" disabled={busy} onClick={() => change(() => onShape(idea.id, ask ? project : undefined))}>Shape it</Button>
+                    <Button disabled={busy} onClick={() => change(() => onDrop(idea.id))}>Drop</Button>
+                  </>
+                )}
+              </div>
+            );
+          }}
+        </Paged>
+      </Region>
+    </div>
+  );
+}
