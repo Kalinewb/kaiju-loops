@@ -126,7 +126,11 @@ export interface ModelRunReport {
   cost_usd: number | null; cost_estimated: boolean;
   tokens_in: number; tokens_out: number; tokens_cache: number | null;
   state: RunState;
+  /** The usage figures the provider showed during the run, at most MAX_LIMITS_PER_RUN. Absent when it showed none. */
+  limits?: LimitReport[];
 }
+export interface LimitReport { window: 'five_hour' | 'week'; used_pct: number; resets_at?: number }
+export const MAX_LIMITS_PER_RUN = 10;
 export interface CheckRunReport {
   layer: 'static' | 'own' | 'affected' | 'full';
   cmd: string; tree_sha: string | null; exit: number | null; ok: boolean;
@@ -250,11 +254,20 @@ export function parseEvent(raw: unknown): Parsed<RunnerEvent> {
     const okTimes = num(d.started_at) && num(d.ended_at);
     const okUsage = num(d.tokens_in) && num(d.tokens_out) && (d.tokens_cache === null || d.tokens_cache === undefined || num(d.tokens_cache)) && (d.cost_usd === null || d.cost_usd === undefined || num(d.cost_usd));
     const okText = [d.provider_kind, d.model_id, d.effort].every((x) => x === null || x === undefined || str(x, 200));
+    let limits: LimitReport[] | undefined;
+    if (d.limits !== undefined) {
+      const list = d.limits;
+      const okLimits = Array.isArray(list) && list.length <= MAX_LIMITS_PER_RUN && list.every((l) => isObj(l) && oneOf(l.window, ['five_hour', 'week'] as const)
+        && num(l.used_pct) && l.used_pct >= 0 && (l.resets_at === undefined || num(l.resets_at)));
+      if (!okLimits) return bad(`The usage figures are not in the right shape. Send at most ${MAX_LIMITS_PER_RUN}, each with a window, a percent used and, if known, a reset time.`);
+      limits = (list as LimitReport[]).map((l) => ({ window: l.window, used_pct: l.used_pct, ...(l.resets_at !== undefined ? { resets_at: l.resets_at } : {}) }));
+    }
     if (!oneOf(d.role, ['build', 'review'] as const) || !okTimes || !okUsage || !okText || typeof d.cost_estimated !== 'boolean' || !oneOf(d.state, ['ok', 'error', 'limit', 'timeout', 'budget', 'aborted', 'env_failed'] as const)) return bad('The model run is not in the right shape.');
     return { ok: true, value: { id: raw.id, kind: 'model_run', data: {
       role: d.role, provider_kind: (d.provider_kind as string | null | undefined) ?? null, model_id: (d.model_id as string | null | undefined) ?? null, effort: (d.effort as string | null | undefined) ?? null,
       started_at: d.started_at as number, ended_at: d.ended_at as number, cost_usd: (d.cost_usd as number | null | undefined) ?? null, cost_estimated: d.cost_estimated,
       tokens_in: d.tokens_in as number, tokens_out: d.tokens_out as number, tokens_cache: (d.tokens_cache as number | null | undefined) ?? null, state: d.state,
+      ...(limits ? { limits } : {}),
     } } };
   }
   if (raw.kind === 'check_run') {

@@ -4,14 +4,15 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
+import { decidePace } from '../../shared/pace.ts';
 import { pickNext } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import type { ClaimRequest, ClaimedJob, JobPayload, ReviewPayload, Tier } from '../../shared/runner-api.ts';
 import { applyEvent, ensureWaiting, getTask, inTransaction, setPhase } from './apply.ts';
 import type { TaskRow } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { providerHolds, showsHold, taskHold } from './hold.ts';
-import type { ProviderHold } from './hold.ts';
+import { providerHolds, showsHold as showsLimitHold, taskHold } from './hold.ts';
+import type { Hold, ProviderHold } from './hold.ts';
 import { getJob, leaseJob, leaseNext, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 
@@ -34,6 +35,55 @@ function toPick(db: DatabaseSync, t: ReadyRow): PickTask {
   };
 }
 
+const WEEK_MS = 7 * 86_400_000;
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const two = (n: number) => String(n).padStart(2, '0');
+
+/** A time as a person reads it: HH:MM in the server's local time, rounded up to the minute, with the weekday when it is not today. */
+function localTime(ms: number, now: number): string {
+  const d = new Date(Math.ceil(ms / 60_000) * 60_000);
+  const hhmm = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  return d.toDateString() === new Date(now).toDateString() ? hhmm : `${hhmm} on ${WEEKDAYS[d.getDay()]}`;
+}
+
+/** The latest weekly figure of a provider kind, or, for no kind, the highest of each provider's latest. Needs a reset time. */
+function latestWeek(db: DatabaseSync, kind: string | null): { used_pct: number; resets_at: number } | undefined {
+  const row = kind !== null
+    ? db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s JOIN providers p ON p.id = s.provider_id
+        WHERE p.kind=? AND s."window"='week' ORDER BY s.at DESC, s.rowid DESC LIMIT 1`).get(kind)
+    : db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s WHERE s."window"='week' AND s.resets_at IS NOT NULL
+        AND s.rowid = (SELECT x.rowid FROM limit_samples x WHERE x.provider_id = s.provider_id AND x."window"='week' ORDER BY x.at DESC, x.rowid DESC LIMIT 1)
+        ORDER BY s.used_pct DESC LIMIT 1`).get();
+  const r = row as { used_pct: number; resets_at: number | null } | undefined;
+  return r && r.resets_at !== null ? { used_pct: r.used_pct, resets_at: r.resets_at } : undefined;
+}
+
+/**
+ * Must new build or review work for this provider wait for the loop's weekly share (shared/pace.ts)? No figure, no reset
+ * time or a week that has ended holds nothing. A loop that waits for the plan's own reset is shown as a usage limit.
+ */
+function paceHold(ctx: EngineContext, projectId: string, kind: string | null): Hold | undefined {
+  const { db } = ctx;
+  const now = ctx.now();
+  const loop = db.prepare('SELECT goal, week_share FROM loops WHERE project_id=?').get(projectId) as { goal: 'fast' | 'steady'; week_share: number } | undefined;
+  const sample = loop && latestWeek(db, kind);
+  if (!loop || !sample || now >= sample.resets_at) return undefined;
+  const d = decidePace({ goal: loop.goal, weekSharePct: loop.week_share, now, week: { startsAt: sample.resets_at - WEEK_MS, resetsAt: sample.resets_at }, usedPct: sample.used_pct });
+  if (d.run || !d.cause) return undefined;
+  // No time to name (a share of nothing): the sample itself stops holding when its week ends.
+  const until = d.until ?? sample.resets_at;
+  if (d.cause.code === 'waiting_limit') return { until, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: 'week', until: localTime(until, now) } } } };
+  const { used, share, next } = d.cause.params;
+  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_pace', params: { used, share, next: next === undefined ? undefined : localTime(next, now) } } } };
+}
+
+/** Does the task still show a hold, a pace wait included? Asked once the hold is over, so that a wait never names a time that has passed. */
+const showsHold = (db: DatabaseSync, taskId: string): boolean =>
+  showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code='waiting_pace'").get(taskId) !== undefined;
+
+/** Of two holds, the one that lasts longer. */
+const longer = (a: Hold | undefined, b: Hold | undefined): Hold | undefined => (a && b ? (b.until > a.until ? b : a) : a ?? b);
+
 /** Takes the next queued job of these kinds for the machine, skipping (and losing) any that no longer fit their task. */
 function takeQueued(ctx: EngineContext, ob: Outbox, machineId: string, kinds: JobRow['kind'][]): JobRow | null {
   for (let i = 0; i < 20; i++) {
@@ -52,20 +102,20 @@ function takeQueued(ctx: EngineContext, ob: Outbox, machineId: string, kinds: Jo
 }
 
 /**
- * Takes the next queued review whose provider is not held, in the order of leaseNext. The others stay queued, and their
- * tasks say why they wait.
+ * Takes the next queued review whose provider is not held (by a usage limit or by the pace), in the order of leaseNext.
+ * The others stay queued, and their tasks say why they wait. The tasks whose review is held are added to `held`.
  */
-function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]): JobRow | null {
+function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
   const now = ctx.now();
   const queued = db.prepare("SELECT * FROM jobs WHERE state='queued' AND machine_id=? AND kind='review' ORDER BY priority DESC, created_at ASC, id ASC").all(machineId) as unknown as JobRow[];
   let taken: JobRow | null = null;
   for (const job of queued) {
     const { provider_kind } = (JSON.parse(job.payload) as ReviewPayload).role;
-    const hold = holds.find((h) => h.provider === provider_kind);
+    const hold = longer(holds.find((h) => h.provider === provider_kind), paceHold(ctx, job.project_id, provider_kind));
     const task = job.task_id ? getTask(db, job.task_id) : undefined;
     const show = (spec: PhaseSpec) => { if (task?.stage === 'review') setPhase(db, task, spec, now, job.attempt_id); };
-    if (hold) show(hold.phase);
+    if (hold) { show(hold.phase); if (job.task_id) held.add(job.task_id); }
     else if (!taken) {
       leaseJob(db, job.id, now, ctx.leaseMs);
       taken = getJob(db, job.id)!;
@@ -76,7 +126,7 @@ function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]
 }
 
 /** Starts a new attempt for the best ready task this machine may take, or says nothing can start. */
-function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[]): JobRow | null {
+function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
   const loops = db.prepare(`SELECT l.project_id, l.engineers_max FROM loops l JOIN projects p ON p.id = l.project_id
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number }[];
@@ -86,12 +136,14 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     // Held tasks are set aside first, so no other wait is written over theirs.
     const ready: ReadyRow[] = [];
     for (const t of all) {
-      const hold = taskHold(db, t, holds, ctx.now());
+      const person = t.assignee_person_id ? db.prepare('SELECT v.kind FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(t.assignee_person_id) as { kind: string } | undefined : undefined;
+      const hold = longer(taskHold(db, t, holds, ctx.now()), paceHold(ctx, t.project_id, person?.kind ?? null));
       if (hold) setPhase(db, t, hold.phase, ctx.now());
       else ready.push(t);
     }
     if (!ready.length) continue;
-    const building = (db.prepare("SELECT count(*) AS n FROM tasks WHERE project_id=? AND stage IN ('building','review')").get(loop.project_id) as { n: number }).n;
+    // A review held by a limit or by the pace takes no engineer; one that is running, or queued only for a free slot, does.
+    const building = (db.prepare("SELECT id FROM tasks WHERE project_id=? AND stage IN ('building','review')").all(loop.project_id) as { id: string }[]).filter((b) => !held.has(b.id)).length;
     const max = Math.min(loop.engineers_max, machine.engineer_slots);
     if (building >= max) {
       for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'waiting_slot', params: { busy: building, max } } }, ctx.now());
@@ -144,7 +196,8 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     if (!job && testFree) job = takeQueued(ctx, ob, machineId, ['checks']);
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
-      job = takeReview(ctx, machineId, holds) ?? startAttempt(ctx, ob, machine, holds);
+      const held = new Set<string>();
+      job = takeReview(ctx, machineId, holds, held) ?? startAttempt(ctx, ob, machine, holds, held);
     }
     if (job) db.prepare("UPDATE machines SET state='running' WHERE id=?").run(machineId);
     return job ? claimed(job) : null;

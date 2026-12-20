@@ -17,7 +17,7 @@ import { spawnerForRun } from './run-sandbox.ts';
 import { SandboxError } from './sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { checkGuard } from '../shared/guard.ts';
-import { BLOCK_LIMITS } from '../shared/runner-api.ts';
+import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
 import type {
   BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, RunnerEvent,
 } from '../shared/runner-api.ts';
@@ -91,6 +91,7 @@ function reportRun(env: JobEnv, role: 'build' | 'review', kind: string | null, r
     role, provider_kind: kind, model_id: r.model, effort: r.effort, started_at: startedAt, ended_at: env.now(),
     cost_usd: res.usage.costUsd ?? null, cost_estimated: res.usage.costEstimated, tokens_in: res.usage.tokensIn, tokens_out: res.usage.tokensOut, tokens_cache: res.usage.tokensCache ?? null, state: res.state,
   };
+  if (res.limitsSeen.length) data.limits = res.limitsSeen.slice(0, MAX_LIMITS_PER_RUN).map((l) => ({ window: l.window, used_pct: l.usedPct, ...(l.resetsAt !== undefined ? { resets_at: l.resetsAt } : {}) }));
   env.emit({ id: randomUUID(), kind: 'model_run', data });
 }
 

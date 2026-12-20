@@ -78,9 +78,14 @@ export function storeEvents(ctx: EngineContext, machineId: string, jobId: string
       if (e.kind === 'model_run') {
         const d = e.data;
         const provider = d.provider_kind ? db.prepare('SELECT id FROM providers WHERE kind=? ORDER BY created_at LIMIT 1').get(d.provider_kind) as { id: string } | undefined : undefined;
-        stored += Number(db.prepare(`INSERT OR IGNORE INTO model_runs (id, job_id, attempt_id, task_id, project_id, person_id, role, provider_id, model_id, effort, started_at, ended_at, cost_usd, cost_estimated, tokens_in, tokens_out, tokens_cache, state)
+        const added = Number(db.prepare(`INSERT OR IGNORE INTO model_runs (id, job_id, attempt_id, task_id, project_id, person_id, role, provider_id, model_id, effort, started_at, ended_at, cost_usd, cost_estimated, tokens_in, tokens_out, tokens_cache, state)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(e.id, job.id, job.attempt_id, job.task_id, job.project_id, attempt?.person_id ?? null, d.role, provider?.id ?? null, d.model_id, d.effort,
           d.started_at, d.ended_at, d.cost_usd, d.cost_estimated ? 1 : 0, d.tokens_in, d.tokens_out, d.tokens_cache, d.state).changes);
+        stored += added;
+        // The figures belong to the run: a replay of the run adds none. Without a provider row there is nowhere to keep them.
+        if (added && provider) {
+          for (const l of d.limits ?? []) db.prepare('INSERT INTO limit_samples (provider_id, "window", used_pct, resets_at, at) VALUES (?,?,?,?,?)').run(provider.id, l.window, l.used_pct, l.resets_at ?? null, d.ended_at);
+        }
       } else if (e.kind === 'check_run') {
         const d = e.data;
         stored += Number(db.prepare(`INSERT OR IGNORE INTO check_runs (id, job_id, attempt_id, layer, cmd, tree_sha, exit, ok, cached, flaky, queued_ms, duration_ms)
