@@ -12,7 +12,7 @@ import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { redact } from '../process.ts';
-import type { Access, ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Spawner, Usage } from './types.ts';
+import type { Access, LimitSeen, ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Spawner, Usage } from './types.ts';
 
 export interface ClaudeCodeOptions {
   command?: string;
@@ -33,6 +33,12 @@ const LONGEST_TIMER_MS = 2_147_483_647;
 /** Linux refuses one argument of 128 KiB or more. A longer prompt goes in on standard input. */
 const LONGEST_ARGUMENT_BYTES = 100_000;
 const STDERR_KEPT = 64 * 1024;
+/** How much of the end of stderr is searched for a usage limit. */
+const STDERR_END = 2000;
+/** How Claude Code says that a usage limit stopped it: "You've hit your 5-hour limit · resets 7:40pm". */
+const LIMIT_TEXT = /hit your [^.\n]*limit|usage limit/i;
+/** The windows of a rate limit event, by the names used here. */
+const WINDOWS = [['five_hour', 'five_hour'], ['seven_day', 'week']] as const;
 
 /** Never allowed, whatever the run may otherwise do. */
 const DENIED = [
@@ -101,7 +107,10 @@ interface Ended {
   code: number | null;
   /** Why the program could not be started. */
   error?: string;
+  /** The start of what was written there. */
   stderr: string;
+  /** Its last lines, however much came before them. */
+  stderrEnd?: string;
   /** Set when this file ended the process. */
   stopped?: 'aborted' | 'timeout';
 }
@@ -114,6 +123,7 @@ function follow(child: ChildProcess, o: { seconds: number; graceMs: number; sign
   return new Promise((done) => {
     let pending = '';
     let stderr = '';
+    let stderrEnd = '';
     let error: string | undefined;
     let stopped: Ended['stopped'];
     let finished = false;
@@ -145,7 +155,7 @@ function follow(child: ChildProcess, o: { seconds: number; graceMs: number; sign
       o.signal?.removeEventListener('abort', onAbort);
       if (stopped) signalAll('SIGKILL'); // whatever in the group did not end when asked
       if (pending) o.onLine(pending);
-      done({ code, error, stderr, stopped });
+      done({ code, error, stderr, stderrEnd, stopped });
     };
 
     child.stdout?.setEncoding('utf8');
@@ -155,7 +165,10 @@ function follow(child: ChildProcess, o: { seconds: number; graceMs: number; sign
       for (const line of lines) o.onLine(line);
     });
     child.stderr?.setEncoding('utf8');
-    child.stderr?.on('data', (chunk: string) => { if (stderr.length < STDERR_KEPT) stderr += chunk; });
+    child.stderr?.on('data', (chunk: string) => {
+      if (stderr.length < STDERR_KEPT) stderr += chunk;
+      stderrEnd = (stderrEnd + chunk).slice(-STDERR_END);
+    });
     child.on('error', (e: NodeJS.ErrnoException) => {
       if (child.pid !== undefined) return; // a signal that could not be sent; the end still comes
       error = e.code ?? e.message;
@@ -176,14 +189,37 @@ function hider(env: Record<string, string>): (text: string) => string {
   return (text) => redact(text, secrets);
 }
 
-/** The message of the stream that ends a run, when this line is it. Blank and other lines are not. */
-function resultIn(line: string): Record<string, any> | undefined {
+/** A line of the stream as a message. Blank and other lines are none. */
+function messageIn(line: string): Record<string, any> | undefined {
   try {
-    const message = JSON.parse(line);
-    return message?.type === 'result' ? message : undefined;
+    return JSON.parse(line) ?? undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Keeps what a rate limit event says about each window. A later event replaces an earlier one. */
+function noteLimits(message: Record<string, any>, seen: Map<LimitSeen['window'], LimitSeen>): void {
+  const windows = message.rate_limit_info?.unifiedWindows;
+  for (const [theirs, window] of WINDOWS) {
+    const { utilization, resetsAt } = windows?.[theirs] ?? {};
+    if (typeof utilization !== 'number' || !Number.isFinite(utilization)) continue;
+    const usedPct = Math.min(100, Math.max(0, Math.round(utilization * 1000) / 10));
+    // Their reset time is in seconds.
+    seen.set(window, { window, usedPct, ...(count(resetsAt) && { resetsAt: Math.round(resetsAt * 1000) }) });
+  }
+}
+
+/** The line of a text that says a usage limit was hit. */
+const limitLine = (text: string): string | undefined => text.split('\n').find((l) => LIMIT_TEXT.test(l))?.trim();
+
+/** Which limit stopped the run, from Claude Code's sentence about it and the events that came before. */
+function limitFrom(said: string, seen: Map<LimitSeen['window'], LimitSeen>): NonNullable<RoleResult['limit']> {
+  const window = /5-hour|session/i.test(said) ? 'five_hour' : /weekly|opus|sonnet/i.test(said) ? 'week' : 'quota';
+  // The clock time in the sentence names no day or time zone, so only an event's reset time is used.
+  const resetsAt = window === 'quota' ? undefined : seen.get(window)?.resetsAt;
+  const name = { five_hour: '5-hour', week: 'weekly', quota: 'unnamed' }[window];
+  return { window, ...(resetsAt && { resetsAt }), tech: `Claude Code stopped at a usage limit (${name} window) and said: ${said}` };
 }
 
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
@@ -199,9 +235,11 @@ function usageOf(result: Record<string, any>): Usage {
   };
 }
 
-/** What kind of failure an error result is. A usage limit (KL-002) is to be told apart here, before the others. */
+/** What kind of failure an error result is. */
 function stateOfError(result: Record<string, any>): RunState {
   if (result.subtype === 'error_max_budget_usd') return 'budget';
+  // Before the next case: a run refused for a usage limit may not have got to work either.
+  if (LIMIT_TEXT.test(errorText(result))) return 'limit';
   // The run never got to work (not signed in, a login that ran out, no connection): nothing was spent or written.
   // That is this machine's trouble and not the task's, so it must not count as an attempt.
   const neverWorked = result.terminal_reason === 'api_error' && !result.total_cost_usd && !count(result.usage?.output_tokens);
@@ -245,6 +283,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
     const started = performance.now();
     const hide = hider(r.env);
     let result: Record<string, any> | undefined;
+    const seen = new Map<LimitSeen['window'], LimitSeen>();
 
     const finish = (state: RunState, text: string, exitCode?: number | null): RoleResult => {
       if (state !== 'ok') r.log(`${state}: ${hide(text)}\n`);
@@ -253,7 +292,8 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
         text: hide(text),
         ...(state === 'ok' && result?.structured_output !== undefined && { structured: result.structured_output }),
         usage: result ? usageOf(result) : { tokensIn: 0, tokensOut: 0, costEstimated: false },
-        limitsSeen: [],
+        ...(state === 'limit' && { limit: limitFrom(limitLine(hide(text))!, seen) }),
+        limitsSeen: WINDOWS.flatMap(([, window]) => seen.get(window) ?? []),
         durationMs: typeof result?.duration_ms === 'number' ? result.duration_ms : Math.round(performance.now() - started),
         ...(typeof exitCode === 'number' && { exitCode }),
       };
@@ -283,7 +323,9 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
         onLine: (raw) => {
           const line = hide(raw);
           r.log(`${line}\n`);
-          result = resultIn(line) ?? result;
+          const message = messageIn(line);
+          if (message?.type === 'result') result = message;
+          else if (message?.type === 'rate_limit_event') noteLimits(message, seen);
         },
       });
     } catch (e) {
@@ -296,6 +338,8 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
     if (ended.stopped === 'aborted') return finish('aborted', 'The run was stopped before it finished.', code);
     // An answer that had already arrived when the time ran out still counts.
     if (!result) {
+      const limited = limitLine(ended.stderrEnd ?? '');
+      if (limited) return finish('limit', limited, code);
       if (ended.stopped === 'timeout') return finish('timeout', `Claude Code did not finish within ${r.budget.maxSeconds} seconds.`, code);
       if (ended.error) return finish('env_failed', `Claude Code could not be started: ${command} (${ended.error})`);
       return finish('env_failed', firstLine(ended.stderr) || `Claude Code ended without an answer (exit code ${code}).`, code);
