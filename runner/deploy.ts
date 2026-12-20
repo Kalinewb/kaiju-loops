@@ -2,6 +2,7 @@
 // Two ways, chosen by the project's deploy settings:
 //   ssh   once the full suite passed: snapshot the container (pct), run the repository's own update script, as it is
 //         at that commit, inside it, and read the result it prints. The branches move only when it says "deployed".
+//         If they cannot be moved then, later steps try only that again until it works or a newer release replaces it.
 //   pull  once the full suite passed: fast-forward the branches on origin. The server updates itself from them.
 // With `health` set, the release counts as live once the server answers with the new commit.
 //
@@ -45,12 +46,14 @@ export interface DeployState {
   snapshot: string | null;
   /** The settings problem already reported, so that it is said once. */
   refused: string | null;
+  /** Installed on the server, but the branches still have to move to it. `at` is the last try, and paces the next. */
+  pending: { sha: string; at: number } | null;
 }
 
 export type DeployCode =
   | 'deploy_bad_settings' | 'deploy_commit_unreadable' | 'deploy_tests_not_run' | 'deploy_tests_failed'
   | 'deploy_push_refused' | 'deploy_sent' | 'deploy_live' | 'deploy_overdue'
-  | 'deploy_script_missing' | 'deploy_snapshot_failed' | 'deploy_done' | 'deploy_branches_not_moved'
+  | 'deploy_script_missing' | 'deploy_snapshot_failed' | 'deploy_done' | 'deploy_branches_not_moved' | 'deploy_branches_moved'
   | 'deploy_rolled_back' | 'deploy_server_refused' | 'deploy_failed' | 'deploy_no_result' | 'deploy_snapshots_kept';
 
 export interface DeployOutcome extends Words { code: DeployCode }
@@ -80,7 +83,7 @@ export interface DeployStep {
   log?: string;
 }
 
-const EMPTY: DeployState = { sha: null, held: null, at: 0, live: true, waitingSince: null, overdue: false, snapshot: null, refused: null };
+const EMPTY: DeployState = { sha: null, held: null, at: 0, live: true, waitingSince: null, overdue: false, snapshot: null, refused: null, pending: null };
 const DEFAULT_SCRIPT = 'deploy/remote-update.sh';
 const OVERDUE_MS = 30 * 60_000;
 const UPDATE_TIMEOUT_MS = 20 * 60_000;
@@ -183,9 +186,24 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
   }
 
   const every = typeof config.every === 'number' && config.every >= 0 ? config.every : 1800;
-  if (sha === state.sha || sha === state.held || (state.at > 0 && now - state.at < every * 1000)) return done();
-
+  const tooSoon = (at: number) => at > 0 && now - at < every * 1000;
   const git: Git = (args, o = {}) => run('git', args, { cwd: repo, env: gitEnv(), timeoutMs: COMMAND_TIMEOUT_MS, ...o });
+  const branches = config.branches ?? ['deploy'];
+  const push = (commit: string) => git(['push', 'origin', ...branches.map((b) => `${commit}:refs/heads/${b}`)]);
+
+  // Finish an earlier release first, whatever the newest commit is. A refusal was reported at the release, so not again.
+  if (state.pending && !tooSoon(state.pending.at)) {
+    const commit = state.pending.sha;
+    if (failed(await push(commit))) {
+      state.pending = { sha: commit, at: now };
+    } else {
+      state.pending = null;
+      say('deploy_branches_moved', `${short(commit)}: ${branches.join(', ')} moved on a later try`, 'New installations now get the same version that was installed on the server.');
+    }
+  }
+
+  if (sha === state.sha || sha === state.held || tooSoon(state.at)) return done();
+
   const unreadable = (detail: string) => {
     say('deploy_commit_unreadable', `commit ${short(sha)} could not be read from the clone: ${detail}`, 'The change to release could not be read on this computer just now. Nothing was changed, and it will be tried again.');
     return done();
@@ -221,12 +239,10 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
     return done();
   }
 
-  const branches = config.branches ?? ['deploy'];
-  const push = () => git(['push', 'origin', ...branches.map((b) => `${sha}:refs/heads/${b}`)]);
-  const shipped = (live: boolean): DeployState => ({ ...state, sha, held: null, at: now, live, waitingSince: null, overdue: false });
+  const shipped = (live: boolean): DeployState => ({ ...state, sha, held: null, at: now, live, waitingSince: null, overdue: false, pending: null });
 
   if (!config.ssh) {
-    const pushed = await push();
+    const pushed = await push(sha);
     if (failed(pushed)) {
       state.at = now;
       say('deploy_push_refused', `push of ${short(sha)} to ${branches.join(', ')} failed: ${why(pushed)}`,
@@ -259,10 +275,11 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
   if (last?.result === 'deployed') {
     state = shipped(!config.health);
     say('deploy_done', `${short(sha)} deployed over ssh${detail}`, 'The newest version was installed on the server.');
-    const pushed = await push();
+    const pushed = await push(sha);
     if (failed(pushed)) {
+      state.pending = { sha, at: now };
       say('deploy_branches_not_moved', `${short(sha)} is deployed but ${branches.join(', ')} could not be moved: ${why(pushed)}`,
-        'The server has the newest version, but new installations may still get the one before.');
+        'The server has the newest version, but new installations may still get the one before. It will be tried again.');
     }
   } else {
     state = { ...state, held: sha, at: now };
