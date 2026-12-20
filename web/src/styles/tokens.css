@@ -1,0 +1,84 @@
+/* The four appearances, one class on <html> (docs/design/screens.md): Light, Dark, AMOLED (true black, lines instead of
+   surfaces), E-ink (black on white, no motion). Ink on warm paper: there is no accent colour, --acc is the text colour
+   itself, and colour is kept for state (ok, warn, bad). Warm neutrals only (UX: it does not look like an AI product). Markup never holds a raw colour: it uses the token classes below
+   (bg-bg, text-mut, border-line, ...). Set by web/public/theme.js before first paint and by lib/appearance.ts. */
+
+.t-dark {
+  --bg: #121210; --panel: #1a1917; --sunk: #0c0c0b; --line: #35332e; --fg: #ece9e1; --mut: #a8a497;
+  --acc: #ece9e1; --accfg: #121210; --ok: #5fcf8a; --warn: #eab04c; --bad: #ff8273;
+  --oks: #15301f; --warns: #3a2a0c; --bads: #3b1714; --accs: #2a2823;
+  --s1: #ece9e1; --s2: #eab04c; --s3: #5fcf8a; --s4: #716d62; --bw: 1px; --r: 6px;
+  --scrim: rgb(0 0 0 / 0.55);
+  color-scheme: dark;
+}
+.t-light {
+  --bg: #f4f2ec; --panel: #fbfaf6; --sunk: #eae7df; --line: #cfcabd; --fg: #1b1a17; --mut: #5c594f;
+  --acc: #1b1a17; --accfg: #fbfaf6; --ok: #1d6b3a; --warn: #8a4b00; --bad: #b3261e;
+  --oks: #e0f0e2; --warns: #f7e9cf; --bads: #f9e1dd; --accs: #e6e2d6;
+  --s1: #1b1a17; --s2: #b86e00; --s3: #1d6b3a; --s4: #8f8b7e; --bw: 1px; --r: 6px;
+  --scrim: rgb(27 26 23 / 0.35);
+  color-scheme: light;
+}
+.t-amoled {
+  --bg: #000; --panel: #000; --sunk: #000; --line: #37352f; --fg: #e6e3da; --mut: #a39f92;
+  --acc: #e6e3da; --accfg: #000; --ok: #5fcf8a; --warn: #eab04c; --bad: #ff8273;
+  --oks: #000; --warns: #000; --bads: #000; --accs: #000;
+  --s1: #e6e3da; --s2: #eab04c; --s3: #5fcf8a; --s4: #716d62; --bw: 1px; --r: 6px;
+  --scrim: rgb(0 0 0 / 0.7);
+  color-scheme: dark;
+}
+.t-eink {
+  --bg: #fff; --panel: #fff; --sunk: #fff; --line: #000; --fg: #000; --mut: #000;
+  --acc: #000; --accfg: #fff; --ok: #000; --warn: #000; --bad: #000;
+  --oks: #fff; --warns: #fff; --bads: #fff; --accs: #fff;
+  --s1: #000; --s2: #555; --s3: #999; --s4: #ccc; --bw: 2px; --r: 2px;
+  --scrim: transparent;
+  color-scheme: light;
+}
+
+/* No motion in E-ink, and none for people who ask for less (Flow: nothing waits on an animation). */
+.t-eink * { transition: none !important; animation: none !important; box-shadow: none !important; scroll-behavior: auto !important; }
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+
+:root {
+  /* Control borders must be seen (3:1), so they are a mix of tokens, never a new colour. */
+  --field: color-mix(in srgb, var(--mut) 62%, var(--bg));
+  --dur-fast: 120ms; --dur-base: 200ms;
+}
+
+/* Tailwind v4: every token becomes a class. Colours: bg-panel, text-mut, border-line, text-bad, bg-bads, ... */
+@theme inline {
+  --color-bg: var(--bg); --color-panel: var(--panel); --color-sunk: var(--sunk); --color-line: var(--line);
+  --color-field: var(--field); --color-fg: var(--fg); --color-mut: var(--mut);
+  --color-acc: var(--acc); --color-accfg: var(--accfg); --color-accs: var(--accs);
+  --color-ok: var(--ok); --color-warn: var(--warn); --color-bad: var(--bad);
+  --color-oks: var(--oks); --color-warns: var(--warns); --color-bads: var(--bads);
+  --color-s1: var(--s1); --color-s2: var(--s2); --color-s3: var(--s3); --color-s4: var(--s4);
+  --color-scrim: var(--scrim);
+
+  /* One corner radius per appearance (6 px, 2 px in E-ink). Nothing is pill-shaped but the phone's round Idea button. */
+  --radius-ui: var(--r); --radius-round: 9999px;
+
+  /* Type scale: dense but calm, 14 px body. */
+  /* The device's own typefaces; no web font is shipped. */
+  --font-sans: system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+  --text-xs: 12px; --text-xs--line-height: 16px;
+  --text-sm: 13px; --text-sm--line-height: 18px;
+  --text-base: 14px; --text-base--line-height: 21px;
+  --text-lg: 16px; --text-lg--line-height: 24px;
+  --text-xl: 20px; --text-xl--line-height: 28px;
+  --text-2xl: 26px; --text-2xl--line-height: 32px;
+
+  /* Spacing: the 4 px grid is Tailwind's own; these are the fixed sizes the rules name. */
+  --spacing-target: 44px; /* smallest button, tab or field (Fitts's Law) */
+  --spacing-fab: 56px;    /* the round Idea button on a phone */
+  --spacing-bar: 64px;    /* the phone's bottom bar */
+  --spacing-gutter: 16px; --spacing-gap: 12px;
+  --spacing-panel: 26rem;
+
+  /* Under 760 px the layout is the phone's. */
+  --breakpoint-wide: 47.5rem;
+}

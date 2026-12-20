@@ -1,6 +1,6 @@
-# Kaiju Loops: what it is
+# VibMngr: what it is
 
-Working name. A self-hosted service where one person sets up and steers **loops**: teams of AI coding agents that plan,
+A self-hosted service where one person sets up and steers **loops**: teams of AI coding agents that plan,
 build, test, review, merge and deploy code on their own, across several projects.
 
 End goal (owner, 2026-12-20): "a community scripts service that anyone can use with almost any ai provider."
@@ -50,4 +50,4 @@ everything merges into), **stage** (Prototype, In development, Maintained), **pr
 
 ## The screens
 
-`design/screens.md` lists every screen with its words. The drawn design is the canvas "Kaiju: loop control UI and flow".
+`design/screens.md` lists every screen with its words. The drawn design is the canvas "Kaiju: loop control UI and flow" (named before the product was).

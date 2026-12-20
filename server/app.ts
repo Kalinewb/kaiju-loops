@@ -1,0 +1,92 @@
+import { Hono } from 'hono';
+import { compress } from 'hono/compress';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { readFileSync, existsSync } from 'node:fs';
+import { basename, join, relative } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { Auth, LoginLimiter } from './auth.ts';
+import { createGuard } from './http/guard.ts';
+import type { Env } from './http/guard.ts';
+import { HttpError, jsonObject } from './http/errors.ts';
+import { undo, undoableTopic } from './changes.ts';
+import { getMe, patchPrefs } from './prefs.ts';
+import { Hub, streamHandler } from './stream.ts';
+import type { DailyCopies } from './daily-copies.ts';
+import type { ManualCopy } from './backup.ts';
+
+export interface AppOptions {
+  db: DatabaseSync;
+  auth: Auth;
+  /** Tells the open screens what changed. Whatever changes data publishes here. */
+  hub?: Hub;
+  trustProxy?: boolean;        // trust forwarded headers from everyone (tests only)
+  trustedProxies?: string[];   // trust forwarded headers only when the connection comes from one of these addresses
+  webDir?: string;
+  limiter?: LoginLimiter;
+  copyNow?: () => string;      // makes a safety copy of the data now and returns its path
+  manualCopies?: () => ManualCopy[]; // the copies made on request, newest first
+  dailyCopies?: DailyCopies;   // the copy made every day
+  version?: string;            // app version shown by /api/health
+  commit?: string;             // the code commit that is running, shown by /api/health
+}
+
+export function createApp(o: AppOptions) {
+  const { db } = o;
+  const hub = o.hub ?? new Hub();
+  const app = new Hono<Env>();
+  createGuard(app, o);
+
+  // ---------- the shell ----------
+  app.get('/api/me', (c) => c.json(getMe(db)));
+  // The answer is the same shape as GET /api/me. When something changed, X-Change-Id names the line in the undo log.
+  app.patch('/api/me/prefs', async (c) => {
+    const { me, changeId } = patchPrefs(db, await jsonObject(c), { actor: c.get('actor'), via: c.get('via') });
+    if (changeId) { hub.publish({ topic: 'prefs' }); c.header('X-Change-Id', changeId); }
+    return c.json(me);
+  });
+  app.get('/api/stream', streamHandler(hub));
+  app.post('/api/undo/:changeId', (c) => {
+    const done = undo(db, c.req.param('changeId'), { actor: c.get('actor'), via: c.get('via') });
+    const topic = undoableTopic(done.table);
+    if (topic) hub.publish({ topic });
+    // The new line can itself be undone, which does it again.
+    c.header('X-Change-Id', done.changeId);
+    return c.json({ ok: true, changeId: done.changeId });
+  });
+
+  // ---------- backups and copies (full tokens and you; they hold logins, so no copy is ever sent) ----------
+  app.get('/api/backups', (c) => c.json({
+    daily: o.dailyCopies?.list() ?? [],
+    manual: o.manualCopies?.() ?? [],
+    last_error: o.dailyCopies?.lastError() ?? null,
+  }));
+  app.post('/api/backups', (c) => {
+    if (!o.copyNow) throw new HttpError(503, 'VibMngr was started without a place for safety copies, so no copy was made. Ask whoever set up VibMngr to start it the usual way.');
+    return c.json({ ok: true, name: basename(o.copyNow()) }, 201);
+  });
+
+  app.all('/api/*', (c) => c.json({ error: 'This address is not part of VibMngr. If a program sent it, update that program or check the address it uses.' }, 404));
+
+  // ---------- web app ----------
+  if (o.webDir && existsSync(o.webDir)) {
+    const rel = relative(process.cwd(), o.webDir) || '.';
+    // Registered after every /api/ route, which answer first: only the web app's files pass here.
+    app.use('/*', compress());
+    app.use('/*', async (c, next) => {
+      await next();
+      if (!c.res.ok) return;
+      // A built file's name changes whenever its content does, so the browser may keep it for good.
+      if (c.req.path.startsWith('/assets/')) c.header('Cache-Control', 'public, max-age=31536000, immutable');
+      // The page names those files, so the browser must ask for it again to see a new deploy.
+      else if (c.res.headers.get('content-type')?.startsWith('text/html')) c.header('Cache-Control', 'no-cache');
+    });
+    app.use('/*', serveStatic({ root: rel }));
+    // A built file that is gone (an old page after an update) must not be answered with the app's page.
+    app.get('/assets/*', (c) => c.text('This file is no longer on the server. Reload the page to get the newest version.', 404));
+    // Any other address is a screen of the app: the browser's router shows it.
+    const index = readFileSync(join(o.webDir, 'index.html'), 'utf8');
+    app.get('*', (c) => c.html(index));
+  }
+  return app;
+}
+

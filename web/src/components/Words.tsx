@@ -1,0 +1,22 @@
+// A text the system recorded in both wordings (shared/api.ts Words). UX: Simple mode speaks plainly; technical detail is
+// one press away, and Advanced shows it first (Cognitive Load, Paradox of the Active User).
+import { useState } from 'react';
+import type { Words as Wording } from '../../../shared/api.ts';
+import { useMode } from '../lib/mode.ts';
+import { Button } from './Button.tsx';
+
+/** `<Words tech=".." plain=".." />`, or `<Words t={recorded} />`. */
+export function Words(p: Wording | { t: Wording }) {
+  const { tech, plain } = 't' in p ? p.t : p;
+  const simple = useMode() === 'simple';
+  const [other, setOther] = useState(false);
+  return (
+    <span className="block">
+      <span>{simple ? plain : <span className="mono">{tech}</span>}</span>
+      <Button variant="quiet" aria-expanded={other} className="ml-1 min-h-target text-sm" onClick={() => setOther(!other)}>
+        {simple ? (other ? 'Hide technical detail' : 'Show technical detail') : (other ? 'Hide plain wording' : 'Show plain wording')}
+      </Button>
+      {other && <span className="mono mt-1 block rounded-ui bg-sunk p-2 text-sm [overflow-wrap:anywhere]" data-other>{simple ? tech : plain}</span>}
+    </span>
+  );
+}

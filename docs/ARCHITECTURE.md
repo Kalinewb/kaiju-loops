@@ -10,11 +10,11 @@ From the architecture review of 2026-12-20 (Opus, read-only). Paths under `/home
 
 ## 2. System shape
 **Processes**
-1. **`kaiju-server`** (`node server/index.ts`, systemd, port 3210):
+1. **`vibmngr-server`** (`node server/index.ts`, systemd, port 3210):
    - Hono API, the built web app, SQLite.
    - The engine brain: the task state machine, picking, risk, pace and assignment, all as pure functions in `shared/` called from `server/engine/`.
    - It never runs agent tools or repository code.
-2. **`kaiju-runner`** (`node runner/index.ts`, one per machine, own unix user):
+2. **`vibmngr-runner`** (`node runner/index.ts`, one per machine, own unix user):
    - Executes jobs: build, checks, review, merge, batch, deploy, role run.
    - Holds the git clones, the worktrees and the provider logins.
    - It also runs on the server's own host as a separate process, so there is one code path.
@@ -34,7 +34,7 @@ From the architecture review of 2026-12-20 (Opus, read-only). Paths under `/home
   - `POST /api/runner/jobs/:id/finish`: a second finish is ignored.
 - **Auth**:
   - "Add a machine" makes a one-time join code (10 minutes). The install line is `curl -fsSL https://<server>/install-runner.sh | bash -s -- --join CODE`.
-  - The runner trades the code for a machine token `kmt_…`, stored hashed in the existing `api_tokens` table with a new scope `runner`.
+  - The runner trades the code for a machine token `vmr_…`, stored hashed in the existing `api_tokens` table with a new scope `runner`.
   - `tokenMay('runner', …)` allows only `/api/runner/*`.
   - The existing rule that tokens need HTTPS unless on a private address is kept (`app.ts:282`).
 - **Offline or asleep**:
@@ -43,7 +43,7 @@ From the architecture review of 2026-12-20 (Opus, read-only). Paths under `/home
   - On waking, the runner's `hello` lists what it was doing. The server answers resume (only checks and merge jobs, which are idempotent) or discard. A discarded attempt's commits are kept under `refs/attempts/<task>/<time>` for 14 days (ported from `run.sh` header).
   - While the server is unreachable, the runner finishes its current jobs, spools events to `$RUNNER_HOME/spool/*.jsonl`, claims nothing new, and replays the spool in order.
 
-**Git**, on the runner, under `$RUNNER_HOME` (default `/var/lib/kaiju-runner`):
+**Git**, on the runner, under `$RUNNER_HOME` (default `/var/lib/vibmngr-runner`):
 - `repos/<project>/`: one clone per project.
 - `worktrees/<project>/<task>-a<n>/` on branch `loop/<task>-a<n>`.
 - `cache/pass/`: the pass cache.
@@ -345,7 +345,7 @@ web/src/styles/     tokens.css (the four .t-* blocks verbatim from SPEC.md:25-29
 - `server/db.ts`: keep `openData`, `keepCopyBeforeUpdate`, the fingerprint, the busy handling and the problem texts. Replace the `CREATE TABLE` block with numbered migrations; WAL.
 - `server/backup.ts`, `server/daily-copies.ts`: keep. Make daily copies always on; remove the experimental switch.
 - `server/index.ts`, `server/cli.ts`, `server/start-errors.ts`, `shared/passwordHelp.ts`: keep; rename strings.
-- `ct/kaijuplanner.sh`, `install/kaijuplanner-install.sh`: rename to kaijuloops. Add an optional "also install a runner here" step.
+- `ct/kaijuplanner.sh`, `install/kaijuplanner-install.sh`: rename to vibmngr. Add an optional "also install a runner here" step.
 - `deploy/remote-update.sh` and its two test scripts: keep (forward-only, rollback, JSON last line).
 - `web/public/sw.js`, `manifest.webmanifest`, `theme.js`, `fonts/`, `icons/`, `scripts/make-icons.mjs`: keep. `theme.js` gets the four appearance classes.
 - `web/src/api.ts`, `toast.tsx`, `undo.ts`, `connection.ts`, `crash.ts`, `error-screen.tsx`, `login-expiry.ts`: keep the mechanisms, strip the planner types.
@@ -355,7 +355,7 @@ web/src/styles/     tokens.css (the four .t-* blocks verbatim from SPEC.md:25-29
 - **Not lifted:** `store.ts`, `bulk.ts`, `experimental.ts`, `ideas.ts`, `chat.ts`, `room.ts`, `mcp/server.ts` (perhaps later, as a read-only connector), and all of `shared/schema.ts`.
 
 ## 9. Build order
-**Phase 0, one directed session.** Repo `~/Work/kaiju-loops`, containing:
+**Phase 0, one directed session.** Repo `~/Work/vibmngr`, containing:
 - The lifted infrastructure, the v1 schema, `shared/words.ts`, `shared/setup-schema.ts`, `shared/flow.ts` and the `fake` adapter.
 - The runner skeleton: join, hello, heartbeat, claim.
 - The web shell: top bar, four tabs, four appearances, Simple and Advanced mode.

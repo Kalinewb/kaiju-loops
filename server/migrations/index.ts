@@ -1,0 +1,15 @@
+import type { DatabaseSync } from 'node:sqlite';
+import * as first from './001-first.ts';
+
+export interface Migration { version: number; name: string; up: (db: DatabaseSync) => void }
+
+/**
+ * Every schema change, in order. `version` is the number stored in `PRAGMA user_version` once the migration is done,
+ * and must be its place in this list. A migration is never edited after a release has used it: the next change is a
+ * new file here, and test/server-migrations.test.ts then asks for an upgrade case that starts from every older schema.
+ */
+export const MIGRATIONS: readonly Migration[] = [
+  { version: 1, name: 'first', up: first.up },
+];
+
+export const LATEST_VERSION: number = MIGRATIONS.length;

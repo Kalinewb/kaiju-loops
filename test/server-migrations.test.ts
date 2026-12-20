@@ -1,0 +1,262 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { NEWER_DATA_WORDS, NewerDataError, UPDATE_COPIES, migrate, openData, openDb, schemaHash, userVersion } from '../server/db.ts';
+import { LATEST_VERSION, MIGRATIONS } from '../server/migrations/index.ts';
+import type { Migration } from '../server/migrations/index.ts';
+import { PHASES } from '../server/migrations/001-first.ts';
+
+// ---------------------------------------------------------------------------------------------------------------
+// HOW TO ADD A MIGRATION (this file makes you do all three, or it fails):
+//   1. Add server/migrations/00N-name.ts and list it in server/migrations/index.ts. Never edit an earlier migration.
+//   2. Add the new schema's hash to SCHEMA_HASHES below (run the test once; it prints the hash it found).
+//   3. Add an UPGRADES case for the schema you just left: rows written by that version, and what must still be true
+//      of them after every later migration has run. "A schema change is a new numbered migration with a test that
+//      upgrades every earlier schema" (AGENTS.md rule 5).
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The pinned fingerprint of the whole schema as each version left it. */
+const SCHEMA_HASHES: Record<number, string> = {
+  1: '4aa79d326a52cfc484d81ce99ca5d04f085d8b312b6ed960d07030803ea78915',
+};
+
+interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
+
+/** Version 1: a project with a task that went through an attempt and a wait, plus stored preferences and a token. */
+const UPGRADES: Record<number, UpgradeCase> = {
+  1: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000);
+        INSERT INTO tasks (id, project_id, seq, title, stage, stage_since, checks, created_at, updated_at)
+          VALUES ('N-1', 'p1', 1, 'First task', 'ready', 1000, '[{"cmd":"npm test","expect":"exit0"}]', 1000, 1000);
+        INSERT INTO attempts (id, task_id, n, started_at, ended_at, outcome, fail_code, fail_tech, fail_plain, fail_plain_by, counted)
+          VALUES ('a1', 'N-1', 1, 1000, 2000, 'checks_failed', 'checks_failed', 'npm test (exit 1)', 'The tests did not pass.', 'template', 1);
+        INSERT INTO phases (id, task_id, attempt_id, project_id, phase, cause_code, cause_tech, cause_plain, cause_plain_by, started_at)
+          VALUES ('ph1', 'N-1', 'a1', 'p1', 'waiting_tests', 'waiting_tests', 'waiting for the tests', 'Waiting for the tests.', 'template', 2000);
+        INSERT INTO prefs (user_id, key, value) VALUES ('owner', 'mode', 'advanced');
+        INSERT INTO settings (key, value) VALUES ('kept', 'yes');
+      `);
+    },
+    check(db) {
+      const one = (sql: string) => db.prepare(sql).get() as Record<string, unknown>;
+      assert.equal(one("SELECT title FROM tasks WHERE id='N-1'").title, 'First task');
+      assert.equal(one("SELECT checks FROM tasks WHERE id='N-1'").checks, '[{"cmd":"npm test","expect":"exit0"}]');
+      assert.equal(one("SELECT fail_plain, counted FROM attempts WHERE id='a1'").fail_plain, 'The tests did not pass.');
+      assert.equal(one("SELECT cause_plain FROM phases WHERE id='ph1'").cause_plain, 'Waiting for the tests.');
+      assert.equal(one("SELECT value FROM prefs WHERE key='mode'").value, 'advanced');
+      assert.equal(one("SELECT value FROM settings WHERE key='kept'").value, 'yes');
+      assert.equal(one("SELECT name FROM machines WHERE id='m1'").name, 'Laptop');
+    },
+  },
+};
+
+const versions = Array.from({ length: LATEST_VERSION }, (_, i) => i + 1);
+const fresh = () => new DatabaseSync(':memory:');
+
+test('the migrations are numbered one, two, three in order', () => {
+  assert.deepEqual(MIGRATIONS.map((m) => m.version), versions);
+});
+
+test('a fresh database reaches the latest version, with the owner and no password', () => {
+  const db = openDb(':memory:');
+  assert.equal(userVersion(db), LATEST_VERSION);
+  const owner = db.prepare('SELECT id, name, password_hash FROM users').all().map((r) => ({ ...r }));
+  assert.deepEqual(owner, [{ id: 'owner', name: 'Owner', password_hash: null }]);
+  db.close();
+});
+
+test('opening it again changes nothing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vibmngr-mig-'));
+  try {
+    const file = join(dir, 'a.db');
+    const first = openDb(file);
+    const hash = schemaHash(first);
+    first.close();
+    const again = openDb(file);
+    assert.equal(schemaHash(again), hash);
+    assert.equal(userVersion(again), LATEST_VERSION);
+    assert.equal(again.prepare('SELECT count(*) AS n FROM users').get()!.n, 1);
+    again.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the schema of every version is pinned', () => {
+  assert.deepEqual(Object.keys(SCHEMA_HASHES).map(Number), versions, 'SCHEMA_HASHES needs one entry for each migration');
+  for (const v of versions) {
+    const db = fresh();
+    migrate(db, v);
+    assert.equal(userVersion(db), v);
+    assert.equal(schemaHash(db), SCHEMA_HASHES[v], `schema ${v} changed. A released migration is never edited: add a new one. (If this is a new migration, pin its hash.)`);
+    db.close();
+  }
+});
+
+test('every schema before the latest has an upgrade case, and every case upgrades cleanly to the latest', () => {
+  for (const v of versions.slice(0, -1)) assert.ok(UPGRADES[v], `add an UPGRADES case for schema ${v}: rows made by it must survive the newer migrations`);
+  for (const [key, c] of Object.entries(UPGRADES)) {
+    const v = Number(key);
+    assert.ok(v >= 1 && v <= LATEST_VERSION, `UPGRADES has a case for schema ${v}, which does not exist`);
+    const db = fresh();
+    db.exec('PRAGMA foreign_keys = ON');
+    migrate(db, v);
+    c.seed(db);
+    migrate(db);
+    assert.equal(userVersion(db), LATEST_VERSION);
+    c.check(db);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [], 'foreign keys still hold');
+    assert.equal(schemaHash(db), SCHEMA_HASHES[LATEST_VERSION]);
+    db.close();
+  }
+});
+
+test('a migration that fails half way leaves the data at the last complete version', () => {
+  const db = fresh();
+  migrate(db);
+  db.exec("INSERT INTO settings (key, value) VALUES ('kept', 'yes')");
+  const broken = { version: LATEST_VERSION + 1, name: 'broken', up: (d: DatabaseSync) => { d.exec('CREATE TABLE half_made (a)'); d.exec('INSERT INTO settings (key, value) VALUES (\'half\', \'yes\')'); throw new Error('simulated'); } };
+  (MIGRATIONS as Migration[]).push(broken);
+  try {
+    assert.throws(() => migrate(db, broken.version), /simulated/);
+  } finally { (MIGRATIONS as Migration[]).pop(); }
+  assert.equal(userVersion(db), LATEST_VERSION);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='half_made'").get()!.n, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM settings WHERE key='half'").get()!.n, 0);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='kept'").get()!.value, 'yes');
+  db.close();
+});
+
+test('data from a newer VibMngr is refused and left exactly as it was', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vibmngr-newer-'));
+  try {
+    const file = join(dir, 'vibmngr.db');
+    const db = openDb(file);
+    db.exec(`PRAGMA user_version = ${LATEST_VERSION + 5}`);
+    db.close();
+    assert.throws(() => openDb(file), (e: unknown) => e instanceof NewerDataError && e.found === LATEST_VERSION + 5);
+    const check = new DatabaseSync(file);
+    assert.equal(userVersion(check), LATEST_VERSION + 5);
+    check.close();
+    assert.match(NEWER_DATA_WORDS, /newer VibMngr/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the data uses WAL and foreign keys', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vibmngr-wal-'));
+  try {
+    const db = openDb(join(dir, 'a.db'));
+    assert.equal(db.prepare('PRAGMA journal_mode').get()!.journal_mode, 'wal');
+    assert.equal(db.prepare('PRAGMA foreign_keys').get()!.foreign_keys, 1);
+    assert.throws(() => db.exec("INSERT INTO tasks (id, project_id, seq, title, stage_since, created_at, updated_at) VALUES ('X-1','nope',1,'t',0,0,0)"), /FOREIGN KEY/);
+    db.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('every table of the plan exists', () => {
+  const db = openDb(':memory:');
+  const have = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name));
+  for (const t of ['settings', 'sessions', 'api_tokens', 'changes', 'users', 'prefs', 'machines', 'providers', 'machine_providers', 'projects', 'sensitive_areas', 'loops', 'presets', 'people', 'assign_rules', 'goals', 'ideas', 'tasks', 'task_deps', 'attempts', 'jobs', 'phases', 'events', 'model_runs', 'limit_samples', 'check_runs', 'batches', 'questions', 'feedback', 'lessons'])
+    assert.ok(have.has(t), `missing table ${t}`);
+  db.close();
+});
+
+test('every recorded reason has the code, technical and plain columns and who wrote the plain one', () => {
+  const db = openDb(':memory:');
+  const cols = (t: string) => new Set((db.prepare('SELECT name FROM pragma_table_info(?)').all(t) as { name: string }[]).map((c) => c.name));
+  const sets: Record<string, string[]> = {
+    projects: ['red'], loops: ['state_reason'], goals: ['progress'], tasks: ['priority_reason', 'assign_reason'],
+    attempts: ['fail'], phases: ['cause'], events: ['text'], questions: ['body'],
+  };
+  for (const [table, names] of Object.entries(sets))
+    for (const x of names) for (const suffix of ['_code', '_tech', '_plain', '_plain_by']) assert.ok(cols(table).has(x + suffix), `${table}.${x}${suffix}`);
+  db.close();
+});
+
+test('a wait is never written without its cause', () => {
+  const db = openDb(':memory:');
+  db.exec("INSERT INTO projects (id, key, name, created_at) VALUES ('p','P','P',0)");
+  const insert = (phase: string, cause: string | null, plain: string | null) =>
+    db.prepare('INSERT INTO phases (id, project_id, phase, cause_code, cause_plain, started_at) VALUES (?,?,?,?,?,0)').run(`ph-${phase}-${cause}-${plain}`, 'p', phase, cause, plain);
+  for (const phase of PHASES.filter((p) => p.startsWith('waiting_') || p === 'asleep')) {
+    assert.throws(() => insert(phase, null, null), /CHECK/, `${phase} without a cause`);
+    assert.throws(() => insert(phase, phase, ''), /CHECK/, `${phase} with an empty plain text`);
+    insert(phase, phase, 'A cause in plain words.');
+  }
+  insert('building', null, null); // a phase that is not a wait needs none
+  db.close();
+});
+
+test('a task is never ready without checks', () => {
+  const db = openDb(':memory:');
+  db.exec("INSERT INTO projects (id, key, name, created_at) VALUES ('p','P','P',0)");
+  const add = (id: string, stage: string, checks: string) =>
+    db.prepare('INSERT INTO tasks (id, project_id, seq, title, stage, stage_since, checks, created_at, updated_at) VALUES (?,?,?,?,?,0,?,0,0)').run(id, 'p', Number(id.slice(2)), 't', stage, checks);
+  add('P-1', 'triage', '[]');
+  assert.throws(() => add('P-2', 'ready', '[]'), /CHECK/);
+  assert.throws(() => add('P-3', 'merged', '[]'), /CHECK/);
+  add('P-4', 'ready', '[{"cmd":"npm test","expect":"exit0"}]');
+  assert.throws(() => add('P-5', 'ready', 'not json'), /CHECK/);
+  db.close();
+});
+
+test('only a machine has a runner token', () => {
+  const db = openDb(':memory:');
+  db.exec("INSERT INTO machines (id, name) VALUES ('m','M')");
+  const add = (scope: string, machine: string | null) => db.prepare('INSERT INTO api_tokens (id,name,token_hash,created_at,scope,machine_id) VALUES (?,?,?,0,?,?)').run(`${scope}-${machine}`, 'n', `h-${scope}-${machine}`, scope, machine);
+  assert.throws(() => add('runner', null), /CHECK/);
+  assert.throws(() => add('read', 'm'), /CHECK/);
+  add('runner', 'm'); add('read', null);
+  db.close();
+});
+
+test('data the code has not seen is copied before it is opened, and only once', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vibmngr-copy-'));
+  try {
+    const said: string[] = [];
+    openData(dir, (t) => said.push(t), 'code-one').close();
+    assert.equal(said.length, 0, 'new data needs no copy');
+    openData(dir, (t) => said.push(t), 'code-one').close();
+    assert.equal(said.length, 0, 'the same code needs none');
+    openData(dir, (t) => said.push(t), 'code-two').close();
+    assert.equal(said.length, 1);
+    assert.match(said[0], /safety copy/);
+    const copies = readdirSync(join(dir, UPDATE_COPIES));
+    assert.equal(copies.length, 1);
+    assert.ok(existsSync(join(dir, UPDATE_COPIES, copies[0])));
+    const copy = new DatabaseSync(join(dir, UPDATE_COPIES, copies[0]));
+    assert.equal(userVersion(copy), LATEST_VERSION);
+    copy.close();
+    openData(dir, (t) => said.push(t), 'code-two').close();
+    assert.equal(said.length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('data from an older schema is copied even when the code was seen before, then upgraded', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vibmngr-older-'));
+  try {
+    openData(dir, () => {}, 'code-one').close();
+    // Put the data back at schema 0, as an install from before the first release would be.
+    const raw = new DatabaseSync(join(dir, 'vibmngr.db'));
+    raw.exec('PRAGMA foreign_keys = OFF');
+    for (const { name } of raw.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]) raw.exec(`DROP TABLE "${name}"`);
+    raw.exec('PRAGMA user_version = 0');
+    raw.close();
+    const said: string[] = [];
+    const db = openData(dir, (t) => said.push(t), 'code-one');
+    assert.equal(said.length, 1);
+    assert.equal(userVersion(db), LATEST_VERSION);
+    db.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a damaged data file is not touched', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vibmngr-bad-'));
+  try {
+    writeFileSync(join(dir, 'vibmngr.db'), 'this is not a database, it is a long enough line of text to be refused by sqlite');
+    assert.throws(() => openData(dir, () => {}, 'code-one'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

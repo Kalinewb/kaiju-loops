@@ -1,0 +1,100 @@
+// The undo log. Every change a person or a token makes to a row is recorded with what the row was before and after,
+// so that "Undo" can put it back. Undo is itself a change, so an undo can be undone again.
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { StreamMessage } from '../shared/api.ts';
+import { OWNER_ID } from './auth.ts';
+import { transaction } from './db.ts';
+import { HttpError } from './http/errors.ts';
+
+export type Row = Record<string, unknown>;
+
+/** Who did it and how: `actor` is "owner" or "token", `via` is "login" or the token's name and level. */
+export interface ChangeInput {
+  actor: string;
+  via: string;
+  table: string;
+  rowId: string;
+  before: Row | null;
+  after: Row | null;
+}
+
+/**
+ * How one table reads and writes its rows for Undo. A table's `rowId` and row shape are whatever the table's own
+ * route records; `read` must give the same shape that was recorded, or null when the row is not there.
+ */
+export interface Undoable {
+  read(db: DatabaseSync, rowId: string): Row | null;
+  write(db: DatabaseSync, rowId: string, row: Row | null): void;
+  /** The screens to tell, after an undo, that something changed. */
+  topic?: StreamMessage['topic'];
+}
+
+const tables = new Map<string, Undoable>();
+/** Makes a table undoable. A route's table registers itself once, when its module loads. */
+export function registerUndoable(table: string, how: Undoable): void { tables.set(table, how); }
+export function undoableTopic(table: string): StreamMessage['topic'] | undefined { return tables.get(table)?.topic; }
+
+export const UNDO_NOT_FOUND = 'There is nothing to undo here. It may be older than VibMngr keeps, or it was never made.';
+export const UNDO_ALREADY = 'This was already undone, so nothing was changed.';
+export const UNDO_CHANGED_SINCE = 'This was changed again after that, so undoing it now would lose the newer change. Nothing was changed.';
+export const UNDO_UNKNOWN_TABLE = 'This kind of change cannot be undone, so nothing was changed.';
+
+const text = (row: Row | null) => (row === null ? null : JSON.stringify(row));
+/** Key order never matters when two rows are compared. */
+const same = (a: Row | null, b: Row | null) => canonical(a) === canonical(b);
+function canonical(v: unknown): string {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null';
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  const o = v as Row;
+  return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(',')}}`;
+}
+
+/** Writes one line of the log and returns its id. Call it in the same transaction as the change itself. */
+export function record(db: DatabaseSync, c: ChangeInput): string {
+  const id = randomUUID();
+  db.prepare('INSERT INTO changes (id, at, actor, via, table_name, row_id, before, after) VALUES (?,?,?,?,?,?,?,?)')
+    .run(id, Date.now(), c.actor, c.via, c.table, c.rowId, text(c.before), text(c.after));
+  return id;
+}
+
+interface ChangeRow { id: string; actor: string; via: string; table_name: string; row_id: string; before: string | null; after: string | null; undone_by: string | null }
+const parse = (s: string | null): Row | null => (s === null ? null : JSON.parse(s) as Row);
+
+/**
+ * Puts the row back as it was before the change. Refuses, in plain words, when the change was already undone or
+ * the row has changed since (undoing it then would lose the newer change). Returns the id of the new log line.
+ */
+export function undo(db: DatabaseSync, changeId: string, by: { actor: string; via: string } = { actor: 'owner', via: 'login' }): { changeId: string; table: string } {
+  return transaction(db, () => {
+    const c = db.prepare('SELECT * FROM changes WHERE id=?').get(changeId) as ChangeRow | undefined;
+    if (!c) throw new HttpError(404, UNDO_NOT_FOUND);
+    if (c.undone_by) throw new HttpError(409, UNDO_ALREADY);
+    const how = tables.get(c.table_name);
+    if (!how) throw new HttpError(409, UNDO_UNKNOWN_TABLE);
+    const before = parse(c.before), after = parse(c.after);
+    if (!same(how.read(db, c.row_id), after)) throw new HttpError(409, UNDO_CHANGED_SINCE);
+    how.write(db, c.row_id, before);
+    const next = record(db, { ...by, table: c.table_name, rowId: c.row_id, before: after, after: before });
+    db.prepare('UPDATE changes SET undone_by=? WHERE id=?').run(next, c.id);
+    return { changeId: next, table: c.table_name };
+  });
+}
+
+// ---------- prefs: the first user of the mechanism ----------
+// One log line per patch: the row is the owner's whole set of stored prefs, so one Undo puts all of them back.
+
+export function readPrefs(db: DatabaseSync, userId: string = OWNER_ID): Record<string, string> {
+  const rows = db.prepare('SELECT key, value FROM prefs WHERE user_id=?').all(userId) as { key: string; value: string }[];
+  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+}
+
+registerUndoable('prefs', {
+  topic: 'prefs',
+  read: (db, userId) => readPrefs(db, userId),
+  write(db, userId, row) {
+    db.prepare('DELETE FROM prefs WHERE user_id=?').run(userId);
+    const put = db.prepare('INSERT INTO prefs (user_id, key, value) VALUES (?,?,?)');
+    for (const [k, v] of Object.entries(row ?? {})) put.run(userId, k, String(v));
+  },
+});

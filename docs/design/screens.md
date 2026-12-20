@@ -1,4 +1,4 @@
-# Kaiju: loop control UI — design spec for the canvas
+# VibMngr: loop control UI — design spec for the canvas
 
 Product: Kaiju Planner becomes the place where one owner sees and steers AI build loops (teams of Claude agents that
 plan, build, test, review, merge and deploy code on their own). The owner is one person, not a manager of people.
@@ -41,7 +41,7 @@ Implement as one class on the root (`t-light`, `t-dark`, `t-amoled`, `t-eink`) t
 
 ### 1. `Main.dc.html` — the app (interactive PAGE, w 1440, `expand: "fill"`)
 
-Top bar (wraps on narrow screens): wordmark "Kaiju"; project scope `<select>` (All projects, Notch, Kaiju Planner);
+Top bar (wraps on narrow screens): wordmark "VibMngr"; project scope `<select>` (All projects, Notch, Kaiju Planner);
 tabs **Now · Plan · Insights · Loops** (buttons, selected one underlined in accent); two small meters "Week 66%" and
 "5-hour 42%" (thin bars with the text); loop pills "Notch · running" (green dot + word) and "Kaiju Planner · stopped";
 a primary button "+ Idea"; the appearance switcher (four buttons in a segmented group, labelled "Appearance").
@@ -224,7 +224,7 @@ it is done in (set by the product manager from the goals)." And: "Triage ends in
 
 ### 5. `Phone.dc.html` — Now on a phone (fixed 390×844, static, Dark)
 
-Top: "Kaiju" and "+ Idea". Then "Needs you (2)" with the two cards from Now, full width with large buttons. Then the
+Top: "VibMngr" and "+ Idea". Then "Needs you (2)" with the two cards from Now, full width with large buttons. Then the
 red status line. Then the stages as collapsed rows with counts: "Ready 168", "Building 1", "Tests 6" (this one open,
 showing N-153 and C-190 cards), "Review 0", "Merged today 6". Bottom tab bar: Now, Plan, Insights, Loops.
 

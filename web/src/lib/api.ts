@@ -1,0 +1,64 @@
+// The fetch wrapper: one place that talks to /api, turns every failure into an ApiError with plain words, and tells
+// connection.ts whether the server was reached. Lifted from Kaiju Planner's api.ts, with its types stripped.
+import type { ApiProblem, Me, PrefsPatch } from '../../../shared/api.ts';
+import { connection } from './connection.ts';
+
+const OFFLINE = "Can't reach VibMngr right now. Check your connection, then try again.";
+/** What an ApiError says when the reply carried no words of the server's own. */
+export const BAD_ANSWER = 'VibMngr did not answer properly. Wait a moment, then try again.';
+
+/** The message is shown to people as it is, so it is always plain words. `status` 0 means the server was not reached. */
+export class ApiError extends Error {
+  status: number; body: Partial<ApiProblem> | undefined;
+  constructor(status: number, body: unknown) {
+    const text = (body as Partial<ApiProblem> | undefined)?.error;
+    super(typeof text === 'string' && text ? text : BAD_ANSWER);
+    this.status = status; this.body = body as Partial<ApiProblem> | undefined;
+  }
+}
+
+let onUnauthorized: () => void = () => {};
+export const setUnauthorizedHandler = (f: () => void) => { onUnauthorized = f; };
+
+/** Every successful change bumps this, so every list on screen reads again and nothing goes stale. */
+export const mutations = { n: 0, subs: new Set<() => void>() };
+let bumpTimer: ReturnType<typeof setTimeout> | undefined;
+const bump = () => { mutations.n++; clearTimeout(bumpTimer); bumpTimer = setTimeout(() => mutations.subs.forEach((f) => f()), 60); };
+/** After logging in again: every list on screen reads again, as what failed while logged out can be read now. */
+export const readAgain = () => bump();
+
+/** One request. A dropped connection, or a reply that is not JSON (a proxy's error page), becomes an ApiError. */
+async function send(method: string, url: string, body?: unknown): Promise<unknown> {
+  const text = body === undefined ? undefined : JSON.stringify(body);
+  let res: Response, raw: string;
+  try {
+    res = await fetch(url, { method, headers: text === undefined ? undefined : { 'content-type': 'application/json' }, body: text });
+    raw = await res.text();
+  } catch { connection.report(false); throw new ApiError(0, { error: OFFLINE }); }
+  let json: unknown;
+  try { json = raw ? JSON.parse(raw) : null; } catch { json = undefined; }
+  // The server always answers in JSON, and from 502 up it names its error. Anything else there (an empty gateway
+  // error, a proxy's page), or a "success" without data (a Wi-Fi sign-in page), came from something in between.
+  connection.report(res.status >= 502 ? typeof (json as ApiProblem | undefined)?.error === 'string' : !res.ok || !!json);
+  if (res.status === 401 && !url.startsWith('/api/auth/')) onUnauthorized();
+  if (!res.ok) throw new ApiError(res.status, json);
+  if (json === undefined) throw new ApiError(res.status, { error: BAD_ANSWER });
+  if (method !== 'GET' && !url.startsWith('/api/auth/')) bump();
+  return json;
+}
+
+/** A request under /api. `path` starts with a slash and has no /api in it. */
+export const req = <T>(method: string, path: string, body?: unknown) => send(method, '/api' + path, body) as Promise<T>;
+/** A read by its whole address (what resource.ts keys its cache by), for example "/api/now". */
+export const getUrl = <T>(url: string) => send('GET', url) as Promise<T>;
+
+export const api = {
+  me: () => req<Me>('GET', '/me'),
+  patchPrefs: (p: PrefsPatch) => req<Me>('PATCH', '/me/prefs', p),
+  login: (password: string) => req<{ ok: true }>('POST', '/auth/login', { password }),
+  logout: () => req('POST', '/auth/logout', {}),
+  changePassword: (current: string, next: string) => req('POST', '/auth/change-password', { current, next }),
+  authStatus: () => req<{ passwordSet: boolean; loggedIn: boolean; minPassword: number }>('GET', '/auth/status'),
+  sendIdea: (b: { text: string; project?: string }) => req<unknown>('POST', '/ideas', b),
+  sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }) => req<unknown>('POST', '/feedback', b),
+};

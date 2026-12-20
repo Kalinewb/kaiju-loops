@@ -1,0 +1,263 @@
+// The two wordings of everything the system records as a failure, a wait, a reason or a status.
+// `plain` is for Simple mode: no ids, commands, paths or model names. `tech` is for Advanced mode: exact.
+// Every code has both, so a plain text always exists before any model improves it (AGENTS.md rule 2).
+// Pure: no I/O. Times and counts arrive already formatted by the caller ("01:22", 3), so this file never reads a clock.
+import type { Words } from './api.ts';
+
+/** What a template may read. Plain texts use only the names and figures marked (plain) in each code's comment. */
+export type WordParams = Record<string, string | number | boolean | undefined>;
+
+interface Template { tech(p: WordParams): string; plain(p: WordParams): string }
+
+const text = (v: unknown, fallback: string): string => {
+  const s = v === undefined || v === null ? '' : String(v).trim();
+  return s === '' ? fallback : s;
+};
+const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined);
+const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+/** "about 12 minutes", or nothing when it is not known. */
+const aboutMinutes = (v: unknown): string => { const n = count(v); return n === undefined ? '' : n < 1 ? 'less than a minute' : `about ${plural(Math.round(n), 'minute', 'minutes')}`; };
+/** "Attempt 2", or "This attempt". */
+const attempt = (v: unknown): string => { const n = count(v); return n === undefined ? 'This attempt' : `Attempt ${n}`; };
+const who = (v: unknown, fallback = 'The engineer') => text(v, fallback);
+const project = (v: unknown) => text(v, 'The project');
+const since = (v: unknown) => { const s = text(v, ''); return s ? ` since ${s}` : ''; };
+
+const T = {
+  // ---------- why an attempt ended without a merge: the attempt's failure (attempts.outcome) ----------
+  // tech: cmd, exit, n.  plain: n.
+  checks_failed: {
+    tech: (p) => `${attempt(p.n)} failed: ${text(p.cmd, 'a check')}${count(p.exit) === undefined ? '' : ` (exit ${count(p.exit)})`}`,
+    plain: (p) => `${attempt(p.n)} built the change, but the tests did not pass. It goes back to be fixed.`,
+  },
+  // tech: blocking, summary.  plain: n.
+  review_blocked: {
+    tech: (p) => `${attempt(p.n)} review blocked: ${text(p.blocking, 'some')} blocking finding(s)${p.summary ? `: ${text(p.summary, '')}` : ''}`,
+    plain: (p) => `${attempt(p.n)} was stopped by the reviewer, who found problems that must be fixed first. It goes back with what they found.`,
+  },
+  // tech: rule, path.  plain: n.
+  guard_blocked: {
+    tech: (p) => `${attempt(p.n)} refused by the change rules: ${text(p.rule, 'a rule')}${p.path ? ` (${text(p.path, '')})` : ''}`,
+    plain: (p) => `${attempt(p.n)} broke one of the project's rules for changes, such as touching something it may not touch, so it was stopped. It goes back to be redone within the rules.`,
+  },
+  // tech: files, base.  plain: n.
+  conflict: {
+    tech: (p) => `${attempt(p.n)} merge conflict${p.files ? ` in ${text(p.files, '')}` : ''}${p.base ? ` against ${text(p.base, '')}` : ''}`,
+    plain: (p) => `${attempt(p.n)} clashed with newer work on the main line. It will be redone on top of that work, on its own.`,
+  },
+  // tech: question.  plain: n.
+  needs_you: {
+    tech: (p) => `${attempt(p.n)} needs the owner${p.question ? `: ${text(p.question, '')}` : ''}`,
+    plain: (p) => `${attempt(p.n)} cannot go on without an answer from you. The question is waiting under "Needs you".`,
+  },
+  // tech: by.  plain: n.
+  stopped: {
+    tech: (p) => `${attempt(p.n)} stopped by ${text(p.by, 'the owner')}`,
+    plain: (p) => `${attempt(p.n)} was stopped by you. It does not count against the task.`,
+  },
+  // tech: machine, lease.  plain: machineName.
+  lost: {
+    tech: (p) => `lease expired${p.machine ? ` on ${text(p.machine, '')}` : ''}${p.lease ? ` (${text(p.lease, '')})` : ''}: attempt not counted`,
+    plain: (p) => `${text(p.machineName, 'The computer')} stopped answering while this was being built, so the work was lost. It does not count against the task, and it starts again.`,
+  },
+  // tech: window, until, provider.  plain: until.
+  limit: {
+    tech: (p) => `provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}: attempt not counted`,
+    plain: (p) => `The AI plan's usage limit was reached, so the work paused${p.until ? ` until ${text(p.until, '')}` : ' until it resets'}. It does not count against the task.`,
+  },
+  // tech: detail.  plain: none.
+  env_failed: {
+    tech: (p) => `environment failure${p.detail ? `: ${text(p.detail, '')}` : ''}: attempt not counted`,
+    plain: () => 'Something on the computer went wrong, not the change itself, so this try does not count against the task. It starts again.',
+  },
+  // tech: none.  plain: none.
+  requeued_red: {
+    tech: () => 'requeued: the main line was red',
+    plain: () => 'The main line was failing its tests, so this task was put back in the queue until that is fixed. It does not count against the task.',
+  },
+
+  // ---------- why something waits (phases.cause) ----------
+  // tech: ahead, minutes.  plain: ahead, minutes.
+  waiting_start: {
+    tech: (p) => `waiting to start${count(p.ahead) === undefined ? '' : ` · ${count(p.ahead)} ahead`}`,
+    plain: (p) => `Waiting for its turn${count(p.ahead) === undefined ? '' : `: ${count(p.ahead)} ${count(p.ahead) === 1 ? 'task is' : 'tasks are'} ahead of it`}.`,
+  },
+  waiting_tests: {
+    tech: (p) => `waiting for the tests${count(p.ahead) === undefined ? '' : ` · ${count(p.ahead)} ahead`}${count(p.minutes) === undefined ? '' : ` · ${Math.round(count(p.minutes)!)} min`}`,
+    plain: (p) => `Waiting for the tests to start${count(p.ahead) === undefined ? '' : `: ${count(p.ahead)} ${count(p.ahead) === 1 ? 'run is' : 'runs are'} ahead of it`}${aboutMinutes(p.minutes) ? `, ${aboutMinutes(p.minutes)}` : ''}.`,
+  },
+  waiting_review: {
+    tech: (p) => `waiting for the reviewer${count(p.ahead) === undefined ? '' : ` · ${count(p.ahead)} ahead`}`,
+    plain: (p) => `Waiting for the reviewer${count(p.ahead) === undefined ? '' : `: ${count(p.ahead)} ${count(p.ahead) === 1 ? 'change is' : 'changes are'} ahead of it`}.`,
+  },
+  // tech: since, failing.  plain: project, since.
+  waiting_red: {
+    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}`,
+    plain: (p) => `Waiting because the tests fail on ${project(p.project) === 'The project' ? 'the project\'s' : `${project(p.project)}'s`} main line${since(p.since)}. Only Critical tasks run until it works again.`,
+  },
+  // tech: busy, max.  plain: busy, max.
+  waiting_slot: {
+    tech: (p) => `no free engineer slot${count(p.busy) === undefined || count(p.max) === undefined ? '' : ` (${count(p.busy)} of ${count(p.max)} busy)`}`,
+    plain: (p) => `Waiting for a free engineer${count(p.busy) === undefined || count(p.max) === undefined ? '' : `: all ${count(p.max)} are busy`}.`,
+  },
+  // tech: other, files.  plain: otherTitle.
+  waiting_overlap: {
+    tech: (p) => `overlaps ${text(p.other, 'another task')}${p.files ? ` on ${text(p.files, '')}` : ''}`,
+    plain: (p) => p.otherTitle
+      ? `Waiting because "${text(p.otherTitle, '')}" is changing the same part of the project.`
+      : 'Waiting because another task is changing the same part of the project.',
+  },
+  // tech: provider, until, window.  plain: until.
+  waiting_limit: {
+    tech: (p) => `provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}`,
+    plain: (p) => `Waiting for the AI plan's usage limit to reset${p.until ? ` at ${text(p.until, '')}` : ''}.`,
+  },
+  // tech: used, share, next.  plain: used, share, next.
+  waiting_pace: {
+    tech: (p) => `steady pace: ${text(p.used, '?')}% of ${text(p.share, '?')}% used${p.next ? ` · next start ${text(p.next, '')}` : ''}`,
+    plain: (p) => `Keeping a steady pace, so the AI plan lasts all week: ${p.used === undefined || text(p.used, '') === '' ? 'the share this loop may use is used for now' : `${text(p.used, '')}% of the share this loop may use is used`}${p.next ? `, and the next task starts at ${text(p.next, '')}` : ''}.`,
+  },
+  // tech: deps.  plain: count.
+  waiting_deps: {
+    tech: (p) => `waiting for ${text(p.deps, 'earlier tasks')}`,
+    plain: (p) => { const n = count(p.count); return n === undefined || n === 1 ? 'Waiting for an earlier task to be finished first.' : `Waiting for ${n} earlier tasks to be finished first.`; },
+  },
+  // tech: machine, state, since.  plain: machineName, since.
+  waiting_machine: {
+    tech: (p) => `machine ${text(p.machine, 'unknown')} is ${text(p.state, 'not available')}${since(p.since)}`,
+    plain: (p) => `Waiting: ${text(p.machineName, 'the computer this project runs on')} is not available${since(p.since)}. This project runs only there.`,
+  },
+  asleep: {
+    tech: (p) => `no heartbeat from ${text(p.machine, 'the machine')}${since(p.since)}`,
+    plain: (p) => `${text(p.machineName, 'The computer')} has not answered${since(p.since)}. Work on it continues when it is back.`,
+  },
+  // tech: why.  plain: none.
+  held: {
+    tech: (p) => `held${p.why ? `: ${text(p.why, '')}` : ''}`,
+    plain: () => 'On hold until you answer or decide. Nothing runs on it meanwhile.',
+  },
+
+  // ---------- the red main line (projects.red) ----------
+  // tech: since, failing, checks.  plain: project, since, failing.
+  red_main_prototype: {
+    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · stage prototype: work continues`,
+    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. Work goes on, because this project is only a prototype.`,
+  },
+  red_main_development: {
+    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · only Critical and repair tasks run`,
+    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}.${count(p.failing) === undefined ? '' : ` ${plural(count(p.failing)!, 'check fails', 'checks fail')}.`} Only Critical tasks run until it works again; a repair is being built.`,
+  },
+  red_main_maintained: {
+    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · bisecting, then reverting the culprit`,
+    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. Nothing new is merged. The change that broke it is being found and taken back out.`,
+  },
+
+  // ---------- why a loop is in its state (loops.state_reason) ----------
+  // tech: engineers.  plain: engineers.
+  loop_running: {
+    tech: (p) => `running${count(p.engineers) === undefined ? '' : ` · ${count(p.engineers)} engineers`}`,
+    plain: (p) => `Running${count(p.engineers) === undefined ? '' : `: ${plural(count(p.engineers)!, 'engineer is', 'engineers are')} at work`}.`,
+  },
+  loop_stopping: {
+    tech: () => 'stopping · finishing started tasks',
+    plain: () => 'Stopping: it finishes the tasks it has already started, and starts nothing new.',
+  },
+  loop_setting_up: {
+    tech: () => 'setting up · not started',
+    plain: () => 'Being set up. Finish the setup, then start it.',
+  },
+  loop_stopped_ready: {
+    tech: () => 'stopped · setup complete',
+    plain: () => 'Stopped: ready to start.',
+  },
+  loop_stopped_owner: {
+    tech: () => 'stopped by the owner',
+    plain: () => 'Stopped by you. Start it when you want it to go on.',
+  },
+  // tech: until, provider.  plain: until.
+  loop_stopped_limit: {
+    tech: (p) => `stopped: provider limit${p.until ? ` until ${text(p.until, '')}` : ''}`,
+    plain: (p) => `Stopped: the AI plan's usage limit is used up${p.until ? `, and it resets at ${text(p.until, '')}` : ''}.`,
+  },
+  // tech: machine, since.  plain: machineName, since.
+  loop_stopped_machine: {
+    tech: (p) => `stopped: machine ${text(p.machine, 'unknown')} not available${since(p.since)}`,
+    plain: (p) => `Stopped: ${text(p.machineName, 'the computer it runs on')} is not available${since(p.since)}.`,
+  },
+  // tech: finishBy.  plain: finishBy.
+  loop_finished: {
+    tech: (p) => `finished: goal date${p.finishBy ? ` ${text(p.finishBy, '')}` : ''} reached`,
+    plain: (p) => `Finished: the date you set${p.finishBy ? ` (${text(p.finishBy, '')})` : ''} has come.`,
+  },
+
+  // ---------- why a task is assigned to someone (tasks.assign_reason) ----------
+  // tech: person, slot.  plain: person.
+  assign_free: {
+    tech: (p) => `assigned to ${text(p.person, 'an engineer')}: free slot, no overlapping task`,
+    plain: (p) => `${who(p.role ?? p.person)} is free, and no other task touches the same files.`,
+  },
+  // tech: person, from, to, after.  plain: none.
+  assign_escalated: {
+    tech: (p) => `assigned to ${text(p.person, 'an engineer')} on ${text(p.to, 'a stronger model')}: failed ${count(p.after) ?? 2} times on ${text(p.from, 'the first model')}`,
+    plain: (p) => `It failed ${count(p.after) === 1 ? 'once' : `${count(p.after) ?? 2} times`} with the first setting, so the lead moved it to a stronger one.`,
+  },
+  // tech: rule.  plain: label.
+  assign_rule: {
+    tech: (p) => `rule matched: ${text(p.rule, 'a rule')}`,
+    plain: (p) => `Your rule decided this: ${text(p.label, 'it matched a rule you set')}.`,
+  },
+  assign_manual: {
+    tech: (p) => `assigned by the owner to ${text(p.person, 'a person')}`,
+    plain: () => 'You chose who does this.',
+  },
+  assign_owner: {
+    tech: () => 'assigned to the owner: the loop leaves it alone',
+    plain: () => 'You said you will do this yourself, so the loop leaves it alone.',
+  },
+
+  // ---------- why a task has its priority (tasks.priority_reason) ----------
+  priority_critical: {
+    tech: (p) => `critical${p.by ? `, set by ${text(p.by, '')}` : ''}`,
+    plain: () => 'It is Critical, so it goes before everything else.',
+  },
+  priority_repair: {
+    tech: () => 'repair task: runs before all others',
+    plain: () => 'It repairs the main line, so it goes before everything else.',
+  },
+  // tech: goal.  plain: goalTitle.
+  priority_goal: {
+    tech: (p) => `serves goal ${text(p.goal, '?')}`,
+    plain: (p) => p.goalTitle ? `It serves the goal "${text(p.goalTitle, '')}".` : 'It serves one of your goals.',
+  },
+  priority_pinned: {
+    tech: () => 'queue_pin set by the owner',
+    plain: () => 'You moved it to the top.',
+  },
+} satisfies Record<string, Template>;
+
+export type WordCode = keyof typeof T;
+const TEMPLATES: Record<string, Template> = T;
+
+/** Every code, in the order above. */
+export const WORD_CODES = Object.keys(T) as WordCode[];
+
+/** The codes that explain why an attempt did not merge: the same names as `attempts.outcome`, without `merged`. */
+export const ATTEMPT_FAILURE_CODES = ['checks_failed', 'review_blocked', 'guard_blocked', 'conflict', 'needs_you', 'stopped', 'lost', 'limit', 'env_failed', 'requeued_red'] as const satisfies readonly WordCode[];
+/** The codes that say why something waits: the same names as the waiting phases, plus asleep and held, plus the two that name their own reason. */
+export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'waiting_pace', 'waiting_machine'] as const satisfies readonly WordCode[];
+export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished'] as const satisfies readonly WordCode[];
+export const RED_MAIN_CODES = ['red_main_prototype', 'red_main_development', 'red_main_maintained'] as const satisfies readonly WordCode[];
+
+export function isWordCode(code: string): code is WordCode { return Object.hasOwn(T, code); }
+
+/** What to show for a code nobody wrote words for yet. Never an empty text, never a crash on a screen. */
+const UNKNOWN_PLAIN = 'Something stopped this. Switch to Advanced mode to see exactly what happened.';
+
+/**
+ * The text for a recorded code, in both wordings. An unknown code (data from a newer version) still gets a plain
+ * text, and its code as the technical one.
+ */
+export function words(code: string, params: WordParams = {}): Words & { code: string } {
+  const t = isWordCode(code) ? TEMPLATES[code] : undefined;
+  return t ? { code, tech: t.tech(params), plain: t.plain(params) } : { code, tech: code, plain: UNKNOWN_PLAIN };
+}

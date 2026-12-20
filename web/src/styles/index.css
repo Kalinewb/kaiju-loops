@@ -1,0 +1,51 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@layer base {
+  html, body, #root { min-height: 100%; }
+  body { background: var(--bg); color: var(--fg); font-family: var(--font-sans); font-size: var(--text-base); line-height: var(--text-base--line-height); }
+  h1, h2, h3 { font-weight: 600; }
+  /* Ids and figures: the device's monospace with tabular figures, so numbers line up. */
+  code, kbd, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .figures { font-variant-numeric: tabular-nums; }
+  a { color: inherit; }
+  ::selection { background: var(--acc); color: var(--accfg); }
+
+  /* Every target is at least 44 px (design rule 5, Fitts's Law). */
+  button, select, summary, input:where(:not([type="checkbox"], [type="radio"])) { min-height: 44px; }
+  button { cursor: pointer; font: inherit; }
+  button:disabled { cursor: not-allowed; opacity: 0.5; }
+
+  input, textarea, select {
+    width: 100%; background: var(--panel); color: var(--fg); font: inherit;
+    border: var(--bw) solid var(--field); border-radius: var(--r); padding: 8px 12px;
+  }
+  textarea { min-height: 96px; resize: vertical; }
+  input[type="radio"], input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--acc); flex: none; }
+
+  /* The focus ring is visible in all four appearances: ink (2 px, 2 px offset), 3 px in E-ink. */
+  :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .t-eink :focus-visible { outline-width: 3px; }
+  input:focus, textarea:focus, select:focus { outline: 2px solid var(--acc); outline-offset: 2px; }
+}
+
+@layer components {
+  /* One box style everywhere (Law of Common Region): panel colour, one line. AMOLED has lines instead of surfaces. */
+  .box { background: var(--panel); border: var(--bw) solid var(--line); border-radius: var(--r); }
+  /* A tinted chip always has a border in its own text colour, so AMOLED (no tints) and E-ink still tell it apart. */
+  .chip { border: var(--bw) solid transparent; }
+  .t-amoled .chip, .t-eink .chip { border-color: currentColor; }
+  /* E-ink tells state by line style: solid = moving, dashed = waiting, double = failed (design, Four appearances). */
+  .t-eink [data-state="moving"] { border-style: solid; }
+  .t-eink [data-state="waiting"] { border-style: dashed; }
+  .t-eink [data-state="failed"] { border-style: double; border-width: 4px; }
+}
+
+@keyframes enter-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes enter-panel { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+@keyframes enter-sheet { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@keyframes enter-toast { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.enter-fade { animation: enter-fade var(--dur-base) ease-out; }
+.enter-panel { animation: enter-sheet var(--dur-base) ease-out; }
+@media (min-width: 47.5rem) { .enter-panel { animation-name: enter-panel; } }
+.enter-toast { animation: enter-toast var(--dur-base) ease-out; }

@@ -1,0 +1,74 @@
+// Reading from the server without a library: a cache keyed by URL. A stream message marks the entries that listen to its
+// topic stale, and the ones on screen read again at once, keeping the old data meanwhile so nothing flashes empty.
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import type { StreamMessage } from '../../../shared/api.ts';
+import { getUrl, mutations } from './api.ts';
+import { onStream } from './stream.ts';
+
+type Topic = StreamMessage['topic'];
+interface Entry { data?: unknown; error?: string; loaded: boolean; loading: boolean; stale: boolean; at: number; topics: Set<Topic>; views: number; seq: number; snap: Snapshot<unknown> }
+export type ResourceState = 'loading' | 'error' | 'empty' | 'ready';
+export interface Snapshot<T> { state: ResourceState; data: T | undefined; error: string | null; refreshing: boolean; updatedAt: number | null }
+
+const entries = new Map<string, Entry>();
+const subs = new Set<() => void>();
+const emit = () => subs.forEach((f) => f());
+const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+
+/** Nothing to show: no data, an empty list, or an empty object. */
+export const isEmptyData = (d: unknown) => d == null || (Array.isArray(d) ? d.length === 0 : typeof d === 'object' && Object.keys(d as object).length === 0);
+
+function snapshot(e: Entry): Snapshot<unknown> {
+  const state: ResourceState = !e.loaded ? (e.error ? 'error' : 'loading') : isEmptyData(e.data) ? 'empty' : 'ready';
+  const s = e.snap;
+  if (s.state === state && s.data === e.data && s.error === (e.error ?? null) && s.refreshing === e.loading && s.updatedAt === (e.loaded ? e.at : null)) return s;
+  return (e.snap = { state, data: e.data, error: e.error ?? null, refreshing: e.loading, updatedAt: e.loaded ? e.at : null });
+}
+const entry = (url: string): Entry => {
+  let e = entries.get(url);
+  if (!e) { e = { loaded: false, loading: false, stale: true, at: 0, topics: new Set(), views: 0, seq: 0, snap: { state: 'loading', data: undefined, error: null, refreshing: false, updatedAt: null } }; entries.set(url, e); }
+  return e;
+};
+
+async function load(url: string) {
+  const e = entry(url);
+  const mine = ++e.seq;
+  e.loading = true; e.stale = false; emit();
+  try { const data = await getUrl(url); if (mine === e.seq) { e.data = data; e.error = undefined; e.loaded = true; e.at = Date.now(); } }
+  catch (x) { if (mine === e.seq) { e.error = (x as Error).message; if (!e.loaded) e.data = undefined; } }
+  if (mine === e.seq) { e.loading = false; snapshot(e); emit(); }
+}
+
+/** Marks entries stale and reads the ones that are on screen again. `topic` omitted: every entry (after a drop, or "Update now"). */
+export function markStale(topic?: Topic) {
+  for (const [url, e] of entries) {
+    if (topic && !e.topics.has(topic)) continue;
+    e.stale = true;
+    if (e.views > 0) void load(url);
+  }
+}
+/** "Update now": read everything on screen again. */
+export const refreshAll = () => markStale();
+
+onStream((m) => markStale(m?.topic));
+mutations.subs.add(() => markStale());
+
+/** Reads `url` (for example "/api/now") and keeps it up to date while `topics` are announced on the stream. `url` null: not asked yet. */
+export function useResource<T>(url: string | null, topics: readonly Topic[] = []): Snapshot<T> & { reload: () => void } {
+  const topicKey = topics.join(',');
+  const snap = useSyncExternalStore(subscribe, () => (url ? snapshot(entry(url)) : IDLE), () => IDLE) as Snapshot<T>;
+  useEffect(() => {
+    if (!url) return;
+    const e = entry(url);
+    topicKey.split(',').filter(Boolean).forEach((t) => e.topics.add(t as Topic));
+    e.views++;
+    if (e.stale && !e.loading) void load(url);
+    return () => { e.views--; };
+  }, [url, topicKey]);
+  const reload = useCallback(() => { if (url) void load(url); }, [url]);
+  return { ...snap, reload };
+}
+const IDLE: Snapshot<unknown> = { state: 'loading', data: undefined, error: null, refreshing: false, updatedAt: null };
+
+/** For tests: forget everything that was read. */
+export function clearResources() { entries.clear(); emit(); }
