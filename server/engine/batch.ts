@@ -102,8 +102,13 @@ function event(db: DatabaseSync, at: number, projectId: string, taskId: string |
 }
 
 /** The one repair task for a red main line, unless one is still open. Its checks are what failed, so it is ready. */
-function createRepair(db: DatabaseSync, project: ProjectRow, batchId: string, failures: BatchFailure[], now: number): string | undefined {
+function createRepair(db: DatabaseSync, project: ProjectRow, batch: BatchRow, failures: BatchFailure[], now: number): string | undefined {
   if (db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND kind='repair' AND stage NOT IN ('merged','dropped')").get(project.id)) return undefined;
+  // A repair merged while this run was going is not in the commit it tested: its red may already be fixed, and the
+  // next run, which includes the repair, decides. One defect, one task.
+  if (db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND kind='repair' AND stage='merged' AND merged_at >= ? AND merged_sha IS NOT ?")
+    .get(project.id, batch.started_at, batch.sha)) return undefined;
+  const batchId = batch.id;
   const checks: CheckSpec[] = [...new Map(failures.map((f) => [f.cmd, { cmd: f.cmd, expect: f.expect && parseExpect(f.expect) ? f.expect : 'exit0' }])).values()];
   const { seq } = db.prepare('SELECT coalesce(max(seq), 0) + 1 AS seq FROM tasks WHERE project_id=?').get(project.id) as { seq: number };
   const id = `${project.key}-${seq}`;
@@ -148,7 +153,7 @@ export function applyBatchResult(db: DatabaseSync, batchId: string, outcome: Bat
     const text = words(`red_main_${project.stage}`, { project: project.name, since: clock(since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; ') });
     db.prepare("UPDATE projects SET red_since=?, red_code=?, red_tech=?, red_plain=?, red_plain_by='template' WHERE id=?")
       .run(since, text.code, text.tech, text.plain, project.id);
-    const repairTaskId = project.stage === 'development' ? createRepair(db, project, batchId, failures, now) : undefined;
+    const repairTaskId = project.stage === 'development' ? createRepair(db, project, batch, failures, now) : undefined;
     event(db, now, project.id, repairTaskId ?? null, 'red', text, { ...data, failing: failures.length });
     return { outcome: 'red', ...(repairTaskId ? { repairTaskId } : {}) };
   });
