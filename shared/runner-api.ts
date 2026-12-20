@@ -1,0 +1,297 @@
+// The runner protocol: what a machine's runner and the server say to each other (docs/ARCHITECTURE.md section 2).
+// Both sides import this file, so they cannot drift. Pure: types and checks, no I/O.
+//
+// Every call is `/api/runner/...`, made by the runner with its machine token (`vmr_...`). The one exception is `join`,
+// which trades a one-time join code for that token. The server never calls the runner.
+
+export type Tier = 'small' | 'standard' | 'strong';
+export type Effort = 'low' | 'medium' | 'high' | 'max';
+export type JobKind = 'build' | 'checks' | 'review' | 'merge';
+export const JOB_KINDS: readonly JobKind[] = ['build', 'checks', 'review', 'merge'];
+export type RunState = 'ok' | 'error' | 'limit' | 'timeout' | 'budget' | 'aborted' | 'env_failed';
+export type ProjectStage = 'prototype' | 'development' | 'maintained';
+
+/** How often the runner calls heartbeat, and how long a lease lasts without one. */
+export const HEARTBEAT_SECONDS = 15;
+export const LEASE_SECONDS = 120;
+
+// ---------- join ----------
+/** POST /api/runner/join (no token): the one-time code from "Add a machine". */
+export interface JoinRequest { code: string; name: string; os?: string; cores?: number; mem_mb?: number; version?: string }
+/** The machine token is shown once; the server keeps only its hash. */
+export interface JoinResponse { machine_id: string; token: string }
+
+// ---------- hello and heartbeat ----------
+/** What one provider adapter said about itself when the runner started. */
+export interface ProviderReport { kind: string; ok: boolean; tech: string; plain: string }
+/** A job this runner is still working on (hello) or running right now (heartbeat). */
+export interface InFlight { job_id: string }
+
+/** POST /api/runner/hello: machine facts, versions, the providers it can use, and what it was doing. */
+export interface HelloRequest {
+  version: string; os: string; cores: number; mem_mb: number; labels?: string[];
+  providers: ProviderReport[];
+  in_flight: InFlight[];
+}
+export interface HelloResponse {
+  machine_id: string;
+  heartbeat_s: number;
+  lease_s: number;
+  /** Jobs the runner may go on with. Only checks and merge jobs are ever resumed: they are idempotent. */
+  resume: string[];
+  /** Jobs the runner must drop. Its attempt's commits are kept under refs/attempts. */
+  discard: string[];
+}
+
+/** POST /api/runner/heartbeat every 15 s: extends the leases of the jobs it is running. */
+export interface HeartbeatRequest { running: string[] }
+export type Command = { type: 'stop'; job_id: string; why: string };
+export interface HeartbeatResponse { commands: Command[] }
+
+// ---------- claim ----------
+/** POST /api/runner/claim: how many engineers and test runs this runner has room for. */
+export interface ClaimRequest { free_engineer_slots: number; free_test_slots: number }
+export interface ClaimResponse { job: ClaimedJob | null }
+
+export interface CheckSpec { cmd: string; expect: string }
+export interface ProjectInfo { id: string; key: string; name: string; repo_url: string | null; main_branch: string }
+export interface TaskInfo { id: string; title: string; body: string; hint: string | null; checks: CheckSpec[]; files: string[]; allow_test_edits: boolean }
+export interface AttemptInfo { id: string; n: number; branch: string }
+/** Which provider and strength to use. `kind` is null when the person has none: the runner then uses its own default. */
+export interface RoleInfo { provider_kind: string | null; model: string | null; tier: Tier; effort: Effort }
+
+interface PayloadBase { project: ProjectInfo; task: TaskInfo; attempt: AttemptInfo }
+export interface BuildPayload extends PayloadBase { kind: 'build'; role: RoleInfo; last_failure: string | null; max_seconds: number; max_usd: number | null }
+export interface ChecksPayload extends PayloadBase { kind: 'checks'; head_sha: string; timeout_s: number }
+export interface ReviewPayload extends PayloadBase { kind: 'review'; role: RoleInfo; base_sha: string; head_sha: string; max_seconds: number; max_usd: number | null }
+export interface MergePayload extends PayloadBase { kind: 'merge'; head_sha: string; project_stage: ProjectStage }
+export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload;
+
+export interface ClaimedJob { id: string; lease_until: number; payload: JobPayload }
+
+// ---------- results ----------
+export interface BuildResult {
+  outcome: 'ok' | 'no_change' | 'needs_you' | 'limit' | 'error' | 'timeout' | 'budget' | 'aborted' | 'env_failed';
+  head_sha?: string; base_sha?: string; files_changed: string[];
+  /** needs_you: the question for the owner. */
+  question?: string;
+  /** limit: which limit, and when it lifts (epoch ms). */
+  limit?: { window: string; resets_at?: number; tech: string };
+  detail?: string;
+}
+export interface ChecksResult {
+  outcome: 'passed' | 'failed' | 'could_not_run';
+  failed?: { cmd: string; exit: number | null; output_tail: string };
+  detail?: string;
+}
+export interface Finding { severity: 'blocking' | 'follow_up'; text: string; path?: string }
+/** What the reviewer says. A change with any blocking finding does not pass. */
+export interface ReviewVerdict { pass: boolean; blocking: number; findings: Finding[]; summary: string }
+export interface ReviewResult {
+  outcome: 'ok' | 'limit' | 'error' | 'env_failed';
+  verdict?: ReviewVerdict;
+  limit?: { window: string; resets_at?: number; tech: string };
+  detail?: string;
+}
+export interface MergeResult {
+  outcome: 'merged' | 'conflict' | 'error';
+  /** merged: the commit that is now the tip of the main line. */
+  sha?: string; files?: string[]; base?: string; detail?: string;
+}
+export type JobResult = BuildResult | ChecksResult | ReviewResult | MergeResult;
+
+/** POST /api/runner/jobs/:id/finish. A second finish for the same job is ignored. `error`: the runner itself failed. */
+export type FinishRequest = { result: JobResult } | { error: string };
+export interface FinishResponse { ok: true; ignored: boolean }
+
+// ---------- events and log ----------
+export interface ModelRunReport {
+  role: 'build' | 'review';
+  provider_kind: string | null; model_id: string | null; effort: string | null;
+  started_at: number; ended_at: number;
+  cost_usd: number | null; cost_estimated: boolean;
+  tokens_in: number; tokens_out: number; tokens_cache: number | null;
+  state: RunState;
+}
+export interface CheckRunReport {
+  layer: 'static' | 'own' | 'affected' | 'full';
+  cmd: string; tree_sha: string | null; exit: number | null; ok: boolean;
+  cached: boolean; flaky: boolean; queued_ms: number | null; duration_ms: number;
+}
+/** One thing the runner reports during a job. `id` is a uuid made by the runner, so a replay changes nothing. */
+export type RunnerEvent =
+  | { id: string; kind: 'model_run'; data: ModelRunReport }
+  | { id: string; kind: 'check_run'; data: CheckRunReport }
+  | { id: string; kind: 'progress'; data: { text: string } };
+/** POST /api/runner/jobs/:id/events (batched). */
+export interface EventsRequest { events: RunnerEvent[] }
+export interface EventsResponse { ok: true; stored: number }
+/** PUT /api/runner/jobs/:id/log?offset=N with the text as the body. `size` is the log's length in bytes after the call. */
+export interface LogResponse { ok: true; size: number }
+
+// ---------- the checks the server makes at the boundary ----------
+export type Problem = { ok: false; problem: string };
+export type Parsed<T> = { ok: true; value: T } | Problem;
+const bad = (problem: string): Problem => ({ ok: false, problem });
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const str = (v: unknown, max = 20000): v is string => typeof v === 'string' && v.length <= max;
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const strList = (v: unknown, max = 5000): v is string[] => Array.isArray(v) && v.length <= max && v.every((x) => str(x, 1000));
+const oneOf = <T extends string>(v: unknown, list: readonly T[]): v is T => typeof v === 'string' && (list as readonly string[]).includes(v);
+/** An id the runner makes (uuid) or the server hands out: short, with no path characters. */
+export const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+const BUILD_OUTCOMES = ['ok', 'no_change', 'needs_you', 'limit', 'error', 'timeout', 'budget', 'aborted', 'env_failed'] as const;
+const SHA = /^[0-9a-f]{7,64}$/;
+
+function parseLimit(v: unknown): { window: string; resets_at?: number; tech: string } | undefined | Problem {
+  if (v === undefined) return undefined;
+  if (!isObj(v) || !str(v.window, 40) || !str(v.tech, 2000) || (v.resets_at !== undefined && !num(v.resets_at))) return bad('The limit information is not in the right shape.');
+  return { window: v.window, tech: v.tech, ...(v.resets_at !== undefined ? { resets_at: v.resets_at as number } : {}) };
+}
+const isProblem = (v: unknown): v is Problem => isObj(v) && v.ok === false && typeof v.problem === 'string';
+
+/** Checks the result a runner sends for a job of this kind, and returns only the fields the server knows. */
+export function parseResult(kind: JobKind, raw: unknown): Parsed<JobResult> {
+  if (!isObj(raw)) return bad('The result must be an object.');
+  if (kind === 'build') {
+    if (!oneOf(raw.outcome, BUILD_OUTCOMES)) return bad('The build result has an unknown outcome.');
+    if (!strList(raw.files_changed ?? [])) return bad('The build result must list the files changed as text.');
+    if (raw.head_sha !== undefined && !(str(raw.head_sha, 64) && SHA.test(raw.head_sha))) return bad('The build result has a commit that is not a commit id.');
+    if (raw.base_sha !== undefined && !(str(raw.base_sha, 64) && SHA.test(raw.base_sha))) return bad('The build result has a base that is not a commit id.');
+    if (raw.outcome === 'ok' && !raw.head_sha) return bad('A build that succeeded must name the commit it made.');
+    if (raw.question !== undefined && !str(raw.question, 4000)) return bad('The question must be text.');
+    if (raw.detail !== undefined && !str(raw.detail, 4000)) return bad('The detail must be text.');
+    const limit = parseLimit(raw.limit);
+    if (isProblem(limit)) return limit;
+    const value: BuildResult = { outcome: raw.outcome, files_changed: (raw.files_changed as string[] | undefined) ?? [] };
+    if (raw.head_sha) value.head_sha = raw.head_sha as string;
+    if (raw.base_sha) value.base_sha = raw.base_sha as string;
+    if (raw.question !== undefined) value.question = raw.question as string;
+    if (raw.detail !== undefined) value.detail = raw.detail as string;
+    if (limit) value.limit = limit;
+    return { ok: true, value };
+  }
+  if (kind === 'checks') {
+    if (!oneOf(raw.outcome, ['passed', 'failed', 'could_not_run'] as const)) return bad('The checks result has an unknown outcome.');
+    if (raw.detail !== undefined && !str(raw.detail, 4000)) return bad('The detail must be text.');
+    const value: ChecksResult = { outcome: raw.outcome };
+    if (raw.detail !== undefined) value.detail = raw.detail as string;
+    if (raw.outcome === 'failed') {
+      const f = raw.failed;
+      if (!isObj(f) || !str(f.cmd, 4000) || !(f.exit === null || num(f.exit)) || !str(f.output_tail ?? '', 20000)) return bad('A failed check must say which command failed, its exit code and the end of its output.');
+      value.failed = { cmd: f.cmd, exit: f.exit as number | null, output_tail: (f.output_tail as string | undefined) ?? '' };
+    }
+    return { ok: true, value };
+  }
+  if (kind === 'review') {
+    if (!oneOf(raw.outcome, ['ok', 'limit', 'error', 'env_failed'] as const)) return bad('The review result has an unknown outcome.');
+    if (raw.detail !== undefined && !str(raw.detail, 4000)) return bad('The detail must be text.');
+    const limit = parseLimit(raw.limit);
+    if (isProblem(limit)) return limit;
+    const value: ReviewResult = { outcome: raw.outcome };
+    if (raw.detail !== undefined) value.detail = raw.detail as string;
+    if (limit) value.limit = limit;
+    if (raw.outcome === 'ok') {
+      const v = raw.verdict;
+      if (!isObj(v) || typeof v.pass !== 'boolean' || !str(v.summary ?? '', 4000) || !Array.isArray(v.findings) || v.findings.length > 200) return bad('A review that finished must carry its verdict: pass or not, a summary and the findings.');
+      const findings: Finding[] = [];
+      for (const f of v.findings) {
+        if (!isObj(f) || !oneOf(f.severity, ['blocking', 'follow_up'] as const) || !str(f.text, 4000) || (f.path !== undefined && !str(f.path, 1000))) return bad('A finding must have a severity (blocking or follow_up) and text.');
+        findings.push({ severity: f.severity, text: f.text, ...(f.path !== undefined ? { path: f.path as string } : {}) });
+      }
+      // The server counts the blocking findings itself: the verdict cannot say "pass" and hold a blocker.
+      const blocking = findings.filter((f) => f.severity === 'blocking').length;
+      value.verdict = { pass: v.pass === true && blocking === 0, blocking, findings, summary: (v.summary as string | undefined) ?? '' };
+    }
+    return { ok: true, value };
+  }
+  if (!oneOf(raw.outcome, ['merged', 'conflict', 'error'] as const)) return bad('The merge result has an unknown outcome.');
+  if (raw.sha !== undefined && !(str(raw.sha, 64) && SHA.test(raw.sha))) return bad('The merge result has a commit that is not a commit id.');
+  if (raw.outcome === 'merged' && !raw.sha) return bad('A merge that succeeded must name the commit that is now on the main line.');
+  if (raw.files !== undefined && !strList(raw.files)) return bad('The files must be a list of text.');
+  if ((raw.base !== undefined && !str(raw.base, 200)) || (raw.detail !== undefined && !str(raw.detail, 4000))) return bad('The base and detail must be text.');
+  const value: MergeResult = { outcome: raw.outcome };
+  for (const k of ['sha', 'base', 'detail'] as const) if (raw[k] !== undefined) value[k] = raw[k] as string;
+  if (raw.files !== undefined) value.files = raw.files as string[];
+  return { ok: true, value };
+}
+
+/** Checks one event of a batch. */
+export function parseEvent(raw: unknown): Parsed<RunnerEvent> {
+  if (!isObj(raw) || typeof raw.id !== 'string' || !SAFE_ID.test(raw.id)) return bad('Every event needs an id of its own (a uuid), so that sending it twice changes nothing.');
+  const d = raw.data;
+  if (!isObj(d)) return bad('Every event needs data.');
+  if (raw.kind === 'progress') return str(d.text, 4000) ? { ok: true, value: { id: raw.id, kind: 'progress', data: { text: d.text } } } : bad('A progress event needs text.');
+  if (raw.kind === 'model_run') {
+    const okTimes = num(d.started_at) && num(d.ended_at);
+    const okUsage = num(d.tokens_in) && num(d.tokens_out) && (d.tokens_cache === null || d.tokens_cache === undefined || num(d.tokens_cache)) && (d.cost_usd === null || d.cost_usd === undefined || num(d.cost_usd));
+    const okText = [d.provider_kind, d.model_id, d.effort].every((x) => x === null || x === undefined || str(x, 200));
+    if (!oneOf(d.role, ['build', 'review'] as const) || !okTimes || !okUsage || !okText || typeof d.cost_estimated !== 'boolean' || !oneOf(d.state, ['ok', 'error', 'limit', 'timeout', 'budget', 'aborted', 'env_failed'] as const)) return bad('The model run is not in the right shape.');
+    return { ok: true, value: { id: raw.id, kind: 'model_run', data: {
+      role: d.role, provider_kind: (d.provider_kind as string | null | undefined) ?? null, model_id: (d.model_id as string | null | undefined) ?? null, effort: (d.effort as string | null | undefined) ?? null,
+      started_at: d.started_at as number, ended_at: d.ended_at as number, cost_usd: (d.cost_usd as number | null | undefined) ?? null, cost_estimated: d.cost_estimated,
+      tokens_in: d.tokens_in as number, tokens_out: d.tokens_out as number, tokens_cache: (d.tokens_cache as number | null | undefined) ?? null, state: d.state,
+    } } };
+  }
+  if (raw.kind === 'check_run') {
+    const nullableNum = (x: unknown) => x === null || x === undefined || num(x);
+    if (!oneOf(d.layer, ['static', 'own', 'affected', 'full'] as const) || !str(d.cmd, 4000) || !(d.tree_sha === null || d.tree_sha === undefined || str(d.tree_sha, 64)) || !nullableNum(d.exit) || typeof d.ok !== 'boolean'
+      || !nullableNum(d.queued_ms) || !num(d.duration_ms)) return bad('The check run is not in the right shape.');
+    return { ok: true, value: { id: raw.id, kind: 'check_run', data: {
+      layer: d.layer, cmd: d.cmd, tree_sha: (d.tree_sha as string | null | undefined) ?? null, exit: (d.exit as number | null | undefined) ?? null, ok: d.ok,
+      cached: d.cached === true, flaky: d.flaky === true, queued_ms: (d.queued_ms as number | null | undefined) ?? null, duration_ms: d.duration_ms as number,
+    } } };
+  }
+  return bad('This kind of event is not known. Update the runner or the server.');
+}
+
+/** What a checks job's `expect` may be: `exit0` or `contains:<text>`. */
+export function parseExpect(expect: string): { kind: 'exit0' } | { kind: 'contains'; text: string } | null {
+  if (expect === 'exit0') return { kind: 'exit0' };
+  if (expect.startsWith('contains:') && expect.length > 'contains:'.length) return { kind: 'contains', text: expect.slice('contains:'.length) };
+  return null;
+}
+
+export function parseJoin(raw: unknown): Parsed<JoinRequest> {
+  if (!isObj(raw) || !str(raw.code, 200) || raw.code.length < 8) return bad('Send the join code you were shown.');
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 60) : '';
+  if (!name) return bad('Give this machine a name.');
+  const n = (v: unknown) => (num(v) && v >= 0 ? Math.round(v) : undefined);
+  return { ok: true, value: { code: raw.code, name, os: str(raw.os, 100) ? raw.os as string : undefined, cores: n(raw.cores), mem_mb: n(raw.mem_mb), version: str(raw.version, 100) ? raw.version as string : undefined } };
+}
+
+export function parseHello(raw: unknown): Parsed<HelloRequest> {
+  if (!isObj(raw)) return bad('Send the machine facts as an object.');
+  const n = (v: unknown) => (num(v) && v >= 0 ? Math.round(v) : 0);
+  const providers: ProviderReport[] = [];
+  for (const p of Array.isArray(raw.providers) ? raw.providers.slice(0, 50) : []) {
+    if (!isObj(p) || !str(p.kind, 60) || typeof p.ok !== 'boolean' || !str(p.tech ?? '', 2000) || !str(p.plain ?? '', 2000)) return bad('A provider report needs its kind, whether it works, and both wordings.');
+    providers.push({ kind: p.kind, ok: p.ok, tech: (p.tech as string | undefined) ?? '', plain: (p.plain as string | undefined) ?? '' });
+  }
+  const inFlight: InFlight[] = [];
+  for (const j of Array.isArray(raw.in_flight) ? raw.in_flight.slice(0, 200) : []) {
+    if (!isObj(j) || typeof j.job_id !== 'string' || !SAFE_ID.test(j.job_id)) return bad('A job the runner is working on needs its id.');
+    inFlight.push({ job_id: j.job_id });
+  }
+  return { ok: true, value: {
+    version: str(raw.version, 100) ? raw.version as string : 'unknown', os: str(raw.os, 100) ? raw.os as string : 'unknown', cores: n(raw.cores), mem_mb: n(raw.mem_mb),
+    labels: strList(raw.labels ?? [], 50) ? (raw.labels as string[] | undefined) ?? [] : [], providers, in_flight: inFlight,
+  } };
+}
+
+export function parseHeartbeat(raw: unknown): Parsed<HeartbeatRequest> {
+  if (!isObj(raw)) return bad('Send the heartbeat as an object.');
+  const running = raw.running ?? [];
+  if (!Array.isArray(running) || running.length > 200 || !running.every((j) => typeof j === 'string' && SAFE_ID.test(j))) return bad('"running" must list the ids of the jobs being run.');
+  return { ok: true, value: { running: running as string[] } };
+}
+
+export function parseClaim(raw: unknown): Parsed<ClaimRequest> {
+  if (!isObj(raw)) return bad('Send the free slots as an object.');
+  const n = (v: unknown) => (num(v) && v >= 0 ? Math.min(Math.floor(v), 100) : null);
+  const e = n(raw.free_engineer_slots), t = n(raw.free_test_slots);
+  if (e === null || t === null) return bad('Say how many engineer slots and test slots are free, as numbers.');
+  return { ok: true, value: { free_engineer_slots: e, free_test_slots: t } };
+}

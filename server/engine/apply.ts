@@ -1,0 +1,145 @@
+// Applies what shared/flow.ts decided: the task, its attempt, its phases, the events, the question and the next jobs,
+// all in one transaction, with a line in the undo log. The stream is told only after the transaction has committed.
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { next } from '../../shared/flow.ts';
+import type { Cause, FlowEvent, PhaseSpec, Stage, Transition } from '../../shared/flow.ts';
+import type { ProjectStage, Tier } from '../../shared/runner-api.ts';
+import { words } from '../../shared/words.ts';
+import { record } from '../changes.ts';
+import { transaction } from '../db.ts';
+import type { EngineContext } from './context.ts';
+import { Outbox } from './context.ts';
+import { createJob } from './jobs.ts';
+import { buildPayload, jobPriority } from './payload.ts';
+
+export interface TaskRow {
+  id: string; project_id: string; seq: number; title: string; kind: string; stage: Stage; stage_since: number; attempts_count: number; solo: number;
+  priority: string; model_tier: Tier | null; assignee_person_id: string | null;
+  [key: string]: unknown;
+}
+interface AttemptRow { id: string; n: number; machine_id: string | null; ended_at: number | null }
+
+const cause = (c: Cause) => words(c.code, c.params);
+/** The four columns of one recorded text. A plain text always exists: it is written from the template at once. */
+function tp(c: Cause | null | undefined): [string | null, string | null, string | null, string | null] {
+  if (!c) return [null, null, null, null];
+  const w = cause(c);
+  return [w.code, w.tech, w.plain, 'template'];
+}
+
+export function getTask(db: DatabaseSync, id: string): TaskRow | undefined {
+  return db.prepare('SELECT * FROM tasks WHERE id=?').get(id) as TaskRow | undefined;
+}
+
+/** Makes `spec` the task's open phase, ending the one that was open. Does nothing when it already is that phase with that cause. */
+export function setPhase(db: DatabaseSync, task: { id: string; project_id: string }, spec: PhaseSpec | null, now: number, attemptId: string | null = null, startedAt: number = now): boolean {
+  const open = db.prepare('SELECT id, phase, cause_tech FROM phases WHERE task_id=? AND ended_at IS NULL').all(task.id) as { id: string; phase: string; cause_tech: string | null }[];
+  const [code, tech, plain, by] = tp(spec?.cause);
+  if (spec && open.length === 1 && open[0].phase === spec.phase && open[0].cause_tech === tech) return false;
+  db.prepare('UPDATE phases SET ended_at=? WHERE task_id=? AND ended_at IS NULL').run(now, task.id);
+  if (spec) {
+    db.prepare('INSERT INTO phases (id, task_id, attempt_id, project_id, phase, cause_code, cause_tech, cause_plain, cause_plain_by, started_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .run(randomUUID(), task.id, attemptId, task.project_id, spec.phase, code, tech, plain, by, startedAt);
+  }
+  return true;
+}
+
+/** A task that became ready has an open waiting phase from the moment it did (also when it was put there directly). */
+export function ensureWaiting(db: DatabaseSync, task: TaskRow): void {
+  const open = db.prepare('SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL').get(task.id);
+  if (!open) setPhase(db, task, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, task.stage_since, null, task.stage_since);
+}
+
+function eventRow(db: DatabaseSync, o: { at: number; projectId: string; taskId: string; actorKind: 'runner' | 'system'; actorId: string | null; kind: string; text: Cause; data: object }) {
+  const [code, tech, plain, by] = tp(o.text);
+  db.prepare('INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(randomUUID(), o.at, o.projectId, o.taskId, o.actorKind, o.actorId, o.kind, code, tech, plain, by, JSON.stringify(o.data));
+}
+
+/**
+ * Something happened to a task: run the state machine and write the outcome. Call inside a transaction (the caller
+ * owns it, so that finishing a job and applying its meaning commit together). Returns what changed, or null when the
+ * event does not fit where the task is now (a late report for an attempt that already ended is ignored).
+ */
+export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event: FlowEvent, attemptId: string | null = null): Transition | null {
+  const { db } = ctx;
+  const now = ctx.now();
+  const before = getTask(db, taskId);
+  if (!before) return null;
+  const project = db.prepare('SELECT id, key, stage, machine_id FROM projects WHERE id=?').get(before.project_id) as { id: string; key: string; stage: ProjectStage; machine_id: string | null };
+  const loop = db.prepare('SELECT max_attempts FROM loops WHERE project_id=?').get(project.id) as { max_attempts: number } | undefined;
+  let attempt: AttemptRow | null = null;
+  if (event.type !== 'claim') {
+    attempt = (attemptId
+      ? db.prepare('SELECT id, n, machine_id, ended_at FROM attempts WHERE id=?').get(attemptId)
+      : db.prepare('SELECT id, n, machine_id, ended_at FROM attempts WHERE task_id=? AND ended_at IS NULL ORDER BY n DESC LIMIT 1').get(taskId)) as AttemptRow | undefined ?? null;
+    if (!attempt || attempt.ended_at !== null) return null;
+  }
+  const t = next(
+    { id: before.id, stage: before.stage, attemptsCount: before.attempts_count, solo: before.solo === 1 },
+    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: project.stage, maxAttempts: loop?.max_attempts ?? 3 },
+  );
+  if (!t) return null;
+
+  const machineId = event.type === 'claim' ? event.machineId : attempt?.machine_id ?? null;
+  const attemptRef = t.attemptCreate?.id ?? attempt?.id ?? null;
+
+  if (t.attemptCreate) {
+    const a = t.attemptCreate;
+    db.prepare('INSERT INTO attempts (id, task_id, n, machine_id, person_id, tier, branch, started_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(a.id, taskId, a.n, a.machineId, a.personId, a.tier, a.branch, now);
+  }
+  if (t.attemptSet && attemptRef) {
+    const s = t.attemptSet;
+    db.prepare('UPDATE attempts SET head_sha=COALESCE(?,head_sha), base_sha=COALESCE(?,base_sha), files_changed=COALESCE(?,files_changed), review_verdict=COALESCE(?,review_verdict) WHERE id=?')
+      .run(s.headSha ?? null, s.baseSha ?? null, s.filesChanged ? JSON.stringify(s.filesChanged) : null, s.reviewVerdict ? JSON.stringify(s.reviewVerdict) : null, attemptRef);
+  }
+  if (t.attemptEnd && attemptRef) {
+    const [code, tech, plain, by] = tp(t.attemptEnd.fail);
+    db.prepare('UPDATE attempts SET ended_at=?, outcome=?, counted=?, fail_code=?, fail_tech=?, fail_plain=?, fail_plain_by=? WHERE id=?')
+      .run(now, t.attemptEnd.outcome, t.attemptEnd.counted ? 1 : 0, code, tech, plain, by, attemptRef);
+  }
+
+  const running = t.stage === 'building' || t.stage === 'tests' || t.stage === 'review' || t.stage === 'merging';
+  setPhase(db, before, t.phase, now, running ? attemptRef : null);
+
+  const [rc, rt, rp, rb] = t.task.assignReason ? tp(t.task.assignReason) : [null, null, null, null];
+  db.prepare(`UPDATE tasks SET stage=?, stage_since=CASE WHEN stage=? THEN stage_since ELSE ? END, updated_at=?, attempts_count=COALESCE(?, attempts_count), solo=COALESCE(?, solo),
+      merged_at=COALESCE(?, merged_at), merged_sha=COALESCE(?, merged_sha),
+      assign_reason_code=COALESCE(?, assign_reason_code), assign_reason_tech=COALESCE(?, assign_reason_tech), assign_reason_plain=COALESCE(?, assign_reason_plain), assign_reason_plain_by=COALESCE(?, assign_reason_plain_by)
+    WHERE id=?`)
+    .run(t.stage, t.stage, now, now, t.task.attemptsCount ?? null, t.task.solo === undefined ? null : t.task.solo ? 1 : 0,
+      t.task.mergedSha ? now : null, t.task.mergedSha ?? null, rc, rt, rp, rb, taskId);
+
+  for (const e of t.events) {
+    eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: event.type === 'lease_lost' ? 'system' : 'runner', actorId: event.type === 'lease_lost' ? null : machineId, kind: e.kind, text: e.text, data: e.data });
+  }
+  if (t.question) {
+    const q = t.question; const [bc, bt, bp, bb] = tp(q.body);
+    db.prepare('INSERT INTO questions (id, project_id, task_id, kind, blocks_text, body_code, body_tech, body_plain, body_plain_by, choices, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(randomUUID(), before.project_id, taskId, q.kind, q.blocksText, bc, bt, bp, bb, JSON.stringify(q.choices), now);
+  }
+  for (const j of t.jobs) {
+    if (!attemptRef) continue;
+    createJob(db, {
+      kind: j.kind, projectId: before.project_id, taskId, attemptId: attemptRef, machineId, priority: jobPriority(before),
+      payload: buildPayload(db, j.kind, taskId, attemptRef),
+    }, now);
+  }
+
+  const after = getTask(db, taskId)!;
+  record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before: before as Record<string, unknown>, after: after as Record<string, unknown> });
+  ob.add('tasks', project.key);
+  if (t.events.length) ob.add('events', project.key);
+  if (t.question) ob.add('questions', project.key);
+  return t;
+}
+
+/** Runs `work` in one transaction and tells the screens afterwards. */
+export function inTransaction<T>(ctx: EngineContext, work: (ob: Outbox) => T): T {
+  const ob = new Outbox();
+  const result = transaction(ctx.db, () => work(ob));
+  ob.flush(ctx.publish);
+  return result;
+}

@@ -1,0 +1,251 @@
+// The runner: one per machine, run by its own unix user. It calls the server (never the other way), says hello,
+// heartbeats every 15 s, claims jobs, runs them and reports. `node runner/index.ts --join CODE --server URL` joins once;
+// after that `node runner/index.ts` runs the loop.
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpus, hostname, platform, totalmem } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
+import type { AdapterRegistry } from './adapters/index.ts';
+import { defaultAdapters } from './adapters/index.ts';
+import { ApiError, RunnerClient, Unreachable } from './client.ts';
+import { RunnerHome, pruneAllAttemptRefs } from './git.ts';
+import { runJob } from './jobs.ts';
+import type { JobEnv } from './jobs.ts';
+import { redact, sleep } from './process.ts';
+import { HEARTBEAT_SECONDS } from '../shared/runner-api.ts';
+import type { ClaimedJob, FinishRequest, HelloRequest, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
+
+export const RUNNER_VERSION = '0.1.0';
+
+export interface RunnerConfig {
+  server: string;
+  /** The runner's own folder: repos, worktrees, spool, token. */
+  home: string;
+  tokenFile: string;
+  /** The adapter kind used when a job names none. */
+  adapter: string | null;
+  engineerSlots: number;
+  testSlots: number;
+  /** How long to wait before asking for work again when there was none. */
+  pollMs: number;
+  heartbeatMs: number;
+  name: string;
+  fetch?: typeof fetch;
+  adapters?: AdapterRegistry;
+  now?: () => number;
+}
+
+const DEFAULT_HOME = '/var/lib/vibmngr-runner';
+const int = (v: string | undefined, d: number) => { const n = Number(v); return Number.isInteger(n) && n >= 0 && v !== undefined && v !== '' ? n : d; };
+
+/** Settings from flags first, then the environment (VIBMNGR_SERVER, VIBMNGR_RUNNER_HOME, VIBMNGR_RUNNER_TOKEN_FILE, VIBMNGR_ADAPTER ...). */
+export function configFromArgs(argv: string[], env: Record<string, string | undefined> = process.env): { config: RunnerConfig; join?: string } {
+  const { values } = parseArgs({
+    args: argv, strict: true,
+    options: {
+      server: { type: 'string' }, home: { type: 'string' }, 'token-file': { type: 'string' }, join: { type: 'string' }, adapter: { type: 'string' },
+      name: { type: 'string' }, 'engineer-slots': { type: 'string' }, 'test-slots': { type: 'string' },
+    },
+  });
+  const server = values.server ?? env.VIBMNGR_SERVER;
+  if (!server) throw new Error('Say where VibMngr is: --server https://... or the VIBMNGR_SERVER setting.');
+  const home = resolve(values.home ?? env.VIBMNGR_RUNNER_HOME ?? DEFAULT_HOME);
+  return {
+    join: values.join,
+    config: {
+      server, home, tokenFile: resolve(values['token-file'] ?? env.VIBMNGR_RUNNER_TOKEN_FILE ?? join(home, 'token')),
+      adapter: values.adapter ?? env.VIBMNGR_ADAPTER ?? null,
+      engineerSlots: int(values['engineer-slots'] ?? env.VIBMNGR_ENGINEER_SLOTS, 1), testSlots: int(values['test-slots'] ?? env.VIBMNGR_TEST_SLOTS, 1),
+      pollMs: int(env.VIBMNGR_POLL_MS, 3000), heartbeatMs: HEARTBEAT_SECONDS * 1000, name: values.name ?? env.VIBMNGR_RUNNER_NAME ?? hostname(),
+    },
+  };
+}
+
+/** Trades a join code for the machine token and keeps it in the token file (readable by this user only). */
+export async function joinServer(config: RunnerConfig, code: string): Promise<void> {
+  const made = await RunnerClient.join(config.server, { code, name: config.name, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), version: RUNNER_VERSION }, config.fetch);
+  mkdirSync(dirname(config.tokenFile), { recursive: true });
+  writeFileSync(config.tokenFile, `${made.token}\n`, { mode: 0o600 });
+  chmodSync(config.tokenFile, 0o600);
+}
+
+interface Active { kind: ClaimedJob['payload']['kind']; abort: AbortController; done: Promise<void> }
+
+export class Runner {
+  readonly config: RunnerConfig;
+  readonly client: RunnerClient;
+  private home: RunnerHome;
+  private adapters: AdapterRegistry;
+  private now: () => number;
+  private active = new Map<string, Active>();
+  private connected = false;
+  private stopped = false;
+  private heartbeatTimer?: NodeJS.Timeout;
+  private loopDone?: Promise<void>;
+  private stopSignal = new AbortController();
+
+  constructor(config: RunnerConfig) {
+    this.config = config;
+    this.home = new RunnerHome(config.home);
+    this.adapters = config.adapters ?? defaultAdapters();
+    this.now = config.now ?? Date.now;
+    const token = existsSync(config.tokenFile) ? readFileSync(config.tokenFile, 'utf8').trim() : undefined;
+    this.client = new RunnerClient({ baseUrl: config.server, token, spoolDir: this.home.spoolDir(), fetch: config.fetch });
+  }
+
+  /** Says hello: machine facts, what the providers here can do, what this runner is still running. Drops what the server says to drop. */
+  async connect(): Promise<void> {
+    const providers: ProviderReport[] = [];
+    for (const a of this.adapters.all()) {
+      const c = await a.check({}).catch((e: Error) => ({ ok: false, tech: e.message, plain: 'This provider could not be checked.' }));
+      providers.push({ kind: a.kind, ...c });
+    }
+    const req: HelloRequest = {
+      version: RUNNER_VERSION, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), providers,
+      in_flight: [...this.active.keys()].map((job_id) => ({ job_id })),
+    };
+    const res = await this.client.hello(req);
+    for (const id of res.discard) this.active.get(id)?.abort.abort();
+    this.connected = true;
+    this.startHeartbeat();
+    await this.client.flush().catch(() => false);
+  }
+
+  private startHeartbeat() {
+    if (this.heartbeatTimer || this.stopped) return;
+    this.heartbeatTimer = setInterval(() => void this.beat(), this.config.heartbeatMs);
+    this.heartbeatTimer.unref();
+  }
+  /** One heartbeat: keeps the leases of the running jobs, and obeys what the server says (stop a job). */
+  async beat(): Promise<void> {
+    try {
+      const { commands } = await this.client.heartbeat([...this.active.keys()]);
+      for (const c of commands) if (c.type === 'stop') this.active.get(c.job_id)?.abort.abort();
+      await this.client.flush();
+    } catch (e) {
+      if (e instanceof Unreachable) this.connected = false; // the next claim says hello again
+      else console.error(`heartbeat: ${(e as Error).message}`);
+    }
+  }
+
+  private free() {
+    const used = (kinds: string[]) => [...this.active.values()].filter((a) => kinds.includes(a.kind)).length;
+    return { free_engineer_slots: Math.max(0, this.config.engineerSlots - used(['build', 'review'])), free_test_slots: Math.max(0, this.config.testSlots - used(['checks'])) };
+  }
+
+  /** Asks for one job and starts it. Returns the job's promise, or null when there was nothing (or no room). */
+  async claimOne(): Promise<Active | null> {
+    if (!this.connected) await this.connect();
+    const room = this.free();
+    if (room.free_engineer_slots + room.free_test_slots === 0) return null;
+    const { job } = await this.client.claim(room);
+    return job ? this.start(job) : null;
+  }
+
+  /** Test and one-shot use: claims one job and runs it to its end. True when there was a job. */
+  async runOnce(): Promise<boolean> {
+    const a = await this.claimOne();
+    if (!a) return false;
+    await a.done;
+    return true;
+  }
+
+  private start(job: ClaimedJob): Active {
+    const abort = new AbortController();
+    const active: Active = { kind: job.payload.kind, abort, done: Promise.resolve() };
+    this.active.set(job.id, active);
+    active.done = this.execute(job, abort).finally(() => { this.active.delete(job.id); });
+    return active;
+  }
+
+  private async execute(job: ClaimedJob, abort: AbortController): Promise<void> {
+    const secrets = new Set<string>();
+    const events: RunnerEvent[] = [];
+    let logged = 0, buffer = '';
+    const flushLog = async () => {
+      if (!buffer) return;
+      const text = buffer; const offset = logged;
+      buffer = ''; logged += Buffer.byteLength(text);
+      await this.client.log(job.id, offset, text).catch((e) => console.error(`log: ${(e as Error).message}`));
+    };
+    const env: JobEnv = {
+      home: this.home, adapters: this.adapters, defaultAdapter: this.config.adapter, secrets: {},
+      emit: (e) => { events.push(e); }, log: (t) => { buffer += redact(t, secrets); }, signal: abort.signal, now: this.now,
+    };
+    let body: FinishRequest;
+    try {
+      const result: JobResult = await runJob(env, job.payload);
+      body = { result };
+    } catch (e) {
+      // The runner itself failed (not the change): the server counts it as an environment failure.
+      body = { error: redact((e as Error).message, secrets) };
+      env.log(`runner error: ${(e as Error).message}\n`);
+    }
+    // Everything the job saw is reported before it is finished, so the server never has a finished job with a gap.
+    try {
+      await flushLog();
+      await this.client.events(job.id, events);
+      await this.client.finish(job.id, body);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 400 && !('error' in body)) {
+        // The server did not understand the result. Say so, so the job ends as an environment failure instead of waiting for its lease to run out.
+        console.error(`reporting job ${job.id}: ${e.message}`);
+        await this.client.finish(job.id, { error: `The server refused this runner's result: ${e.message}` }).catch(() => undefined);
+      } else if (e instanceof ApiError) console.error(`reporting job ${job.id}: ${e.message}`);
+      else if (!(e instanceof Unreachable)) throw e;
+    }
+  }
+
+  /** The loop: claim work while there is room, wait when there is none, and go quiet (spooling) while the server is away. */
+  begin(): void {
+    if (this.loopDone) return;
+    this.stopped = false;
+    this.loopDone = (async () => {
+      await pruneAllAttemptRefs(this.home, this.now()).catch(() => []);
+      while (!this.stopped) {
+        try {
+          const a = await this.claimOne();
+          if (!a) await sleep(this.config.pollMs, this.stopSignal.signal);
+        } catch (e) {
+          this.connected = false;
+          if (!(e instanceof Unreachable) && !(e instanceof ApiError)) console.error((e as Error).message);
+          else if (e instanceof ApiError && e.status !== 401) console.error(e.message);
+          await sleep(Math.min(this.config.pollMs * 4, 30_000), this.stopSignal.signal);
+        }
+      }
+    })();
+  }
+
+  /** Stops claiming, aborts what is running, and waits for it to report. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.stopSignal.abort();
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    for (const a of this.active.values()) a.abort.abort();
+    await Promise.allSettled([...this.active.values()].map((a) => a.done));
+    await this.loopDone;
+  }
+
+  /** Waits until nothing is running. */
+  async idle(): Promise<void> { while (this.active.size) await Promise.allSettled([...this.active.values()].map((a) => a.done)); }
+}
+
+async function main() {
+  const { config, join: code } = configFromArgs(process.argv.slice(2));
+  if (code) {
+    await joinServer(config, code);
+    console.log(`Joined ${config.server} as "${config.name}". The token is in ${config.tokenFile}. Start the runner without --join to begin.`);
+    return;
+  }
+  if (!existsSync(config.tokenFile)) throw new Error(`This machine has not joined yet: ${config.tokenFile} is missing. Run once with --join CODE (from "Add a machine").`);
+  const runner = new Runner(config);
+  runner.begin();
+  const quit = () => { void runner.stop().then(() => process.exit(0)); };
+  process.on('SIGINT', quit); process.on('SIGTERM', quit);
+  console.log(`VibMngr runner "${config.name}" is running against ${config.server}`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((e: Error) => { console.error(e.message); process.exit(1); });
+}

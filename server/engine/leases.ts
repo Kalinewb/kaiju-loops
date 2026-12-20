@@ -1,0 +1,41 @@
+// A lease that runs out means the machine stopped answering (asleep, offline, crashed). The job and its attempt end as
+// `lost`, which does not count against the task, and the task waits as "asleep" with the cause in both wordings.
+import type { EngineContext } from './context.ts';
+import { applyEvent, inTransaction } from './apply.ts';
+import { expireJobs } from './jobs.ts';
+import type { JobRow } from './jobs.ts';
+
+/** The time of day a machine was last heard from, for the words ("01:22"). */
+const clock = (ms: number | null) => (ms === null ? undefined : new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
+
+/**
+ * Marks every job whose lease ran out before `at` as lost and sends its task back to ready. Callable with a fixed
+ * clock from tests; the server runs it on a timer (and once when it starts).
+ */
+export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow[] {
+  return inTransaction(ctx, (ob) => {
+    const { db } = ctx;
+    const lost = expireJobs(db, at);
+    for (const job of lost) {
+      const machine = job.machine_id ? db.prepare('SELECT id, name, last_seen_at FROM machines WHERE id=?').get(job.machine_id) as { id: string; name: string; last_seen_at: number | null } | undefined : undefined;
+      if (machine) {
+        db.prepare("UPDATE machines SET state='asleep' WHERE id=? AND state <> 'offline'").run(machine.id);
+        ob.add('machines');
+      }
+      if (job.task_id && job.attempt_id) {
+        applyEvent(ctx, ob, job.task_id, {
+          type: 'lease_lost', machine: machine?.id, machineName: machine?.name, since: clock(machine?.last_seen_at ?? job.lease_until), lease: job.id,
+        }, job.attempt_id);
+      }
+    }
+    return lost;
+  });
+}
+
+/** Runs the sweep on a timer. The timer never keeps the server running. Returns a function that stops it. */
+export function startLeaseSweeper(ctx: EngineContext, everyMs = 15_000): () => void {
+  expireLeases(ctx); // jobs left leased by a server that was stopped
+  const timer = setInterval(() => { try { expireLeases(ctx); } catch (e) { console.error(e); } }, everyMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}

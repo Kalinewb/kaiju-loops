@@ -35,6 +35,15 @@ export interface GuardOptions {
   limiter?: LoginLimiter;
   version?: string;            // shown by /api/health
   commit?: string;             // the code commit that is running, shown by /api/health
+  /** Routes that need no login (like login itself). They are registered after the headers and the cross-site block, before the login check. */
+  publicRoutes?: (app: Hono<Env>, tools: PublicTools) => void;
+}
+
+/** What a route without a login may use from the guard. */
+export interface PublicTools {
+  limiter: LoginLimiter;
+  clientIp: (c: Context<any>) => string;
+  isHttps: (c: Context<any>) => boolean;
 }
 
 export const COOKIE = 'vibmngr_session';
@@ -172,6 +181,8 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
     deleteCookie(c, COOKIE, { path: '/' });
     return c.json({ ok: true });
   });
+
+  o.publicRoutes?.(app, { limiter, clientIp, isHttps });
 
   // Everything below needs a login
   app.use('/api/*', async (c, next) => {

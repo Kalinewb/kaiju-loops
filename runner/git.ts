@@ -1,0 +1,156 @@
+// The runner's git: one clone per project, one worktree per attempt on `loop/<task>-a<n>`, and a safety net for
+// discarded attempts under `refs/attempts/<task>/<time>` (kept for 14 days). Layout under the runner's home:
+//   repos/<project>/                      the clone (no files checked out; worktrees do the work)
+//   worktrees/<project>/<task>-a<n>/      one attempt's files
+// The runner only ever reads the user's git config; it never writes it. Commits it makes itself use the author and
+// committer from the environment (GIT_AUTHOR_NAME and friends), with a plain default when none is set.
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { exec, gitEnv, serial } from './process.ts';
+
+export { gitEnv };
+
+export const KEEP_ATTEMPTS_MS = 14 * 24 * 60 * 60 * 1000;
+
+export class GitError extends Error {
+  args: string[];
+  stderr: string;
+  constructor(message: string, args: string[], stderr: string) { super(message); this.args = args; this.stderr = stderr; }
+}
+
+/** A name that is safe as a folder: the runner does not trust what the server sends for paths. */
+export const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '_') || '_';
+
+/** Runs git and returns its output; a non-zero exit throws a GitError with git's own words. */
+export async function git(cwd: string | undefined, args: string[], o: { env?: Record<string, string>; timeoutMs?: number; allowFail?: boolean } = {}): Promise<{ out: string; code: number | null; err: string }> {
+  const r = await exec('git', args, { cwd, env: gitEnv(o.env), timeoutMs: o.timeoutMs ?? 5 * 60_000 });
+  if (!o.allowFail && r.code !== 0) throw new GitError(`git ${args[0]} failed: ${(r.error ?? r.stderr.trim()) || `exit ${r.code}`}`, args, r.stderr);
+  return { out: r.stdout.trim(), code: r.code, err: r.stderr };
+}
+
+export interface ProjectRef { id: string; key: string; repo_url: string | null; main_branch: string }
+
+export class RunnerHome {
+  root: string;
+  constructor(root: string) { this.root = root; }
+  repoDir(p: { key: string }) { return join(this.root, 'repos', safeName(p.key)); }
+  worktreeDir(p: { key: string }, taskId: string, n: number) { return join(this.root, 'worktrees', safeName(p.key), `${safeName(taskId)}-a${n}`); }
+  spoolDir() { return join(this.root, 'spool'); }
+}
+
+export const branchFor = (taskId: string, n: number) => `loop/${taskId}-a${n}`;
+
+/** The clone of the project, made on first use and brought up to date. Serialised per repository. */
+export function ensureClone(home: RunnerHome, p: ProjectRef): Promise<string> {
+  const dir = home.repoDir(p);
+  return serial(dir, async () => {
+    if (!existsSync(join(dir, '.git')) && !existsSync(join(dir, 'HEAD'))) {
+      if (!p.repo_url) throw new Error('This project has no repository address yet, so there is nothing to clone.');
+      mkdirSync(join(dir, '..'), { recursive: true });
+      await git(undefined, ['clone', '--no-checkout', '--', p.repo_url, dir]);
+    }
+    await git(dir, ['fetch', '--prune', 'origin', `+refs/heads/${p.main_branch}:refs/remotes/origin/${p.main_branch}`]);
+    return dir;
+  });
+}
+
+export interface Worktree { dir: string; branch: string; baseSha: string }
+
+/** A fresh worktree for attempt `n` of a task, on a new branch from the tip of the main line. A leftover of the same name is replaced. */
+export function createWorktree(home: RunnerHome, p: ProjectRef, taskId: string, n: number): Promise<Worktree> {
+  return ensureClone(home, p).then((repo) => serial(repo, async () => {
+    const dir = home.worktreeDir(p, taskId, n), branch = branchFor(taskId, n);
+    await removeWorktree(repo, dir, branch);
+    const baseSha = (await git(repo, ['rev-parse', `refs/remotes/origin/${p.main_branch}`])).out;
+    mkdirSync(join(dir, '..'), { recursive: true });
+    await git(repo, ['worktree', 'add', '-b', branch, dir, baseSha]);
+    return { dir, branch, baseSha };
+  }));
+}
+
+/** The attempt's worktree, made again from its branch when it is gone (a runner that restarted). */
+export function ensureWorktree(home: RunnerHome, p: ProjectRef, taskId: string, n: number, headSha: string): Promise<Worktree> {
+  return ensureClone(home, p).then((repo) => serial(repo, async () => {
+    const dir = home.worktreeDir(p, taskId, n), branch = branchFor(taskId, n);
+    const baseSha = (await git(repo, ['rev-parse', `refs/remotes/origin/${p.main_branch}`])).out;
+    if (existsSync(join(dir, '.git'))) return { dir, branch, baseSha };
+    await git(repo, ['worktree', 'prune']);
+    if ((await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { allowFail: true })).code !== 0) await git(repo, ['branch', branch, headSha]);
+    mkdirSync(join(dir, '..'), { recursive: true });
+    await git(repo, ['worktree', 'add', dir, branch]);
+    return { dir, branch, baseSha };
+  }));
+}
+
+async function removeWorktree(repo: string, dir: string, branch: string) {
+  if (existsSync(dir)) {
+    const r = await git(repo, ['worktree', 'remove', '--force', dir], { allowFail: true });
+    if (r.code !== 0) rmSync(dir, { recursive: true, force: true });
+  }
+  await git(repo, ['worktree', 'prune']);
+  await git(repo, ['branch', '-D', branch], { allowFail: true });
+}
+
+/**
+ * An attempt is over without a merge: its commits are kept under refs/attempts/<task>/<time> (when it made any), then
+ * its worktree and branch are removed.
+ */
+export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number): Promise<string | null> {
+  const repo = home.repoDir(p);
+  return serial(repo, async () => {
+    if (!existsSync(repo)) return null;
+    const dir = home.worktreeDir(p, taskId, n), branch = branchFor(taskId, n);
+    let kept: string | null = null;
+    const head = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { allowFail: true });
+    if (head.code === 0 && head.out) {
+      const base = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${p.main_branch}`], { allowFail: true });
+      if (base.out !== head.out) {
+        let at = now;
+        while ((await git(repo, ['rev-parse', '--verify', '--quiet', `refs/attempts/${taskId}/${at}`], { allowFail: true })).code === 0) at++;
+        kept = `refs/attempts/${taskId}/${at}`;
+        await git(repo, ['update-ref', kept, head.out]);
+      }
+    }
+    await removeWorktree(repo, dir, branch);
+    return kept;
+  });
+}
+
+/** After a merge: the branch and worktree are not needed any more (the commits are on the main line). */
+export function removeAttempt(home: RunnerHome, p: ProjectRef, taskId: string, n: number): Promise<void> {
+  const repo = home.repoDir(p);
+  return serial(repo, () => dropAttemptFiles(home, p, taskId, n));
+}
+
+/** removeAttempt without taking the repository's turn: for a caller that already holds it. */
+export function dropAttemptFiles(home: RunnerHome, p: ProjectRef, taskId: string, n: number): Promise<void> {
+  return removeWorktree(home.repoDir(p), home.worktreeDir(p, taskId, n), branchFor(taskId, n));
+}
+
+/** Deletes the kept attempts older than 14 days. Returns the refs that were deleted. */
+export function pruneAttemptRefs(repo: string, now: number, maxAgeMs: number = KEEP_ATTEMPTS_MS): Promise<string[]> {
+  return serial(repo, async () => {
+    if (!existsSync(repo)) return [];
+    const refs = (await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/attempts'])).out.split('\n').filter(Boolean);
+    const gone: string[] = [];
+    for (const ref of refs) {
+      const at = Number(ref.split('/').pop());
+      if (Number.isFinite(at) && now - at > maxAgeMs) { await git(repo, ['update-ref', '-d', ref]); gone.push(ref); }
+    }
+    return gone;
+  });
+}
+
+/** Prunes every clone under the runner's home. */
+export async function pruneAllAttemptRefs(home: RunnerHome, now: number): Promise<string[]> {
+  const dir = join(home.root, 'repos');
+  if (!existsSync(dir)) return [];
+  const gone: string[] = [];
+  for (const name of readdirSync(dir)) gone.push(...await pruneAttemptRefs(join(dir, name), now));
+  return gone;
+}
+
+/** The files a range of commits changed. */
+export async function changedFiles(dir: string, base: string, head: string): Promise<string[]> {
+  return (await git(dir, ['diff', '--name-only', `${base}`, head])).out.split('\n').filter(Boolean);
+}

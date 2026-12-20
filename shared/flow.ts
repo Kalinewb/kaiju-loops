@@ -1,0 +1,224 @@
+// The task state machine: a pure function, `next(task, attempt, event, policy)`, that says what happens when
+// something happens to a task (docs/ARCHITECTURE.md section 5). It touches no database and reads no clock.
+// server/engine/apply.ts writes what it returns, in one transaction.
+//
+// Covered: ready -> building -> tests -> review -> merging -> merged, every way back to ready (failed checks, blocked
+// review, conflict, lost lease, limit, environment failure), building -> held on a question, and the held-with-a-question
+// step after `maxAttempts` counted failures. Prototype projects skip the review.
+//
+// Left for later tasks, deliberately (nothing here pretends to do them):
+// - TODO triage -> ready / dropped / held (the PM role job, KL-021).
+// - TODO any -> held / back on the owner's Stop, Undo and an answered question (KL-028 and the undo routes).
+// - TODO the split step after `maxAttempts` (a PM `split` job, KL-017): for now the cap goes straight to a question.
+// - TODO merged -> ready on a revert after a red batch (KL-018, KL-019).
+// - TODO "checks run again when the main line moved over nearby files" in the merge step (KL-016).
+// - TODO review follow-ups becoming new triage tasks (KL-023): they are kept in the verdict only.
+import type { WordParams } from './words.ts';
+import type { BuildResult, ChecksResult, JobKind, MergeResult, ProjectStage, ReviewResult, ReviewVerdict, Tier } from './runner-api.ts';
+
+export type Stage = 'triage' | 'ready' | 'building' | 'tests' | 'review' | 'merging' | 'merged' | 'held' | 'dropped';
+export type PhaseName = 'waiting_start' | 'building' | 'waiting_tests' | 'tests' | 'waiting_review' | 'review' | 'merging' | 'waiting_red' | 'waiting_slot' | 'waiting_overlap' | 'waiting_limit' | 'waiting_deps' | 'asleep' | 'held';
+export type Outcome = 'merged' | 'checks_failed' | 'review_blocked' | 'guard_blocked' | 'conflict' | 'needs_you' | 'stopped' | 'lost' | 'limit' | 'env_failed' | 'requeued_red';
+
+export interface FlowTask { id: string; stage: Stage; attemptsCount: number; solo: boolean }
+export interface FlowAttempt { id: string; n: number }
+/** The rules of the project the task belongs to. */
+export interface FlowPolicy { projectStage: ProjectStage; maxAttempts: number }
+
+/** A recorded text before it is written: the code and what its two wordings read (shared/words.ts). */
+export interface Cause { code: string; params: WordParams }
+
+export type FlowEvent =
+  /** A runner took the task: a free slot, no overlap. `attemptId` and `n` are made by the caller (n counts every attempt, counted or not). */
+  | { type: 'claim'; attemptId: string; n: number; machineId: string; personId: string | null; personName?: string; tier: Tier }
+  /** The checks job was leased: the test run starts. */
+  | { type: 'checks_started' }
+  | { type: 'build_done'; result: BuildResult }
+  | { type: 'checks_done'; result: ChecksResult }
+  | { type: 'review_done'; result: ReviewResult }
+  | { type: 'merge_done'; result: MergeResult }
+  /** The runner said it could not do the job at all (its own failure, not the change's). */
+  | { type: 'job_failed'; error: string }
+  /** The lease ran out: the machine stopped answering. `since` and `machineName` are for the words. */
+  | { type: 'lease_lost'; machine?: string; machineName?: string; since?: string; lease?: string };
+
+export interface PhaseSpec { phase: PhaseName; cause?: Cause }
+export interface EventSpec { kind: 'assigned' | 'moved' | 'merged' | 'escalated' | 'question'; text: Cause; data: Record<string, unknown> }
+export interface QuestionSpec {
+  kind: 'question' | 'out_of_reach' | 'limit' | 'decision';
+  blocksText: string;
+  body: Cause;
+  choices: { label: string; action: string; primary?: boolean }[];
+}
+
+export interface Transition {
+  stage: Stage;
+  /** Jobs to queue. The caller fills in each one's payload from the rows. */
+  jobs: { kind: JobKind }[];
+  /** The phase that starts now; the one that was open ends now. null when the task is done. */
+  phase: PhaseSpec | null;
+  events: EventSpec[];
+  attemptCreate?: { id: string; n: number; machineId: string; personId: string | null; tier: Tier; branch: string };
+  attemptSet?: { headSha?: string; baseSha?: string; filesChanged?: string[]; reviewVerdict?: ReviewVerdict };
+  /** The attempt ends: why, whether it counts against the task, and its failure text. */
+  attemptEnd?: { outcome: Outcome; counted: boolean; fail?: Cause };
+  task: { attemptsCount?: number; solo?: boolean; mergedSha?: string; assignReason?: Cause };
+  question?: QuestionSpec;
+}
+
+const TIERS: Tier[] = ['small', 'standard', 'strong'];
+/** After two counted failures, the next attempt uses the next tier up (the lead's escalation). */
+export const ESCALATE_AFTER = 2;
+export function escalate(tier: Tier, failures: number): Tier {
+  if (failures < ESCALATE_AFTER) return tier;
+  return TIERS[Math.min(TIERS.indexOf(tier) + 1, TIERS.length - 1)];
+}
+
+export const branchName = (taskId: string, n: number) => `loop/${taskId}-a${n}`;
+
+const waitingStart: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } };
+const RUNNING: readonly Stage[] = ['building', 'tests', 'review', 'merging'];
+
+interface Ended {
+  outcome: Outcome; code: string; params: WordParams;
+  counted: boolean; solo?: boolean;
+  /** The wait after it, when it goes back to ready. Defaults to waiting for its turn. */
+  phase?: PhaseSpec;
+}
+
+/** The attempt is over without a merge: back to ready, or held with a question when the tries are used up. */
+function ended(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, o: Ended): Transition {
+  const attemptsCount = task.attemptsCount + (o.counted ? 1 : 0);
+  const words: Cause = { code: o.code, params: { n: a.n, ...o.params } };
+  const t: Transition = {
+    stage: 'ready', jobs: [], phase: o.phase ?? waitingStart,
+    events: [{ kind: 'moved', text: words, data: { attempt: a.n, outcome: o.outcome, counted: o.counted } }],
+    attemptEnd: { outcome: o.outcome, counted: o.counted, fail: words },
+    task: { attemptsCount, ...(o.solo ? { solo: true } : {}) },
+  };
+  if (o.counted && attemptsCount >= policy.maxAttempts) {
+    const last = typeof o.params.cmd === 'string' ? o.params.cmd : typeof o.params.why === 'string' ? o.params.why : undefined;
+    const body: Cause = { code: 'question_attempts_cap', params: { n: attemptsCount, last } };
+    t.stage = 'held';
+    t.phase = { phase: 'held', cause: { code: 'held', params: { why: 'attempts used up' } } };
+    t.question = {
+      kind: 'question', blocksText: 'This task waits for your answer. Nothing else on it runs until then.', body,
+      choices: [{ label: 'Try again', action: 'retry', primary: true }, { label: 'Drop this task', action: 'drop' }],
+    };
+    t.events.push({ kind: 'question', text: body, data: { attempts: attemptsCount } });
+  }
+  return t;
+}
+
+/** A limit pauses the work: the attempt is not counted, and the task waits for the limit to lift. */
+function limited(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, limit: { window: string; resets_at?: number; tech: string } | undefined): Transition {
+  const until = limit?.resets_at === undefined ? undefined : new Date(limit.resets_at).toISOString().slice(11, 16);
+  const params = { window: limit?.window, until };
+  return ended(task, a, policy, { outcome: 'limit', code: 'limit', params, counted: false, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params } } });
+}
+
+/** What a failed build, review or run means, by the state the provider ended in. */
+function buildFailure(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, r: BuildResult): Transition {
+  switch (r.outcome) {
+    case 'limit': return limited(task, a, policy, r.limit);
+    case 'env_failed': return ended(task, a, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail }, counted: false });
+    case 'aborted': return ended(task, a, policy, { outcome: 'stopped', code: 'stopped', params: { by: 'the owner' }, counted: false });
+    case 'no_change': return ended(task, a, policy, { outcome: 'checks_failed', code: 'build_failed', params: { why: 'no new commits' }, counted: true });
+    default: return ended(task, a, policy, { outcome: 'checks_failed', code: 'build_failed', params: { why: `${r.outcome}${r.detail ? `: ${r.detail}` : ''}` }, counted: true });
+  }
+}
+
+export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEvent, policy: FlowPolicy): Transition | null {
+  if (event.type === 'claim') {
+    if (task.stage !== 'ready') return null;
+    const tier = escalate(event.tier, task.attemptsCount);
+    const escalated = tier !== event.tier;
+    const person = event.personName;
+    const reason: Cause = escalated
+      ? { code: 'assign_escalated', params: { person, from: event.tier, to: tier, after: task.attemptsCount } }
+      : { code: 'assign_free', params: { person } };
+    const events: EventSpec[] = [{ kind: 'assigned', text: reason, data: { attempt: event.n, machine: event.machineId, tier } }];
+    if (escalated) events.push({ kind: 'escalated', text: reason, data: { attempt: event.n, from: event.tier, to: tier } });
+    return {
+      stage: 'building', jobs: [{ kind: 'build' }], phase: { phase: 'building' }, events,
+      attemptCreate: { id: event.attemptId, n: event.n, machineId: event.machineId, personId: event.personId, tier, branch: branchName(task.id, event.n) },
+      task: { assignReason: reason },
+    };
+  }
+  if (!attempt) return null;
+
+  switch (event.type) {
+    case 'checks_started':
+      if (task.stage !== 'tests') return null;
+      return { stage: 'tests', jobs: [], phase: { phase: 'tests' }, events: [], task: {} };
+
+    case 'build_done': {
+      if (task.stage !== 'building') return null;
+      const r = event.result;
+      if (r.outcome === 'ok') {
+        return {
+          stage: 'tests', jobs: [{ kind: 'checks' }], phase: { phase: 'waiting_tests', cause: { code: 'waiting_tests', params: {} } }, events: [],
+          attemptSet: { headSha: r.head_sha, baseSha: r.base_sha, filesChanged: r.files_changed }, task: {},
+        };
+      }
+      if (r.outcome === 'needs_you') {
+        const body: Cause = { code: 'needs_you', params: { n: attempt.n, question: r.question } };
+        return {
+          stage: 'held', jobs: [], phase: { phase: 'held', cause: { code: 'held', params: { why: r.question } } },
+          events: [{ kind: 'question', text: body, data: { attempt: attempt.n } }],
+          attemptEnd: { outcome: 'needs_you', counted: false, fail: body }, task: {},
+          question: { kind: 'question', blocksText: 'This task waits for your answer. Nothing else on it runs until then.', body, choices: [{ label: 'I answered it', action: 'retry', primary: true }, { label: 'Drop this task', action: 'drop' }] },
+        };
+      }
+      return buildFailure(task, attempt, policy, r);
+    }
+
+    case 'checks_done': {
+      if (task.stage !== 'tests') return null;
+      const r = event.result;
+      if (r.outcome === 'passed') {
+        // Prototype skips the review.
+        return policy.projectStage === 'prototype'
+          ? { stage: 'merging', jobs: [{ kind: 'merge' }], phase: { phase: 'merging' }, events: [], task: {} }
+          : { stage: 'review', jobs: [{ kind: 'review' }], phase: { phase: 'review' }, events: [], task: {} };
+      }
+      if (r.outcome === 'failed') return ended(task, attempt, policy, { outcome: 'checks_failed', code: 'checks_failed', params: { cmd: r.failed?.cmd, exit: r.failed?.exit ?? undefined }, counted: true });
+      return ended(task, attempt, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail ?? 'the checks could not run' }, counted: false });
+    }
+
+    case 'review_done': {
+      if (task.stage !== 'review') return null;
+      const r = event.result;
+      if (r.outcome === 'limit') return limited(task, attempt, policy, r.limit);
+      if (r.outcome !== 'ok' || !r.verdict) return ended(task, attempt, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail ?? 'the review did not finish' }, counted: false });
+      if (r.verdict.pass) return { stage: 'merging', jobs: [{ kind: 'merge' }], phase: { phase: 'merging' }, events: [], attemptSet: { reviewVerdict: r.verdict }, task: {} };
+      const t = ended(task, attempt, policy, { outcome: 'review_blocked', code: 'review_blocked', params: { blocking: r.verdict.blocking, summary: r.verdict.summary }, counted: true });
+      t.attemptSet = { reviewVerdict: r.verdict };
+      return t;
+    }
+
+    case 'merge_done': {
+      if (task.stage !== 'merging') return null;
+      const r = event.result;
+      if (r.outcome === 'merged' && r.sha) {
+        return {
+          stage: 'merged', jobs: [], phase: null,
+          events: [{ kind: 'merged', text: { code: 'merged', params: { sha: r.sha, n: attempt.n, reviewed: policy.projectStage !== 'prototype' } }, data: { attempt: attempt.n, sha: r.sha } }],
+          attemptSet: { headSha: r.sha }, attemptEnd: { outcome: 'merged', counted: true }, task: { mergedSha: r.sha },
+        };
+      }
+      if (r.outcome === 'conflict') return ended(task, attempt, policy, { outcome: 'conflict', code: 'conflict', params: { files: r.files?.join(', '), base: r.base }, counted: true, solo: true });
+      return ended(task, attempt, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail ?? 'the merge did not finish' }, counted: false });
+    }
+
+    case 'job_failed':
+      if (!RUNNING.includes(task.stage)) return null;
+      return ended(task, attempt, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: event.error }, counted: false });
+
+    case 'lease_lost': {
+      if (!RUNNING.includes(task.stage)) return null;
+      const params = { machine: event.machine, machineName: event.machineName, since: event.since, lease: event.lease };
+      return ended(task, attempt, policy, { outcome: 'lost', code: 'lost', params, counted: false, phase: { phase: 'asleep', cause: { code: 'asleep', params } } });
+    }
+  }
+}

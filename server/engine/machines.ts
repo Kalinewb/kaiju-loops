@@ -1,0 +1,101 @@
+// Machines: joining with a one-time code, saying hello, and the heartbeat that keeps a machine's jobs alive.
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { ApiTokens } from '../auth.ts';
+import { transaction } from '../db.ts';
+import { HEARTBEAT_SECONDS, LEASE_SECONDS } from '../../shared/runner-api.ts';
+import type { Command, HelloRequest, HelloResponse, JoinRequest, JoinResponse } from '../../shared/runner-api.ts';
+import { extendLeases, getJob } from './jobs.ts';
+
+/** A join code works for 10 minutes, once. */
+export const JOIN_CODE_MS = 10 * 60_000;
+const KEY = 'join-code:';
+const hash = (code: string) => createHash('sha256').update(code).digest('hex');
+
+/**
+ * Makes the code shown by "Add a machine". Only its hash is stored (in `settings`, as `join-code:<hash>` with the time
+ * it expires), so a copy of the data cannot join a machine. Expired codes are swept away whenever a new one is made.
+ */
+export function createJoinCode(db: DatabaseSync, now: number = Date.now()): { code: string; expiresAt: number } {
+  const code = `vmj_${randomBytes(24).toString('base64url')}`;
+  const expiresAt = now + JOIN_CODE_MS;
+  transaction(db, () => {
+    for (const r of db.prepare("SELECT key, value FROM settings WHERE key LIKE 'join-code:%'").all() as { key: string; value: string }[]) {
+      if (Number(r.value) < now) db.prepare('DELETE FROM settings WHERE key=?').run(r.key);
+    }
+    db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run(KEY + hash(code), String(expiresAt));
+  });
+  return { code, expiresAt };
+}
+
+/** Spends a code: true once, then never again; an expired code is spent too. */
+export function spendJoinCode(db: DatabaseSync, code: string, now: number = Date.now()): boolean {
+  return transaction(db, () => {
+    const row = db.prepare('SELECT value FROM settings WHERE key=?').get(KEY + hash(code)) as { value: string } | undefined;
+    if (!row) return false;
+    db.prepare('DELETE FROM settings WHERE key=?').run(KEY + hash(code));
+    return Number(row.value) >= now;
+  });
+}
+
+/** Trades a spent code for a machine and its token. The token is shown once; only its hash is kept. */
+export function registerMachine(db: DatabaseSync, req: JoinRequest, now: number = Date.now()): JoinResponse {
+  return transaction(db, () => {
+    const id = randomUUID();
+    db.prepare("INSERT INTO machines (id, name, cores, mem_mb, state, last_seen_at, version, os) VALUES (?,?,?,?,'offline',?,?,?)")
+      .run(id, req.name, req.cores ?? null, req.mem_mb ?? null, now, req.version ?? null, req.os ?? null);
+    const { token } = new ApiTokens(db).create(req.name, 'runner', id);
+    return { machine_id: id, token };
+  });
+}
+
+/** The machine a runner token belongs to. */
+export function machineOfToken(db: DatabaseSync, tokenId: string): string | null {
+  const r = db.prepare('SELECT machine_id FROM api_tokens WHERE id=?').get(tokenId) as { machine_id: string | null } | undefined;
+  return r?.machine_id ?? null;
+}
+
+/** `running` while the machine holds a job, otherwise `ready`. */
+export function machineState(db: DatabaseSync, machineId: string): 'ready' | 'running' {
+  const n = (db.prepare("SELECT count(*) AS n FROM jobs WHERE machine_id=? AND state='leased'").get(machineId) as { n: number }).n;
+  return n > 0 ? 'running' : 'ready';
+}
+
+/** Saves what the machine says about itself and its providers, and answers which of its jobs it may go on with. */
+export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, now: number, leaseMs: number): { response: HelloResponse; stateChanged: boolean } {
+  return transaction(db, () => {
+    const before = (db.prepare('SELECT state FROM machines WHERE id=?').get(machineId) as { state: string }).state;
+    db.prepare('UPDATE machines SET cores=?, mem_mb=?, labels=?, version=?, os=?, last_seen_at=? WHERE id=?')
+      .run(req.cores, req.mem_mb, JSON.stringify(req.labels ?? []), req.version, req.os, now, machineId);
+    for (const p of req.providers) {
+      const row = db.prepare('SELECT id FROM providers WHERE kind=?').all(p.kind) as { id: string }[];
+      for (const { id } of row) {
+        db.prepare(`INSERT INTO machine_providers (machine_id, provider_id, ok, checked_at, note_tech, note_plain) VALUES (?,?,?,?,?,?)
+          ON CONFLICT(machine_id, provider_id) DO UPDATE SET ok=excluded.ok, checked_at=excluded.checked_at, note_tech=excluded.note_tech, note_plain=excluded.note_plain`)
+          .run(machineId, id, p.ok ? 1 : 0, now, p.tech, p.plain);
+      }
+    }
+    // A job it says it is running is its own while the lease still holds; anything else it must drop.
+    const resume: string[] = [], discard: string[] = [];
+    for (const { job_id } of req.in_flight) {
+      const j = getJob(db, job_id);
+      if (j && j.machine_id === machineId && j.state === 'leased') resume.push(job_id); else discard.push(job_id);
+    }
+    extendLeases(db, machineId, resume, now, leaseMs);
+    const state = machineState(db, machineId);
+    db.prepare('UPDATE machines SET state=? WHERE id=?').run(state, machineId);
+    return { response: { machine_id: machineId, heartbeat_s: HEARTBEAT_SECONDS, lease_s: Math.round(leaseMs / 1000) || LEASE_SECONDS, resume, discard }, stateChanged: before !== state };
+  });
+}
+
+/** Extends the leases of the jobs the machine is running and tells it to stop any that are no longer its own. */
+export function heartbeat(db: DatabaseSync, machineId: string, running: string[], now: number, leaseMs: number): { commands: Command[]; stateChanged: boolean } {
+  return transaction(db, () => {
+    const before = (db.prepare('SELECT state FROM machines WHERE id=?').get(machineId) as { state: string }).state;
+    const kept = new Set(extendLeases(db, machineId, running, now, leaseMs));
+    const commands: Command[] = running.filter((id) => !kept.has(id)).map((id) => ({ type: 'stop', job_id: id, why: 'The server no longer holds this job for this machine, so it was handed back.' }));
+    const state = machineState(db, machineId);
+    db.prepare('UPDATE machines SET last_seen_at=?, state=? WHERE id=?').run(now, state, machineId);
+    return { commands, stateChanged: before !== state };
+  });
+}

@@ -76,6 +76,25 @@ const T = {
     plain: () => 'The main line was failing its tests, so this task was put back in the queue until that is fixed. It does not count against the task.',
   },
 
+  // The build ended without a usable change (no commit, or the engineer's run failed). Counted, like a failed check.
+  // tech: why.  plain: n.
+  build_failed: {
+    tech: (p) => `${attempt(p.n)} build failed: ${text(p.why, 'no result')}`,
+    plain: (p) => `${attempt(p.n)} did not produce a usable change, so it counts as a failed try. It goes back to be done again.`,
+  },
+
+  // ---------- what the team did (events.text) ----------
+  // tech: sha, n.  plain: n, reviewed.
+  merged: {
+    tech: (p) => `merged${p.sha ? ` ${text(p.sha, '').slice(0, 12)}` : ''} on attempt ${count(p.n) ?? '?'}`,
+    plain: (p) => `${attempt(p.n)} passed its tests${p.reviewed === false ? '' : ' and the review'}, and the change is now part of the project.`,
+  },
+  // The question asked when a task used up its tries. tech: n, last.  plain: n.
+  question_attempts_cap: {
+    tech: (p) => `attempt cap reached after ${count(p.n) ?? '?'} counted attempts${p.last ? `; last: ${text(p.last, '')}` : ''}`,
+    plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working. Tell them what to try next, or drop the task.`,
+  },
+
   // ---------- why something waits (phases.cause) ----------
   // tech: ahead, minutes.  plain: ahead, minutes.
   waiting_start: {

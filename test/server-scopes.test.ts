@@ -22,15 +22,19 @@ const SOMETHING_DELETE: Call = ['DELETE', '/api/assign-rules/x'];
 const RUNNER_GET: Call = ['GET', '/api/runner/jobs'];
 const RUNNER_POST: Call = ['POST', '/api/runner/heartbeat'];
 const RUNNER_PUT: Call = ['PUT', '/api/runner/jobs/j1/log'];
+const RUNNER_HELLO: Call = ['POST', '/api/runner/hello'];
+const RUNNER_CLAIM: Call = ['POST', '/api/runner/claim'];
+const RUNNER_EVENTS: Call = ['POST', '/api/runner/jobs/j1/events'];
+const RUNNER_FINISH: Call = ['POST', '/api/runner/jobs/j1/finish'];
 
 /** What each level may call. The single table the tests hold tokenMay to. */
 const ALLOWED: Record<string, Call[]> = {
   read: [ME, WHOAMI, SOMETHING_GET],
   operate: [ME, WHOAMI, PREFS, UNDO, SOMETHING_GET, SOMETHING_POST, SOMETHING_DELETE],
   full: [ME, WHOAMI, PREFS, UNDO, SOMETHING_GET, SOMETHING_POST, SOMETHING_DELETE, STREAM_LIST, TOKENS_LIST, TOKENS_MAKE, TOKENS_REVOKE, BACKUP_MAKE, PASSWORD_CHANGE, SETTINGS_GET, SETTINGS_SET],
-  runner: [RUNNER_GET, RUNNER_POST, RUNNER_PUT],
+  runner: [RUNNER_GET, RUNNER_POST, RUNNER_PUT, RUNNER_HELLO, RUNNER_CLAIM, RUNNER_EVENTS, RUNNER_FINISH],
 };
-const EVERYTHING: Call[] = [ME, WHOAMI, STREAM_LIST, PREFS, UNDO, TOKENS_LIST, TOKENS_MAKE, TOKENS_REVOKE, BACKUP_MAKE, PASSWORD_CHANGE, SETTINGS_GET, SETTINGS_SET, SOMETHING_GET, SOMETHING_POST, SOMETHING_DELETE, RUNNER_GET, RUNNER_POST, RUNNER_PUT];
+const EVERYTHING: Call[] = [ME, WHOAMI, STREAM_LIST, PREFS, UNDO, TOKENS_LIST, TOKENS_MAKE, TOKENS_REVOKE, BACKUP_MAKE, PASSWORD_CHANGE, SETTINGS_GET, SETTINGS_SET, SOMETHING_GET, SOMETHING_POST, SOMETHING_DELETE, RUNNER_GET, RUNNER_POST, RUNNER_PUT, RUNNER_HELLO, RUNNER_CLAIM, RUNNER_EVENTS, RUNNER_FINISH];
 
 test('tokenMay: each level may make exactly its own calls', () => {
   for (const scope of TOKEN_SCOPES) {
@@ -197,4 +201,18 @@ test('only a full token may change the password, and wrong passwords through a t
   assert.equal((await s.withToken(operate, 'POST', '/api/auth/change-password', { current: PASSWORD, next: 'another long password' })).status, 403);
   for (let i = 0; i < 5; i++) assert.equal((await s.withToken(full, 'POST', '/api/auth/change-password', { current: 'wrong', next: 'another long password' })).status, 401);
   assert.equal((await s.withToken(full, 'POST', '/api/auth/change-password', { current: PASSWORD, next: 'another long password' })).status, 429);
+});
+
+test('the join route needs no login (the machine has no token yet), and nothing else under /api/runner is open', async (t) => {
+  const s = setup(); t.after(s.close);
+  const noCode = await s.read(await s.raw('/api/runner/join', { method: 'POST', body: {} }));
+  assert.equal(noCode.status, 400, 'it asks for a code, not for a login');
+  assert.equal((await s.read(await s.raw('/api/runner/hello', { method: 'POST', body: {} }))).status, 401);
+  assert.equal((await s.read(await s.raw('/api/runner/jobs/j1/finish', { method: 'POST', body: {} }))).status, 401);
+  assert.equal((await s.read(await s.raw('/api/runner/join', { method: 'GET' }))).status, 401, 'only the POST is open');
+  // The join route still gets the security headers and the cross-site block.
+  const res = await s.raw('/api/runner/join', { method: 'POST', body: {} });
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  const cross = await s.read(await s.raw('/api/runner/join', { method: 'POST', body: {}, headers: { origin: 'https://evil.example' } }));
+  assert.equal(cross.status, 403);
 });
