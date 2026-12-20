@@ -1,0 +1,48 @@
+// The Now board's five columns (docs/design/screens.md "Now"). Pure: the caller passes the start of the day, so there is
+// no clock here. The server words the status and problem lines; this only sorts cards into columns and keeps their order.
+import type { Words } from './api.ts';
+import type { Stage } from './flow.ts';
+import type { Priority } from './pick.ts';
+
+export interface BoardCard {
+  id: string;
+  stage: Stage;
+  priority: Priority;
+  title: string;
+  projectName: string;
+  /** What is happening and for how long. */
+  status: Words;
+  /** Why the last attempt failed, when it did. */
+  problem?: Words;
+  /** Epoch ms, set once merged. */
+  mergedAt?: number;
+}
+
+export type ColumnKey = 'ready' | 'building' | 'tests' | 'review' | 'merged';
+export interface BoardColumn { key: ColumnKey; name: string; cards: BoardCard[] }
+
+const COLUMNS: readonly { key: ColumnKey; name: string }[] = [
+  { key: 'ready', name: 'Ready' },
+  { key: 'building', name: 'Building' },
+  { key: 'tests', name: 'Tests' },
+  { key: 'review', name: 'Review' },
+  { key: 'merged', name: 'Merged today' },
+];
+
+// Ideas still being shaped, held tasks and dropped ones are not on the board. Merging is the end of Review.
+const COLUMN_OF: Record<Stage, ColumnKey | null> = {
+  triage: null, ready: 'ready', building: 'building', tests: 'tests', review: 'review', merging: 'review', merged: 'merged', held: null, dropped: null,
+};
+
+/** All five columns, empty ones included. A merged card counts only if it merged at or after `startOfDay`. */
+export function boardColumns(cards: readonly BoardCard[], startOfDay: number): BoardColumn[] {
+  const shown = cards.filter((c) => c.stage !== 'merged' || (c.mergedAt !== undefined && c.mergedAt >= startOfDay));
+  return COLUMNS.map((col) => ({ ...col, cards: shown.filter((c) => COLUMN_OF[c.stage] === col.key) }));
+}
+
+export const PRIORITY_LETTER: Record<Priority, { letter: 'C' | 'H' | 'M' | 'L'; word: string }> = {
+  critical: { letter: 'C', word: 'Critical' },
+  high: { letter: 'H', word: 'High' },
+  medium: { letter: 'M', word: 'Medium' },
+  low: { letter: 'L', word: 'Low' },
+};
