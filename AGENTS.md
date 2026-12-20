@@ -30,7 +30,7 @@ three references for everything; check them before designing anything new.
 
 ## Done means
 
-`npm run typecheck`, `node --test test/` and `npm run build` all pass, and you ran them yourself.
+`npm run typecheck`, `npm test` and `npm run build` all pass, and you ran them yourself.
 
 ## Where things come from
 

@@ -30,7 +30,7 @@ Other settings, all optional: `PORT` (default 3210), `HOST`, `VIBMNGR_SESSION_DA
 
 ```
 npm run typecheck
-node --test test/
+npm test
 ```
 
 Server tests only: `node --test test/server-*.test.ts`.
