@@ -1,7 +1,8 @@
 # Rules for coding agents
 
 Read `docs/PRODUCT.md` (what this is), `docs/ARCHITECTURE.md` (how it is built, and the task list) and, for anything a
-person sees, `docs/UX.md` and `docs/design/screens.md` (every screen with its exact words).
+person sees, `docs/UX.md` and `docs/design/screens.md` (every screen with its exact words). `docs/REFERENCES.md` names the owner's
+three references for everything; check them before designing anything new.
 
 ## Layout
 
