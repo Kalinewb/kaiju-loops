@@ -2,7 +2,7 @@
 // and is counted (Pareto), one filled button per card (Von Restorff), at most three answers before "Show all" (Hick),
 // large targets, full width on a phone (Fitts). No confirmation dialogs: whoever mounts this offers Undo.
 import { useId, useState } from 'react';
-import type { OpenQuestion, QuestionKind } from '../../../../server/routes/questions.ts';
+import type { OpenQuestion, QuestionKind } from '../../../../shared/questions.ts';
 import { Button } from '../../components/Button.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { Words } from '../../components/Words.tsx';

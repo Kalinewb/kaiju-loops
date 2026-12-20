@@ -17,6 +17,7 @@ import { engineContext } from './engine/context.ts';
 import type { EngineContext } from './engine/context.ts';
 import { feedbackRoutes } from './routes/feedback.ts';
 import { nowRoutes } from './routes/now.ts';
+import { questionRoutes } from './routes/questions.ts';
 import { runnerJoinRoute, runnerRoutes } from './routes/runner.ts';
 
 export interface AppOptions {
@@ -80,6 +81,7 @@ export function createApp(o: AppOptions) {
 
   // ---------- the Now screen ----------
   nowRoutes(app, engine);
+  questionRoutes(app, engine); // "Needs you" on it
 
   app.all('/api/*', (c) => c.json({ error: 'This address is not part of VibMngr. If a program sent it, update that program or check the address it uses.' }, 404));
 

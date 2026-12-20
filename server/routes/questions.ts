@@ -5,8 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
-import type { Words } from '../../shared/api.ts';
-import type { QuestionSpec } from '../../shared/flow.ts';
+import type { OpenQuestion, QuestionChoice, QuestionKind } from '../../shared/questions.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { inTransaction, setPhase } from '../engine/apply.ts';
@@ -14,24 +13,7 @@ import type { EngineContext } from '../engine/context.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 
-export type QuestionKind = QuestionSpec['kind'];
-export type QuestionChoice = QuestionSpec['choices'][number];
-
-/** One open question, as GET /api/questions sends it. */
-export interface OpenQuestion {
-  id: string;
-  kind: QuestionKind;
-  /** The project's name, when the question belongs to one. */
-  project: string | null;
-  taskId: string | null;
-  taskTitle: string | null;
-  /** What stands still until this is answered. */
-  blocks: string | null;
-  body: Words;
-  choices: QuestionChoice[];
-  /** False while a task is on hold for this question: without the question nothing could release it. */
-  canDismiss: boolean;
-}
+export type { OpenQuestion, QuestionChoice, QuestionKind };
 
 export const NOT_THERE = 'That question is not there any more, so nothing was changed. Reload the page to see what needs you.';
 export const ALREADY_ANSWERED = 'This question was already answered, so nothing was changed.';
