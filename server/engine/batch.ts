@@ -1,0 +1,155 @@
+// The batch run: the whole test suite on a project's main line (docs/ARCHITECTURE.md sections 3 and 5). This file
+// decides when one is due, starts its row and records what it found. Ported from the server-side rules of the loop's
+// nightly.sh (batch_due and the red file). Running the tests, holding other work and reverting are other code. The time
+// is always passed in; nothing here reads a clock.
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { Words } from '../../shared/api.ts';
+import { parseExpect } from '../../shared/runner-api.ts';
+import type { CheckSpec, ProjectStage } from '../../shared/runner-api.ts';
+import { words } from '../../shared/words.ts';
+import { record } from '../changes.ts';
+import { transaction } from '../db.ts';
+import { getTask, setPhase } from './apply.ts';
+
+/** The loop's BATCH_MERGES and BATCH_AGE, for a project with no loop row (the table's own defaults). */
+const DEFAULT_MERGES = 5;
+const DEFAULT_AGE_S = 6 * 3600;
+/** While the main line is red and nothing merges, it is tested again after this long, in case the cause was outside the code. */
+export const RED_RETRY_MS = 6 * 3600_000;
+
+/** One command that failed on the main line. */
+export interface BatchFailure { cmd: string; expect?: string; exit: number | null }
+export type BatchOutcome =
+  | { result: 'green' }
+  | { result: 'red'; failures: BatchFailure[] }
+  /** The tests could not be run, which says nothing about the code. */
+  | { result: 'not_run' };
+
+export interface Applied {
+  /** ignored: there is no such batch, or it had already ended. */
+  outcome: 'green' | 'red' | 'not_run' | 'ignored';
+  /** The repair task this result created. */
+  repairTaskId?: string;
+  /** True when this green result ended a red main line. */
+  turnedGreen?: boolean;
+}
+
+interface Params { project?: string; since?: string }
+
+const WORDS = {
+  green_main: {
+    tech: (p: Params) => `main line green again${p.since ? ` · was red since ${p.since}` : ''}`,
+    plain: (p: Params) => `${p.project}: the tests pass again on its main line. Work goes on as usual.`,
+  },
+  repair_task: {
+    tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',
+    plain: () => 'The tests fail on the main line. Find what broke them and make them pass again.',
+  },
+} satisfies Record<string, { tech(p: Params): string; plain(p: Params): string }>;
+
+export type BatchCode = keyof typeof WORDS;
+export const BATCH_CODES = Object.keys(WORDS) as BatchCode[];
+
+export function batchWords(code: BatchCode, params: Params = {}): Words & { code: BatchCode } {
+  return { code, tech: WORDS[code].tech(params), plain: WORDS[code].plain(params) };
+}
+
+/** The time of day on the server, as a person reads it. */
+const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+interface ProjectRow { id: string; key: string; name: string; stage: ProjectStage; red_since: number | null }
+interface BatchRow { id: string; project_id: string; sha: string; started_at: number; ended_at: number | null }
+
+const projectRow = (db: DatabaseSync, id: string) =>
+  db.prepare('SELECT id, key, name, stage, red_since FROM projects WHERE id=?').get(id) as ProjectRow | undefined;
+
+const running = (db: DatabaseSync, projectId: string) =>
+  db.prepare('SELECT 1 FROM batches WHERE project_id=? AND ended_at IS NULL').get(projectId) !== undefined;
+
+/** Is it time to run the whole suite on this project's main line? Never while a run is going. */
+export function isBatchDue(db: DatabaseSync, projectId: string, now: number): boolean {
+  const project = projectRow(db, projectId);
+  if (!project || running(db, projectId)) return false;
+  const red = project.red_since !== null;
+  // A run that could not run has no result, so it does not count: the one before it still does.
+  const last = db.prepare('SELECT sha, started_at, ended_at FROM batches WHERE project_id=? AND result IS NOT NULL ORDER BY ended_at DESC, started_at DESC LIMIT 1').get(projectId) as
+    { sha: string; started_at: number; ended_at: number } | undefined;
+  // A merge made while that run was going is not in the commit it tested, so it counts from the run's start.
+  const { n } = db.prepare('SELECT count(*) AS n FROM tasks WHERE project_id=? AND merged_at >= ? AND merged_sha IS NOT ?')
+    .get(projectId, last?.started_at ?? 0, last?.sha ?? '') as { n: number };
+  // As in the loop: with no run on record there is nothing to wait for.
+  if (!last) return red || n > 0;
+  if (red) return n > 0 || now - last.ended_at >= RED_RETRY_MS;
+  const loop = db.prepare('SELECT batch_merges, batch_age_s FROM loops WHERE project_id=?').get(projectId) as { batch_merges: number; batch_age_s: number } | undefined;
+  return n >= (loop?.batch_merges ?? DEFAULT_MERGES) || (n > 0 && now - last.ended_at >= (loop?.batch_age_s ?? DEFAULT_AGE_S) * 1000);
+}
+
+/** Writes the row of a run on `sha` and returns its id, or null when the project has a run going or is not there. */
+export function startBatch(db: DatabaseSync, projectId: string, sha: string, now: number): string | null {
+  return transaction(db, () => {
+    if (!projectRow(db, projectId) || running(db, projectId)) return null;
+    const green = db.prepare("SELECT sha FROM batches WHERE project_id=? AND result='green' ORDER BY ended_at DESC, started_at DESC LIMIT 1").get(projectId) as { sha: string } | undefined;
+    const id = randomUUID();
+    db.prepare('INSERT INTO batches (id, project_id, sha, from_sha, started_at) VALUES (?,?,?,?,?)').run(id, projectId, sha, green?.sha ?? null, now);
+    return id;
+  });
+}
+
+function event(db: DatabaseSync, at: number, projectId: string, taskId: string | null, kind: 'red' | 'green', text: Words & { code: string }, data: object) {
+  db.prepare("INSERT INTO events (id, at, project_id, task_id, actor_kind, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,?,'system',?,?,?,?,'template',?)")
+    .run(randomUUID(), at, projectId, taskId, kind, text.code, text.tech, text.plain, JSON.stringify(data));
+}
+
+/** The one repair task for a red main line, unless one is still open. Its checks are what failed, so it is ready. */
+function createRepair(db: DatabaseSync, project: ProjectRow, batchId: string, failures: BatchFailure[], now: number): string | undefined {
+  if (db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND kind='repair' AND stage NOT IN ('merged','dropped')").get(project.id)) return undefined;
+  const checks: CheckSpec[] = [...new Map(failures.map((f) => [f.cmd, { cmd: f.cmd, expect: f.expect && parseExpect(f.expect) ? f.expect : 'exit0' }])).values()];
+  const { seq } = db.prepare('SELECT coalesce(max(seq), 0) + 1 AS seq FROM tasks WHERE project_id=?').get(project.id) as { seq: number };
+  const id = `${project.key}-${seq}`;
+  const why = words('priority_repair');
+  db.prepare(`INSERT INTO tasks (id, project_id, seq, title, body, kind, source, source_ref, stage, stage_since, priority,
+      priority_reason_code, priority_reason_tech, priority_reason_plain, priority_reason_plain_by, checks, created_at, updated_at)
+    VALUES (?,?,?,'Repair the main line',?,'repair','batch',?,'ready',?,'critical',?,?,?,'template',?,?,?)`)
+    .run(id, project.id, seq, batchWords('repair_task').plain, batchId, now, why.code, why.tech, why.plain, JSON.stringify(checks), now, now);
+  const task = getTask(db, id)!;
+  setPhase(db, task, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, now);
+  record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: id, before: null, after: task });
+  return id;
+}
+
+/**
+ * Records what a run found, in one transaction. A run that could not run is closed without a result, so that it is due
+ * again; the project stays as it was. A second result for the same run changes nothing.
+ */
+export function applyBatchResult(db: DatabaseSync, batchId: string, outcome: BatchOutcome, now: number): Applied {
+  // A red result must name what failed: the repair task's checks are those commands.
+  if (outcome.result === 'red' && !outcome.failures.length) throw new Error('a red batch result must name at least one failing command');
+  return transaction(db, (): Applied => {
+    const batch = db.prepare('SELECT id, project_id, sha, started_at, ended_at FROM batches WHERE id=?').get(batchId) as BatchRow | undefined;
+    if (!batch || batch.ended_at !== null) return { outcome: 'ignored' };
+    if (outcome.result === 'not_run') {
+      db.prepare('UPDATE batches SET ended_at=? WHERE id=?').run(now, batchId);
+      return { outcome: 'not_run' };
+    }
+    const failures = outcome.result === 'red' ? outcome.failures : [];
+    db.prepare('UPDATE batches SET ended_at=?, result=?, failures=? WHERE id=?').run(now, outcome.result, JSON.stringify(failures), batchId);
+    const project = projectRow(db, batch.project_id)!;
+    const data = { batch_id: batchId, sha: batch.sha };
+
+    if (outcome.result === 'green') {
+      if (project.red_since === null) return { outcome: 'green' };
+      db.prepare('UPDATE projects SET red_since=NULL, red_code=NULL, red_tech=NULL, red_plain=NULL, red_plain_by=NULL WHERE id=?').run(project.id);
+      event(db, now, project.id, null, 'green', batchWords('green_main', { project: project.name, since: clock(project.red_since) }), data);
+      return { outcome: 'green', turnedGreen: true };
+    }
+
+    const since = project.red_since ?? now;
+    const text = words(`red_main_${project.stage}`, { project: project.name, since: clock(since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; ') });
+    db.prepare("UPDATE projects SET red_since=?, red_code=?, red_tech=?, red_plain=?, red_plain_by='template' WHERE id=?")
+      .run(since, text.code, text.tech, text.plain, project.id);
+    const repairTaskId = project.stage === 'development' ? createRepair(db, project, batchId, failures, now) : undefined;
+    event(db, now, project.id, repairTaskId ?? null, 'red', text, { ...data, failing: failures.length });
+    return { outcome: 'red', ...(repairTaskId ? { repairTaskId } : {}) };
+  });
+}
