@@ -15,6 +15,7 @@ import type { DailyCopies } from './daily-copies.ts';
 import type { ManualCopy } from './backup.ts';
 import { engineContext } from './engine/context.ts';
 import type { EngineContext } from './engine/context.ts';
+import { feedbackRoutes } from './routes/feedback.ts';
 import { runnerJoinRoute, runnerRoutes } from './routes/runner.ts';
 
 export interface AppOptions {
@@ -72,6 +73,9 @@ export function createApp(o: AppOptions) {
     if (!o.copyNow) throw new HttpError(503, 'VibMngr was started without a place for safety copies, so no copy was made. Ask whoever set up VibMngr to start it the usual way.');
     return c.json({ ok: true, name: basename(o.copyNow()) }, 201);
   });
+
+  // ---------- what the owner sends: ideas and feedback ----------
+  feedbackRoutes(app, engine);
 
   app.all('/api/*', (c) => c.json({ error: 'This address is not part of VibMngr. If a program sent it, update that program or check the address it uses.' }, 404));
 
