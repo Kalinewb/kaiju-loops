@@ -12,7 +12,7 @@ const DEFAULT_IDENTITY: Record<string, string> = {
 export function gitEnv(extra: Record<string, string> = {}): Record<string, string> {
   const identity: Record<string, string> = {};
   for (const [k, v] of Object.entries(DEFAULT_IDENTITY)) if (!process.env[k]) identity[k] = v;
-  return { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'true', ...identity, ...extra };
+  return { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'true', ...identity, ...extra, GIT_NO_REPLACE_OBJECTS: '1' };
 }
 
 /** How long the output of a program that has ended (or been stopped) gets to drain before what still holds it is stopped. */

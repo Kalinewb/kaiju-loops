@@ -180,6 +180,16 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
 }
 
 const MAX_DIFF = 120_000;
+/** Far above MAX_DIFF, so a diff that was cut by the read can never look short enough. */
+const READ_DIFF_BYTES = 64 * 1024 * 1024;
+
+const kb = (n: number) => `${Math.ceil(n / 1000).toLocaleString('en-US')} KB`;
+
+/** What a reviewer says about a change it could not read in full: it does not pass. */
+function tooBig(size: number): ReviewResult {
+  const text = `The change is ${kb(size)} of differences and the reviewer can read at most ${kb(MAX_DIFF)} in full. Make the change smaller, for example by leaving out generated files.`;
+  return { outcome: 'ok', verdict: { pass: false, blocking: 1, findings: [{ severity: 'blocking', text }], summary: 'This change is too big for the reviewer to read in full, so it was not passed.' } };
+}
 
 export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewResult> {
   const chosen = pick(env, p.role);
@@ -187,8 +197,12 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
   const ref = project(p);
   const wt = await ensureWorktree(env.home, ref, p.task.id, p.attempt.n, p.head_sha);
   const base = p.base_sha || (await git(wt.dir, ['merge-base', p.head_sha, `refs/remotes/origin/${p.project.main_branch}`])).out;
-  const diff = (await git(wt.dir, ['diff', `${base}`, p.head_sha])).out;
-  const prompt = [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), '', 'The change:', '```diff', diff.length > MAX_DIFF ? `${diff.slice(0, MAX_DIFF)}\n... (cut: the diff is longer)` : diff, '```'].join('\n');
+  const diff = (await git(wt.dir, ['diff', `${base}`, p.head_sha], { maxBytes: READ_DIFF_BYTES })).out;
+  if (diff.length > MAX_DIFF) {
+    await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+    return tooBig(diff.length);
+  }
+  const prompt = [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), '', 'The change:', '```diff', diff, '```'].join('\n');
   const res = await runRole(env, 'review', chosen.adapter, {
     cwd: wt.dir, system: REVIEWER, prompt, model: chosen.model, effort: p.role.effort,
     access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: REVIEW_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
