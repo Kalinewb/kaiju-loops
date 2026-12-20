@@ -53,6 +53,38 @@ const DENIED = [
   'Read(~/.claude/.credentials.json)',
 ];
 
+/**
+ * When the folder is a linked worktree: its own git folder (<clone>/worktrees/<name>) and the clone's git folder. Read
+ * from the two files git keeps for this, before the run starts and so before the run could change them.
+ */
+function linkedWorktree(folder: string): { own: string; clone: string } | undefined {
+  try {
+    const own = resolve(folder, /^gitdir: (.+)/.exec(readFileSync(join(folder, '.git'), 'utf8'))![1]!);
+    return { own, clone: resolve(own, readFileSync(join(own, 'commondir'), 'utf8').trim()) };
+  } catch {
+    return undefined; // not a repository, or one that keeps its git folder inside itself
+  }
+}
+
+/**
+ * What the run's commands may write. A commit in a linked worktree writes into the clone, outside the working folder, so
+ * a run that changes files gets those folders too, and no more of the clone: its config and hooks make git start
+ * programs, and the runner runs git there later. They are also named as closed, with the files that say where the git
+ * folders are, because /tmp is open and may hold them. A reading run has the whole clone closed.
+ */
+function writesFor(access: Access, cwd: string): { allowWrite: string[]; denyWrite?: string[] } {
+  const allowWrite = [...access.writable, '/tmp'];
+  const git = linkedWorktree(cwd);
+  // Claude Code's sandbox lets commands write to the working folder unless told otherwise.
+  if (access.mode === 'read') return { allowWrite, denyWrite: [cwd, ...(git ? [git.clone] : [])] };
+  if (!git || !access.writable.includes(cwd)) return { allowWrite };
+  const { own, clone } = git;
+  return {
+    allowWrite: [...allowWrite, join(clone, 'objects'), join(clone, 'refs'), join(clone, 'logs'), own],
+    denyWrite: [join(clone, 'config'), join(clone, 'hooks'), join(cwd, '.git'), join(own, 'commondir'), join(own, 'gitdir')],
+  };
+}
+
 /** The settings file of one run: what Claude Code may touch, from the run's Access. */
 function settingsFor(access: Access, cwd: string): object {
   const has = (tool: Access['tools'][number]) => access.tools.includes(tool);
@@ -64,11 +96,7 @@ function settingsFor(access: Access, cwd: string): object {
       allowUnsandboxedCommands: false,
       // Without the shell tool this must be off: it would let sandboxed commands run anyway.
       autoAllowBashIfSandboxed: has('shell'),
-      filesystem: {
-        allowWrite: [...access.writable, '/tmp'],
-        // Claude Code's sandbox lets commands write to the working folder unless told otherwise.
-        ...(access.mode === 'read' && { denyWrite: [cwd] }),
-      },
+      filesystem: writesFor(access, cwd),
       // An empty list is no network. There is no entry for "any host", so with network the list is left to Claude
       // Code: the web tool is then allowed, and shell commands reach only hosts the machine's own settings name.
       ...(!access.network && { network: { allowedDomains: [] } }),
