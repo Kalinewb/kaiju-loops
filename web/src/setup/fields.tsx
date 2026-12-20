@@ -1,0 +1,302 @@
+// One control per input type of the settings model (shared/setup-schema.ts), and the state the wizard and the page
+// share, so the same input gives the same change from both. A change is applied at once: a choice when it is made, typed
+// text when the field is left or Enter is pressed. There is no Save button and no confirmation; the screen that shows
+// the form offers Undo. UX: chunking, and few choices at a time (Hick's Law: the rest waits behind "More settings").
+import { useId, useReducer, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import { TEAM_MAX, isShown, validateChange, valueOf } from '../../../shared/setup-schema.ts';
+import type { Choices, Option, Problem, SettingValue, SettingsChange, SetupField, SetupKind, TeamMember } from '../../../shared/setup-schema.ts';
+import { Button } from '../components/Button.tsx';
+import { Field } from '../components/Field.tsx';
+import { SelectCard } from '../components/SelectCard.tsx';
+import { useMode } from '../lib/mode.ts';
+
+/** What the wizard and the page are given. Give them a `key` per record, so a half-typed value never moves to another. */
+export interface SettingsProps {
+  kind: SetupKind;
+  /** The stored record. A key that is missing shows its default. */
+  values: Readonly<Record<string, unknown>>;
+  /** The machines, providers and presets to choose from. */
+  choices?: Choices;
+  /** Only what changed. Answer (or resolve to) false when it was not saved, and the stored value comes back. */
+  onChange: (change: SettingsChange) => unknown;
+}
+
+/** A date input's day, as the last moment of that day here: "finish by Friday" includes Friday. */
+function endOfDay(day: string): number | string {
+  const m = /^([1-9]\d{3})-(\d\d)-(\d\d)$/.exec(day);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59, 999).getTime() : day;
+}
+function dayOf(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** What was typed, as a stored value. Anything unreadable is passed on as text, for the check to refuse. */
+function parse(field: SetupField, raw: string): unknown {
+  if (field.input === 'list') return raw.split('\n');
+  if (field.input === 'date') return endOfDay(raw);
+  if (field.input !== 'number' || raw.trim() === '') return raw;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return raw;
+  return field.scale ? Math.round(n * field.scale) : n;
+}
+
+function format(field: SetupField, value: SettingValue): string {
+  if (value === null) return '';
+  if (field.input === 'list') return (value as string[]).join('\n');
+  if (field.input === 'date') return dayOf(value as number);
+  if (field.input === 'number' && field.scale) return String((value as number) / field.scale);
+  return String(value);
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+interface Store {
+  /** Typed and not yet applied. */
+  typed: Map<string, string>;
+  /** Applied, and not yet seen in `values`. `base` is what was stored at the time. */
+  sent: Map<string, { value: SettingValue; base: unknown }>;
+  errors: Map<string, Problem>;
+}
+
+export function useSettings({ kind, values, choices, onChange }: SettingsProps) {
+  // A ref, not state: leaving a field and pressing Next arrive before the next draw, and must not send twice.
+  const store = useRef<Store>({ typed: new Map(), sent: new Map(), errors: new Map() }).current;
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+
+  // Once the stored value moves (the save arrived, or Undo), it is what counts.
+  for (const [key, s] of store.sent) if (!same(values[key], s.base)) store.sent.delete(key);
+
+  const value = (field: SetupField): SettingValue => {
+    const s = store.sent.get(field.key);
+    return s ? s.value : valueOf(field, values);
+  };
+  const allValues = (): Record<string, unknown> => ({ ...values, ...Object.fromEntries([...store.sent].map(([k, s]) => [k, s.value])) });
+
+  const check = (field: SetupField, raw: unknown) => validateChange(kind, { [field.key]: raw }, { choices, now: Date.now() });
+
+  /** Checks one value and, when it is new, sends it. False when it was refused. */
+  function apply(field: SetupField, raw: unknown): boolean {
+    const { key } = field;
+    const result = check(field, raw);
+    if (!result.ok) { store.errors.set(key, result.errors[key]); redraw(); return false; }
+    store.typed.delete(key);
+    store.errors.delete(key);
+    const next = result.change[key];
+    if (!same(next, value(field))) {
+      const mine = { value: next, base: values[key] };
+      store.sent.set(key, mine);
+      const notSaved = () => { if (store.sent.get(key) === mine) { store.sent.delete(key); redraw(); } };
+      const answer = onChange({ [key]: next });
+      if (answer === false) notSaved();
+      else if (answer instanceof Promise) answer.then((ok) => { if (ok === false) notSaved(); }, notSaved);
+    }
+    redraw();
+    return true;
+  }
+
+  const commit = (field: SetupField): boolean => {
+    const raw = store.typed.get(field.key);
+    return raw === undefined ? true : apply(field, parse(field, raw));
+  };
+
+  const shown = (field: SetupField) => isShown(kind, field, allValues());
+
+  return {
+    choices,
+    value,
+    shown,
+    text: (field: SetupField) => store.typed.get(field.key) ?? format(field, value(field)),
+    error: (field: SetupField) => store.errors.get(field.key),
+    type: (field: SetupField, raw: string) => { store.typed.set(field.key, raw); redraw(); },
+    commit,
+    choose: apply,
+    /** Applies what is still being typed. A field that is out of the picture is left alone. */
+    flush: (fields: readonly SetupField[]) => fields.filter(shown).forEach(commit),
+    /** Applies what is typed and marks what is still missing. True when these fields may be left behind. */
+    complete(fields: readonly SetupField[]): boolean {
+      let fine = true;
+      // Hidden fields never hold anyone back: there would be nothing on screen to put right.
+      for (const field of fields.filter(shown)) {
+        if (!commit(field)) { fine = false; continue; }
+        const result = field.validation.required ? validateChange(kind, { [field.key]: value(field) }, { choices }) : null;
+        if (result && !result.ok) { store.errors.set(field.key, result.errors[field.key]); fine = false; }
+      }
+      redraw();
+      return fine;
+    },
+  };
+}
+
+export type Settings = ReturnType<typeof useSettings>;
+
+/** An option's words, with another field's number filled in where it asks for one. */
+function optionLabel(option: Option, settings: Settings, fields: readonly SetupField[]): string {
+  return option.label.replace(/\{(\w+)\}/g, (_, key: string) => {
+    const other = fields.find((f) => f.key === key)!;
+    return String(settings.value(other));
+  });
+}
+
+function ChoiceControl({ field, settings, fields, error }: ControlProps) {
+  const name = useId();
+  const note = `${name}-note`;
+  const current = settings.value(field);
+  const options = (field.optionsFrom ? settings.choices?.[field.optionsFrom] : field.options) ?? [];
+  return (
+    <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0" aria-describedby={note}>
+      <legend className="p-0 font-medium">{field.label}</legend>
+      <p id={note} role={error ? 'alert' : undefined} className={error ? 'text-sm text-bad' : 'text-sm text-mut'}>{error ?? field.help}</p>
+      {options.length === 0 && <p className="text-mut">Nothing to choose yet.</p>}
+      <div className={field.input === 'cards' ? 'grid gap-3 wide:grid-cols-2' : 'flex flex-wrap gap-x-6'}>
+        {options.map((o) => (field.input === 'cards' ? (
+          <SelectCard key={o.value} name={name} value={String(o.value)} checked={current === o.value} title={optionLabel(o, settings, fields)} onSelect={() => settings.choose(field, o.value)}>
+            {o.help}
+          </SelectCard>
+        ) : (
+          <label key={o.value} className="flex min-h-target cursor-pointer items-center gap-2">
+            <input type="radio" name={name} value={String(o.value)} checked={current === o.value} onChange={() => settings.choose(field, o.value)} />
+            {optionLabel(o, settings, fields)}
+          </label>
+        )))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** The people of a preset: one row each, with how many, and a list to add from. */
+function TeamControl({ field, settings, error }: ControlProps) {
+  const id = useId();
+  const team = settings.value(field) as TeamMember[];
+  const name = (template: string) => field.options!.find((o) => o.value === template)?.label ?? 'A person';
+  const rest = field.options!.filter((o) => !team.some((m) => m.template === o.value));
+  const set = (next: TeamMember[]) => settings.choose(field, next);
+  return (
+    <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0" aria-describedby={`${id}-note`}>
+      <legend className="p-0 font-medium">{field.label}</legend>
+      <p id={`${id}-note`} role={error ? 'alert' : undefined} className={error ? 'text-sm text-bad' : 'text-sm text-mut'}>{error ?? field.help}</p>
+      {team.length === 0 ? <p className="text-mut">Nobody yet.</p> : (
+        <ul className="space-y-2">
+          {team.map((m) => (
+            <li key={m.template} className="box flex flex-wrap items-center gap-3 px-3 py-2">
+              <span className="min-w-0 flex-1">{name(m.template)}</span>
+              <select aria-label={`How many: ${name(m.template)}`} className="figures w-auto" value={String(m.count)}
+                onChange={(e) => set(team.map((x) => (x.template === m.template ? { ...x, count: Number(e.target.value) } : x)))}>
+                {Array.from({ length: TEAM_MAX }, (_, i) => <option key={i} value={String(i + 1)}>{i + 1}</option>)}
+              </select>
+              <Button variant="quiet" aria-label={`Remove ${name(m.template)}`} onClick={() => set(team.filter((x) => x.template !== m.template))}>Remove</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {rest.length > 0 && (
+        <select aria-label="Add a person" value="" onChange={(e) => { if (e.target.value) set([...team, { template: e.target.value, count: 1 }]); }}>
+          <option value="">Add a person</option>
+          {rest.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
+        </select>
+      )}
+    </fieldset>
+  );
+}
+
+interface ControlProps { field: SetupField; settings: Settings; fields: readonly SetupField[]; error: string | undefined }
+
+function SelectControl({ field, settings, fields, error }: ControlProps) {
+  const current = settings.value(field);
+  const listed = (field.optionsFrom ? settings.choices?.[field.optionsFrom] : field.options) ?? [];
+  const blank = current === null || current === '';
+  // A stored value that is not offered is still shown, never silently replaced by the first choice.
+  const extra = !blank && !listed.some((o) => o.value === current)
+    ? { value: current as string | number, label: field.optionsFrom ? 'The current choice' : `${current}${field.unit ?? ''}` }
+    : null;
+  return (
+    <Field label={field.label} hint={field.help} error={error}>
+      {(c) => (
+        <select {...c} value={blank ? '' : String(current)}
+          onChange={(e) => { const found = listed.find((o) => String(o.value) === e.target.value); settings.choose(field, found ? found.value : e.target.value); }}>
+          {(blank || field.nullable) && <option value="">{field.empty ?? 'Choose one'}</option>}
+          {extra && <option value={String(extra.value)}>{extra.label}</option>}
+          {listed.map((o) => <option key={o.value} value={String(o.value)}>{optionLabel(o, settings, fields)}</option>)}
+        </select>
+      )}
+    </Field>
+  );
+}
+
+function TypedControl({ field, settings, error }: ControlProps) {
+  const lines = field.input === 'textarea' || field.input === 'list';
+  return (
+    <Field label={field.label} hint={field.help} error={error}>
+      {(c) => {
+        const shared = {
+          ...c,
+          value: settings.text(field),
+          required: field.validation.required,
+          onChange: (e: { target: { value: string } }) => settings.type(field, e.target.value),
+          onBlur: () => { settings.commit(field); },
+        };
+        if (lines) return <textarea {...shared} />;
+        const { min, max } = field.validation;
+        return (
+          <input {...shared} type={field.input === 'date' ? 'date' : field.input === 'number' ? 'number' : 'text'}
+            inputMode={field.input === 'number' ? 'numeric' : undefined}
+            min={min === undefined ? undefined : min / (field.scale ?? 1)} max={max === undefined ? undefined : max / (field.scale ?? 1)}
+            onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Enter') settings.commit(field); }} />
+        );
+      }}
+    </Field>
+  );
+}
+
+function CheckboxControl({ field, settings, error }: ControlProps) {
+  const id = useId();
+  return (
+    <div>
+      <label className="flex min-h-target cursor-pointer items-center gap-2 font-medium">
+        <input type="checkbox" aria-describedby={`${id}-note`} checked={settings.value(field) === true} onChange={(e) => settings.choose(field, e.target.checked)} />
+        {field.label}
+      </label>
+      <p id={`${id}-note`} role={error ? 'alert' : undefined} className={error ? 'text-sm text-bad' : 'text-sm text-mut'}>{error ?? field.help}</p>
+    </div>
+  );
+}
+
+export function FieldControl({ field, settings, fields }: { field: SetupField; settings: Settings; fields: readonly SetupField[] }) {
+  const simple = useMode() === 'simple';
+  const problem = settings.error(field);
+  const p = { field, settings, fields, error: problem && (simple ? problem.plain : problem.tech) };
+  switch (field.input) {
+    case 'cards': case 'radio': return <ChoiceControl {...p} />;
+    case 'team': return <TeamControl {...p} />;
+    case 'select': return <SelectControl {...p} />;
+    case 'checkbox': return <CheckboxControl {...p} />;
+    default: return <TypedControl {...p} />;
+  }
+}
+
+/**
+ * The fields of one step or section. In Simple mode the advanced ones wait behind "More settings"; one with something
+ * wrong is never hidden. `all` is every field of the kind, for options that name another field's value.
+ */
+export function FieldList({ fields, all, settings }: { fields: readonly SetupField[]; all: readonly SetupField[]; settings: Settings }) {
+  const simple = useMode() === 'simple';
+  const [asked, setAsked] = useState(false);
+  const draw = (f: SetupField) => <FieldControl key={f.key} field={f} settings={settings} fields={all} />;
+  const visible = fields.filter((f) => settings.shown(f));
+  if (!simple) return <>{visible.map(draw)}</>;
+  const more = visible.filter((f) => f.advanced);
+  const forced = more.some((f) => settings.error(f));
+  const open = asked || forced;
+  return (
+    <>
+      {visible.filter((f) => !f.advanced).map(draw)}
+      {more.length > 0 && (
+        <>
+          {!forced && <Button variant="quiet" aria-expanded={open} onClick={() => setAsked(!asked)}>{open ? 'Fewer settings' : 'More settings'}</Button>}
+          {open && more.map(draw)}
+        </>
+      )}
+    </>
+  );
+}
