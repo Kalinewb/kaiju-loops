@@ -119,7 +119,8 @@ async function judge(dir: string, sha: string, input: BisectInput): Promise<Verd
     await checkout(dir, sha);
     const r = await input.suite(dir).catch((e: Error): ChecksResult => ({ outcome: 'could_not_run', detail: e.message }));
     input.log?.(`${short(sha)}: ${r.outcome}\n`);
-    if (r.outcome === 'could_not_run') return { is: 'could_not_run', detail: r.detail ?? 'no reason given' };
+    // Only a real failure may blame someone: any other answer means the suite did not judge the work.
+    if (r.outcome !== 'passed' && r.outcome !== 'failed') return { is: 'could_not_run', detail: r.detail ?? 'no reason given' };
     if (r.outcome === 'passed') return { is: n === 0 ? 'passed' : 'flaky' };
     failed = r.failed;
   }

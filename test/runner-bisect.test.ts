@@ -105,7 +105,8 @@ test('only the culprit\'s own commits are reverted: a release just before it sta
 
 test('a suite that cannot run blames nothing and reverts nothing', async (t) => {
   const w = await broken(t); const before = w.main();
-  for (const suite of [async () => CANNOT, async (): Promise<ChecksResult> => { throw new Error('boom'); }]) {
+  const unjudged = async () => ({ outcome: 'blocked' }) as unknown as ChecksResult; // an answer that is neither passed nor failed
+  for (const suite of [async () => CANNOT, unjudged, async (): Promise<ChecksResult> => { throw new Error('boom'); }]) {
     const r = await w.run({ suite });
     assert.deepEqual(codes(r), ['could_not_run']);
     assert.equal(r.culprit, null); assert.equal(r.revertSha, null); assert.deepEqual(r.suspects, []);
