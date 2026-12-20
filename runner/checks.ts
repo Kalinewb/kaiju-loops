@@ -30,11 +30,21 @@ export interface RunChecksOptions {
   cacheDir?: string;
   /** Run a failed command again, up to twice. A pass then counts, and is reported as flaky. */
   rerun?: boolean;
+  /** The commit the files must stay on. When given, HEAD is read after each command that ran; a command that moved it fails the checks. */
+  expectedCommit?: string;
 }
 
 const RERUNS = 2;
 
 const tail = (s: string, n = 4000) => (s.length > n ? s.slice(s.length - n) : s);
+
+/** Says what HEAD is now when it is not `expected`, or null when it still is. */
+async function movedCommit(cwd: string, expected: string): Promise<string | null> {
+  const r = await exec('git', ['rev-parse', 'HEAD'], { cwd, timeoutMs: 30_000 });
+  const now = r.code === 0 ? r.stdout.trim() : '';
+  if (now === expected) return null;
+  return now ? `now ${now.slice(0, 12)}, was ${expected.slice(0, 12)}` : 'it can no longer be read';
+}
 
 /** Runs the checks in order and stops at the first one that fails or cannot run. */
 export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promise<ChecksOutcome> {
@@ -72,6 +82,13 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
       tries++;
     } while (!ok && !couldNotRun && o.rerun && tries <= RERUNS);
     const duration = Math.max(0, clock() - started);
+    // A check may only judge the change. A command that moved the commit fails, whatever else happened to it, unless the job was stopped.
+    const moved = o.expectedCommit && !o.signal?.aborted ? await movedCommit(o.cwd, o.expectedCommit) : null;
+    if (moved) {
+      const output_tail = tail(`This command moved the commit (${moved}). A check may only judge the change, so it must not commit, reset or switch commits. The command's own output follows.\n${output}`);
+      runs.push({ report: { ...base, exit: r.code, ok: false, duration_ms: duration }, output });
+      return { result: { outcome: 'failed', failed: { cmd: spec.cmd, exit: null, output_tail } }, runs };
+    }
     runs.push({ report: { ...base, exit: r.code, ok, flaky: ok && tries > 1, duration_ms: duration }, output });
     if (couldNotRun) {
       const why = r.timedOut ? `"${spec.cmd}" ran longer than ${o.timeoutS} seconds and was stopped` : r.error ? `"${spec.cmd}" could not start: ${r.error}` : r.signal ? `"${spec.cmd}" was stopped by a signal (${r.signal})` : `"${spec.cmd}" was stopped because the job was stopped`;
