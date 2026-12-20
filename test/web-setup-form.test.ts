@@ -241,6 +241,38 @@ test('a number of minutes is never read as a number of merges', async (t) => {
   assert.equal(props(control(failed.box, 'How many between runs')).value, '30', 'both halves come back');
 });
 
+test('a number of merges is never read as a number of minutes, whatever was stored', async (t) => {
+  for (const view of ['page', 'wizard'] as const) {
+    for (const stored of [{ runs: 'every_n_merges', runs_arg: 100 }, { runs: 'every_n_merges', runs_arg: 1 }, { runs: 'every_n_merges', runs_arg: null }, { runs: 'always', runs_arg: 100 }]) {
+      const at = `${view} ${JSON.stringify(stored)}`;
+      const m = await screen(t, view, 'person', { values: { job_line: 'Check.', name: 'Sec', ...stored } });
+      if (view === 'wizard') for (let i = 0; i < 3; i++) await next(m);
+      await type(m, 'Runs', 'every_minutes');
+      assert.deepEqual(m.sent, [{ runs: 'every_minutes', runs_arg: 5 }], at);
+      assert.equal(props(control(m.box, 'How many between runs')).value, '5', at);
+    }
+  }
+  // Half-typed merges do not turn into minutes either.
+  const typing = await screen(t, 'page', 'person', { values: { runs: 'every_n_merges', runs_arg: 100 } });
+  await type(typing, 'How many between runs', '80');
+  await type(typing, 'Runs', 'every_minutes');
+  assert.equal(props(control(typing.box, 'How many between runs')).value, '5');
+  // A choice without a number sends only itself.
+  const daily = await screen(t, 'page', 'person', { values: { runs: 'every_n_merges', runs_arg: 100 } });
+  await type(daily, 'Runs', 'daily');
+  assert.deepEqual(daily.sent, [{ runs: 'daily' }]);
+});
+
+test('changing the goal and back keeps the day and the share that were set', async (t) => {
+  const finish_by = new Date(2999, 2, 5, 23, 59, 59, 999).getTime();
+  const m = await screen(t, 'page', 'loop', { values: { goal: 'fast', finish_by, week_share: 75 } });
+  await radio(m, 'What matters most for this loop?', 'steady');
+  assert.equal(props(control(m.box, 'Share of the week it may use')).value, '75');
+  await radio(m, 'What matters most for this loop?', 'fast');
+  assert.equal(props(control(m.box, 'Finish by')).value, '2999-03-05');
+  assert.deepEqual(m.sent, [{ goal: 'steady' }, { goal: 'fast' }]);
+});
+
 test('stored values are shown in the units a person reads, and a value outside the choices is kept', async (t) => {
   const m = await screen(t, 'page', 'loop', { mode: 'advanced', values: { batch_age_s: 5400, week_share: 40 } });
   assert.equal(props(control(m.box, 'Hours between full test runs')).value, '1.5');
@@ -318,6 +350,13 @@ test('schema: every field is placed, every step asks something without "More set
       assert.ok(sections.some((s) => s.id === f.section), `${kind}.${f.key}: section`);
       assert.ok(f.label && f.help, `${kind}.${f.key}: words`);
       if (f.showIf) assert.ok(fields.some((x) => x.key === f.showIf!.key), `${kind}.${f.key}: showIf`);
+      if (f.perChoice) assert.ok(f.showIf, `${kind}.${f.key}: perChoice needs the choice in showIf`);
+      for (const o of f.options ?? []) {
+        for (const [, named] of o.label.matchAll(/\{(\w+)\}/g)) {
+          const number = fields.find((x) => x.key === named);
+          assert.ok(number?.perChoice && number.showIf?.key === f.key && number.showIf.in.includes(o.value), `${kind}.${f.key}: {${named}} is a number of that choice`);
+        }
+      }
       const words = [f.label, f.help, f.empty, ...(f.options ?? []).flatMap((o) => [o.label, o.help])].join(' ');
       assert.doesNotMatch(words, /\b(oracle|gate|lane|runner)\b/i, `${kind}.${f.key}`);
       // A default nobody has to type over is one the check accepts.

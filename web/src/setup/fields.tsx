@@ -52,10 +52,6 @@ function format(field: SetupField, value: SettingValue): string {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-const PLACEHOLDER = /\{(\w+)\}/g;
-/** The other fields whose number an option's words carry. */
-const numbersIn = (option: Option | undefined): string[] => Array.from(option?.label.matchAll(PLACEHOLDER) ?? [], (m) => m[1]);
-
 interface Store {
   /** Typed and not yet applied. */
   typed: Map<string, string>;
@@ -105,11 +101,12 @@ export function useSettings({ kind, values, choices, onChange }: SettingsProps) 
     const unsaved = !store.sent.has(key) && values[key] === null && !field.nullable;
     if (unsaved || !same(next, value(field))) {
       const change: SettingsChange = { [key]: next };
-      // A number written into the chosen option's words goes with it, as the words showed it: the default.
-      for (const other of numbersIn(field.options?.find((o) => o.value === next))) {
-        change[other] = SETUP[kind].fields.find((f) => f.key === other)!.default;
-        store.typed.delete(other);
-        store.errors.delete(other);
+      // A value that belongs to the old choice (merges are not minutes) starts again, and is sent with the new one.
+      for (const other of SETUP[kind].fields) {
+        if (!other.perChoice || other.showIf?.key !== key || !other.showIf.in.includes(next as string)) continue;
+        change[other.key] = other.default;
+        store.typed.delete(other.key);
+        store.errors.delete(other.key);
       }
       send(change);
     }
@@ -158,7 +155,7 @@ export type Settings = ReturnType<typeof useSettings>;
  */
 function optionLabel(option: Option, settings: Settings, field: SetupField, fields: readonly SetupField[]): string {
   const chosen = settings.value(field) === option.value;
-  return option.label.replace(PLACEHOLDER, (_, key: string) => {
+  return option.label.replace(/\{(\w+)\}/g, (_, key: string) => {
     const other = fields.find((f) => f.key === key)!;
     return String(chosen ? settings.value(other) : other.default);
   });

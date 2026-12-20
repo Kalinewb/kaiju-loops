@@ -46,6 +46,8 @@ export interface SetupField {
   advanced: boolean;
   /** Shown only while another field has one of these values. */
   showIf?: { key: string; in: readonly (string | number | boolean)[] };
+  /** Its value means something else under each choice in `showIf` (merges, minutes), so a new choice starts it from the default. */
+  perChoice?: boolean;
   /** Emptying it stores null. */
   nullable?: boolean;
   /** What the blank choice of a list is called. */
@@ -148,15 +150,14 @@ const person: KindSchema = {
       options: options([['read', 'Read and report'], ['tasks', 'Open tasks'], ['code', 'Change code']]),
     }),
     field('runs', 'select', 'Runs', 'When this person starts work.', 'on_ask', 'runs', 'work', {
-      // {runs_arg} is filled in with that field's number. The number belongs to the choice it was set with (merges are not
-      // minutes), so choosing another option that has one starts from the default.
+      // {runs_arg} is filled in with that field's number.
       options: options([
         ['every_change', 'On every change'], ['every_n_merges', 'After every {runs_arg} merges'], ['daily', 'Daily'], ['on_ask', 'When I ask'],
         ['always', 'Always'], ['every_minutes', 'Every few minutes'], ['queue_low', 'When the queue runs low'], ['ideas_low', 'When ideas run low'],
       ]),
     }),
     field('runs_arg', 'number', 'How many between runs', 'The number of merges, or of minutes, from one run to the next.', 5, 'runs', 'work',
-      { validation: { required: true, min: 1, max: 10000 }, showIf: { key: 'runs', in: ['every_n_merges', 'every_minutes'] } }),
+      { validation: { required: true, min: 1, max: 10000 }, showIf: { key: 'runs', in: ['every_n_merges', 'every_minutes'] }, perChoice: true }),
     field('working', 'checkbox', 'Working', 'Turn off to let this person rest. Nothing is lost.', true, 'runs', 'work'),
     field('model_tier', 'select', 'How strong a model', 'A stronger one handles harder work and costs more.', 'standard', 'model', 'model', {
       options: options([['small', 'Lighter'], ['standard', 'Standard'], ['strong', 'Stronger']]),
