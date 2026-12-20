@@ -1,13 +1,17 @@
 // A runner asks for work. Jobs already waiting for it come first (merge, then tests, then review); then, if it has an
-// engineer slot, the best ready task that overlaps nothing running becomes a new attempt and its build job.
+// engineer slot, the best ready task that overlaps nothing running becomes a new attempt and its build job. Builds and
+// reviews wait while their provider's limit lasts, and a task rests after a failure of the machine (hold.ts).
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { PhaseSpec } from '../../shared/flow.ts';
 import { pickNext } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
-import type { ClaimRequest, ClaimedJob, JobPayload, Tier } from '../../shared/runner-api.ts';
-import { applyEvent, ensureWaiting, inTransaction, setPhase } from './apply.ts';
+import type { ClaimRequest, ClaimedJob, JobPayload, ReviewPayload, Tier } from '../../shared/runner-api.ts';
+import { applyEvent, ensureWaiting, getTask, inTransaction, setPhase } from './apply.ts';
 import type { TaskRow } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
+import { providerHolds, showsHold, taskHold } from './hold.ts';
+import type { ProviderHold } from './hold.ts';
 import { getJob, leaseJob, leaseNext, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 
@@ -47,14 +51,45 @@ function takeQueued(ctx: EngineContext, ob: Outbox, machineId: string, kinds: Jo
   return null;
 }
 
+/**
+ * Takes the next queued review whose provider is not held, in the order of leaseNext. The others stay queued, and their
+ * tasks say why they wait.
+ */
+function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]): JobRow | null {
+  const { db } = ctx;
+  const now = ctx.now();
+  const queued = db.prepare("SELECT * FROM jobs WHERE state='queued' AND machine_id=? AND kind='review' ORDER BY priority DESC, created_at ASC, id ASC").all(machineId) as unknown as JobRow[];
+  let taken: JobRow | null = null;
+  for (const job of queued) {
+    const { provider_kind } = (JSON.parse(job.payload) as ReviewPayload).role;
+    const hold = holds.find((h) => h.provider === provider_kind);
+    const task = job.task_id ? getTask(db, job.task_id) : undefined;
+    const show = (spec: PhaseSpec) => { if (task?.stage === 'review') setPhase(db, task, spec, now, job.attempt_id); };
+    if (hold) show(hold.phase);
+    else if (!taken) {
+      leaseJob(db, job.id, now, ctx.leaseMs);
+      taken = getJob(db, job.id)!;
+      show({ phase: 'review' });
+    } else if (task && showsHold(db, task.id)) show({ phase: 'waiting_review', cause: { code: 'waiting_review', params: {} } });
+  }
+  return taken;
+}
+
 /** Starts a new attempt for the best ready task this machine may take, or says nothing can start. */
-function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow): JobRow | null {
+function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[]): JobRow | null {
   const { db } = ctx;
   const loops = db.prepare(`SELECT l.project_id, l.engineers_max FROM loops l JOIN projects p ON p.id = l.project_id
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number }[];
   for (const loop of loops) {
-    const ready = db.prepare(`SELECT t.*, g.rank AS goal_rank FROM tasks t LEFT JOIN goals g ON g.id = t.goal_id
+    const all = db.prepare(`SELECT t.*, g.rank AS goal_rank FROM tasks t LEFT JOIN goals g ON g.id = t.goal_id
       WHERE t.project_id=? AND t.stage='ready' AND t.assignee_owner=0`).all(loop.project_id) as ReadyRow[];
+    // Held tasks are set aside first, so no other wait is written over theirs.
+    const ready: ReadyRow[] = [];
+    for (const t of all) {
+      const hold = taskHold(db, t, holds, ctx.now());
+      if (hold) setPhase(db, t, hold.phase, ctx.now());
+      else ready.push(t);
+    }
     if (!ready.length) continue;
     const building = (db.prepare("SELECT count(*) AS n FROM tasks WHERE project_id=? AND stage IN ('building','review')").get(loop.project_id) as { n: number }).n;
     const max = Math.min(loop.engineers_max, machine.engineer_slots);
@@ -76,6 +111,10 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow): JobR
       setPhase(db, row, { phase: 'waiting_overlap', cause: { code: 'waiting_overlap', params: { other: s.other.id, otherTitle: s.other.title, files: s.on } } }, ctx.now());
     }
     if (!task) continue;
+    // A task whose hold is over, but whose turn it is not yet, waits for its turn like any other.
+    for (const t of open) {
+      if (t.id !== task.id && !skipped.some((s) => s.task.id === t.id) && showsHold(db, t.id)) setPhase(db, t, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, ctx.now());
+    }
     const row = open.find((t) => t.id === task.id)!;
     ensureWaiting(db, row);
     const person = row.assignee_person_id ? db.prepare('SELECT id, name, model_tier FROM people WHERE id=?').get(row.assignee_person_id) as { id: string; name: string; model_tier: Tier } | undefined : undefined;
@@ -103,8 +142,10 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     const testFree = req.free_test_slots > 0 && leasedCount(db, machineId, ['checks']) < machine.test_slots;
     let job: JobRow | null = takeQueued(ctx, ob, machineId, ['merge']);
     if (!job && testFree) job = takeQueued(ctx, ob, machineId, ['checks']);
-    if (!job && engineerFree) job = takeQueued(ctx, ob, machineId, ['review']);
-    if (!job && engineerFree) job = startAttempt(ctx, ob, machine);
+    if (!job && engineerFree) {
+      const holds = providerHolds(db, machineId, ctx.now());
+      job = takeReview(ctx, machineId, holds) ?? startAttempt(ctx, ob, machine, holds);
+    }
     if (job) db.prepare("UPDATE machines SET state='running' WHERE id=?").run(machineId);
     return job ? claimed(job) : null;
   });

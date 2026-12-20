@@ -158,8 +158,10 @@ test('a limit or an environment failure does not count; a question holds the tas
   let task = one<any>(w.s.db, "SELECT * FROM tasks WHERE id='N-1'");
   assert.equal(task.stage, 'ready'); assert.equal(task.attempts_count, 0);
   assert.equal(one<any>(w.s.db, 'SELECT phase FROM phases WHERE ended_at IS NULL').phase, 'waiting_limit');
+  w.c.tick(15 * 60_000); // a limit without a reset time holds the task for 15 minutes
   w.finish(w.claim()!, { outcome: 'env_failed', files_changed: [], detail: 'no space' });
   assert.equal(one<any>(w.s.db, "SELECT attempts_count FROM tasks WHERE id='N-1'").attempts_count, 0);
+  w.c.tick(5 * 60_000); // a failure of the machine holds it for 5
   w.finish(w.claim()!, { outcome: 'needs_you', files_changed: [], question: 'Which one?' });
   task = one<any>(w.s.db, "SELECT * FROM tasks WHERE id='N-1'");
   assert.equal(task.stage, 'held');

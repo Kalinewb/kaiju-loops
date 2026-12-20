@@ -101,6 +101,11 @@ const T = {
     tech: (p) => `waiting to start${count(p.ahead) === undefined ? '' : ` · ${count(p.ahead)} ahead`}`,
     plain: (p) => `Waiting for its turn${count(p.ahead) === undefined ? '' : `: ${count(p.ahead)} ${count(p.ahead) === 1 ? 'task is' : 'tasks are'} ahead of it`}.`,
   },
+  // Something on the machine failed, and the task rests before the next try. tech: until.  plain: until.
+  waiting_retry: {
+    tech: (p) => `retry after an environment failure${p.until ? `, not before ${text(p.until, '')}` : ''}`,
+    plain: (p) => `Something on the computer went wrong, so this waits a few minutes before the next try${p.until ? ` at ${text(p.until, '')}` : ''}.`,
+  },
   waiting_tests: {
     tech: (p) => `waiting for the tests${count(p.ahead) === undefined ? '' : ` · ${count(p.ahead)} ahead`}${count(p.minutes) === undefined ? '' : ` · ${Math.round(count(p.minutes)!)} min`}`,
     plain: (p) => `Waiting for the tests to start${count(p.ahead) === undefined ? '' : `: ${count(p.ahead)} ${count(p.ahead) === 1 ? 'run is' : 'runs are'} ahead of it`}${aboutMinutes(p.minutes) ? `, ${aboutMinutes(p.minutes)}` : ''}.`,
@@ -262,8 +267,8 @@ export const WORD_CODES = Object.keys(T) as WordCode[];
 
 /** The codes that explain why an attempt did not merge: the same names as `attempts.outcome`, without `merged`. */
 export const ATTEMPT_FAILURE_CODES = ['checks_failed', 'review_blocked', 'guard_blocked', 'conflict', 'needs_you', 'stopped', 'lost', 'limit', 'env_failed', 'requeued_red'] as const satisfies readonly WordCode[];
-/** The codes that say why something waits: the same names as the waiting phases, plus asleep and held, plus the two that name their own reason. */
-export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'waiting_pace', 'waiting_machine'] as const satisfies readonly WordCode[];
+/** The codes that say why something waits: the same names as the waiting phases, plus asleep and held, plus the three that name their own reason. */
+export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'waiting_pace', 'waiting_machine', 'waiting_retry'] as const satisfies readonly WordCode[];
 export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished'] as const satisfies readonly WordCode[];
 export const RED_MAIN_CODES = ['red_main_prototype', 'red_main_development', 'red_main_maintained'] as const satisfies readonly WordCode[];
 
