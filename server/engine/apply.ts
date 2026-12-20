@@ -11,14 +11,14 @@ import { transaction } from '../db.ts';
 import type { EngineContext } from './context.ts';
 import { Outbox } from './context.ts';
 import { createJob } from './jobs.ts';
-import { buildPayload, jobPriority } from './payload.ts';
+import { assessAttempt, buildPayload, jobPriority } from './payload.ts';
 
 export interface TaskRow {
   id: string; project_id: string; seq: number; title: string; kind: string; stage: Stage; stage_since: number; attempts_count: number; solo: number;
   priority: string; model_tier: Tier | null; assignee_person_id: string | null;
   [key: string]: unknown;
 }
-interface AttemptRow { id: string; n: number; machine_id: string | null; ended_at: number | null }
+interface AttemptRow { id: string; n: number; machine_id: string | null; ended_at: number | null; files_changed: string; review_verdict: string | null }
 
 const cause = (c: Cause) => words(c.code, c.params);
 /** The four columns of one recorded text. A plain text always exists: it is written from the template at once. */
@@ -72,13 +72,22 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   let attempt: AttemptRow | null = null;
   if (event.type !== 'claim') {
     attempt = (attemptId
-      ? db.prepare('SELECT id, n, machine_id, ended_at FROM attempts WHERE id=?').get(attemptId)
-      : db.prepare('SELECT id, n, machine_id, ended_at FROM attempts WHERE task_id=? AND ended_at IS NULL ORDER BY n DESC LIMIT 1').get(taskId)) as AttemptRow | undefined ?? null;
+      ? db.prepare('SELECT id, n, machine_id, ended_at, files_changed, review_verdict FROM attempts WHERE id=?').get(attemptId)
+      : db.prepare('SELECT id, n, machine_id, ended_at, files_changed, review_verdict FROM attempts WHERE task_id=? AND ended_at IS NULL ORDER BY n DESC LIMIT 1').get(taskId)) as AttemptRow | undefined ?? null;
     if (!attempt || attempt.ended_at !== null) return null;
   }
+  // From the build on, a change is judged by the files it changes: in a sensitive area it is held to the next stage's
+  // rules. The build's own report has the files first; after that they are the ones stored for the attempt.
+  const assessed = attempt
+    ? assessAttempt(db, taskId, event.type === 'build_done' ? event.result.files_changed : JSON.parse(attempt.files_changed) as string[])
+    : null;
+  let stage: ProjectStage = assessed?.effective ?? project.stage;
+  // After the merge the stage only decides whether the text says "reviewed", so it follows what happened, also when the
+  // project's stage or areas were changed on the way.
+  if (event.type === 'merge_done') stage = !attempt?.review_verdict ? 'prototype' : stage === 'prototype' ? 'development' : stage;
   const t = next(
     { id: before.id, stage: before.stage, attemptsCount: before.attempts_count, solo: before.solo === 1 },
-    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: project.stage, maxAttempts: loop?.max_attempts ?? 3 },
+    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3 },
   );
   if (!t) return null;
 
@@ -104,12 +113,15 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   const running = t.stage === 'building' || t.stage === 'tests' || t.stage === 'review' || t.stage === 'merging';
   setPhase(db, before, t.phase, now, running ? attemptRef : null);
 
+  // Why the next step is as careful as it is, kept whenever a job is queued for the built change.
+  const riskReasons = assessed && t.jobs.length ? JSON.stringify([{ code: assessed.reason.code, tech: assessed.reason.tech, plain: assessed.reason.plain }]) : null;
   const [rc, rt, rp, rb] = t.task.assignReason ? tp(t.task.assignReason) : [null, null, null, null];
   db.prepare(`UPDATE tasks SET stage=?, stage_since=CASE WHEN stage=? THEN stage_since ELSE ? END, updated_at=?, attempts_count=COALESCE(?, attempts_count), solo=COALESCE(?, solo),
+      risk_reasons=COALESCE(?, risk_reasons),
       merged_at=COALESCE(?, merged_at), merged_sha=COALESCE(?, merged_sha),
       assign_reason_code=COALESCE(?, assign_reason_code), assign_reason_tech=COALESCE(?, assign_reason_tech), assign_reason_plain=COALESCE(?, assign_reason_plain), assign_reason_plain_by=COALESCE(?, assign_reason_plain_by)
     WHERE id=?`)
-    .run(t.stage, t.stage, now, now, t.task.attemptsCount ?? null, t.task.solo === undefined ? null : t.task.solo ? 1 : 0,
+    .run(t.stage, t.stage, now, now, t.task.attemptsCount ?? null, t.task.solo === undefined ? null : t.task.solo ? 1 : 0, riskReasons,
       t.task.mergedSha ? now : null, t.task.mergedSha ?? null, rc, rt, rp, rb, taskId);
 
   for (const e of t.events) {

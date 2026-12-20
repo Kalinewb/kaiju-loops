@@ -22,6 +22,11 @@ const attempt = (v: unknown): string => { const n = count(v); return n === undef
 const who = (v: unknown, fallback = 'The engineer') => text(v, fallback);
 const project = (v: unknown) => text(v, 'The project');
 const since = (v: unknown) => { const s = text(v, ''); return s ? ` since ${s}` : ''; };
+const STAGE_NAMES: Record<string, string> = { prototype: 'Prototype', development: 'In development', maintained: 'Maintained' };
+/** "the Maintained stage", or "the project's stage" when it is not one of the three. */
+const theStage = (v: unknown) => { const s = text(v, ''); return Object.hasOwn(STAGE_NAMES, s) ? `the ${STAGE_NAMES[s]} stage` : 'the project\'s stage'; };
+/** "a sensitive area: login and tokens". `areas` is the names already listed, `count` how many there are. */
+const sensitive = (p: WordParams) => `${(count(p.count) ?? 1) === 1 ? 'a sensitive area' : 'sensitive areas'}${text(p.areas, '') ? `: ${text(p.areas, '')}` : ''}`;
 
 const T = {
   // ---------- why an attempt ended without a merge: the attempt's failure (attempts.outcome) ----------
@@ -212,6 +217,23 @@ const T = {
   loop_finished: {
     tech: (p) => `finished: goal date${p.finishBy ? ` ${text(p.finishBy, '')}` : ''} reached`,
     plain: (p) => `Finished: the date you set${p.finishBy ? ` (${text(p.finishBy, '')})` : ''} has come.`,
+  },
+
+  // ---------- how careful the loop is with one change (tasks.risk_reasons, shared/risk.ts) ----------
+  // tech: stage.  plain: stage.
+  risk_stage_rules: {
+    tech: (p) => `stage ${text(p.stage, 'unknown')}: no sensitive area touched, its own rules apply`,
+    plain: (p) => `This change follows the usual rules of ${theStage(p.stage)}.`,
+  },
+  // tech: stage, effective, detail.  plain: effective, areas, count.
+  risk_raised: {
+    tech: (p) => `stage ${text(p.stage, 'unknown')} raised to ${text(p.effective, 'the next one')}; sensitive ${text(p.detail, 'area')}`,
+    plain: (p) => `This change touches ${sensitive(p)}. It is handled with more care, by the rules of ${theStage(p.effective)}.`,
+  },
+  // tech: stage, detail.  plain: stage, areas, count.
+  risk_already_highest: {
+    tech: (p) => `stage ${text(p.stage, 'unknown')}: already the highest, not raised; sensitive ${text(p.detail, 'area')}`,
+    plain: (p) => { const s = theStage(p.stage); return `This change touches ${sensitive(p)}. ${s[0]!.toUpperCase()}${s.slice(1)} is already the most careful, so its rules stay.`; },
   },
 
   // ---------- why a task is assigned to someone (tasks.assign_reason) ----------

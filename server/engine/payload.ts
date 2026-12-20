@@ -1,5 +1,7 @@
 // What a runner is told about a job: the rows it needs, in the shape of shared/runner-api.ts.
 import type { DatabaseSync } from 'node:sqlite';
+import { assessChange } from '../../shared/risk.ts';
+import type { Area, Assessment, Risk } from '../../shared/risk.ts';
 import type { BuildPayload, CheckSpec, ChecksPayload, ChecksResult, Effort, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
 import { HttpError } from '../http/errors.ts';
 
@@ -20,7 +22,7 @@ interface TaskRow {
   model_tier: Tier | null; effort: Effort | null; assignee_person_id: string | null; priority: string; kind: string; attempts_count: number;
 }
 interface ProjectRow { id: string; key: string; name: string; repo_url: string | null; main_branch: string; stage: ProjectStage; check_config: string; owner_only_paths: string }
-interface AttemptRow { id: string; task_id: string; n: number; branch: string | null; tier: Tier | null; head_sha: string | null; base_sha: string | null; machine_id: string | null }
+interface AttemptRow { id: string; task_id: string; n: number; branch: string | null; tier: Tier | null; head_sha: string | null; base_sha: string | null; machine_id: string | null; files_changed: string }
 
 /** Higher goes first in the queues of jobs: repair, then Critical, then the rest by priority. */
 export function jobPriority(t: { kind: string; priority: string }): number {
@@ -57,12 +59,27 @@ export function lastFailure(db: DatabaseSync, taskId: string): string | null {
   return parts.join('\n').slice(0, blocks.length ? BLOCKED_FAILURE_CHARS : FAILURE_CHARS);
 }
 
-function role(db: DatabaseSync, task: TaskRow, tier: Tier): RoleInfo {
+/**
+ * The rules one change of this task is held to (shared/risk.ts): the project's stage, raised by one when `files` fall in
+ * one of its sensitive areas. A task with no risk level counts as medium.
+ */
+export function assessAttempt(db: DatabaseSync, taskId: string, files: string[]): Assessment {
+  const t = db.prepare('SELECT t.risk, t.project_id, p.stage FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id=?').get(taskId) as
+    { risk: Risk | null; project_id: string; stage: ProjectStage };
+  const areas: Area[] = (db.prepare('SELECT name, globs FROM sensitive_areas WHERE project_id=? ORDER BY sort, rowid').all(t.project_id) as { name: string; globs: string }[])
+    .map((a) => ({ name: a.name, globs: JSON.parse(a.globs) as string[] }));
+  return assessChange({ stage: t.stage, risk: t.risk ?? 'medium', files, areas });
+}
+
+/** With `strong`, the risk rules ask for the strong tier: a person's own fixed model is used only when it is a strong one. */
+function role(db: DatabaseSync, task: TaskRow, tier: Tier, strong = false): RoleInfo {
   const person = task.assignee_person_id
-    ? db.prepare('SELECT p.model_id, p.effort, v.kind, v.models FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(task.assignee_person_id) as { model_id: string | null; effort: Effort; kind: string | null; models: string | null } | undefined
+    ? db.prepare('SELECT p.model_id, p.model_tier, p.effort, v.kind, v.models FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(task.assignee_person_id) as { model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null } | undefined
     : undefined;
-  const listed = person?.models ? (JSON.parse(person.models) as { id: string; tier: Tier }[]).find((m) => m.tier === tier)?.id : undefined;
-  return { provider_kind: person?.kind ?? null, model: person?.model_id ?? listed ?? null, tier, effort: task.effort ?? person?.effort ?? 'medium' };
+  const used: Tier = strong ? 'strong' : tier;
+  const listed = person?.models ? (JSON.parse(person.models) as { id: string; tier: Tier }[]).find((m) => m.tier === used)?.id : undefined;
+  const fixed = !strong || person?.model_tier === 'strong' ? person?.model_id : null;
+  return { provider_kind: person?.kind ?? null, model: fixed ?? listed ?? null, tier: used, effort: task.effort ?? person?.effort ?? 'medium' };
 }
 
 /** The payload of a job of this kind for this attempt, from the rows as they are now. */
@@ -91,10 +108,12 @@ export function buildPayload(db: DatabaseSync, kind: JobKind, taskId: string, at
     };
     return p;
   }
+  // The review and the merge go by the files the attempt really changed.
+  const rules = () => assessAttempt(db, task.id, JSON.parse(attempt.files_changed) as string[]);
   if (kind === 'review') {
-    const p: ReviewPayload = { kind, ...base, role: role(db, task, tier), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD };
+    const p: ReviewPayload = { kind, ...base, role: role(db, task, tier, rules().rules.reviewTier === 'strong'), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD };
     return p;
   }
-  const p: MergePayload = { kind, ...base, head_sha: attempt.head_sha ?? '', project_stage: project.stage };
+  const p: MergePayload = { kind, ...base, head_sha: attempt.head_sha ?? '', project_stage: rules().effective };
   return p;
 }

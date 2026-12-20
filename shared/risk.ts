@@ -3,6 +3,7 @@
 // where the screen says "yours for high", the change merges by itself and the owner is told. Pure: no I/O.
 import type { Words } from './api.ts';
 import type { ProjectStage } from './runner-api.ts';
+import { words } from './words.ts';
 
 export type Stage = ProjectStage;
 export type Risk = 'low' | 'medium' | 'high';
@@ -76,7 +77,6 @@ export interface Assessment {
   reason: Reason;
 }
 
-const STAGE_NAME: Record<Stage, string> = { prototype: 'Prototype', development: 'In development', maintained: 'Maintained' };
 const listed = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 const SHOWN_FILES = 5;
 
@@ -85,28 +85,11 @@ function hitTech(hit: Hit): string {
   return `"${hit.name}" (${hit.globs.join(', ')}): ${hit.files.slice(0, SHOWN_FILES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 }
 
+/** The recorded reason, in the two wordings of shared/words.ts. */
 function reasonFor(stage: Stage, effective: Stage, hits: Hit[]): Reason {
-  if (hits.length === 0) {
-    return {
-      code: 'risk_stage_rules',
-      tech: `stage ${stage}: no sensitive area touched, its own rules apply`,
-      plain: `This change follows the usual rules of the ${STAGE_NAME[stage]} stage.`,
-    };
-  }
-  const areas = `${hits.length === 1 ? 'a sensitive area' : 'sensitive areas'}: ${listed(hits.map((h) => h.name))}`;
-  const detail = hits.map(hitTech).join('; ');
-  if (stage === effective) {
-    return {
-      code: 'risk_already_highest',
-      tech: `stage ${stage}: already the highest, not raised; sensitive ${detail}`,
-      plain: `This change touches ${areas}. The ${STAGE_NAME[stage]} stage is already the most careful, so its rules stay.`,
-    };
-  }
-  return {
-    code: 'risk_raised',
-    tech: `stage ${stage} raised to ${effective}; sensitive ${detail}`,
-    plain: `This change touches ${areas}. It is handled with more care, by the rules of the ${STAGE_NAME[effective]} stage.`,
-  };
+  const code: Reason['code'] = hits.length === 0 ? 'risk_stage_rules' : stage === effective ? 'risk_already_highest' : 'risk_raised';
+  const params = { stage, effective, count: hits.length, areas: listed(hits.map((h) => h.name)), detail: hits.map(hitTech).join('; ') };
+  return { ...words(code, params), code };
 }
 
 /** The rules one change is held to. Ask with the planned files at triage, and again with the changed files. */

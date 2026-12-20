@@ -22,8 +22,8 @@ export class GitError extends Error {
 export const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '_') || '_';
 
 /** Runs git and returns its output; a non-zero exit throws a GitError with git's own words. */
-export async function git(cwd: string | undefined, args: string[], o: { env?: Record<string, string>; timeoutMs?: number; allowFail?: boolean } = {}): Promise<{ out: string; code: number | null; err: string }> {
-  const r = await exec('git', args, { cwd, env: gitEnv(o.env), timeoutMs: o.timeoutMs ?? 5 * 60_000 });
+export async function git(cwd: string | undefined, args: string[], o: { env?: Record<string, string>; timeoutMs?: number; allowFail?: boolean; maxBytes?: number } = {}): Promise<{ out: string; code: number | null; err: string }> {
+  const r = await exec('git', args, { cwd, env: gitEnv(o.env), timeoutMs: o.timeoutMs ?? 5 * 60_000, maxBytes: o.maxBytes });
   if (!o.allowFail && r.code !== 0) throw new GitError(`git ${args[0]} failed: ${(r.error ?? r.stderr.trim()) || `exit ${r.code}`}`, args, r.stderr);
   return { out: r.stdout.trim(), code: r.code, err: r.stderr };
 }
@@ -150,7 +150,10 @@ export async function pruneAllAttemptRefs(home: RunnerHome, now: number): Promis
   return gone;
 }
 
-/** The files a range of commits changed. */
+/**
+ * The files a range of commits changed. A moved file is listed at its old path and its new one, so that moving it out of
+ * a sensitive area still counts; names are given as they are (`-z`), never quoted, and a long list is not cut short.
+ */
 export async function changedFiles(dir: string, base: string, head: string): Promise<string[]> {
-  return (await git(dir, ['diff', '--name-only', `${base}`, head])).out.split('\n').filter(Boolean);
+  return (await git(dir, ['diff', '--no-renames', '--name-only', '-z', base, head], { maxBytes: 64 * 1024 * 1024 })).out.split('\0').filter(Boolean);
 }
