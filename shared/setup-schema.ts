@@ -148,7 +148,8 @@ const person: KindSchema = {
       options: options([['read', 'Read and report'], ['tasks', 'Open tasks'], ['code', 'Change code']]),
     }),
     field('runs', 'select', 'Runs', 'When this person starts work.', 'on_ask', 'runs', 'work', {
-      // {runs_arg} is filled in with that field's number.
+      // {runs_arg} is filled in with that field's number. The number belongs to the choice it was set with (merges are not
+      // minutes), so choosing another option that has one starts from the default.
       options: options([
         ['every_change', 'On every change'], ['every_n_merges', 'After every {runs_arg} merges'], ['daily', 'Daily'], ['on_ask', 'When I ask'],
         ['always', 'Always'], ['every_minutes', 'Every few minutes'], ['queue_low', 'When the queue runs low'], ['ideas_low', 'When ideas run low'],
@@ -190,9 +191,10 @@ export function defaultsOf(kind: SetupKind): SettingsChange {
   return Object.fromEntries(SETUP[kind].fields.map((f) => [f.key, structuredClone(f.default)]));
 }
 
-/** The stored or chosen value, or the default when there is none yet. */
+/** The stored or chosen value, or the default when there is none yet. A stored null counts only where none is a choice. */
 export function valueOf(f: SetupField, values: Readonly<Record<string, unknown>>): SettingValue {
-  return Object.hasOwn(values, f.key) && values[f.key] !== undefined ? (values[f.key] as SettingValue) : f.default;
+  const v = Object.hasOwn(values, f.key) ? (values[f.key] as SettingValue | undefined) : undefined;
+  return v === undefined || (v === null && !f.nullable) ? f.default : v;
 }
 
 export function isShown(kind: SetupKind, f: SetupField, values: Readonly<Record<string, unknown>>): boolean {

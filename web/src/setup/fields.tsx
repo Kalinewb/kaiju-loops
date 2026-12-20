@@ -4,7 +4,7 @@
 // the form offers Undo. UX: chunking, and few choices at a time (Hick's Law: the rest waits behind "More settings").
 import { useId, useReducer, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { TEAM_MAX, isShown, validateChange, valueOf } from '../../../shared/setup-schema.ts';
+import { SETUP, TEAM_MAX, isShown, validateChange, valueOf } from '../../../shared/setup-schema.ts';
 import type { Choices, Option, Problem, SettingValue, SettingsChange, SetupField, SetupKind, TeamMember } from '../../../shared/setup-schema.ts';
 import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
@@ -52,6 +52,10 @@ function format(field: SetupField, value: SettingValue): string {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+const PLACEHOLDER = /\{(\w+)\}/g;
+/** The other fields whose number an option's words carry. */
+const numbersIn = (option: Option | undefined): string[] => Array.from(option?.label.matchAll(PLACEHOLDER) ?? [], (m) => m[1]);
+
 interface Store {
   /** Typed and not yet applied. */
   typed: Map<string, string>;
@@ -76,6 +80,19 @@ export function useSettings({ kind, values, choices, onChange }: SettingsProps) 
 
   const check = (field: SetupField, raw: unknown) => validateChange(kind, { [field.key]: raw }, { choices, now: Date.now() });
 
+  /** Sends one change. Until the stored values move, what was sent is what is shown. */
+  function send(change: SettingsChange): void {
+    const mine = Object.entries(change).map(([key, v]) => [key, { value: v, base: values[key] }] as const);
+    for (const [key, entry] of mine) store.sent.set(key, entry);
+    const notSaved = () => {
+      for (const [key, entry] of mine) if (store.sent.get(key) === entry) store.sent.delete(key);
+      redraw();
+    };
+    const answer = onChange(change);
+    if (answer === false) notSaved();
+    else if (answer instanceof Promise) answer.then((ok) => { if (ok === false) notSaved(); }, notSaved);
+  }
+
   /** Checks one value and, when it is new, sends it. False when it was refused. */
   function apply(field: SetupField, raw: unknown): boolean {
     const { key } = field;
@@ -84,13 +101,17 @@ export function useSettings({ kind, values, choices, onChange }: SettingsProps) 
     store.typed.delete(key);
     store.errors.delete(key);
     const next = result.change[key];
-    if (!same(next, value(field))) {
-      const mine = { value: next, base: values[key] };
-      store.sent.set(key, mine);
-      const notSaved = () => { if (store.sent.get(key) === mine) { store.sent.delete(key); redraw(); } };
-      const answer = onChange({ [key]: next });
-      if (answer === false) notSaved();
-      else if (answer instanceof Promise) answer.then((ok) => { if (ok === false) notSaved(); }, notSaved);
+    // A stored null shows the default, so typing that default still has to be saved.
+    const unsaved = !store.sent.has(key) && values[key] === null && !field.nullable;
+    if (unsaved || !same(next, value(field))) {
+      const change: SettingsChange = { [key]: next };
+      // A number written into the chosen option's words goes with it, as the words showed it: the default.
+      for (const other of numbersIn(field.options?.find((o) => o.value === next))) {
+        change[other] = SETUP[kind].fields.find((f) => f.key === other)!.default;
+        store.typed.delete(other);
+        store.errors.delete(other);
+      }
+      send(change);
     }
     redraw();
     return true;
@@ -131,11 +152,15 @@ export function useSettings({ kind, values, choices, onChange }: SettingsProps) 
 
 export type Settings = ReturnType<typeof useSettings>;
 
-/** An option's words, with another field's number filled in where it asks for one. */
-function optionLabel(option: Option, settings: Settings, fields: readonly SetupField[]): string {
-  return option.label.replace(/\{(\w+)\}/g, (_, key: string) => {
+/**
+ * An option's words, with another field's number filled in where it asks for one: the stored number for the chosen
+ * option, and for any other the number that choosing it would give.
+ */
+function optionLabel(option: Option, settings: Settings, field: SetupField, fields: readonly SetupField[]): string {
+  const chosen = settings.value(field) === option.value;
+  return option.label.replace(PLACEHOLDER, (_, key: string) => {
     const other = fields.find((f) => f.key === key)!;
-    return String(settings.value(other));
+    return String(chosen ? settings.value(other) : other.default);
   });
 }
 
@@ -151,13 +176,13 @@ function ChoiceControl({ field, settings, fields, error }: ControlProps) {
       {options.length === 0 && <p className="text-mut">Nothing to choose yet.</p>}
       <div className={field.input === 'cards' ? 'grid gap-3 wide:grid-cols-2' : 'flex flex-wrap gap-x-6'}>
         {options.map((o) => (field.input === 'cards' ? (
-          <SelectCard key={o.value} name={name} value={String(o.value)} checked={current === o.value} title={optionLabel(o, settings, fields)} onSelect={() => settings.choose(field, o.value)}>
+          <SelectCard key={o.value} name={name} value={String(o.value)} checked={current === o.value} title={optionLabel(o, settings, field, fields)} onSelect={() => settings.choose(field, o.value)}>
             {o.help}
           </SelectCard>
         ) : (
           <label key={o.value} className="flex min-h-target cursor-pointer items-center gap-2">
             <input type="radio" name={name} value={String(o.value)} checked={current === o.value} onChange={() => settings.choose(field, o.value)} />
-            {optionLabel(o, settings, fields)}
+            {optionLabel(o, settings, field, fields)}
           </label>
         )))}
       </div>
@@ -217,7 +242,7 @@ function SelectControl({ field, settings, fields, error }: ControlProps) {
           onChange={(e) => { const found = listed.find((o) => String(o.value) === e.target.value); settings.choose(field, found ? found.value : e.target.value); }}>
           {(blank || field.nullable) && <option value="">{field.empty ?? 'Choose one'}</option>}
           {extra && <option value={String(extra.value)}>{extra.label}</option>}
-          {listed.map((o) => <option key={o.value} value={String(o.value)}>{optionLabel(o, settings, fields)}</option>)}
+          {listed.map((o) => <option key={o.value} value={String(o.value)}>{optionLabel(o, settings, field, fields)}</option>)}
         </select>
       )}
     </Field>

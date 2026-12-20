@@ -6,7 +6,7 @@ import { act, useState } from 'react';
 import type { TestContext } from 'node:test';
 import { byText, choose, createElement, filled, find, mount, press, props } from './helpers/web-harness.ts';
 import type { Mounted, Node_ } from './helpers/web-harness.ts';
-import { SETUP, SETUP_KINDS, defaultsOf, isShown, validateChange } from '../shared/setup-schema.ts';
+import { SETUP, SETUP_KINDS, defaultsOf, isShown, validateChange, valueOf } from '../shared/setup-schema.ts';
 import type { Choices, SettingsChange, SetupKind } from '../shared/setup-schema.ts';
 import type { Mode } from '../shared/api.ts';
 
@@ -101,7 +101,7 @@ const SCRIPTS: Record<SetupKind, { run: (m: Screen, step: () => Promise<void>) =
     },
     expected: [
       { template: 'security-auditor' }, { job_line: 'Check every change.' }, { name: 'Sec' }, { may: 'tasks' },
-      { runs: 'every_n_merges' }, { runs_arg: 8 }, { model_tier: 'strong' }, { provider_id: 'p1' }, { spend_share: 10 },
+      { runs: 'every_n_merges', runs_arg: 5 }, { runs_arg: 8 }, { model_tier: 'strong' }, { provider_id: 'p1' }, { spend_share: 10 },
     ],
   },
   preset: {
@@ -209,6 +209,38 @@ test('a field shows only while it applies, and a number in a choice follows its 
   assert.match(p.view(), /After every 9 merges/);
 });
 
+test('a stored null shows the default, which can then be saved', async (t) => {
+  for (const view of ['page', 'wizard'] as const) {
+    const m = await screen(t, view, 'person', { values: { job_line: 'Check.', name: 'Sec', runs: 'always', runs_arg: null } });
+    if (view === 'wizard') for (let i = 0; i < 3; i++) await next(m);
+    assert.match(m.view(), /After every 5 merges/, view);
+    assert.doesNotMatch(m.view(), /null/, view);
+    await type(m, 'Runs', 'every_n_merges');
+    assert.equal(props(control(m.box, 'How many between runs')).value, '5', view);
+    assert.deepEqual(m.sent, [{ runs: 'every_n_merges', runs_arg: 5 }], view);
+  }
+  const chosen = await screen(t, 'page', 'person', { values: { runs: 'every_n_merges', runs_arg: null } });
+  assert.equal(props(control(chosen.box, 'How many between runs')).value, '5');
+  await fill(chosen, 'How many between runs', '5');
+  assert.deepEqual(chosen.sent, [{ runs_arg: 5 }], 'typing the number that is shown saves it');
+});
+
+test('a number of minutes is never read as a number of merges', async (t) => {
+  const values = { runs: 'every_minutes', runs_arg: 30 };
+  const m = await screen(t, 'page', 'person', { values });
+  assert.match(m.view(), /After every 5 merges/);
+  assert.doesNotMatch(m.view(), /After every 30 merges/);
+  await type(m, 'Runs', 'every_n_merges');
+  assert.deepEqual(m.sent, [{ runs: 'every_n_merges', runs_arg: 5 }]);
+  assert.equal(props(control(m.box, 'How many between runs')).value, '5');
+
+  const failed = await screen(t, 'page', 'person', { values, answer: () => Promise.resolve(false) });
+  await type(failed, 'Runs', 'every_n_merges');
+  await failed.settle();
+  assert.equal(props(control(failed.box, 'Runs')).value, 'every_minutes');
+  assert.equal(props(control(failed.box, 'How many between runs')).value, '30', 'both halves come back');
+});
+
 test('stored values are shown in the units a person reads, and a value outside the choices is kept', async (t) => {
   const m = await screen(t, 'page', 'loop', { mode: 'advanced', values: { batch_age_s: 5400, week_share: 40 } });
   assert.equal(props(control(m.box, 'Hours between full test runs')).value, '1.5');
@@ -298,6 +330,10 @@ test('schema: every field is placed, every step asks something without "More set
   const finish = SETUP.loop.fields.find((f) => f.key === 'finish_by')!;
   assert.equal(isShown('loop', finish, {}), false);
   assert.equal(isShown('loop', finish, { goal: 'fast' }), true);
+  const arg = SETUP.person.fields.find((f) => f.key === 'runs_arg')!;
+  assert.equal(valueOf(arg, { runs_arg: null }), 5);
+  const release = SETUP.project.fields.find((f) => f.key === 'release_branch')!;
+  assert.equal(valueOf(release, { release_branch: null }), null);
 });
 
 const refused = (kind: SetupKind, change: unknown, now?: number) => {
