@@ -10,6 +10,7 @@ import { createApp } from './app.ts';
 import { safetyCopy as copyNow, listSafetyCopies } from './backup.ts';
 import { dailyCopies } from './daily-copies.ts';
 import { Hub } from './stream.ts';
+import { startLeaseSweeper } from './engine/leases.ts';
 import { PASSWORD_HELP_TEXT } from '../shared/passwordHelp.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,6 +49,7 @@ const app = createApp({
   copyNow: () => copyNow(db, dataDir),
   manualCopies: () => listSafetyCopies(dataDir),
   dailyCopies: copies,
+  dataDir,
   version, commit: runningCommit(),
 });
 
@@ -61,6 +63,7 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, () => {
   console.log(`VibMngr listening on http://${host}:${port}`);
   if (!auth.hasPassword()) console.warn(`No password is set yet. To choose one:\n${PASSWORD_HELP_TEXT}`);
   // One copy a day, always. unref: the timer never keeps VibMngr running.
+  startLeaseSweeper(app.engine); // jobs left leased by an earlier run are marked lost now, then every 15 s
   void copies.run();
   setInterval(() => void copies.run(), 60 * 60_000).unref();
 });

@@ -1,0 +1,173 @@
+// One function per kind of job. Each takes what the server sent and returns the result the server expects
+// (shared/runner-api.ts); the runner reports it. Nothing here knows how a provider works: it talks to the
+// ProviderAdapter contract only.
+import { randomUUID } from 'node:crypto';
+import type { AdapterRegistry } from './adapters/index.ts';
+import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
+import { runChecks } from './checks.ts';
+import { RunnerHome, changedFiles, discardAttempt, createWorktree, ensureWorktree, git } from './git.ts';
+import type { ProjectRef } from './git.ts';
+import { mergeAttempt } from './merge.ts';
+import { passThroughSpawner } from './process.ts';
+import type {
+  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, RunnerEvent,
+} from '../shared/runner-api.ts';
+
+/** What a job may use. The runner builds one per job. */
+export interface JobEnv {
+  home: RunnerHome;
+  adapters: AdapterRegistry;
+  /** The adapter used when the job names none. */
+  defaultAdapter: string | null;
+  /** Secrets for this job's provider, passed to the adapter as environment variables. Empty until the keys task. */
+  secrets: Record<string, string>;
+  emit: (event: RunnerEvent) => void;
+  log: (text: string) => void;
+  signal: AbortSignal;
+  now: () => number;
+}
+
+const project = (p: JobPayload): ProjectRef => ({ id: p.project.id, key: p.project.key, repo_url: p.project.repo_url, main_branch: p.project.main_branch });
+
+/** What the engineer is told to produce when the run may answer as data: a one-line summary, or a question for the owner. */
+export const BUILD_SCHEMA = {
+  title: 'build', type: 'object', additionalProperties: false, required: ['summary'],
+  properties: { summary: { type: 'string' }, needs_you: { type: 'string', description: 'Only when you cannot go on without an answer from the owner.' } },
+};
+export const REVIEW_SCHEMA = {
+  title: 'review', type: 'object', additionalProperties: false, required: ['pass', 'summary', 'findings'],
+  properties: {
+    pass: { type: 'boolean' }, summary: { type: 'string' },
+    findings: { type: 'array', items: { type: 'object', required: ['severity', 'text'], properties: { severity: { enum: ['blocking', 'follow_up'] }, text: { type: 'string' }, path: { type: 'string' } } } },
+  },
+};
+
+const ENGINEER = 'You are an engineer on a software project. Make the change the task asks for in the files of your working folder, keep it small, and commit it with git. Do not touch anything outside the task. If you cannot go on without an answer from the owner, say so as "needs_you" and stop.';
+const REVIEWER = 'You are the reviewer of one change. Read the task and the diff. A finding is "blocking" only when the change is wrong, unsafe or does not do what the task says; everything else is "follow_up". Answer with the verdict as data.';
+
+function buildPrompt(p: BuildPayload): string {
+  const parts = [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim()];
+  if (p.task.hint) parts.push('', `A hint from the owner: ${p.task.hint}`);
+  if (p.task.files.length) parts.push('', `Files this task is expected to touch: ${p.task.files.join(', ')}`);
+  parts.push('', 'The change is done when these commands pass:', ...p.task.checks.map((c) => `- ${c.cmd} (${c.expect})`));
+  if (p.last_failure) parts.push('', `The last attempt failed. What happened:\n${p.last_failure}`);
+  return parts.join('\n');
+}
+
+function pick(env: JobEnv, role: RoleInfo): { adapter: ProviderAdapter; model: string } | string {
+  const kind = role.provider_kind ?? env.defaultAdapter;
+  if (!kind) return 'No provider is set for this work, and this machine has no default one.';
+  const adapter = env.adapters.get(kind);
+  if (!adapter) return `This machine has no "${kind}" provider.`;
+  const model = role.model ?? adapter.models().find((m) => m.tier === role.tier)?.id ?? adapter.models()[0]?.id;
+  return model ? { adapter, model } : `The "${kind}" provider lists no models.`;
+}
+
+function roleRun(env: JobEnv, o: Pick<RoleRun, 'cwd' | 'system' | 'prompt' | 'access' | 'output' | 'effort' | 'model'> & { maxSeconds: number; maxUsd: number | null }): RoleRun {
+  return {
+    runId: randomUUID(), cwd: o.cwd, system: o.system, prompt: o.prompt, model: o.model, effort: o.effort, access: o.access,
+    budget: { maxSeconds: o.maxSeconds, ...(o.maxUsd !== null ? { maxUsd: o.maxUsd } : {}) }, output: o.output,
+    env: env.secrets, spawn: passThroughSpawner, signal: env.signal, log: env.log,
+  };
+}
+
+function reportRun(env: JobEnv, role: 'build' | 'review', kind: string | null, r: RoleRun, res: RoleResult, startedAt: number) {
+  const data: ModelRunReport = {
+    role, provider_kind: kind, model_id: r.model, effort: r.effort, started_at: startedAt, ended_at: env.now(),
+    cost_usd: res.usage.costUsd ?? null, cost_estimated: res.usage.costEstimated, tokens_in: res.usage.tokensIn, tokens_out: res.usage.tokensOut, tokens_cache: res.usage.tokensCache ?? null, state: res.state,
+  };
+  env.emit({ id: randomUUID(), kind: 'model_run', data });
+}
+
+const limitOf = (res: RoleResult) => (res.limit ? { window: res.limit.window, ...(res.limit.resetsAt !== undefined ? { resets_at: res.limit.resetsAt } : {}), tech: res.limit.tech } : undefined);
+
+export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResult> {
+  const chosen = pick(env, p.role);
+  if (typeof chosen === 'string') return { outcome: 'env_failed', files_changed: [], detail: chosen };
+  const ref = project(p);
+  const wt = await createWorktree(env.home, ref, p.task.id, p.attempt.n);
+  env.log(`worktree ${p.attempt.branch} from ${wt.baseSha.slice(0, 12)}\n`);
+  const run = roleRun(env, {
+    cwd: wt.dir, system: ENGINEER, prompt: buildPrompt(p), model: chosen.model, effort: p.role.effort,
+    access: { mode: 'write', writable: [wt.dir], tools: ['read', 'edit', 'shell'], network: false }, output: { schema: BUILD_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
+  });
+  const startedAt = env.now();
+  const res = await chosen.adapter.run(run);
+  reportRun(env, 'build', chosen.adapter.kind, run, res, startedAt);
+
+  let result: BuildResult;
+  if (res.state === 'limit') result = { outcome: 'limit', files_changed: [], limit: limitOf(res), detail: res.limit?.tech };
+  else if (res.state !== 'ok') result = { outcome: res.state, files_changed: [], detail: res.text.slice(0, 1000) || undefined };
+  else {
+    const asked = (res.structured as { needs_you?: unknown } | undefined)?.needs_you;
+    const head = (await git(wt.dir, ['rev-parse', 'HEAD'])).out;
+    if (typeof asked === 'string' && asked.trim()) result = { outcome: 'needs_you', files_changed: [], question: asked.trim().slice(0, 2000) };
+    else if (head === wt.baseSha) result = { outcome: 'no_change', files_changed: [], detail: 'The engineer finished without making a commit.' };
+    else result = { outcome: 'ok', head_sha: head, base_sha: wt.baseSha, files_changed: await changedFiles(wt.dir, wt.baseSha, head) };
+  }
+  if (result.outcome !== 'ok') await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+  return result;
+}
+
+export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<ChecksResult> {
+  const ref = project(p);
+  const wt = await ensureWorktree(env.home, ref, p.task.id, p.attempt.n, p.head_sha);
+  const head = (await git(wt.dir, ['rev-parse', 'HEAD'])).out;
+  if (p.head_sha && head !== p.head_sha) return { outcome: 'could_not_run', detail: 'The files on this machine are not the change that was built, so the tests were not run.' };
+  const tree = (await git(wt.dir, ['rev-parse', 'HEAD^{tree}'])).out;
+  const { result, runs } = await runChecks(p.task.checks, { cwd: wt.dir, timeoutS: p.timeout_s, treeSha: tree, signal: env.signal, log: env.log, clock: env.now });
+  for (const r of runs) env.emit({ id: randomUUID(), kind: 'check_run', data: r.report });
+  if (result.outcome !== 'passed') await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+  return result;
+}
+
+const MAX_DIFF = 120_000;
+
+export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewResult> {
+  const chosen = pick(env, p.role);
+  if (typeof chosen === 'string') return { outcome: 'env_failed', detail: chosen };
+  const ref = project(p);
+  const wt = await ensureWorktree(env.home, ref, p.task.id, p.attempt.n, p.head_sha);
+  const base = p.base_sha || (await git(wt.dir, ['merge-base', p.head_sha, `refs/remotes/origin/${p.project.main_branch}`])).out;
+  const diff = (await git(wt.dir, ['diff', `${base}`, p.head_sha])).out;
+  const prompt = [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), '', 'The change:', '```diff', diff.length > MAX_DIFF ? `${diff.slice(0, MAX_DIFF)}\n... (cut: the diff is longer)` : diff, '```'].join('\n');
+  const run = roleRun(env, {
+    cwd: wt.dir, system: REVIEWER, prompt, model: chosen.model, effort: p.role.effort,
+    access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: REVIEW_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
+  });
+  const startedAt = env.now();
+  const res = await chosen.adapter.run(run);
+  reportRun(env, 'review', chosen.adapter.kind, run, res, startedAt);
+
+  let result: ReviewResult;
+  if (res.state === 'limit') result = { outcome: 'limit', limit: limitOf(res), detail: res.limit?.tech };
+  else if (res.state === 'env_failed') result = { outcome: 'env_failed', detail: res.text.slice(0, 1000) || undefined };
+  else if (res.state !== 'ok') result = { outcome: 'error', detail: `The review ended in "${res.state}". ${res.text.slice(0, 500)}`.trim() };
+  else {
+    const v = res.structured as Partial<ReviewVerdict> | undefined;
+    if (!v || typeof v.pass !== 'boolean' || !Array.isArray(v.findings)) result = { outcome: 'error', detail: 'The reviewer did not answer with a verdict.' };
+    else {
+      const findings = v.findings.filter((f) => f && typeof f.text === 'string' && (f.severity === 'blocking' || f.severity === 'follow_up'));
+      const blocking = findings.filter((f) => f.severity === 'blocking').length;
+      result = { outcome: 'ok', verdict: { pass: v.pass && blocking === 0, blocking, findings, summary: typeof v.summary === 'string' ? v.summary : '' } };
+    }
+  }
+  if (result.outcome !== 'ok' || !result.verdict?.pass) await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+  return result;
+}
+
+export async function runMerge(env: JobEnv, p: MergePayload): Promise<MergeResult> {
+  const result = await mergeAttempt(env.home, p, env.log);
+  if (result.outcome !== 'merged') await discardAttempt(env.home, project(p), p.task.id, p.attempt.n, env.now());
+  return result;
+}
+
+/** Does the job. Throws only when the runner itself failed (the caller reports that as the job failing, not as the change failing). */
+export function runJob(env: JobEnv, payload: JobPayload): Promise<JobResult> {
+  switch (payload.kind) {
+    case 'build': return runBuild(env, payload);
+    case 'checks': return runChecksJob(env, payload);
+    case 'review': return runReview(env, payload);
+    case 'merge': return runMerge(env, payload);
+  }
+}

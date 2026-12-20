@@ -1,0 +1,122 @@
+// A provider that does exactly what a script says. For tests and for trying VibMngr without paying for a model.
+// It is a real ProviderAdapter: it writes files and commits through the Spawner it is given, returns a structured
+// verdict when asked, and can report cost and tokens or simulate a limit, an error or a timeout.
+//
+// The script is JSON, found (first match wins) in the run's environment (`VIBMNGR_FAKE_SCRIPT`), then in the prompt
+// as a line `FAKE-SCRIPT: {...}`. It is either one script, or `{ "build": {...}, "review": {...} }` to script both
+// roles. With no script a build writes one file and commits it, and a review passes.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, resolve, sep } from 'node:path';
+import type { ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Usage } from './types.ts';
+
+export interface FakeScript {
+  /** Files to write (relative to the working folder) before committing. */
+  files?: { path: string; content: string }[];
+  /** The commit message, or false to leave the files uncommitted. */
+  commit?: string | false;
+  /** What a review says. */
+  verdict?: { pass: boolean; summary?: string; findings?: { severity: 'blocking' | 'follow_up'; text: string; path?: string }[] };
+  /** A build that cannot go on without the owner. */
+  needsYou?: string;
+  /** End in this state instead of ok. `limit` uses `limit`. */
+  state?: RunState;
+  limit?: { window: 'five_hour' | 'week' | 'rate' | 'quota'; resetsAt?: number; tech?: string };
+  usage?: Partial<Usage>;
+  text?: string;
+  /** Wait this long before answering. */
+  delayMs?: number;
+}
+interface Scripts { build?: FakeScript; review?: FakeScript }
+
+const MARK = 'FAKE-SCRIPT:';
+const DEFAULT_USAGE: Usage = { tokensIn: 1200, tokensOut: 340, tokensCache: 80, costUsd: 0.0123, costEstimated: false };
+
+/** Reads the script for this run. A script that is not valid JSON is an error the run reports, not a crash. */
+export function readScript(run: Pick<RoleRun, 'env' | 'prompt' | 'output'>): FakeScript | { problem: string } {
+  const raw = run.env.VIBMNGR_FAKE_SCRIPT ?? process.env.VIBMNGR_FAKE_SCRIPT ?? run.prompt.split('\n').find((l) => l.trimStart().startsWith(MARK))?.trimStart().slice(MARK.length);
+  if (!raw?.trim()) return {};
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return { problem: 'The fake script is not valid JSON.' }; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { problem: 'The fake script must be a JSON object.' };
+  const both = parsed as Scripts & FakeScript;
+  const title = (run.output?.schema as { title?: string } | undefined)?.title;
+  const role: 'build' | 'review' = title === 'review' ? 'review' : 'build';
+  return (both[role] ?? (both.build || both.review ? {} : both)) as FakeScript;
+}
+
+function run(command: string, args: string[], r: RoleRun): Promise<{ code: number | null; out: string }> {
+  return new Promise((resolveRun) => {
+    const child = r.spawn(command, args, { cwd: r.cwd, env: { ...process.env, ...r.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout?.on('data', (b: Buffer) => { out += b.toString(); });
+    child.stderr?.on('data', (b: Buffer) => { out += b.toString(); });
+    child.on('error', (e) => resolveRun({ code: null, out: e.message }));
+    child.on('close', (code) => resolveRun({ code, out }));
+  });
+}
+
+const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
+  const t = setTimeout(done, ms);
+  signal.addEventListener('abort', () => { clearTimeout(t); done(); }, { once: true });
+});
+
+export const fakeModels: ModelInfo[] = [
+  { id: 'fake-small', tier: 'small', label: 'Fake (small)' },
+  { id: 'fake-standard', tier: 'standard', label: 'Fake (standard)' },
+  { id: 'fake-strong', tier: 'strong', label: 'Fake (strong)' },
+];
+
+export const fakeAdapter: ProviderAdapter = {
+  kind: 'fake',
+  capabilities: { edits: true, shell: true, structured: true, reportsCost: true, reportsLimits: true },
+  models: () => fakeModels,
+  async check() { return { ok: true, tech: 'fake provider: always available', plain: 'The practice provider is ready. It does what a script says and costs nothing.' }; },
+
+  async run(r: RoleRun): Promise<RoleResult> {
+    const started = Date.now();
+    const done = (state: RunState, over: Partial<RoleResult> = {}, usage: Usage = DEFAULT_USAGE): RoleResult => ({
+      state, text: '', usage, limitsSeen: [], durationMs: Date.now() - started, ...over,
+    });
+    const script = readScript(r);
+    if ('problem' in script) { r.log(`${script.problem}\n`); return done('error', { text: script.problem, exitCode: 1 }); }
+    const usage: Usage = { ...DEFAULT_USAGE, ...script.usage };
+    if (script.delayMs) await sleep(script.delayMs, r.signal);
+    if (r.signal.aborted) return done('aborted', {}, usage);
+
+    if (script.state === 'limit') {
+      const lim = script.limit ?? { window: 'five_hour' as const };
+      r.log('fake provider: limit reached\n');
+      return done('limit', { limit: { window: lim.window, resetsAt: lim.resetsAt, tech: lim.tech ?? 'fake limit' }, limitsSeen: [{ window: 'five_hour', usedPct: 100, resetsAt: lim.resetsAt }] }, usage);
+    }
+    if (script.state && script.state !== 'ok') {
+      r.log(`fake provider: ending in state ${script.state}\n`);
+      return done(script.state, { text: script.text ?? `fake ${script.state}`, exitCode: script.state === 'error' ? 1 : undefined }, usage);
+    }
+
+    const title = (r.output?.schema as { title?: string } | undefined)?.title;
+    if (title === 'review') {
+      const v = script.verdict ?? { pass: true, summary: 'Looks right.' };
+      const structured = { pass: v.pass, summary: v.summary ?? (v.pass ? 'Looks right.' : 'Needs changes.'), findings: v.findings ?? [] };
+      r.log(`fake review: ${v.pass ? 'pass' : 'blocked'}\n`);
+      return done('ok', { text: structured.summary, structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
+    }
+
+    if (r.access.mode !== 'write') return done('error', { text: 'The fake provider was asked to build without permission to write.' }, usage);
+    const files = script.files ?? [{ path: `fake-${r.runId.slice(0, 8)}.txt`, content: 'made by the fake provider\n' }];
+    for (const f of files) {
+      const target = resolve(r.cwd, f.path);
+      if (target !== resolve(r.cwd) && !target.startsWith(resolve(r.cwd) + sep)) return done('error', { text: `The fake script wrote outside its folder: ${f.path}` }, usage);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, f.content);
+      r.log(`wrote ${f.path}\n`);
+    }
+    if (script.commit !== false) {
+      const added = await run('git', ['add', '-A'], r);
+      const committed = added.code === 0 ? await run('git', ['commit', '-q', '--allow-empty-message', '-m', script.commit ?? 'Change made by the fake provider'], r) : added;
+      if (committed.code !== 0) return done('env_failed', { text: `git could not commit: ${committed.out.trim()}`, exitCode: committed.code ?? undefined }, usage);
+      r.log('committed\n');
+    }
+    const structured = script.needsYou ? { needs_you: script.needsYou, summary: script.needsYou } : { summary: script.text ?? 'Done.' };
+    return done('ok', { text: script.text ?? 'Done.', structured }, usage);
+  },
+};

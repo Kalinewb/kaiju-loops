@@ -24,7 +24,7 @@ export function setup(opts: { app?: Partial<AppOptions>; keepaliveMs?: number; b
   const limiter = new LoginLimiter();
   const copies = dailyCopies({ db, dataDir: dir });
   const app = createApp({
-    db, auth, hub, limiter, trustProxy: true, dailyCopies: copies,
+    db, auth, hub, limiter, trustProxy: true, dailyCopies: copies, dataDir: dir,
     copyNow: () => safetyCopy(db, dir), manualCopies: () => listSafetyCopies(dir),
     version: 'test', commit: 'test',
     ...opts.app,

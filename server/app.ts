@@ -13,6 +13,9 @@ import { getMe, patchPrefs } from './prefs.ts';
 import { Hub, streamHandler } from './stream.ts';
 import type { DailyCopies } from './daily-copies.ts';
 import type { ManualCopy } from './backup.ts';
+import { engineContext } from './engine/context.ts';
+import type { EngineContext } from './engine/context.ts';
+import { runnerJoinRoute, runnerRoutes } from './routes/runner.ts';
 
 export interface AppOptions {
   db: DatabaseSync;
@@ -28,13 +31,18 @@ export interface AppOptions {
   dailyCopies?: DailyCopies;   // the copy made every day
   version?: string;            // app version shown by /api/health
   commit?: string;             // the code commit that is running, shown by /api/health
+  dataDir?: string;            // where job logs are kept (`logs/<job>/`); the runner routes need it
+  now?: () => number;          // the clock the engine uses (tests only)
 }
 
 export function createApp(o: AppOptions) {
   const { db } = o;
   const hub = o.hub ?? new Hub();
   const app = new Hono<Env>();
-  createGuard(app, o);
+  // The engine's way into the data: decisions run in server/engine/, and every change tells the screens through the hub.
+  const engine: EngineContext = engineContext({ db, dataDir: o.dataDir ?? '', publish: (m) => hub.publish(m), ...(o.now ? { now: o.now } : {}) });
+  createGuard(app, { ...o, publicRoutes: (a, tools) => runnerJoinRoute(a, engine, tools) });
+  runnerRoutes(app, engine);
 
   // ---------- the shell ----------
   app.get('/api/me', (c) => c.json(getMe(db)));
@@ -87,6 +95,6 @@ export function createApp(o: AppOptions) {
     const index = readFileSync(join(o.webDir, 'index.html'), 'utf8');
     app.get('*', (c) => c.html(index));
   }
-  return app;
+  return Object.assign(app, { engine });
 }
 

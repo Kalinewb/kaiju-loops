@@ -1,0 +1,114 @@
+// What a runner reports about a job it holds: that it finished, the things that happened meanwhile, and its log.
+import { appendFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import type { FlowEvent } from '../../shared/flow.ts';
+import { SAFE_ID, parseEvent, parseResult } from '../../shared/runner-api.ts';
+import type { BuildResult, ChecksResult, FinishRequest, FinishResponse, MergeResult, ReviewResult, RunnerEvent } from '../../shared/runner-api.ts';
+import { HttpError } from '../http/errors.ts';
+import { applyEvent, inTransaction } from './apply.ts';
+import type { EngineContext } from './context.ts';
+import { finishJob, getJob } from './jobs.ts';
+import { machineState } from './machines.ts';
+import type { JobRow } from './jobs.ts';
+
+/** The most one job's log may hold, and the most one request may add. */
+export const MAX_LOG_BYTES = 20 * 1024 * 1024;
+export const MAX_LOG_CHUNK = 1024 * 1024;
+
+/** The job, if it is this machine's. Any other machine gets the same answer as for a job that is not there. */
+export function ownJob(db: DatabaseSync, machineId: string, jobId: string): JobRow {
+  const job = SAFE_ID.test(jobId) ? getJob(db, jobId) : undefined;
+  if (!job || job.machine_id !== machineId) throw new HttpError(404, 'This job is not one of this machine\'s jobs. It may have been handed back.');
+  return job;
+}
+
+function flowEvent(job: JobRow, result: unknown): FlowEvent {
+  switch (job.kind) {
+    case 'build': return { type: 'build_done', result: result as BuildResult };
+    case 'checks': return { type: 'checks_done', result: result as ChecksResult };
+    case 'review': return { type: 'review_done', result: result as ReviewResult };
+    default: return { type: 'merge_done', result: result as MergeResult };
+  }
+}
+
+/**
+ * A runner says it is done. The first finish ends the job and moves its task on, in one transaction; any later one
+ * (a replay from the spool, a finish after the lease was lost) is ignored and answers `ignored: true`.
+ */
+export function finishWork(ctx: EngineContext, machineId: string, jobId: string, req: FinishRequest): FinishResponse {
+  return inTransaction(ctx, (ob) => {
+    const job = ownJob(ctx.db, machineId, jobId);
+    if (job.state === 'queued') throw new HttpError(409, 'This job was never handed to the machine, so it cannot be finished.');
+    let state: 'done' | 'failed' = 'done';
+    let result: object;
+    let event: FlowEvent;
+    if ('error' in req) {
+      if (typeof req.error !== 'string') throw new HttpError(400, 'The error must be text.');
+      state = 'failed'; result = { error: req.error.slice(0, 4000) }; event = { type: 'job_failed', error: req.error.slice(0, 500) };
+    } else {
+      const parsed = parseResult(job.kind as 'build', req.result);
+      if (!parsed.ok) throw new HttpError(400, `${parsed.problem} Nothing was changed.`);
+      result = parsed.value; event = flowEvent(job, parsed.value);
+    }
+    const { first } = finishJob(ctx.db, jobId, machineId, state, result, ctx.now());
+    if (!first) return { ok: true, ignored: true };
+    if (job.task_id) applyEvent(ctx, ob, job.task_id, event, job.attempt_id);
+    // The machine is `ready` again once its last job is done.
+    const now = machineState(ctx.db, machineId);
+    if (ctx.db.prepare("UPDATE machines SET state=? WHERE id=? AND state IN ('ready','running') AND state <> ?").run(now, machineId, now).changes) ob.add('machines');
+    return { ok: true, ignored: false };
+  });
+}
+
+/** Stores a batch of events. Each has its own id, which is the id of the row it makes, so a replay changes nothing. */
+export function storeEvents(ctx: EngineContext, machineId: string, jobId: string, events: unknown[]): number {
+  const { db } = ctx;
+  const job = ownJob(db, machineId, jobId);
+  const checked: RunnerEvent[] = [];
+  for (const raw of events) {
+    const p = parseEvent(raw);
+    if (!p.ok) throw new HttpError(400, `${p.problem} Nothing was stored.`);
+    checked.push(p.value);
+  }
+  return inTransaction(ctx, () => {
+    const attempt = job.attempt_id ? db.prepare('SELECT person_id FROM attempts WHERE id=?').get(job.attempt_id) as { person_id: string | null } | undefined : undefined;
+    let stored = 0;
+    for (const e of checked) {
+      if (e.kind === 'model_run') {
+        const d = e.data;
+        const provider = d.provider_kind ? db.prepare('SELECT id FROM providers WHERE kind=? ORDER BY created_at LIMIT 1').get(d.provider_kind) as { id: string } | undefined : undefined;
+        stored += Number(db.prepare(`INSERT OR IGNORE INTO model_runs (id, job_id, attempt_id, task_id, project_id, person_id, role, provider_id, model_id, effort, started_at, ended_at, cost_usd, cost_estimated, tokens_in, tokens_out, tokens_cache, state)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(e.id, job.id, job.attempt_id, job.task_id, job.project_id, attempt?.person_id ?? null, d.role, provider?.id ?? null, d.model_id, d.effort,
+          d.started_at, d.ended_at, d.cost_usd, d.cost_estimated ? 1 : 0, d.tokens_in, d.tokens_out, d.tokens_cache, d.state).changes);
+      } else if (e.kind === 'check_run') {
+        const d = e.data;
+        stored += Number(db.prepare(`INSERT OR IGNORE INTO check_runs (id, job_id, attempt_id, layer, cmd, tree_sha, exit, ok, cached, flaky, queued_ms, duration_ms)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(e.id, job.id, job.attempt_id, d.layer, d.cmd, d.tree_sha, d.exit, d.ok ? 1 : 0, d.cached ? 1 : 0, d.flaky ? 1 : 0, d.queued_ms, d.duration_ms).changes);
+      }
+      // `progress` only shows the machine is alive. It is not kept.
+    }
+    return stored;
+  });
+}
+
+/**
+ * Adds log text at `offset` (a byte count). The log only ever grows: text already there is skipped, so a replay changes
+ * nothing, and an offset past the end is refused with the size the server holds, so the runner can send what is missing.
+ */
+export function appendLog(ctx: EngineContext, machineId: string, jobId: string, offset: number, body: Buffer): number {
+  const job = ownJob(ctx.db, machineId, jobId);
+  if (!ctx.dataDir) throw new HttpError(503, 'VibMngr was started without a place for job logs, so this log was not kept.');
+  if (!Number.isInteger(offset) || offset < 0) throw new HttpError(400, 'The offset must be a whole number of bytes, 0 or more.');
+  if (body.length > MAX_LOG_CHUNK) throw new HttpError(413, 'This piece of log is too big. Send it in pieces of at most 1 MB.');
+  const dir = join(ctx.dataDir, 'logs', job.id);
+  const file = join(dir, 'job.log');
+  const size = existsSync(file) ? statSync(file).size : 0;
+  if (offset > size) throw new HttpError(409, 'The log on the server is shorter than that. Send the missing part first.', { size });
+  const fresh = body.subarray(Math.min(size - offset, body.length));
+  if (fresh.length === 0) return size;
+  if (size + fresh.length > MAX_LOG_BYTES) throw new HttpError(413, 'This job\'s log is full, so nothing more was kept.', { size });
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(file, fresh);
+  return size + fresh.length;
+}

@@ -1,0 +1,77 @@
+// What a runner is told about a job: the rows it needs, in the shape of shared/runner-api.ts.
+import type { DatabaseSync } from 'node:sqlite';
+import type { BuildPayload, CheckSpec, ChecksPayload, Effort, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
+import { HttpError } from '../http/errors.ts';
+
+/** A run that costs more than this is stopped, whatever the provider. */
+export const BUILD_MAX_USD = 5;
+export const REVIEW_MAX_USD = 2;
+export const BUILD_MAX_SECONDS = 30 * 60;
+export const REVIEW_MAX_SECONDS = 10 * 60;
+export const DEFAULT_CHECK_TIMEOUT_S = 600;
+
+interface TaskRow {
+  id: string; project_id: string; title: string; body: string; hint: string | null; checks: string; files: string; allow_test_edits: number;
+  model_tier: Tier | null; effort: Effort | null; assignee_person_id: string | null; priority: string; kind: string; attempts_count: number;
+}
+interface ProjectRow { id: string; key: string; name: string; repo_url: string | null; main_branch: string; stage: ProjectStage; check_config: string }
+interface AttemptRow { id: string; task_id: string; n: number; branch: string | null; tier: Tier | null; head_sha: string | null; base_sha: string | null; machine_id: string | null }
+
+/** Higher goes first in the queues of jobs: repair, then Critical, then the rest by priority. */
+export function jobPriority(t: { kind: string; priority: string }): number {
+  if (t.kind === 'repair') return 40;
+  return ({ critical: 30, high: 20, medium: 10, low: 0 } as Record<string, number>)[t.priority] ?? 10;
+}
+
+/** What the last failed attempt of the task says, for the next engineer's prompt. Empty when there was none. */
+export function lastFailure(db: DatabaseSync, taskId: string): string | null {
+  const a = db.prepare("SELECT id, n, fail_tech, review_verdict FROM attempts WHERE task_id=? AND ended_at IS NOT NULL AND outcome <> 'merged' AND fail_tech IS NOT NULL ORDER BY n DESC LIMIT 1").get(taskId) as
+    { id: string; n: number; fail_tech: string; review_verdict: string | null } | undefined;
+  if (!a) return null;
+  const parts = [a.fail_tech];
+  const checks = db.prepare("SELECT result FROM jobs WHERE attempt_id=? AND kind='checks' AND result IS NOT NULL ORDER BY created_at DESC LIMIT 1").get(a.id) as { result: string } | undefined;
+  const tail = checks ? (JSON.parse(checks.result) as { failed?: { output_tail?: string } }).failed?.output_tail : undefined;
+  if (tail) parts.push(`Output of the failing command (end):\n${tail.slice(-2000)}`);
+  if (a.review_verdict) {
+    const v = JSON.parse(a.review_verdict) as { findings?: { severity: string; text: string }[] };
+    for (const f of (v.findings ?? []).filter((x) => x.severity === 'blocking')) parts.push(`Reviewer: ${f.text}`);
+  }
+  return parts.join('\n').slice(0, 4000);
+}
+
+function role(db: DatabaseSync, task: TaskRow, tier: Tier): RoleInfo {
+  const person = task.assignee_person_id
+    ? db.prepare('SELECT p.model_id, p.effort, v.kind, v.models FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(task.assignee_person_id) as { model_id: string | null; effort: Effort; kind: string | null; models: string | null } | undefined
+    : undefined;
+  const listed = person?.models ? (JSON.parse(person.models) as { id: string; tier: Tier }[]).find((m) => m.tier === tier)?.id : undefined;
+  return { provider_kind: person?.kind ?? null, model: person?.model_id ?? listed ?? null, tier, effort: task.effort ?? person?.effort ?? 'medium' };
+}
+
+/** The payload of a job of this kind for this attempt, from the rows as they are now. */
+export function buildPayload(db: DatabaseSync, kind: JobKind, taskId: string, attemptId: string): JobPayload {
+  const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId) as TaskRow | undefined;
+  const attempt = db.prepare('SELECT * FROM attempts WHERE id=?').get(attemptId) as AttemptRow | undefined;
+  if (!task || !attempt) throw new HttpError(404, 'That job belongs to a task or attempt that is not there any more.');
+  const project = db.prepare('SELECT * FROM projects WHERE id=?').get(task.project_id) as unknown as ProjectRow;
+  const base = {
+    project: { id: project.id, key: project.key, name: project.name, repo_url: project.repo_url, main_branch: project.main_branch },
+    task: { id: task.id, title: task.title, body: task.body, hint: task.hint, checks: JSON.parse(task.checks) as CheckSpec[], files: JSON.parse(task.files) as string[], allow_test_edits: task.allow_test_edits === 1 },
+    attempt: { id: attempt.id, n: attempt.n, branch: attempt.branch ?? `loop/${task.id}-a${attempt.n}` },
+  };
+  const tier = attempt.tier ?? task.model_tier ?? 'standard';
+  if (kind === 'build') {
+    const p: BuildPayload = { kind, ...base, role: role(db, task, tier), last_failure: lastFailure(db, task.id), max_seconds: BUILD_MAX_SECONDS, max_usd: BUILD_MAX_USD };
+    return p;
+  }
+  if (kind === 'checks') {
+    const timeout = (JSON.parse(project.check_config) as { timeout_s?: number }).timeout_s;
+    const p: ChecksPayload = { kind, ...base, head_sha: attempt.head_sha ?? '', timeout_s: timeout && timeout > 0 ? timeout : DEFAULT_CHECK_TIMEOUT_S };
+    return p;
+  }
+  if (kind === 'review') {
+    const p: ReviewPayload = { kind, ...base, role: role(db, task, tier), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD };
+    return p;
+  }
+  const p: MergePayload = { kind, ...base, head_sha: attempt.head_sha ?? '', project_stage: project.stage };
+  return p;
+}
