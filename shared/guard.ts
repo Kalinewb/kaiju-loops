@@ -62,6 +62,10 @@ export function checkGuard({ changes, versions = [], uncommitted, task, config }
       if (removed > 0) block('append_only_lost', path, `append-only runner lost ${removed} line(s): ${path}${lost(removedLines)}`);
       // An exit at the top level would cut the run short, so the cases after it would never run.
       if (addedLines.some((line) => /^(exit|return)\b/.test(line))) block('append_only_exit', path, `append-only runner gained a top-level exit/return: ${path}`);
+    } else if (status === 'D' && matchesAny(path, config.appendOnlyGlobs) && !matchesAny(path, config.protectedGlobs)
+      && !(task.allowTestEdits !== true && matchesAny(path, config.testGlobs))) {
+      // Deleting (or renaming: the diff has renames off) takes every line. Protected paths and the test rule below report their own block.
+      block('append_only_lost', path, `append-only file deleted, all its lines lost: ${path}`);
     } else if (matchesAny(path, config.protectedGlobs)) {
       block('protected_path', path, `protected path changed (${status}): ${path}`);
     }
