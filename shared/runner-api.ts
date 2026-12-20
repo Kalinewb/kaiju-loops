@@ -62,7 +62,15 @@ export interface RoleInfo { provider_kind: string | null; model: string | null; 
 
 interface PayloadBase { project: ProjectInfo; task: TaskInfo; attempt: AttemptInfo }
 export interface BuildPayload extends PayloadBase { kind: 'build'; role: RoleInfo; last_failure: string | null; max_seconds: number; max_usd: number | null }
-export interface ChecksPayload extends PayloadBase { kind: 'checks'; head_sha: string; timeout_s: number }
+export interface ChecksPayload extends PayloadBase {
+  kind: 'checks';
+  /** The commit the attempt started from; '' when it is not known. */
+  base_sha: string;
+  head_sha: string; timeout_s: number;
+  /** What the change rules protect (shared/guard.ts): the project's path lists, then the paths this task opens. */
+  ownerOnlyGlobs: string[]; protectedGlobs: string[]; testGlobs: string[]; appendOnlyGlobs: string[];
+  allowPaths: string[]; ownerAllowPaths: string[];
+}
 export interface ReviewPayload extends PayloadBase { kind: 'review'; role: RoleInfo; base_sha: string; head_sha: string; max_seconds: number; max_usd: number | null }
 export interface MergePayload extends PayloadBase { kind: 'merge'; head_sha: string; project_stage: ProjectStage }
 export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload;
@@ -79,9 +87,15 @@ export interface BuildResult {
   limit?: { window: string; resets_at?: number; tech: string };
   detail?: string;
 }
+/** One change rule the attempt broke. `tech` names the lines that were lost, when some were. */
+export interface RuleBlock { rule: string; path?: string; tech: string }
+/** The most a blocked result may hold. The runner cuts to this, and the server refuses more. */
+export const BLOCK_LIMITS = { count: 50, rule: 60, path: 1000, tech: 4000 } as const;
 export interface ChecksResult {
-  outcome: 'passed' | 'failed' | 'could_not_run';
+  outcome: 'passed' | 'failed' | 'could_not_run' | 'blocked';
   failed?: { cmd: string; exit: number | null; output_tail: string };
+  /** blocked: the change rules the attempt broke. No check was run. */
+  blocks?: RuleBlock[];
   detail?: string;
 }
 export interface Finding { severity: 'blocking' | 'follow_up'; text: string; path?: string }
@@ -174,7 +188,7 @@ export function parseResult(kind: JobKind, raw: unknown): Parsed<JobResult> {
     return { ok: true, value };
   }
   if (kind === 'checks') {
-    if (!oneOf(raw.outcome, ['passed', 'failed', 'could_not_run'] as const)) return bad('The checks result has an unknown outcome.');
+    if (!oneOf(raw.outcome, ['passed', 'failed', 'could_not_run', 'blocked'] as const)) return bad('The checks result has an unknown outcome.');
     if (raw.detail !== undefined && !str(raw.detail, 4000)) return bad('The detail must be text.');
     const value: ChecksResult = { outcome: raw.outcome };
     if (raw.detail !== undefined) value.detail = raw.detail as string;
@@ -182,6 +196,14 @@ export function parseResult(kind: JobKind, raw: unknown): Parsed<JobResult> {
       const f = raw.failed;
       if (!isObj(f) || !str(f.cmd, 4000) || !(f.exit === null || num(f.exit)) || !str(f.output_tail ?? '', 20000)) return bad('A failed check must say which command failed, its exit code and the end of its output.');
       value.failed = { cmd: f.cmd, exit: f.exit as number | null, output_tail: (f.output_tail as string | undefined) ?? '' };
+    }
+    if (raw.outcome === 'blocked') {
+      if (!Array.isArray(raw.blocks) || raw.blocks.length === 0 || raw.blocks.length > BLOCK_LIMITS.count) return bad(`A blocked change must say which rules it broke, from 1 to ${BLOCK_LIMITS.count} of them.`);
+      value.blocks = [];
+      for (const b of raw.blocks) {
+        if (!isObj(b) || !str(b.rule, BLOCK_LIMITS.rule) || !b.rule || !str(b.tech, BLOCK_LIMITS.tech) || !b.tech || (b.path !== undefined && !str(b.path, BLOCK_LIMITS.path))) return bad('A broken rule must have its name and text, and its path must be text.');
+        value.blocks.push({ rule: b.rule, ...(b.path !== undefined ? { path: b.path as string } : {}), tech: b.tech });
+      }
     }
     return { ok: true, value };
   }

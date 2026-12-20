@@ -7,8 +7,11 @@ import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
 import { RunnerHome, changedFiles, discardAttempt, createWorktree, ensureWorktree, git } from './git.ts';
 import type { ProjectRef } from './git.ts';
+import { readGuardInput } from './guard-facts.ts';
 import { mergeAttempt } from './merge.ts';
 import { passThroughSpawner } from './process.ts';
+import { checkGuard } from '../shared/guard.ts';
+import { BLOCK_LIMITS } from '../shared/runner-api.ts';
 import type {
   BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, RunnerEvent,
 } from '../shared/runner-api.ts';
@@ -111,11 +114,31 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
   return result;
 }
 
+/** Holds the attempt against the change rules. Returns the result that ends the job, or null when the change is clean. */
+async function refuseByRules(env: JobEnv, p: ChecksPayload, dir: string, head: string): Promise<ChecksResult | null> {
+  let blocks;
+  try { blocks = checkGuard(await readGuardInput(dir, head, p, env.signal)); } catch (e) {
+    return { outcome: 'could_not_run', detail: `The change could not be held against the project's rules for changes, so the tests were not run: ${(e as Error).message}`.slice(0, 1000) };
+  }
+  if (!blocks.length) return null;
+  const { count, path: maxPath, tech: maxTech } = BLOCK_LIMITS;
+  const shown = blocks.slice(0, count).map((b) => ({ rule: b.rule, ...(b.path !== undefined ? { path: b.path.slice(0, maxPath) } : {}), tech: b.tech.slice(0, maxTech) }));
+  const more = blocks.length - shown.length;
+  const result: ChecksResult = { outcome: 'blocked', blocks: shown, ...(more > 0 ? { detail: `${more} more broken rule(s) are not listed.` } : {}) };
+  env.log(`The change broke the project's rules for changes, so the tests were not run:\n${shown.map((b) => `- ${b.tech}\n`).join('')}${result.detail ? `${result.detail}\n` : ''}`);
+  return result;
+}
+
 export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<ChecksResult> {
   const ref = project(p);
   const wt = await ensureWorktree(env.home, ref, p.task.id, p.attempt.n, p.head_sha);
   const head = (await git(wt.dir, ['rev-parse', 'HEAD'])).out;
   if (p.head_sha && head !== p.head_sha) return { outcome: 'could_not_run', detail: 'The files on this machine are not the change that was built, so the tests were not run.' };
+  const refused = await refuseByRules(env, p, wt.dir, head);
+  if (refused) {
+    await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+    return refused;
+  }
   const tree = (await git(wt.dir, ['rev-parse', 'HEAD^{tree}'])).out;
   const { result, runs } = await runChecks(p.task.checks, { cwd: wt.dir, timeoutS: p.timeout_s, treeSha: tree, signal: env.signal, log: env.log, clock: env.now });
   for (const r of runs) env.emit({ id: randomUUID(), kind: 'check_run', data: r.report });

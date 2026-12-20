@@ -1,6 +1,6 @@
 // What a runner is told about a job: the rows it needs, in the shape of shared/runner-api.ts.
 import type { DatabaseSync } from 'node:sqlite';
-import type { BuildPayload, CheckSpec, ChecksPayload, Effort, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
+import type { BuildPayload, CheckSpec, ChecksPayload, ChecksResult, Effort, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
 import { HttpError } from '../http/errors.ts';
 
 /** A run that costs more than this is stopped, whatever the provider. */
@@ -9,12 +9,17 @@ export const REVIEW_MAX_USD = 2;
 export const BUILD_MAX_SECONDS = 30 * 60;
 export const REVIEW_MAX_SECONDS = 10 * 60;
 export const DEFAULT_CHECK_TIMEOUT_S = 600;
+/** Where a project's tests are, in the globs of shared/guard.ts (`*` crosses folders). */
+export const DEFAULT_TEST_GLOBS = ['test/*', 'tests/*', '*/test/*', '*/tests/*', 'dev/tests/*', '*.test.*', '*.spec.*', '*_test.*'];
+/** How much of the last failure the next engineer is told, and how much when broken change rules are part of it. */
+const FAILURE_CHARS = 4000;
+const BLOCKED_FAILURE_CHARS = 20_000;
 
 interface TaskRow {
   id: string; project_id: string; title: string; body: string; hint: string | null; checks: string; files: string; allow_test_edits: number;
   model_tier: Tier | null; effort: Effort | null; assignee_person_id: string | null; priority: string; kind: string; attempts_count: number;
 }
-interface ProjectRow { id: string; key: string; name: string; repo_url: string | null; main_branch: string; stage: ProjectStage; check_config: string }
+interface ProjectRow { id: string; key: string; name: string; repo_url: string | null; main_branch: string; stage: ProjectStage; check_config: string; owner_only_paths: string }
 interface AttemptRow { id: string; task_id: string; n: number; branch: string | null; tier: Tier | null; head_sha: string | null; base_sha: string | null; machine_id: string | null }
 
 /** Higher goes first in the queues of jobs: repair, then Critical, then the rest by priority. */
@@ -30,13 +35,26 @@ export function lastFailure(db: DatabaseSync, taskId: string): string | null {
   if (!a) return null;
   const parts = [a.fail_tech];
   const checks = db.prepare("SELECT result FROM jobs WHERE attempt_id=? AND kind='checks' AND result IS NOT NULL ORDER BY created_at DESC LIMIT 1").get(a.id) as { result: string } | undefined;
-  const tail = checks ? (JSON.parse(checks.result) as { failed?: { output_tail?: string } }).failed?.output_tail : undefined;
+  const result = checks ? JSON.parse(checks.result) as Partial<ChecksResult> : undefined;
+  const tail = result?.failed?.output_tail;
   if (tail) parts.push(`Output of the failing command (end):\n${tail.slice(-2000)}`);
+  const blocks = result?.blocks ?? [];
+  if (blocks.length) {
+    parts.push('The change broke these rules, so no check was run. Put back every line that is listed as lost, and undo the rest:');
+    // Every block is named. When they do not all fit, the later ones go without their lost lines.
+    let room = BLOCKED_FAILURE_CHARS / 2;
+    for (const { tech } of blocks) {
+      const text = tech.length <= room ? tech : tech.split('\n')[0];
+      room -= text.length;
+      parts.push(`- ${text}`);
+    }
+    if (result?.detail) parts.push(result.detail);
+  }
   if (a.review_verdict) {
     const v = JSON.parse(a.review_verdict) as { findings?: { severity: string; text: string }[] };
     for (const f of (v.findings ?? []).filter((x) => x.severity === 'blocking')) parts.push(`Reviewer: ${f.text}`);
   }
-  return parts.join('\n').slice(0, 4000);
+  return parts.join('\n').slice(0, blocks.length ? BLOCKED_FAILURE_CHARS : FAILURE_CHARS);
 }
 
 function role(db: DatabaseSync, task: TaskRow, tier: Tier): RoleInfo {
@@ -65,7 +83,12 @@ export function buildPayload(db: DatabaseSync, kind: JobKind, taskId: string, at
   }
   if (kind === 'checks') {
     const timeout = (JSON.parse(project.check_config) as { timeout_s?: number }).timeout_s;
-    const p: ChecksPayload = { kind, ...base, head_sha: attempt.head_sha ?? '', timeout_s: timeout && timeout > 0 ? timeout : DEFAULT_CHECK_TIMEOUT_S };
+    const p: ChecksPayload = {
+      kind, ...base, base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', timeout_s: timeout && timeout > 0 ? timeout : DEFAULT_CHECK_TIMEOUT_S,
+      ownerOnlyGlobs: JSON.parse(project.owner_only_paths) as string[], testGlobs: DEFAULT_TEST_GLOBS,
+      // Nothing stores these lists yet, so they protect and open nothing.
+      protectedGlobs: [], appendOnlyGlobs: [], allowPaths: [], ownerAllowPaths: [],
+    };
     return p;
   }
   if (kind === 'review') {

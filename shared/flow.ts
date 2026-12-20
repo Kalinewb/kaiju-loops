@@ -2,9 +2,9 @@
 // something happens to a task (docs/ARCHITECTURE.md section 5). It touches no database and reads no clock.
 // server/engine/apply.ts writes what it returns, in one transaction.
 //
-// Covered: ready -> building -> tests -> review -> merging -> merged, every way back to ready (failed checks, blocked
-// review, conflict, lost lease, limit, environment failure), building -> held on a question, and the held-with-a-question
-// step after `maxAttempts` counted failures. Prototype projects skip the review.
+// Covered: ready -> building -> tests -> review -> merging -> merged, every way back to ready (failed checks, broken
+// change rules, blocked review, conflict, lost lease, limit, environment failure), building -> held on a question, and
+// the held-with-a-question step after `maxAttempts` counted failures. Prototype projects skip the review.
 //
 // Left for later tasks, deliberately (nothing here pretends to do them):
 // - TODO triage -> ready / dropped / held (the PM role job, KL-021).
@@ -183,6 +183,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
           : { stage: 'review', jobs: [{ kind: 'review' }], phase: { phase: 'review' }, events: [], task: {} };
       }
       if (r.outcome === 'failed') return ended(task, attempt, policy, { outcome: 'checks_failed', code: 'checks_failed', params: { cmd: r.failed?.cmd, exit: r.failed?.exit ?? undefined }, counted: true });
+      if (r.outcome === 'blocked') return ended(task, attempt, policy, { outcome: 'guard_blocked', code: 'guard_blocked', params: { rule: r.blocks?.[0]?.rule, path: r.blocks?.[0]?.path }, counted: true });
       return ended(task, attempt, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail ?? 'the checks could not run' }, counted: false });
     }
 
