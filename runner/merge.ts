@@ -1,4 +1,5 @@
 // Puts a finished attempt on the main line: fast-forward when the main line has not moved, rebase when it has, then push.
+// Only the commit that was built is merged: files that are at another commit when the merge starts push nothing.
 // When the main line changed files near the attempt's (the same file or folder), the task's checks run again on the
 // rebased commit first, so two changes that each pass alone cannot break the main line together.
 // Merges to a project's main line happen only on the project's one machine, one at a time per repository (serial()),
@@ -6,7 +7,7 @@
 import { execFile } from 'node:child_process';
 import { posix } from 'node:path';
 import { promisify } from 'node:util';
-import type { MergePayload, MergeResult } from '../shared/runner-api.ts';
+import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { runChecks } from './checks.ts';
 import { RunnerHome, branchFor, ensureClone, ensureWorktree, git, gitEnv, removeAttempt } from './git.ts';
 import { serial } from './process.ts';
@@ -34,6 +35,19 @@ async function restore(dir: string, sha: string) {
   await git(dir, ['clean', '-ffdq']);
 }
 
+/**
+ * The task's checks on `sha`, one at a time: a command may commit, and the next one must still judge the commit that
+ * will be pushed.
+ */
+async function recheck(dir: string, sha: string, checks: CheckSpec[], log: (t: string) => void): Promise<ChecksResult> {
+  for (const check of checks) {
+    const { result } = await runChecks([check], { cwd: dir, timeoutS: CHECK_TIMEOUT_S, log });
+    if (result.outcome !== 'passed') return result;
+    if ((await git(dir, ['rev-parse', 'HEAD'])).out !== sha) await git(dir, ['reset', '--hard', '--quiet', sha]);
+  }
+  return { outcome: 'passed' };
+}
+
 export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: string) => void = () => {}): Promise<MergeResult> {
   const main = p.project.main_branch;
   const remoteMain = `refs/remotes/origin/${main}`;
@@ -41,7 +55,13 @@ export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: s
   try { repo = await ensureClone(home, p.project); } catch (e) { return { outcome: 'error', detail: (e as Error).message }; }
   const wt = await ensureWorktree(home, p.project, p.task.id, p.attempt.n, p.head_sha).catch((e: Error) => e);
   if (wt instanceof Error) return { outcome: 'error', detail: wt.message };
-  const drop = () => removeAttempt(home, p.project, p.task.id, p.attempt.n);
+  // Set once the files were seen at the built commit, before the merge moves them itself, and kept until it is merged:
+  // a merge that was interrupted finds them elsewhere (rebased) and may carry on.
+  const mark = `refs/merging/${branchFor(p.task.id, p.attempt.n)}`;
+  const drop = async () => {
+    await removeAttempt(home, p.project, p.task.id, p.attempt.n);
+    await serial(repo, () => git(repo, ['update-ref', '-d', mark]));
+  };
 
   // Merges take their own turn. The repository's turn is held only around git work on the clone, so that a long run of
   // the checks does not stop other tasks from getting their files.
@@ -57,6 +77,16 @@ export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: s
           log(`already on ${main}\n`);
           await drop();
           return { outcome: 'merged', sha: p.head_sha };
+        }
+        // Anything added to the files after the build has been through neither the change rules, the tests nor the review.
+        if (tries === 0 && (await git(repo, ['rev-parse', '--verify', '--quiet', mark], { allowFail: true })).out !== p.head_sha) {
+          const head = (await git(wt.dir, ['rev-parse', 'HEAD'])).out;
+          if (head !== p.head_sha) {
+            const detail = `The files of this attempt are at commit ${head.slice(0, 12)}, not at ${p.head_sha.slice(0, 12)} which was built, so nothing was pushed.`;
+            log(`${detail}\n`);
+            return { outcome: 'error', detail };
+          }
+          await serial(repo, () => git(repo, ['update-ref', mark, head]));
         }
         // Every try starts from the commit that was built, so the main line's changes are counted from where it began.
         await restore(wt.dir, p.head_sha);
@@ -78,7 +108,7 @@ export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: s
           const near = nearby(await pathsChanged(repo, base, tip), await pathsChanged(repo, base, p.head_sha));
           if (near.length > 0) {
             log(`${main} changed files near this change (${near.slice(0, 20).join(', ')}): running the checks again\n`);
-            const { result } = await runChecks(p.task.checks, { cwd: wt.dir, timeoutS: CHECK_TIMEOUT_S, log });
+            const result = await recheck(wt.dir, sha, p.task.checks, log);
             if (result.outcome === 'failed') {
               const detail = `"${result.failed!.cmd}" failed once the change was combined with the newer work on ${main}, so nothing was pushed.`;
               log(`${detail}\n`);
