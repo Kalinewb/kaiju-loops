@@ -2,9 +2,9 @@
 // the process under bubblewrap: the system is read-only, only the folders the run was given are writable, /tmp is
 // private, the desktop's and the system's message sockets, the container sockets and the owner's keys and sign-ins are
 // hidden, there is no network unless the run may use it, and nothing outlives it. The behaviour is ported from
-// sandbox_wrap in the loop scripts. Where bubblewrap cannot start, the process is started directly and sandboxStatus()
-// says so. Provider details do not belong here, beyond the list of where secrets are kept: what a provider needs for its
-// sign-in arrives in `placed`.
+// sandbox_wrap in the loop scripts. Where bubblewrap cannot start, createSandboxSpawner says what is refused (on Linux,
+// unless allowed) and what is started directly, and sandboxStatus() says that there is no sandbox. Provider details do
+// not belong here, beyond the list of where secrets are kept: what a provider needs for its sign-in arrives in `placed`.
 import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -55,7 +55,7 @@ export interface SandboxCheck {
 }
 
 export interface SandboxOptions extends Partial<SandboxMachine>, SandboxCheck {
-  /** Lets a run that changes files go ahead on Linux without a sandbox. */
+  /** Lets a run that changes files, or one with network, go ahead on Linux without a sandbox. */
   allowUnsandboxed?: boolean;
 }
 
@@ -248,19 +248,29 @@ export function sandboxStatus(check: SandboxCheck = {}): SandboxStatus {
 
 /**
  * The Spawner for one run. Throws a SandboxError for a folder that must not be opened, and on Linux when a run that
- * changes files cannot be sandboxed (unless allowUnsandboxed).
+ * changes files cannot be sandboxed. A reading run with network that cannot be sandboxed could read the owner's keys
+ * and send them out, so on Linux its Spawner throws that error when asked to start anything: a provider that starts no
+ * process can still do the work. allowUnsandboxed lifts both refusals.
  */
 export function createSandboxSpawner(access: Access, options: SandboxOptions = {}): Spawner {
   const found = probe(options);
   if (!found.ok) {
-    if ((options.platform ?? process.platform) === 'linux' && access.mode === 'write' && !options.allowUnsandboxed) {
+    if ((options.platform ?? process.platform) !== 'linux' || options.allowUnsandboxed) return passThroughSpawner;
+    if (access.mode === 'write') {
       throw new SandboxError(
         'sandbox_missing',
         `refusing to run a write job unsandboxed: ${found.why}`,
         'The AI was not started, because this machine cannot keep it inside the project folder. Ask whoever looks after the machine to set that up.',
       );
     }
-    return passThroughSpawner;
+    if (!access.network) return passThroughSpawner;
+    return () => {
+      throw new SandboxError(
+        'sandbox_missing',
+        `refusing to start a reading run with network unsandboxed, it could read keys and sign-ins and send them out: ${found.why}`,
+        'The AI was not started, because this machine cannot keep private files from it. Ask whoever looks after the machine to set that up.',
+      );
+    };
   }
 
   const machine: SandboxMachine = { ...thisMachine(), ...options };
