@@ -1,11 +1,12 @@
 // The runner's Spawner: every provider process is started through it (runner/adapters/types.ts). On Linux it runs
 // the process under bubblewrap: the system is read-only, only the folders the run was given are writable, /tmp is
-// private, the desktop's and the system's message sockets are hidden, there is no network unless the run may use
-// it, and nothing outlives it. The behaviour is ported from sandbox_wrap in the loop scripts. Where bubblewrap
-// cannot start, the process is started directly and sandboxStatus() says so. Provider details do not belong here:
-// a provider's login folder arrives in extraWritable.
+// private, the desktop's and the system's message sockets, the container sockets and the owner's keys and sign-ins are
+// hidden, there is no network unless the run may use it, and nothing outlives it. The behaviour is ported from
+// sandbox_wrap in the loop scripts. Where bubblewrap cannot start, the process is started directly and sandboxStatus()
+// says so. Provider details do not belong here, beyond the list of where secrets are kept: a provider's login folder
+// arrives in extraWritable.
 import { spawn, spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, realpathSync } from 'node:fs';
+import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,9 +21,18 @@ export interface SandboxMachine {
   extraWritable?: string[];
   /** Absolute folders that stay readable and unchangeable, also inside a writable folder or under /tmp. */
   extraReadonly?: string[];
-  /** Existing folders shown empty inside the sandbox. */
+  /** Existing places outside the home folder that are hidden: the system's control sockets. */
   hidden?: string[];
+  /** Absolute paths of more secrets, besides the known ones under the home folder. */
+  extraSecrets?: string[];
+  /**
+   * What is on the disk, by path: where each one leads and whether that is a folder. A secret that is not listed here
+   * does not exist, so there is nothing to hide; any other path leads to itself.
+   */
+  found?: Record<string, Found>;
 }
+
+export interface Found { at: string; folder: boolean }
 
 /** How to find out whether a sandbox can be started. Everything is optional; tests replace what they need. */
 export interface SandboxCheck {
@@ -54,6 +64,15 @@ export class SandboxError extends Error implements Words {
   }
 }
 
+/** Where keys and sign-ins are kept, under the home folder. */
+const HOME_SECRETS = [
+  '.ssh', '.aws', '.gnupg', '.azure', '.config/gcloud', '.config/gh', '.netrc', '.git-credentials', '.config/git/credentials',
+  '.npmrc', '.docker/config.json', '.kube', '.claude', '.claude.json', '.codex', '.gemini',
+];
+
+/** Sockets that control the machine's containers. /var/run is usually a link to /run, and then each counts once. */
+const CONTROL_SOCKETS = ['/run', '/var/run'].flatMap((run) => ['docker.sock', 'containerd', 'podman'].map((name) => `${run}/${name}`));
+
 const isInside = (path: string, folder: string): boolean => folder === '/' || path === folder || path.startsWith(`${folder}/`);
 const normal = (path: string): string => posix.normalize(path).replace(/(?<=.)\/+$/, '');
 
@@ -76,6 +95,20 @@ function checked(path: string, machine: SandboxMachine, writable: boolean): stri
   return folder;
 }
 
+/** Every path a secret may be at. */
+function secretPaths(machine: SandboxMachine): string[] {
+  const extra = (machine.extraSecrets ?? []).map((path) => {
+    if (posix.isAbsolute(path)) return normal(path);
+    // Refused rather than skipped: a secret that is skipped is a secret the run can read.
+    throw new SandboxError(
+      'sandbox_folder_refused',
+      `cannot hide "${path}": not an absolute path`,
+      'The AI was not started, because one of the private files on this machine could not be kept from it.',
+    );
+  });
+  return [...HOME_SECRETS.map((name) => posix.join(normal(machine.home), name)), ...extra];
+}
+
 /** The exact arguments for bwrap, without the command. Pure: no I/O. */
 export function bwrapArgv(access: Access, machine: SandboxMachine): string[] {
   const binds = new Map<string, '--bind' | '--ro-bind'>();
@@ -83,15 +116,36 @@ export function bwrapArgv(access: Access, machine: SandboxMachine): string[] {
   for (const path of writable) binds.set(checked(path, machine, true), '--bind');
   // Set last, so a folder named both ways stays read-only.
   for (const path of machine.extraReadonly ?? []) binds.set(checked(path, machine, false), '--ro-bind');
+
+  const leadsTo = (path: string): string => machine.found?.[path]?.at ?? path;
+  // What the run was given by name stays visible, such as a provider's own sign-in folder.
+  const given = new Set([...(machine.extraWritable ?? []), ...(machine.extraReadonly ?? [])].map((path) => leadsTo(normal(path))));
+  const hides = new Map<string, string[]>();
+  const hide = (at: string, folder: boolean): void => {
+    // A link to /dev/null holds nothing, and covering the device would break it for the whole run.
+    if (given.has(at) || isInside(at, '/dev')) return;
+    hides.set(at, folder ? ['--tmpfs', at] : ['--ro-bind', '/dev/null', at]);
+  };
+  for (const path of machine.hidden ?? []) hide(leadsTo(path), machine.found?.[path]?.folder ?? true);
+  for (const path of secretPaths(machine)) {
+    const secret = machine.found?.[path];
+    if (secret) hide(secret.at, secret.folder);
+  }
+
+  // One list, ordered by where each leads: a folder comes before what is inside it, so the inner rule is the one that
+  // holds. A given folder therefore cannot show a secret again, and a given folder inside a hidden one is put back.
+  // At the same place read-only wins over writable, and hiding wins over both.
+  const mounts = [
+    ...[...binds].map(([path, flag]) => ({ at: leadsTo(path), rank: flag === '--bind' ? 0 : 1, args: [flag, path, path] })),
+    ...[...hides].map(([at, args]) => ({ at, rank: 2, args })),
+  ].sort((a, b) => (a.at === b.at ? a.rank - b.rank : a.at < b.at ? -1 : 1));
   return [
     '--ro-bind', '/', '/',
     '--dev', '/dev',
     '--proc', '/proc',
     '--tmpfs', '/tmp',
     '--tmpfs', '/run/user',
-    ...(machine.hidden ?? []).flatMap((path) => ['--tmpfs', path]),
-    // Sorted, so a folder is bound before the folders inside it and the inner rule is the one that holds.
-    ...[...binds.keys()].sort().flatMap((path) => [binds.get(path)!, path, path]),
+    ...mounts.flatMap((mount) => mount.args),
     // Its own process list: when the command ends or is stopped, everything it started ends with it, and it
     // cannot signal the runner or anything else on this machine.
     '--unshare-pid',
@@ -121,10 +175,22 @@ function findProgram(name: string): string {
 const thisMachine = (): SandboxMachine => ({
   home: homedir(),
   uid: process.getuid?.() ?? 0,
-  // A socket answers without a network and through a read-only mount, so the system's message bus is hidden.
-  // Only where it exists: bwrap cannot make a folder on the read-only system.
-  hidden: ['/run/dbus'].filter((path) => existsSync(path)),
+  // A socket answers without a network and through a read-only mount, so the system's message bus and the container
+  // sockets are hidden. Only where they exist: bwrap cannot make a folder on the read-only system.
+  hidden: ['/run/dbus', ...CONTROL_SOCKETS].filter((path) => existsSync(path)),
 });
+
+/** What is on the disk at each of these paths. Paths with nothing there are left out. */
+function look(paths: string[]): Record<string, Found> {
+  const found: Record<string, Found> = {};
+  for (const path of paths) {
+    try {
+      const at = realpathSync(path);
+      found[path] = { at, folder: statSync(at).isDirectory() };
+    } catch { /* nothing there, or not reachable by this user and so not by the run either */ }
+  }
+  return found;
+}
 
 /** The folder a link leads to, or the path itself when there is nothing there yet. */
 function target(path: string): string {
@@ -137,7 +203,8 @@ function probe(check: SandboxCheck): { ok: boolean; why: string } {
   if (platform !== 'linux') return { ok: false, why: `no sandbox on ${platform}` };
   if (check.available) return check.available() ? { ok: true, why: '' } : { ok: false, why: 'bubblewrap (bwrap) is not available' };
   // Start a real one: the program can be installed on a machine that does not let it make a sandbox.
-  const args = bwrapArgv({ mode: 'read', writable: [], tools: [], network: false }, thisMachine());
+  // Nothing is hidden here. A hide that fails must stop a run, not count as "no sandbox" and let it start directly.
+  const args = bwrapArgv({ mode: 'read', writable: [], tools: [], network: false }, { ...thisMachine(), hidden: [] });
   const run = spawnSync(findProgram(check.bwrap ?? 'bwrap'), [...args, '--', process.execPath, '--version'], { encoding: 'utf8', timeout: 10_000 });
   if (run.status === 0) return { ok: true, why: '' };
   const reason = run.error?.message ?? run.stderr.trim().split('\n')[0];
@@ -155,7 +222,7 @@ export function sandboxStatus(check: SandboxCheck = {}): SandboxStatus {
     ? {
         code: 'sandbox_on',
         sandboxed: true,
-        tech: 'bubblewrap sandbox: read-only system, private /tmp, only the listed folders writable, no network unless the run allows it',
+        tech: 'bubblewrap sandbox: read-only system, private /tmp, only the listed folders writable, keys, sign-ins and container sockets hidden, no network unless the run allows it',
         plain: 'On this machine the AI can change only the folders its work needs. The rest is closed to changes.',
       }
     : {
@@ -187,6 +254,8 @@ export function createSandboxSpawner(access: Access, options: SandboxOptions = {
   }
 
   const machine: SandboxMachine = { ...thisMachine(), ...options };
+  const given = [...access.writable, ...(machine.extraWritable ?? []), ...(machine.extraReadonly ?? [])].map(normal);
+  machine.found = { ...look([...secretPaths(machine), ...(machine.hidden ?? []), ...given]), ...options.found };
   const argv = bwrapArgv(access, machine); // refuses bad folders now, not at the first start
   // That check reads names only, and a link can lead to a folder that must not be opened: check where they lead too.
   bwrapArgv({ ...access, writable: access.writable.map(target) }, {
@@ -200,7 +269,9 @@ export function createSandboxSpawner(access: Access, options: SandboxOptions = {
     const folder = normal(posix.resolve(typeof cwd === 'object' ? fileURLToPath(cwd.href) : (cwd ?? process.cwd())));
     // A working folder under /tmp is hidden by the private /tmp, so it is put back, read-only.
     const hidden = folder.startsWith('/tmp/') && !bound.some((path) => isInside(folder, path));
-    const full = hidden ? bwrapArgv(access, { ...machine, extraReadonly: [...(machine.extraReadonly ?? []), folder] }) : argv;
+    const full = hidden
+      ? bwrapArgv(access, { ...machine, extraReadonly: [...(machine.extraReadonly ?? []), folder], found: { ...look([folder]), ...machine.found } })
+      : argv;
     // shell: false, or Node would hand the whole line to a shell outside the sandbox.
     return spawn(program, [...full, '--', command, ...args], { ...spawnOptions, shell: false });
   };
