@@ -7,7 +7,7 @@ import type { PhaseSpec } from '../../shared/flow.ts';
 import { decidePace } from '../../shared/pace.ts';
 import { pickNext } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
-import type { ClaimRequest, ClaimedJob, JobPayload, ReviewPayload, Tier } from '../../shared/runner-api.ts';
+import type { ClaimRequest, ClaimedJob, JobPayload, ProviderConnection, ReviewPayload, Tier } from '../../shared/runner-api.ts';
 import { applyEvent, ensureWaiting, getTask, inTransaction, setPhase } from './apply.ts';
 import type { TaskRow } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
@@ -15,11 +15,30 @@ import { providerHolds, showsHold as showsLimitHold, taskHold } from './hold.ts'
 import type { Hold, ProviderHold } from './hold.ts';
 import { getJob, leaseJob, leaseNext, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
+import { providerKey } from './keys.ts';
 
 interface MachineRow { id: string; engineer_slots: number; test_slots: number }
 type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; files: string };
 
-const claimed = (job: JobRow): ClaimedJob => ({ id: job.id, lease_until: job.lease_until!, payload: JSON.parse(job.payload) as JobPayload });
+/**
+ * Where the provider of a build or review is and the key to get in: the provider of the task's assigned person, when it
+ * is the kind the job names. Read when the job is handed out and never written to a row. Nothing to send gives undefined.
+ */
+function connectionOf(ctx: EngineContext, job: JobRow, payload: JobPayload): ProviderConnection | undefined {
+  if ((payload.kind !== 'build' && payload.kind !== 'review') || !payload.role.provider_kind || !job.task_id) return undefined;
+  const provider = ctx.db.prepare(`SELECT v.id, v.kind, v.base_url FROM tasks t JOIN people p ON p.id = t.assignee_person_id JOIN providers v ON v.id = p.provider_id
+    WHERE t.id=?`).get(job.task_id) as { id: string; kind: string; base_url: string | null } | undefined;
+  if (!provider || provider.kind !== payload.role.provider_kind) return undefined;
+  const base_url = provider.base_url?.trim();
+  const api_key = providerKey(ctx.dataDir, provider.id);
+  return base_url || api_key ? { ...(base_url ? { base_url } : {}), ...(api_key ? { api_key } : {}) } : undefined;
+}
+
+function claimed(ctx: EngineContext, job: JobRow): ClaimedJob {
+  const payload = JSON.parse(job.payload) as JobPayload;
+  const connection = connectionOf(ctx, job, payload);
+  return { id: job.id, lease_until: job.lease_until!, payload, ...(connection ? { connection } : {}) };
+}
 
 /** The globs a task will touch, plus what its earlier attempts changed. */
 function filesOf(db: DatabaseSync, t: { id: string; files: string }): string[] {
@@ -200,6 +219,6 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
       job = takeReview(ctx, machineId, holds, held) ?? startAttempt(ctx, ob, machine, holds, held);
     }
     if (job) db.prepare("UPDATE machines SET state='running' WHERE id=?").run(machineId);
-    return job ? claimed(job) : null;
+    return job ? claimed(ctx, job) : null;
   });
 }

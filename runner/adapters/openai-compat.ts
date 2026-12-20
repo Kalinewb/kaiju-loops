@@ -8,6 +8,7 @@
 //
 // Times (limit.resetsAt) are epoch milliseconds, as everywhere in the data.
 
+import type { ProviderConnection } from '../../shared/runner-api.ts';
 import type { ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Usage } from './types.ts';
 
 export interface OpenAiCompatOptions {
@@ -87,6 +88,14 @@ function retryAt(header: string | null): number | undefined {
 }
 
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+
+/** The environment this adapter reads, from the address and key the server sent with the job. What is missing is left out. */
+export function connectionEnvironment(connection: ProviderConnection): Record<string, string> {
+  return {
+    ...(connection.base_url ? { OPENAI_BASE_URL: connection.base_url } : {}),
+    ...(connection.api_key ? { OPENAI_API_KEY: connection.api_key } : {}),
+  };
+}
 
 export function createOpenAiCompatAdapter(options: OpenAiCompatOptions): ProviderAdapter {
   const send: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));

@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import type { AdapterRegistry } from './adapters/index.ts';
-import { defaultAdapters } from './adapters/index.ts';
+import { connectionEnvFor, defaultAdapters } from './adapters/index.ts';
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { RunnerHome, pruneAllAttemptRefs } from './git.ts';
 import { runJob } from './jobs.ts';
@@ -164,6 +164,9 @@ export class Runner {
 
   private async execute(job: ClaimedJob, abort: AbortController): Promise<void> {
     const secrets = new Set<string>();
+    // The key came with this job only. It goes to the provider through the environment and out of every text that is sent back.
+    if (job.connection?.api_key) secrets.add(job.connection.api_key);
+    const kind = job.payload.kind === 'build' || job.payload.kind === 'review' ? job.payload.role.provider_kind : null;
     const events: RunnerEvent[] = [];
     let logged = 0, buffer = '';
     const flushLog = async () => {
@@ -173,7 +176,7 @@ export class Runner {
       await this.client.log(job.id, offset, text).catch((e) => console.error(`log: ${(e as Error).message}`));
     };
     const env: JobEnv = {
-      home: this.home, adapters: this.adapters, defaultAdapter: this.config.adapter, secrets: {},
+      home: this.home, adapters: this.adapters, defaultAdapter: this.config.adapter, secrets: kind ? connectionEnvFor(kind, job.connection) : {},
       emit: (e) => { events.push(e); }, log: (t) => { buffer += redact(t, secrets); }, signal: abort.signal, now: this.now,
       sandbox: this.config.sandbox, secretFiles: [this.config.tokenFile],
     };

@@ -75,7 +75,12 @@ export interface ReviewPayload extends PayloadBase { kind: 'review'; role: RoleI
 export interface MergePayload extends PayloadBase { kind: 'merge'; head_sha: string; project_stage: ProjectStage }
 export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload;
 
-export interface ClaimedJob { id: string; lease_until: number; payload: JobPayload }
+/**
+ * Where a provider is and how to get in, for a build or review job whose provider needs it. Added when the job is
+ * handed out and never stored with the job: the key stays out of the database.
+ */
+export interface ProviderConnection { base_url?: string; api_key?: string }
+export interface ClaimedJob { id: string; lease_until: number; payload: JobPayload; connection?: ProviderConnection }
 
 // ---------- results ----------
 export interface BuildResult {

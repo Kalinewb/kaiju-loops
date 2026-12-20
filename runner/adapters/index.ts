@@ -1,8 +1,9 @@
 // The adapters this runner can use, by kind. A job names the kind it wants; the runner finds it here.
+import type { ProviderConnection } from '../../shared/runner-api.ts';
 import type { Placed } from '../sandbox.ts';
 import { claudeCodeSignIn, createClaudeCodeAdapter } from './claude-code.ts';
 import { fakeAdapter } from './fake.ts';
-import { createOpenAiCompatAdapter } from './openai-compat.ts';
+import { connectionEnvironment, createOpenAiCompatAdapter } from './openai-compat.ts';
 import type { ProviderAdapter } from './types.ts';
 
 export interface AdapterRegistry {
@@ -22,6 +23,13 @@ const SIGN_INS = new Map<string, (home: string, scratch: string) => Placed[]>([[
 
 /** What a run sees of its provider's sign-in on this machine. `scratch` is an empty private folder of that run. */
 export const signInFor = (kind: string, home: string, scratch: string): Placed[] => SIGN_INS.get(kind)?.(home, scratch) ?? [];
+
+/** The providers that are reached at an address with a key. Their adapter says which environment variables carry them. */
+const CONNECTIONS = new Map<string, (connection: ProviderConnection) => Record<string, string>>([['openai-compat', connectionEnvironment]]);
+
+/** The environment a job of this provider kind gets from the connection the server sent. Other kinds get nothing. */
+export const connectionEnvFor = (kind: string, connection: ProviderConnection | undefined): Record<string, string> =>
+  (connection && CONNECTIONS.get(kind)?.(connection)) || {};
 
 /** Every adapter that ships with the runner. The OpenAI-compatible one lists no models here: each job names its own. */
 export function defaultAdapters(): AdapterRegistry {
