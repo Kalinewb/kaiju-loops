@@ -1,0 +1,114 @@
+// A card's detail, beside the board: where the task is on its way, what was tried, who has it and what you can do.
+// UX: the context stays on screen (Working Memory), the strip shows progress towards the end, few actions with
+// the dangerous one apart at the far end (Hick, Fitts), and who has the task comes with the reason. Props only; no
+// confirmation dialogs: whoever mounts this offers Undo.
+import { useState } from 'react';
+import { PRIORITY_LETTER } from '../../../../shared/board.ts';
+import { taskSteps } from '../../../../shared/task-detail.ts';
+import type { TaskDetail } from '../../../../shared/task-detail.ts';
+import type { Words as Wording } from '../../../../shared/api.ts';
+import type { Stage } from '../../../../shared/flow.ts';
+import { Button } from '../../components/Button.tsx';
+import { Field } from '../../components/Field.tsx';
+import { Paged } from '../../components/Paged.tsx';
+import { SidePanel } from '../../components/SidePanel.tsx';
+import { Words } from '../../components/Words.tsx';
+import { useMode } from '../../lib/mode.ts';
+import { cx } from '../../lib/ui.ts';
+
+export interface DetailActions {
+  onClose: () => void;
+  /** The `value` of the chosen assignee. */
+  onAssign: (value: string) => void;
+  onHint: (text: string) => void;
+  onTop: () => void;
+  onStop: () => void;
+  onLog: () => void;
+  onFeedback: (verdict: 'good' | 'bad') => void;
+}
+
+function Strip({ stage }: { stage: Stage }) {
+  return (
+    <ol aria-label="Steps" className="grid gap-1 grid-cols-[repeat(auto-fit,minmax(4rem,1fr))]">
+      {taskSteps(stage).map((s) => (
+        <li key={s.key} aria-current={s.state === 'current' ? 'step' : undefined}
+          className={cx('rounded-ui border p-1 text-center text-sm', s.state === 'current' ? 'border-2 border-fg font-semibold' : 'border-line text-mut')}>
+          <span className="block">{s.name}</span>
+          {/* A word, so the state never rests on the line or the colour. Once merged, "Now" would read wrong. */}
+          {s.state !== 'todo' && <span className="block">{s.state === 'done' || s.key === 'merged' ? 'Done' : 'Now'}</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Hint({ onHint }: { onHint: (text: string) => void }) {
+  const [text, setText] = useState('');
+  const hint = text.trim();
+  return (
+    <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); if (hint) onHint(hint); }}>
+      <Field label="Your hint">{(c) => <input {...c} type="text" value={text} onChange={(e) => setText(e.target.value)} />}</Field>
+      <Button type="submit" variant="filled" disabled={!hint}>Send</Button>
+    </form>
+  );
+}
+
+function Body({ task, onAssign, onHint, onTop, onStop, onLog, onFeedback }: { task: TaskDetail } & Omit<DetailActions, 'onClose'>) {
+  const simple = useMode() === 'simple';
+  const say = (w: Wording) => (simple ? w.plain : w.tech);
+  const [hinting, setHinting] = useState(false);
+  return (
+    <div className="space-y-4 [overflow-wrap:anywhere]">
+      <p className="text-mut">
+        {!simple && <span className="mono">{task.id} · </span>}
+        {task.projectName} · {PRIORITY_LETTER[task.priority].word} priority
+      </p>
+      <Words t={task.status} />
+      {task.problem && (
+        <div>
+          <p className="font-medium text-bad">Problem</p>
+          <Words t={task.problem} />
+        </div>
+      )}
+      <Strip stage={task.stage} />
+      {task.stage === 'merged' && (
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => onFeedback('good')}>Good</Button>
+          <Button onClick={() => onFeedback('bad')}>Bad</Button>
+        </div>
+      )}
+      {task.attempts.length > 0 && (
+        <section className="space-y-2 [&_nav]:flex-wrap">
+          <h3 className="text-lg">Attempts</h3>
+          <Paged items={task.attempts} pageSize={5} label="Attempts">
+            {(a) => <p key={a.n} className={simple ? undefined : 'mono'}>{say(a.text)}</p>}
+          </Paged>
+        </section>
+      )}
+      <Field label="Assigned to" hint={say(task.reason)}>
+        {(c) => (
+          <select {...c} value={task.assigned} onChange={(e) => onAssign(e.target.value)}>
+            {task.assignees.map((a) => <option key={a.value} value={a.value}>{say(a.label)}</option>)}
+          </select>
+        )}
+      </Field>
+      <div className="flex flex-wrap gap-2">
+        <Button aria-expanded={hinting} onClick={() => setHinting(!hinting)}>Give a hint</Button>
+        <Button onClick={() => onTop()}>Move to top</Button>
+        <Button onClick={() => onLog()}>Open the log</Button>
+        <Button variant="danger" className="ml-auto" onClick={() => onStop()}>Stop</Button>
+      </div>
+      {/* Sending closes the input; whoever mounts this says whether it arrived. */}
+      {hinting && <Hint onHint={(text) => { setHinting(false); onHint(text); }} />}
+    </div>
+  );
+}
+
+export function Detail({ task, onClose, ...actions }: { task: TaskDetail } & DetailActions) {
+  return (
+    <SidePanel title={task.title} onClose={onClose}>
+      {/* Keyed, so a half-written hint or an opened detail never carries over to another task. */}
+      <Body key={task.id} task={task} {...actions} />
+    </SidePanel>
+  );
+}
