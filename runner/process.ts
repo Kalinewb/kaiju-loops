@@ -15,6 +15,9 @@ export function gitEnv(extra: Record<string, string> = {}): Record<string, strin
   return { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'true', ...identity, ...extra };
 }
 
+/** How long the output of a program that has ended (or been stopped) gets to drain before what still holds it is stopped. */
+const EXIT_GRACE_MS = 1000;
+
 export interface ExecResult { code: number | null; signal: string | null; stdout: string; stderr: string; timedOut: boolean; error?: string }
 export interface ExecOptions { cwd?: string; env?: Record<string, string>; timeoutMs?: number; input?: string; signal?: AbortSignal; maxBytes?: number }
 
@@ -35,17 +38,36 @@ export function exec(command: string, args: string[], o: ExecOptions = {}): Prom
     child.stdout?.on('data', (b: Buffer) => { stdout = keep(stdout, b); });
     child.stderr?.on('data', (b: Buffer) => { stderr = keep(stderr, b); });
     const killTree = () => { try { if (child.pid) process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } } };
-    const timer = o.timeoutMs ? setTimeout(() => { timedOut = true; killTree(); }, o.timeoutMs) : undefined;
-    const onAbort = () => killTree();
-    o.signal?.addEventListener('abort', onAbort, { once: true });
-    if (o.signal?.aborted) killTree();
+    let grace: NodeJS.Timeout | undefined, exited: { code: number | null; signal: string | null } | undefined;
     const finish = (code: number | null, signal: string | null) => {
       if (done) return; done = true;
       if (timer) clearTimeout(timer);
+      if (grace) clearTimeout(grace);
       o.signal?.removeEventListener('abort', onAbort);
       resolve({ code, signal, stdout, stderr, timedOut, error });
     };
+    // The program is gone (it exited, or it was stopped) but something it started may still hold its output open, and
+    // 'close' waits for every holder. Give the output a moment to drain, stop what is left in the group, close the pipes.
+    const afterExit = () => {
+      if (done || grace) return;
+      grace = setTimeout(() => {
+        killTree();
+        for (const s of [child.stdout, child.stderr, child.stdin]) s?.destroy();
+        finish(exited?.code ?? null, exited?.signal ?? null);
+      }, EXIT_GRACE_MS);
+    };
+    const stop = () => { killTree(); afterExit(); };
+    const timer: NodeJS.Timeout | undefined = o.timeoutMs ? setTimeout(() => { timedOut = true; stop(); }, o.timeoutMs) : undefined;
+    const onAbort = () => stop();
+    o.signal?.addEventListener('abort', onAbort, { once: true });
+    if (o.signal?.aborted) stop();
     child.on('error', (e) => { error = e.message; finish(null, null); });
+    child.on('exit', (code, signal) => {
+      exited = { code, signal };
+      // A program that ended by itself did not run out of time, whatever it left behind.
+      if (timer && !timedOut) clearTimeout(timer);
+      afterExit();
+    });
     child.on('close', (code, signal) => finish(code, signal));
     child.stdin?.on('error', () => { /* the program did not read its input */ });
     child.stdin?.end(o.input ?? '');
