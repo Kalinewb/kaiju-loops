@@ -1,6 +1,6 @@
 // A panel beside or over the page (Idea, Feedback, View, later a card's detail). UX: keep the context on screen (Working
 // Memory): on a wide screen it opens under the top bar and the page stays visible; on a phone it is a full sheet.
-// Escape and Close close it, Tab stays inside, the keyboard goes back to where it was, and Back closes it on a phone.
+// Escape and Close close it, Tab stays inside (unless `trap` is off), the keyboard goes back to where it was, and Back closes it on a phone.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { holdFocus, keepTabInside } from '../lib/panel.ts';
@@ -8,7 +8,7 @@ import { tabStops, useBackCloses, useLayer } from '../lib/ui.ts';
 import { isOnTop } from '../lib/layers.ts';
 import { Button } from './Button.tsx';
 
-export function SidePanel({ title, onClose, scrim = true, children }: { title: string; onClose: () => void; scrim?: boolean; children: ReactNode }) {
+export function SidePanel({ title, onClose, scrim = true, trap = true, children }: { title: string; onClose: () => void; scrim?: boolean; trap?: boolean; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const [before] = useState(() => document.activeElement as HTMLElement | null);
@@ -16,7 +16,9 @@ export function SidePanel({ title, onClose, scrim = true, children }: { title: s
   useLayer(shell, before);
   useBackCloses(shell, close);
   useEffect(() => holdFocus<HTMLElement>(panel.current!, before), [before]);
+  // With `trap` off (the panel is asking the owner to point at the page behind it) Tab may leave and Escape is the panel's own to use.
   useEffect(() => {
+    if (!trap) return;
     const h = (e: KeyboardEvent) => {
       if (!isOnTop(shell.current)) return;
       if (e.key === 'Escape' && !e.repeat && !e.isComposing) { e.stopPropagation(); close(); return; }
@@ -24,7 +26,7 @@ export function SidePanel({ title, onClose, scrim = true, children }: { title: s
       if (next) { e.preventDefault(); next.focus(); }
     };
     window.addEventListener('keydown', h, true); return () => window.removeEventListener('keydown', h, true);
-  }, [close]);
+  }, [close, trap]);
   return (
     <div ref={shell} data-panel-shell className="pointer-events-none fixed inset-0 z-40 flex justify-end wide:top-[var(--topbar-h,3.5rem)]">
       {scrim && <div aria-hidden="true" data-scrim className="enter-fade pointer-events-auto absolute inset-0 bg-scrim" onClick={close} />}

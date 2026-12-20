@@ -1,6 +1,6 @@
 // "Feedback": send what is good or bad, and about what. UX: few choices, words never colour alone; no fake success while
 // the server cannot take it yet.
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
 import { SelectCard } from '../components/SelectCard.tsx';
@@ -40,18 +40,50 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   const [problem, setProblem] = useState(''); const [reply, setReply] = useState('');
   const [busy, once] = useOnce();
 
+  const pickButton = useRef<HTMLButtonElement>(null);
   // "Pick it on the screen": the next click on the page names what was meant. A click inside the panel is not a pick.
+  // The keyboard does the same: Tab to a control in a region, Enter or Space picks that region (Postel: accept every way
+  // of input). Escape stops picking and keeps the rest; the keyboard goes back to the button.
   useEffect(() => {
     if (!picking) return;
+    const choose = (el: Element | null) => {
+      const name = el?.closest?.('[data-pick]')?.getAttribute('data-pick');
+      setPicked(name ?? 'the page'); setPicking(false);
+      pickButton.current?.focus();
+    };
     const h = (e: MouseEvent) => {
       const el = e.target as Element | null;
       if (el?.closest?.('[role="dialog"]')) return;
-      const name = el?.closest?.('[data-pick]')?.getAttribute('data-pick');
       e.preventDefault(); e.stopPropagation();
-      setPicked(name ?? 'the page'); setPicking(false);
+      choose(el);
     };
-    document.addEventListener('click', h, true); return () => document.removeEventListener('click', h, true);
+    let swallowKeyUp = false;
+    const down = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        if (e.repeat) return;
+        e.preventDefault(); e.stopPropagation();
+        setPicking(false); pickButton.current?.focus();
+        return;
+      }
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const el = document.activeElement;
+      if (!el || el === document.body || el.closest?.('[role="dialog"]') || !el.closest?.('[data-pick]')) return;
+      e.preventDefault(); e.stopPropagation();
+      swallowKeyUp = e.key === ' ';
+      choose(el);
+    };
+    // Space acts on release in some browsers: that release must not also press the control that was just picked.
+    const up = (e: KeyboardEvent) => { if (swallowKeyUp && e.key === ' ') { swallowKeyUp = false; e.preventDefault(); e.stopPropagation(); } };
+    document.addEventListener('click', h, true);
+    window.addEventListener('keydown', down, true); window.addEventListener('keyup', up, true);
+    return () => { document.removeEventListener('click', h, true); window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true); };
   }, [picking]);
+  const startPicking = () => {
+    if (picking) { setPicking(false); return; }
+    setPicking(true);
+    document.getElementById('main')?.focus({ preventScroll: true }); // Tab then goes on from the top of the page
+  };
 
   // With the choices unread (a 404, or still loading) a task cannot be picked, so Send behaves as it always did.
   const ready = verdict !== null && (about !== 'screen' || picked !== '') && (about !== 'task' || !choices || taskId !== '');
@@ -68,7 +100,7 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   });
 
   return (
-    <SidePanel title="Tell the team" onClose={onClose} scrim={!picking}>
+    <SidePanel title="Tell the team" onClose={onClose} scrim={!picking} trap={!picking}>
       {reply ? (
         <div className="space-y-4"><p role="status">{reply}</p><Button variant="plain" onClick={onClose}>Close</Button></div>
       ) : (
@@ -92,8 +124,8 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
             <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'screen'} onChange={() => setAbout('screen')} />Something on the screen</label>
             {about === 'screen' && (
               <div className="space-y-1 pl-8">
-                <Button variant="plain" onClick={() => setPicking(!picking)}>{picking ? 'Cancel picking' : 'Pick it on the screen'}</Button>
-                <p className="text-mut" role="status">{picking ? 'Click what you mean on the screen.' : picked ? `Picked: ${picked}` : 'Nothing picked yet.'}</p>
+                <Button ref={pickButton} variant="plain" onClick={startPicking}>{picking ? 'Cancel picking' : 'Pick it on the screen'}</Button>
+                <p className="text-mut" role="status">{picking ? 'Press Tab to move to what you mean, then Enter. Escape stops picking.' : picked ? `Picked: ${picked}` : 'Nothing picked yet.'}</p>
               </div>
             )}
           </fieldset>
