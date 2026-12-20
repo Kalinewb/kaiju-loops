@@ -2,6 +2,10 @@
 // (shared/runner-api.ts); the runner reports it. Nothing here knows how a provider works: it talks to the
 // ProviderAdapter contract only.
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
@@ -9,7 +13,9 @@ import { RunnerHome, changedFiles, discardAttempt, createWorktree, ensureWorktre
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { mergeAttempt } from './merge.ts';
-import { passThroughSpawner } from './process.ts';
+import { spawnerForRun } from './run-sandbox.ts';
+import { SandboxError } from './sandbox.ts';
+import type { SandboxOptions } from './sandbox.ts';
 import { checkGuard } from '../shared/guard.ts';
 import { BLOCK_LIMITS } from '../shared/runner-api.ts';
 import type {
@@ -28,6 +34,10 @@ export interface JobEnv {
   log: (text: string) => void;
   signal: AbortSignal;
   now: () => number;
+  /** The files that hold the runner's own credentials: no provider process can read them. */
+  secretFiles?: string[];
+  /** For tests only: replaces parts of how provider processes are kept in. */
+  sandbox?: SandboxOptions;
 }
 
 const project = (p: JobPayload): ProjectRef => ({ id: p.project.id, key: p.project.key, repo_url: p.project.repo_url, main_branch: p.project.main_branch });
@@ -66,11 +76,13 @@ function pick(env: JobEnv, role: RoleInfo): { adapter: ProviderAdapter; model: s
   return model ? { adapter, model } : `The "${kind}" provider lists no models.`;
 }
 
-function roleRun(env: JobEnv, o: Pick<RoleRun, 'cwd' | 'system' | 'prompt' | 'access' | 'output' | 'effort' | 'model'> & { maxSeconds: number; maxUsd: number | null }): RoleRun {
+type Work = Pick<RoleRun, 'cwd' | 'system' | 'prompt' | 'access' | 'output' | 'effort' | 'model'> & { maxSeconds: number; maxUsd: number | null };
+
+function roleRun(env: JobEnv, o: Work, spawn: RoleRun['spawn']): RoleRun {
   return {
     runId: randomUUID(), cwd: o.cwd, system: o.system, prompt: o.prompt, model: o.model, effort: o.effort, access: o.access,
     budget: { maxSeconds: o.maxSeconds, ...(o.maxUsd !== null ? { maxUsd: o.maxUsd } : {}) }, output: o.output,
-    env: env.secrets, spawn: passThroughSpawner, signal: env.signal, log: env.log,
+    env: env.secrets, spawn, signal: env.signal, log: env.log,
   };
 }
 
@@ -80,6 +92,29 @@ function reportRun(env: JobEnv, role: 'build' | 'review', kind: string | null, r
     cost_usd: res.usage.costUsd ?? null, cost_estimated: res.usage.costEstimated, tokens_in: res.usage.tokensIn, tokens_out: res.usage.tokensOut, tokens_cache: res.usage.tokensCache ?? null, state: res.state,
   };
   env.emit({ id: randomUUID(), kind: 'model_run', data });
+}
+
+/**
+ * Has the provider do one piece of work inside the sandbox, and reports the run. When the run may not start on this
+ * machine, nothing is started, and the result says why as a failure of the machine.
+ */
+async function runRole(env: JobEnv, role: 'build' | 'review', adapter: ProviderAdapter, work: Work): Promise<RoleResult> {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vibmngr-run-')));
+  try {
+    const spawn = await spawnerForRun({
+      cwd: work.cwd, access: work.access, secretFiles: env.secretFiles ?? [],
+      signIn: signInFor(adapter.kind, env.sandbox?.home ?? homedir(), scratch), options: env.sandbox,
+    });
+    const run = roleRun(env, work, spawn);
+    const startedAt = env.now();
+    const res = await adapter.run(run);
+    reportRun(env, role, adapter.kind, run, res, startedAt);
+    return res;
+  } catch (e) {
+    if (!(e instanceof SandboxError)) throw e;
+    env.log(`${e.message}\n`);
+    return { state: 'env_failed', text: e.message, usage: { tokensIn: 0, tokensOut: 0, costEstimated: false }, limitsSeen: [], durationMs: 0 };
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
 }
 
 const limitOf = (res: RoleResult) => (res.limit ? { window: res.limit.window, ...(res.limit.resetsAt !== undefined ? { resets_at: res.limit.resetsAt } : {}), tech: res.limit.tech } : undefined);
@@ -92,13 +127,10 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
   const ref = project(p);
   const wt = await createWorktree(env.home, ref, p.task.id, p.attempt.n);
   env.log(`worktree ${p.attempt.branch} from ${wt.baseSha.slice(0, 12)}\n`);
-  const run = roleRun(env, {
+  const res = await runRole(env, 'build', chosen.adapter, {
     cwd: wt.dir, system: ENGINEER, prompt: buildPrompt(p), model: chosen.model, effort: p.role.effort,
     access: { mode: 'write', writable: [wt.dir], tools: ['read', 'edit', 'shell'], network: false }, output: { schema: BUILD_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
   });
-  const startedAt = env.now();
-  const res = await chosen.adapter.run(run);
-  reportRun(env, 'build', chosen.adapter.kind, run, res, startedAt);
 
   let result: BuildResult;
   if (res.state === 'limit') result = { outcome: 'limit', files_changed: [], limit: limitOf(res), detail: res.limit?.tech };
@@ -156,13 +188,10 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
   const base = p.base_sha || (await git(wt.dir, ['merge-base', p.head_sha, `refs/remotes/origin/${p.project.main_branch}`])).out;
   const diff = (await git(wt.dir, ['diff', `${base}`, p.head_sha])).out;
   const prompt = [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), '', 'The change:', '```diff', diff.length > MAX_DIFF ? `${diff.slice(0, MAX_DIFF)}\n... (cut: the diff is longer)` : diff, '```'].join('\n');
-  const run = roleRun(env, {
+  const res = await runRole(env, 'review', chosen.adapter, {
     cwd: wt.dir, system: REVIEWER, prompt, model: chosen.model, effort: p.role.effort,
     access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: REVIEW_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
   });
-  const startedAt = env.now();
-  const res = await chosen.adapter.run(run);
-  reportRun(env, 'review', chosen.adapter.kind, run, res, startedAt);
 
   let result: ReviewResult;
   if (res.state === 'limit') result = { outcome: 'limit', limit: limitOf(res), detail: res.limit?.tech };

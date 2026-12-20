@@ -53,9 +53,9 @@ export function exec(command: string, args: string[], o: ExecOptions = {}): Prom
 }
 
 /**
- * The Spawner handed to every provider adapter. THIS IS A PASS-THROUGH: it applies no sandbox, so an adapter's own
- * permissions are the only limit on what a run can touch. The bubblewrap Spawner (runner/sandbox.ts, KL-005) replaces
- * it on Linux; macOS and Windows keep this one, and the app says so.
+ * The Spawner for a machine without a sandbox. THIS IS A PASS-THROUGH: it applies no sandbox, so an adapter's own
+ * permissions are the only limit on what a run can touch. runner/sandbox.ts decides when it is used: on macOS and
+ * Windows, and on Linux without bubblewrap only for a run that changes no files. sandboxStatus() there says so.
  */
 export const passThroughSpawner: Spawner = (command: string, args: string[], options: SpawnOptions): ChildProcess =>
   spawn(command, args, { ...options, env: { ...gitEnv(), ...(options.env ?? process.env) } });

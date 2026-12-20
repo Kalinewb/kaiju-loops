@@ -12,9 +12,10 @@
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { redact } from '../process.ts';
+import type { Placed } from '../sandbox.ts';
 import type { Access, LimitSeen, ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Spawner, Usage } from './types.ts';
 
 export interface ClaudeCodeOptions {
@@ -89,6 +90,48 @@ function settingsFor(access: Access, cwd: string): object {
       ],
     },
   };
+}
+
+/** In the login folder: the sign-in itself, which Claude Code renews while it works. */
+const LOGIN_FILE = '.credentials.json';
+/** In the login folder: what Claude Code reads when it starts. `local` can hold the program itself. */
+const LOGIN_READONLY = [
+  'settings.json', 'settings.local.json', 'CLAUDE.md', 'hooks', 'agents', 'commands', 'skills', 'plugins', 'rules', 'output-styles', 'local',
+];
+
+function realPath(path: string): string | undefined {
+  try { return realpathSync(path); } catch { return undefined; }
+}
+
+/**
+ * What a run sees of the machine's Claude Code login. The runner's sandbox hides ~/.claude behind an empty folder of the
+ * run's own, and this puts back only what is named above. Session data, locks and whatever else is written there work
+ * as usual and are gone when the run ends. That is on purpose: the owner's own sessions run or obey much of what is in
+ * that folder (hooks, shell snapshots, memory), outside the sandbox, and a list of what to protect would miss some.
+ *
+ * ~/.claude.json is shown as a copy: a server command added to the real one would be run by those sessions too. The
+ * copy leaves out the owner's servers and other projects, which a run does not use and which can hold keys.
+ */
+export function claudeCodeSignIn(home: string, scratch: string): Placed[] {
+  const placed: Placed[] = [];
+  const folder = realPath(join(home, '.claude'));
+  for (const name of folder ? [LOGIN_FILE, ...LOGIN_READONLY] : []) {
+    const to = join(folder!, name);
+    const from = realPath(to);
+    if (from) placed.push({ from, to, writable: name === LOGIN_FILE });
+  }
+  const config = realPath(join(home, '.claude.json'));
+  if (config && statSync(config).isFile()) {
+    let kept = {};
+    try {
+      const { mcpServers: _servers, projects: _projects, ...rest } = JSON.parse(readFileSync(config, 'utf8'));
+      kept = rest;
+    } catch { /* not valid: the run starts with an empty one */ }
+    const copy = join(scratch, 'claude.json');
+    writeFileSync(copy, JSON.stringify(kept), { mode: 0o600 });
+    placed.push({ from: copy, to: config, writable: true });
+  }
+  return placed;
 }
 
 /** The repository's written rules for agents, at the top of the working folder. */

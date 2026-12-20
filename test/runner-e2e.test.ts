@@ -35,6 +35,8 @@ async function world(o: { body?: string; maxAttempts?: number } = {}) {
     return res;
   };
   const config: RunnerConfig = { ...configFromArgs([], { VIBMNGR_SERVER: url }).config, home, tokenFile: join(home, 'token'), adapter: 'fake', name: 'Test laptop', pollMs: 20, fetch: flaky };
+  // The sandbox has its own tests (test/runner-sandbox-wiring.test.ts), and not every machine can start one.
+  config.sandbox = { available: () => false, allowUnsandboxed: true };
   await joinServer(config, createJoinCode(s.db).code);
   const machineId = one<{ id: string }>(s.db, 'SELECT id FROM machines').id;
   seedProject(s.db, machineId, { repoUrl: remote.remote, checks: CHECKS, body: o.body ?? script(GOOD), maxAttempts: o.maxAttempts });

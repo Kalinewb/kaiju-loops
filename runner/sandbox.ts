@@ -3,8 +3,8 @@
 // private, the desktop's and the system's message sockets, the container sockets and the owner's keys and sign-ins are
 // hidden, there is no network unless the run may use it, and nothing outlives it. The behaviour is ported from
 // sandbox_wrap in the loop scripts. Where bubblewrap cannot start, the process is started directly and sandboxStatus()
-// says so. Provider details do not belong here, beyond the list of where secrets are kept: a provider's login folder
-// arrives in extraWritable.
+// says so. Provider details do not belong here, beyond the list of where secrets are kept: what a provider needs for its
+// sign-in arrives in `placed`.
 import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -12,15 +12,26 @@ import { delimiter, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Words } from '../shared/api.ts';
 import type { Access, Spawner } from './adapters/types.ts';
+import { gitEnv, passThroughSpawner } from './process.ts';
+
+export { passThroughSpawner };
+
+/**
+ * A file or folder the run sees at `to`, whatever is there or hidden there. `from` is where it really is. Neither path
+ * has links in it. `to` must exist or be inside a hidden folder: bwrap cannot make it on the read-only system.
+ */
+export interface Placed { from: string; to: string; writable: boolean }
 
 /** What the argument list depends on besides the access: the facts about this machine, and the adapter's folders. */
 export interface SandboxMachine {
   home: string;
   uid: number;
-  /** Absolute folders writable whatever the access mode, for example a provider's own login folder. */
+  /** Absolute folders writable whatever the access mode. */
   extraWritable?: string[];
   /** Absolute folders that stay readable and unchangeable, also inside a writable folder or under /tmp. */
   extraReadonly?: string[];
+  /** Single things shown where a file or folder is hidden, such as a provider's sign-in. */
+  placed?: Placed[];
   /** Existing places outside the home folder that are hidden: the system's control sockets. */
   hidden?: string[];
   /** Absolute paths of more secrets, besides the known ones under the home folder. */
@@ -116,6 +127,7 @@ export function bwrapArgv(access: Access, machine: SandboxMachine): string[] {
   for (const path of writable) binds.set(checked(path, machine, true), '--bind');
   // Set last, so a folder named both ways stays read-only.
   for (const path of machine.extraReadonly ?? []) binds.set(checked(path, machine, false), '--ro-bind');
+  const placed = (machine.placed ?? []).map((p) => ({ from: checked(p.from, machine, p.writable), to: checked(p.to, machine, p.writable), writable: p.writable }));
 
   const leadsTo = (path: string): string => machine.found?.[path]?.at ?? path;
   // What the run was given by name stays visible, such as a provider's own sign-in folder.
@@ -134,10 +146,11 @@ export function bwrapArgv(access: Access, machine: SandboxMachine): string[] {
 
   // One list, ordered by where each leads: a folder comes before what is inside it, so the inner rule is the one that
   // holds. A given folder therefore cannot show a secret again, and a given folder inside a hidden one is put back.
-  // At the same place read-only wins over writable, and hiding wins over both.
+  // At the same place read-only wins over writable, hiding wins over both, and what is placed there by name comes last.
   const mounts = [
     ...[...binds].map(([path, flag]) => ({ at: leadsTo(path), rank: flag === '--bind' ? 0 : 1, args: [flag, path, path] })),
     ...[...hides].map(([at, args]) => ({ at, rank: 2, args })),
+    ...placed.map((p) => ({ at: p.to, rank: 3, args: [p.writable ? '--bind' : '--ro-bind', p.from, p.to] })),
   ].sort((a, b) => (a.at === b.at ? a.rank - b.rank : a.at < b.at ? -1 : 1));
   return [
     '--ro-bind', '/', '/',
@@ -233,9 +246,6 @@ export function sandboxStatus(check: SandboxCheck = {}): SandboxStatus {
       };
 }
 
-/** A plain child_process spawn: no limits of its own. */
-export const passThroughSpawner: Spawner = (command, args, options) => spawn(command, args, options);
-
 /**
  * The Spawner for one run. Throws a SandboxError for a folder that must not be opened, and on Linux when a run that
  * changes files cannot be sandboxed (unless allowUnsandboxed).
@@ -260,6 +270,7 @@ export function createSandboxSpawner(access: Access, options: SandboxOptions = {
   // That check reads names only, and a link can lead to a folder that must not be opened: check where they lead too.
   bwrapArgv({ ...access, writable: access.writable.map(target) }, {
     ...machine, home: target(machine.home), extraWritable: machine.extraWritable?.map(target), extraReadonly: machine.extraReadonly?.map(target),
+    placed: machine.placed?.map((p) => ({ ...p, from: target(p.from), to: target(p.to) })),
   });
   const program = findProgram(options.bwrap ?? 'bwrap');
   const bound = [...(access.mode === 'write' ? access.writable : []), ...(machine.extraWritable ?? []), ...(machine.extraReadonly ?? [])].map(normal);
@@ -273,6 +284,7 @@ export function createSandboxSpawner(access: Access, options: SandboxOptions = {
       ? bwrapArgv(access, { ...machine, extraReadonly: [...(machine.extraReadonly ?? []), folder], found: { ...look([folder]), ...machine.found } })
       : argv;
     // shell: false, or Node would hand the whole line to a shell outside the sandbox.
-    return spawn(program, [...full, '--', command, ...args], { ...spawnOptions, shell: false });
+    const env = { ...gitEnv(), ...(spawnOptions.env ?? process.env) };
+    return spawn(program, [...full, '--', command, ...args], { ...spawnOptions, env, shell: false });
   };
 }

@@ -13,6 +13,7 @@ import { RunnerHome, pruneAllAttemptRefs } from './git.ts';
 import { runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
 import { redact, sleep } from './process.ts';
+import type { SandboxOptions } from './sandbox.ts';
 import { HEARTBEAT_SECONDS } from '../shared/runner-api.ts';
 import type { ClaimedJob, FinishRequest, HelloRequest, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
 
@@ -34,6 +35,8 @@ export interface RunnerConfig {
   fetch?: typeof fetch;
   adapters?: AdapterRegistry;
   now?: () => number;
+  /** For tests only. A real runner leaves it out and uses the sandbox of its machine. */
+  sandbox?: SandboxOptions;
 }
 
 const DEFAULT_HOME = '/var/lib/vibmngr-runner';
@@ -172,6 +175,7 @@ export class Runner {
     const env: JobEnv = {
       home: this.home, adapters: this.adapters, defaultAdapter: this.config.adapter, secrets: {},
       emit: (e) => { events.push(e); }, log: (t) => { buffer += redact(t, secrets); }, signal: abort.signal, now: this.now,
+      sandbox: this.config.sandbox, secretFiles: [this.config.tokenFile],
     };
     let body: FinishRequest;
     try {
