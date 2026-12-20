@@ -3,7 +3,7 @@
 // clone with a local bare origin; ssh is a fake behind the injected runner; the clock is fixed; nothing uses a network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { deployStep } from '../runner/deploy.ts';
 import type { DeployConfig, DeployInput, DeployOutcome, DeployState, DeployStep, Run, SuiteVerdict } from '../runner/deploy.ts';
@@ -209,6 +209,48 @@ test('another update script can be named; a commit without one is held before an
   checkWords(r.outcomes);
 });
 
+test('an empty script setting means the usual script', async (t) => {
+  const w = world(t);
+  const sha = w.commit({ 'deploy/remote-update.sh': SCRIPT });
+  const server = fakeServer();
+  const r = await w.step(sha, { ...SSH, script: '' }, null, { run: server.run });
+  assert.equal(server.calls[1]!.options.input, SCRIPT);
+  assert.deepEqual(codes(r), ['deploy_done']);
+});
+
+test('a folder, a link or an empty file is no script: nothing reaches the server', async (t) => {
+  const w = world(t);
+  symlinkSync('up.sh', join(w.repo, 'link.sh'));
+  const sha = w.commit({ 'ops/up.sh': 'echo up\n', 'empty.sh': '\n' });
+  for (const script of ['ops', 'ops/', '.', 'link.sh', 'empty.sh']) {
+    const server = fakeServer();
+    const r = await w.step(sha, { ...SSH, script }, null, { run: server.run });
+    assert.deepEqual(codes(r), ['deploy_script_missing'], script);
+    assert.equal(r.state.held, sha);
+    assert.deepEqual(server.calls, [], script);
+    checkWords(r.outcomes);
+  }
+  assert.deepEqual(w.tested, [], 'no test run is spent on it');
+  const server = fakeServer();
+  await w.step(sha, { ...SSH, script: './ops/up.sh' }, null, { run: server.run });
+  assert.equal(server.calls[1]!.options.input, 'echo up\n');
+});
+
+test('a script that cannot be read just now holds and blames nothing', async (t) => {
+  const w = world(t);
+  const sha = w.commit({ 'deploy/remote-update.sh': SCRIPT });
+  const server = fakeServer();
+  for (const verb of ['ls-tree', 'blob']) {
+    const run: Run = async (command, args, options) => (args.includes(verb) ? result({ code: null, timedOut: true }) : server.run(command, args, options));
+    const r = await w.step(sha, SSH, null, { run });
+    assert.deepEqual(codes(r), ['deploy_commit_unreadable'], verb);
+    assert.equal(r.state.held, null);
+    checkWords(r.outcomes);
+  }
+  assert.deepEqual(server.calls, []);
+  assert.deepEqual(w.tested, []);
+});
+
 test('without a snapshot nothing is run, and the commit is tried again later', async (t) => {
   const w = world(t);
   const sha = w.commit({ 'deploy/remote-update.sh': SCRIPT });
@@ -324,7 +366,7 @@ test('a commit that is not a full id, or a container number that is not positive
   const bad: [string, DeployConfig][] = [
     [sha.slice(0, 7), SSH], ['main', {}], [`${sha}; reboot`, SSH],
     [sha, { ...SSH, ctid: 0 }], [sha, { ...SSH, ctid: -1 }], [sha, { ...SSH, ctid: 1.5 }], [sha, { ...SSH, ctid: undefined }],
-    [sha, { ...SSH, ctid: '127; reboot' as unknown as number }], [sha, { ...SSH, ssh: '-oProxyCommand=x' }], [sha, { branches: [] }],
+    [sha, { ...SSH, ctid: '127; reboot' as unknown as number }], [sha, { ...SSH, script: '../up.sh' }], [sha, { ...SSH, script: '/etc/up.sh' }], [sha, { ...SSH, ssh: '-oProxyCommand=x' }], [sha, { branches: [] }],
   ];
   for (const [commit, config] of bad) {
     const r = await w.step(commit, config, null, none);

@@ -19,6 +19,7 @@ export interface DeployConfig {
   /** Where the container's host is, for example root@host. Set: ssh mode. Not set: pull mode. */
   ssh?: string;
   ctid?: number;
+  /** The update script, a file in the repository. Not set or empty: deploy/remote-update.sh. */
   script?: string;
   branches?: string[];
   snapshots?: number;
@@ -84,6 +85,7 @@ const DEFAULT_SCRIPT = 'deploy/remote-update.sh';
 const OVERDUE_MS = 30 * 60_000;
 const UPDATE_TIMEOUT_MS = 20 * 60_000;
 const COMMAND_TIMEOUT_MS = 5 * 60_000;
+const MAX_SCRIPT_BYTES = 8 * 1024 * 1024;
 const SNAPSHOT_NAME = /(?<![\w-])loopdeploy_[0-9a-f]{7}_\d{12}(?![\w-])/g;
 
 /** Fit for a record: one line, not too long, and no passwords or tokens that an address carried. */
@@ -97,11 +99,13 @@ const stamp = (now: number) => new Date(now).toISOString().replace(/\D/g, '').sl
 /** What is wrong with the settings or the commit, or null. Checked before anything is run. */
 function problem(c: DeployConfig, sha: string): string | null {
   if (typeof sha !== 'string' || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) return `the commit is not a full hex id: ${clean(String(sha))}`;
+  if (c.health && typeof c.health !== 'string') return 'health must be an address';
   if (c.branches !== undefined && !(Array.isArray(c.branches) && c.branches.length > 0 && c.branches.every((b) => typeof b === 'string' && b !== ''))) return 'branches must be a list of branch names';
   if (!c.ssh) return null;
   // A target that starts with a dash would be read by ssh as an option.
   if (typeof c.ssh !== 'string' || !/^[^-\s]\S*$/.test(c.ssh)) return 'ssh must be a host such as user@host';
   if (!Number.isInteger(c.ctid) || (c.ctid as number) <= 0) return `ctid must be a positive whole number, not ${clean(String(c.ctid))}`;
+  if (c.script && (typeof c.script !== 'string' || /^[/:]|(^|\/)\.\.(\/|$)|\0/.test(c.script))) return 'script must be a path to a file inside the repository';
   return null;
 }
 
@@ -116,6 +120,25 @@ function lastResult(out: string): { result: string; message: string } | null {
     }
   }
   return null;
+}
+
+type Git = (args: string[], options?: ExecOptions) => Promise<ExecResult>;
+
+/**
+ * The update script as it is at `sha`, whatever the files on disk say. `text` is null when the commit has no script
+ * there: only a regular file with something in it counts. A folder or a link would be read as a list of names or a
+ * path, and every line of that would run as a command on the server. `error` means git could not read it.
+ */
+async function scriptAt(git: Git, sha: string, path: string): Promise<{ text: string | null } | { error: string }> {
+  const tree = await git(['ls-tree', '-z', '-l', sha, '--', path]);
+  if (failed(tree)) return { error: why(tree) };
+  const name = path.replace(/^(\.\/)+/, '');
+  const entry = tree.stdout.split('\0').map((line) => /^100\d{3} blob ([0-9a-f]+) +(\d+)\t([\s\S]*)$/.exec(line)).find((m) => m?.[3] === name);
+  // Too large to hold whole is no script either: half of one must never run.
+  if (!entry || Number(entry[2]) > MAX_SCRIPT_BYTES) return { text: null };
+  const blob = await git(['cat-file', 'blob', entry[1] as string], { maxBytes: MAX_SCRIPT_BYTES });
+  if (failed(blob)) return { error: why(blob) };
+  return { text: blob.stdout.trim() ? blob.stdout : null };
 }
 
 /** The commit the server says it runs, or '' when it cannot be read. */
@@ -162,11 +185,26 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
   const every = typeof config.every === 'number' && config.every >= 0 ? config.every : 1800;
   if (sha === state.sha || sha === state.held || (state.at > 0 && now - state.at < every * 1000)) return done();
 
-  const git = (args: string[]) => run('git', args, { cwd: repo, env: gitEnv(), timeoutMs: COMMAND_TIMEOUT_MS });
-  const found = await git(['cat-file', '-e', `${sha}^{commit}`]);
-  if (failed(found)) {
-    say('deploy_commit_unreadable', `commit ${short(sha)} could not be read from the clone: ${why(found)}`, 'The change to release could not be read on this computer just now. Nothing was changed, and it will be tried again.');
+  const git: Git = (args, o = {}) => run('git', args, { cwd: repo, env: gitEnv(), timeoutMs: COMMAND_TIMEOUT_MS, ...o });
+  const unreadable = (detail: string) => {
+    say('deploy_commit_unreadable', `commit ${short(sha)} could not be read from the clone: ${detail}`, 'The change to release could not be read on this computer just now. Nothing was changed, and it will be tried again.');
     return done();
+  };
+  const found = await git(['cat-file', '-e', `${sha}^{commit}`]);
+  if (failed(found)) return unreadable(why(found));
+
+  // ssh mode: read the script first, so that a commit without one costs no test run and no restore point.
+  let source = '';
+  if (config.ssh) {
+    const script = config.script || DEFAULT_SCRIPT;
+    const read = await scriptAt(git, sha, script);
+    if ('error' in read) return unreadable(read.error);
+    if (read.text === null) {
+      state = { ...state, held: sha, at: now };
+      say('deploy_script_missing', `${short(sha)} not deployed: no update script file ${clean(script)} at that commit`, 'The newest version has no instructions for updating the server, so it was not released.');
+      return done();
+    }
+    source = read.text;
   }
 
   let verdict: SuiteVerdict;
@@ -201,16 +239,6 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
     return done();
   }
 
-  const script = config.script ?? DEFAULT_SCRIPT;
-  // Read before the snapshot: the script as it is at this commit, whatever the files on disk say.
-  // The whole of it: the usual limit keeps only the end of a long output, and half a script must never run.
-  const source = await run('git', ['show', `${sha}:${script}`], { cwd: repo, env: gitEnv(), timeoutMs: COMMAND_TIMEOUT_MS, maxBytes: 8 * 1024 * 1024 });
-  if (failed(source) || !source.stdout.trim()) {
-    state = { ...state, held: sha, at: now };
-    say('deploy_script_missing', `${short(sha)} not deployed: no update script ${script} at that commit`, 'The newest version has no instructions for updating the server, so it was not released.');
-    return done();
-  }
-
   const ctid = String(config.ctid);
   const ssh = (args: string[], o: ExecOptions = {}) => run('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', config.ssh as string, ...args], { timeoutMs: COMMAND_TIMEOUT_MS, ...o });
   const snapshot = `loopdeploy_${short(sha)}_${stamp(now)}`;
@@ -222,7 +250,7 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
     return done();
   }
 
-  const update = await ssh(['pct', 'exec', ctid, '--', 'bash', '-s', '--', sha], { input: source.stdout, timeoutMs: UPDATE_TIMEOUT_MS, maxBytes: 4 * 1024 * 1024 });
+  const update = await ssh(['pct', 'exec', ctid, '--', 'bash', '-s', '--', sha], { input: source, timeoutMs: UPDATE_TIMEOUT_MS, maxBytes: 4 * 1024 * 1024 });
   log = hideLogins([update.stdout, update.stderr, update.error ?? '', update.timedOut ? 'stopped after 20 minutes' : ''].filter(Boolean).join('\n'));
   const last = lastResult(update.stdout) ?? lastResult(update.stderr);
   const detail = `${last?.message ? `: ${clean(last.message)}` : ''} (snapshot ${snapshot})`;
