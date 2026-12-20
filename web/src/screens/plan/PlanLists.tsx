@@ -8,7 +8,7 @@ import type { ReactNode } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import { PRIORITY_LETTER } from '../../../../shared/board.ts';
 import type { Priority } from '../../../../shared/pick.ts';
-import type { Changed, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../../../server/routes/plan.ts';
+import type { Changed, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../../../shared/plan.ts';
 import { Button } from '../../components/Button.tsx';
 import { Chip } from '../../components/Chip.tsx';
 import type { Tone } from '../../components/Chip.tsx';
