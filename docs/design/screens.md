@@ -10,9 +10,10 @@ Calm when all is well, loud only for what needs the owner.
 1. Every waiting state names its cause, how long, and when it should end ("waiting for the tests · 3 ahead · 12 min").
    Never a bare "idle" or "waiting". Each status has a small "Why?" link.
 2. Colour only carries state, and never alone: every state also has a word. Green = moving, amber = waiting too long,
-   red = failed / tests fail on the main line, accent (violet) = needs you / selected.
+   red = failed / tests fail on the main line, ink (the text colour itself) = needs you / selected / the one filled button.
 3. One input for ideas and questions, reachable from every screen ("+ Idea").
-4. Dense but calm: 14 px body, Inter; ids in JetBrains Mono; no decoration, no gradients, no emoji, no left-border cards.
+4. Dense but calm: 14 px body in the device's own typeface (`system-ui`); ids in `ui-monospace`; no decoration, no
+   gradients, no emoji, no left-border cards. It must not look like an AI product: see "Not an AI look" below.
 5. Buttons and tabs at least 44 px tall. Real `<button>`, `<a>`, `<input>`+`<label>`, `<select>`.
 6. Plain words. No jargon like "oracle", "gate", "lane". Say "tests", "engineer", "main line".
 
@@ -22,9 +23,9 @@ Implement as one class on the root (`t-light`, `t-dark`, `t-amoled`, `t-eink`) t
 `<helmet><style>`; every colour in the markup is `var(--…)`. Default: Dark. Keep selection in `state`.
 
 ```
-.t-dark{--bg:#0f1014;--panel:#17181e;--sunk:#0b0c0f;--line:#2e303b;--fg:#e8e9ee;--mut:#a3a6b4;--acc:#9a90ff;--accfg:#0f1014;--ok:#4fd08a;--warn:#f0b34a;--bad:#ff8479;--oks:#12301f;--warns:#3a2a0c;--bads:#3b1714;--accs:#22204a;--s1:#9a90ff;--s2:#f0b34a;--s3:#4fd08a;--s4:#6b6e7c;--bw:1px;--r:10px}
-.t-light{--bg:#f6f6f8;--panel:#ffffff;--sunk:#ececf1;--line:#d5d5de;--fg:#16161a;--mut:#565764;--acc:#4a3fd6;--accfg:#ffffff;--ok:#12703a;--warn:#8a4f00;--bad:#b42318;--oks:#e1f4e8;--warns:#fbefd6;--bads:#fde7e5;--accs:#e9e7ff;--s1:#4a3fd6;--s2:#b86e00;--s3:#12703a;--s4:#8b8c99;--bw:1px;--r:10px}
-.t-amoled{--bg:#000;--panel:#000;--sunk:#000;--line:#34343a;--fg:#e2e2e6;--mut:#a0a0ac;--acc:#a79eff;--accfg:#000;--ok:#4fd08a;--warn:#f0b34a;--bad:#ff8479;--oks:#000;--warns:#000;--bads:#000;--accs:#000;--s1:#a79eff;--s2:#f0b34a;--s3:#4fd08a;--s4:#6b6e7c;--bw:1px;--r:10px}
+.t-dark{--bg:#121210;--panel:#1a1917;--sunk:#0c0c0b;--line:#35332e;--fg:#ece9e1;--mut:#a8a497;--acc:#ece9e1;--accfg:#121210;--ok:#5fcf8a;--warn:#eab04c;--bad:#ff8273;--oks:#15301f;--warns:#3a2a0c;--bads:#3b1714;--accs:#2a2823;--s1:#ece9e1;--s2:#eab04c;--s3:#5fcf8a;--s4:#716d62;--bw:1px;--r:6px}
+.t-light{--bg:#f4f2ec;--panel:#fbfaf6;--sunk:#eae7df;--line:#cfcabd;--fg:#1b1a17;--mut:#5c594f;--acc:#1b1a17;--accfg:#fbfaf6;--ok:#1d6b3a;--warn:#8a4b00;--bad:#b3261e;--oks:#e0f0e2;--warns:#f7e9cf;--bads:#f9e1dd;--accs:#e6e2d6;--s1:#1b1a17;--s2:#b86e00;--s3:#1d6b3a;--s4:#8f8b7e;--bw:1px;--r:6px}
+.t-amoled{--bg:#000;--panel:#000;--sunk:#000;--line:#37352f;--fg:#e6e3da;--mut:#a39f92;--acc:#e6e3da;--accfg:#000;--ok:#5fcf8a;--warn:#eab04c;--bad:#ff8273;--oks:#000;--warns:#000;--bads:#000;--accs:#000;--s1:#e6e3da;--s2:#eab04c;--s3:#5fcf8a;--s4:#716d62;--bw:1px;--r:6px}
 .t-eink{--bg:#fff;--panel:#fff;--sunk:#fff;--line:#000;--fg:#000;--mut:#000;--acc:#000;--accfg:#fff;--ok:#000;--warn:#000;--bad:#000;--oks:#fff;--warns:#fff;--bads:#fff;--accs:#fff;--s1:#000;--s2:#555;--s3:#999;--s4:#ccc;--bw:2px;--r:2px}
 .t-eink *{transition:none!important;animation:none!important;box-shadow:none!important}
 ```
@@ -94,7 +95,7 @@ joins the queue." with a "Close" button.
   2. Run records and statistics — "not started"
   3. Project stage sets the risk rules — "not started"
   4. Team presets and custom people in a loop — "not started"
-  5. Set up a project with AI — "not started"
+  5. Set up a project for me — "not started"
   6. Four appearances: Light, Dark, AMOLED, E-ink — "not started"
   7. Remove the approval gate, the confirmations, the labels and the experimental switches — "decided, not started"
 - "Queue" (the next tasks in the order they will be taken; rows: position, id, title, project, priority, a "Top" button):
@@ -187,10 +188,10 @@ choice changes.
     - "Runs" (select): On every change · After every 5 merges · Daily · When I ask.
     - "Model" (select): Haiku · Sonnet · Opus.
     - "Share of the spend" (select): 2% · 5% · 10%.
-    - Button "Write the instructions with AI" (primary) and the note: "You get the full instructions to read and edit
+    - Button "Write the instructions for me" (primary) and the note: "You get the full instructions to read and edit
       before the person starts."
 
-### 3. `Setup.dc.html` — add a project with AI (PAGE, w 1440, `expand: "fill"`, static)
+### 3. `Setup.dc.html` — add a project, set up for me (PAGE, w 1440, `expand: "fill"`, static)
 
 Title "Add a project". Back link to `Main.dc.html`. Four numbered steps laid out as four columns (stack on narrow):
 1. "Where is the code?" — input with "https://github.com/Kalinewb/kaiju-planner", or a "Choose a folder" button; "Runs
@@ -297,3 +298,14 @@ choice is remembered. Both edit the same settings.
 Simple: for anyone without technical knowledge. Plain words; ids, models, commands, addresses and logs hidden until
 "Show technical detail". Advanced: everything. Every recorded failure, reason and status has a technical text and a
 plain summary. The mode is separate from Guided / All settings, but Simple starts in Guided and Advanced in All settings.
+
+## Not an AI look (added by the owner: "I do not like the typical purple ai theme stuff. make it not ai")
+The look is ink on paper, like a well-made instrument or a printed report, not an AI product.
+- No purple, violet or indigo anywhere, and no blue-tinted greys. Neutrals are warm (paper and ink).
+- No accent colour. The one filled button, the selected tab and the focus ring are ink: the text colour itself.
+  Colour appears only where it means a state: green = fine, amber = waiting or slow, red = broken.
+- No sparkles, stars, wands, robots, glows, glass, blurred blobs, gradients or animated shimmer. No chat bubbles.
+- No "magic", "smart", "AI-powered", "copilot" or "assistant" in the words. Say what happens: "Write the
+  instructions for me", "Read my project and suggest the setup". The word AI appears only where it names the thing
+  being chosen ("AI provider").
+- The device's own typeface, corners of 6 px, 1 px lines, tabular figures. Square-ish, not pill-shaped.

@@ -66,6 +66,10 @@ A change to the web app is checked against this file; a rule is broken only with
 - **It has to look good.** People judge a good-looking tool as easier to use, so polish is part of the work, and
   testing must still look for the problems polish hides. (Aesthetic-Usability Effect)
 - **Simple shapes.** No gradients, no decoration, no emoji. (Law of Prägnanz)
+- **It does not look like an AI product.** Ink on warm paper: no purple, violet or indigo, no accent colour, no
+  sparkles, glows, glass or chat bubbles, no "magic" or "smart" in the words. The filled button, the selected tab and
+  the focus ring are ink. Colour is kept for state, so a colour always means something. (Von Restorff Effect,
+  Jakob's Law: it should feel like a tool, not a demo)
 - **Four appearances from one set of tokens:** Light, Dark, AMOLED (true black, lines instead of surfaces) and E-ink
   (black on white, no motion, pages instead of scrolling, "Update now" instead of live refresh).
 
