@@ -5,9 +5,13 @@ import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
 import { SelectCard } from '../components/SelectCard.tsx';
 import { SidePanel } from '../components/SidePanel.tsx';
+import type { ChoiceTask, FeedbackChoices } from '../../../shared/feedback.ts';
 import { ApiError, api } from '../lib/api.ts';
+import { useMode } from '../lib/mode.ts';
+import { useResource } from '../lib/resource.ts';
+import { offerUndo, undoChange } from '../lib/undo.ts';
 import { useOnce } from '../lib/ui.ts';
-import { NOT_BUILT } from './IdeaPanel.tsx';
+import { CHOICES_URL, NOT_BUILT } from './IdeaPanel.tsx';
 
 type Verdict = 'good' | 'bad';
 type About = 'last' | 'task' | 'screen';
@@ -21,11 +25,17 @@ const outcome = (reply: unknown, verdict: Verdict) => {
   return typeof r?.outcome === 'string' ? r.outcome : typeof r?.text === 'string' ? r.text : SAVED[verdict];
 };
 
+/** A task as the owner reads it: the title in Simple mode, the task id before the title in Advanced. */
+const taskLabel = (task: ChoiceTask, advanced: boolean) => (advanced ? `${task.id} · ${task.title}` : task.title);
+
 export function FeedbackPanel({ onClose }: { onClose: () => void }) {
+  const { data: choices } = useResource<FeedbackChoices>(CHOICES_URL, ['tasks', 'plan']);
+  const advanced = useMode() === 'advanced';
   const verdictName = useId(); const aboutName = useId();
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [about, setAbout] = useState<About>('last');
   const [picked, setPicked] = useState(''); const [picking, setPicking] = useState(false);
+  const [taskId, setTaskId] = useState('');
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState(''); const [reply, setReply] = useState('');
   const [busy, once] = useOnce();
@@ -43,13 +53,17 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
     document.addEventListener('click', h, true); return () => document.removeEventListener('click', h, true);
   }, [picking]);
 
-  const ready = verdict !== null && (about !== 'screen' || picked !== '');
+  // With the choices unread (a 404, or still loading) a task cannot be picked, so Send behaves as it always did.
+  const ready = verdict !== null && (about !== 'screen' || picked !== '') && (about !== 'task' || !choices || taskId !== '');
   const send = () => once(async () => {
     if (!verdict) return;
     setProblem('');
     try {
-      const r = await api.sendFeedback({ verdict, about: about === 'screen' ? { kind: about, name: picked } : { kind: about }, note: note.trim() || undefined });
+      const subject = about === 'screen' ? { kind: about, name: picked } : about === 'task' && taskId ? { kind: about, id: taskId } : { kind: about };
+      const { reply: r, changeId } = await api.sendFeedback({ verdict, about: subject, note: note.trim() || undefined });
       setReply(outcome(r, verdict));
+      // Undo takes the feedback back, and the form comes back with what was chosen, to change or send again.
+      if (changeId) offerUndo('Feedback sent.', async () => { await undoChange(changeId); setReply(''); }, 'Feedback taken back.');
     } catch (x) { setProblem(x instanceof ApiError && x.status === 404 ? NOT_BUILT : (x as Error).message); }
   });
 
@@ -67,9 +81,14 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
           <fieldset className="m-0 min-w-0 space-y-1 border-0 p-0">
             <legend className="mb-1 font-medium">About</legend>
             <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'last'} onChange={() => setAbout('last')} />The last change</label>
-            {about === 'last' && <p className="pl-8 text-mut">Nothing has merged yet.</p>}
+            {about === 'last' && <p className="pl-8 text-mut">{choices?.last ? taskLabel(choices.last, advanced) : 'Nothing has merged yet.'}</p>}
             <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'task'} onChange={() => setAbout('task')} />A task I pick</label>
-            {about === 'task' && <select aria-label="Task" disabled className="ml-8 w-auto"><option>No tasks yet</option></select>}
+            {about === 'task' && (choices?.tasks.length ? (
+              <select aria-label="Task" value={taskId} onChange={(e) => setTaskId(e.target.value)} className="ml-8 w-auto max-w-full">
+                <option value="">Pick a task</option>
+                {choices.tasks.map((task) => <option key={task.id} value={task.id}>{taskLabel(task, advanced)}</option>)}
+              </select>
+            ) : <select aria-label="Task" disabled className="ml-8 w-auto"><option>No tasks yet</option></select>)}
             <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'screen'} onChange={() => setAbout('screen')} />Something on the screen</label>
             {about === 'screen' && (
               <div className="space-y-1 pl-8">

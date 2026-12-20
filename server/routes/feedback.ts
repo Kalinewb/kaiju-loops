@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Hono } from 'hono';
 import type { StreamMessage } from '../../shared/api.ts';
+import { CHOICE_TASKS_MAX } from '../../shared/feedback.ts';
+import type { FeedbackChoices } from '../../shared/feedback.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
@@ -106,6 +108,10 @@ function projectNamed(db: DatabaseSync, named: unknown): Project | null {
 interface Task { id: string; project_id: string; key: string; title: string }
 const TASK = 'SELECT t.id, t.project_id, p.key, t.title FROM tasks t JOIN projects p ON p.id=t.project_id';
 
+/** The task "the last change" means: the most recently merged one. Feedback on it and the panel's choices both read it here. */
+const lastMerged = (db: DatabaseSync) =>
+  db.prepare(`${TASK} WHERE t.stage='merged' AND t.merged_at IS NOT NULL ORDER BY t.merged_at DESC, t.rowid DESC LIMIT 1`).get() as Task | undefined;
+
 interface Subject {
   about: 'last_change' | 'task' | 'screen';
   task: Task | null;
@@ -119,7 +125,7 @@ function subjectOf(db: DatabaseSync, sent: unknown): Subject {
   const { kind, id, name } = (sent && typeof sent === 'object' ? sent : {}) as { kind?: unknown; id?: unknown; name?: unknown };
   const praised = (task: Task) => `Keep doing what was done in "${task.title}".`;
   if (kind === 'last') {
-    const task = db.prepare(`${TASK} WHERE t.stage='merged' AND t.merged_at IS NOT NULL ORDER BY t.merged_at DESC, t.rowid DESC LIMIT 1`).get() as Task | undefined;
+    const task = lastMerged(db);
     return { about: 'last_change', task: task ?? null, screen: null, praise: task ? praised(task) : 'Keep doing what the last change did.' };
   }
   if (kind === 'task') {
@@ -150,6 +156,20 @@ function noteOf(sent: unknown): string {
 export function feedbackRoutes(app: Hono<Env>, ctx: EngineContext) {
   const { db } = ctx;
   const told = (topic: StreamMessage['topic'], project?: string) => ctx.publish({ topic, ...(project ? { project } : {}) });
+
+  // What the two panels offer. Read-only, so nothing is recorded and nothing is published.
+  app.get('/api/feedback/choices', (c) => {
+    const projects = db.prepare('SELECT id, name FROM projects ORDER BY name COLLATE NOCASE, rowid').all();
+    const tasks = db.prepare(`SELECT id, title FROM tasks WHERE stage IN ('ready','building','tests','review','merging','merged')
+      ORDER BY updated_at DESC, rowid DESC LIMIT ?`).all(CHOICE_TASKS_MAX);
+    const last = lastMerged(db);
+    const answer: FeedbackChoices = {
+      projects: projects.map((p) => ({ id: String(p.id), name: String(p.name) })),
+      tasks: tasks.map((t) => ({ id: String(t.id), title: String(t.title) })),
+      last: last ? { id: last.id, title: last.title } : null,
+    };
+    return c.json(answer);
+  });
 
   app.post('/api/ideas', async (c) => {
     const body = await jsonObject(c);

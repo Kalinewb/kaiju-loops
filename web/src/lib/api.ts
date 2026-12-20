@@ -28,7 +28,7 @@ const bump = () => { mutations.n++; clearTimeout(bumpTimer); bumpTimer = setTime
 export const readAgain = () => bump();
 
 /** One request. A dropped connection, or a reply that is not JSON (a proxy's error page), becomes an ApiError. */
-async function send(method: string, url: string, body?: unknown): Promise<unknown> {
+async function send(method: string, url: string, body?: unknown, seen?: (headers: Headers) => void): Promise<unknown> {
   const text = body === undefined ? undefined : JSON.stringify(body);
   let res: Response, raw: string;
   try {
@@ -44,6 +44,7 @@ async function send(method: string, url: string, body?: unknown): Promise<unknow
   if (!res.ok) throw new ApiError(res.status, json);
   if (json === undefined) throw new ApiError(res.status, { error: BAD_ANSWER });
   if (method !== 'GET' && !url.startsWith('/api/auth/')) bump();
+  seen?.(res.headers);
   return json;
 }
 
@@ -52,6 +53,13 @@ export const req = <T>(method: string, path: string, body?: unknown) => send(met
 /** A read by its whole address (what resource.ts keys its cache by), for example "/api/now". */
 export const getUrl = <T>(url: string) => send('GET', url) as Promise<T>;
 
+/** A send that also returns the id of the change it recorded (the X-Change-Id header), which is what Undo needs. */
+async function recorded<T>(path: string, body: unknown): Promise<{ reply: T; changeId: string | undefined }> {
+  let changeId: string | undefined;
+  const reply = await send('POST', '/api' + path, body, (h) => { changeId = h?.get('x-change-id') ?? undefined; }) as T;
+  return { reply, changeId };
+}
+
 export const api = {
   me: () => req<Me>('GET', '/me'),
   patchPrefs: (p: PrefsPatch) => req<Me>('PATCH', '/me/prefs', p),
@@ -59,6 +67,6 @@ export const api = {
   logout: () => req('POST', '/auth/logout', {}),
   changePassword: (current: string, next: string) => req('POST', '/auth/change-password', { current, next }),
   authStatus: () => req<{ passwordSet: boolean; loggedIn: boolean; minPassword: number }>('GET', '/auth/status'),
-  sendIdea: (b: { text: string; project?: string }) => req<unknown>('POST', '/ideas', b),
-  sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }) => req<unknown>('POST', '/feedback', b),
+  sendIdea: (b: { text: string; project?: string }) => recorded<unknown>('/ideas', b),
+  sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }) => recorded<unknown>('/feedback', b),
 };
