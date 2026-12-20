@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
 import { registerUndoable } from '../server/changes.ts';
 import {
-  IDEA_MAX, IDEA_TOO_LONG, NAME_MAX, NAME_TOO_LONG, NOTE_MAX, NOTE_NOT_TEXT, NOTE_TOO_LONG, NO_ABOUT, NO_IDEA, NO_PICK, NO_PROJECT, NO_TASK, NO_VERDICT,
+  IDEA_MAX, IDEA_TOO_LONG, NAME_MAX, NAME_TOO_LONG, NOTE_MAX, NOTE_NOT_TEXT, NOTE_TOO_LONG, NO_ABOUT, NO_IDEA, NO_PICK, NO_PROJECT, NO_TASK, NO_TASK_PICKED,
+  NO_VERDICT,
 } from '../server/routes/feedback.ts';
 import { setup } from './helpers/server.ts';
 
@@ -99,14 +100,14 @@ test('what cannot be saved is refused in plain words and stores nothing', async 
     ['/api/ideas', { text: '   ' }, 400, NO_IDEA],
     ['/api/ideas', { text: 7 }, 400, NO_IDEA],
     ['/api/ideas', { text: 'x'.repeat(IDEA_MAX + 1) }, 400, IDEA_TOO_LONG],
-    ['/api/ideas', { text: 'ok', project: 'nope' }, 404, NO_PROJECT],
-    ['/api/ideas', { text: 'ok', project: 7 }, 404, NO_PROJECT],
+    ['/api/ideas', { text: 'ok', project: 'nope' }, 400, NO_PROJECT],
+    ['/api/ideas', { text: 'ok', project: 7 }, 400, NO_PROJECT],
     ['/api/feedback', { about: screen }, 400, NO_VERDICT],
     ['/api/feedback', { verdict: 'fine', about: screen }, 400, NO_VERDICT],
     ['/api/feedback', { verdict: 'good' }, 400, NO_ABOUT],
     ['/api/feedback', { verdict: 'good', about: { kind: 'mood' } }, 400, NO_ABOUT],
-    ['/api/feedback', { verdict: 'good', about: { kind: 'task' } }, 404, NO_TASK],
-    ['/api/feedback', { verdict: 'good', about: { kind: 'task', id: 'gone' } }, 404, NO_TASK],
+    ['/api/feedback', { verdict: 'good', about: { kind: 'task' } }, 400, NO_TASK_PICKED],
+    ['/api/feedback', { verdict: 'good', about: { kind: 'task', id: 'gone' } }, 400, NO_TASK],
     ['/api/feedback', { verdict: 'good', about: { kind: 'screen', name: ' ' } }, 400, NO_PICK],
     ['/api/feedback', { verdict: 'good', about: { kind: 'screen', name: 'x'.repeat(NAME_MAX + 1) } }, 400, NAME_TOO_LONG],
     ['/api/feedback', { verdict: 'good', about: screen, note: 7 }, 400, NOTE_NOT_TEXT],

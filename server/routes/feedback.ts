@@ -28,6 +28,7 @@ export const NO_PROJECT = 'This project is not in VibMngr any more. Choose anoth
 export const NO_VERDICT = 'Choose Good or Bad, then press "Send" again. Nothing was saved.';
 export const NO_ABOUT = 'Choose what your feedback is about, then press "Send" again. Nothing was saved.';
 export const NO_TASK = 'That task is not there any more. Choose another one. Nothing was saved.';
+export const NO_TASK_PICKED = 'No task was picked. Pick one, or choose something else under "About", then press "Send" again. Nothing was saved.';
 export const NO_PICK = 'Pick what you mean on the screen, then press "Send" again. Nothing was saved.';
 export const NAME_TOO_LONG = 'What you picked has too long a name to save. Pick something smaller on the screen. Nothing was saved.';
 export const NOTE_NOT_TEXT = 'What you wrote under "Say more" could not be read. Type it again. Nothing was saved.';
@@ -88,6 +89,7 @@ registerUndoable(FEEDBACK_UNDO, {
 });
 
 // ---------- what was sent ----------
+// Refusals are never answered with 404: the panels read that as "This is not built yet." and hide the words here.
 
 interface Project { id: string; key: string }
 
@@ -97,7 +99,7 @@ function projectNamed(db: DatabaseSync, named: unknown): Project | null {
   const row = typeof named === 'string'
     ? db.prepare('SELECT id, key FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as Project | undefined
     : undefined;
-  if (!row) throw new HttpError(404, NO_PROJECT);
+  if (!row) throw new HttpError(400, NO_PROJECT);
   return row;
 }
 
@@ -121,8 +123,9 @@ function subjectOf(db: DatabaseSync, sent: unknown): Subject {
     return { about: 'last_change', task: task ?? null, screen: null, praise: task ? praised(task) : 'Keep doing what the last change did.' };
   }
   if (kind === 'task') {
+    if (id === undefined || id === null || id === '') throw new HttpError(400, NO_TASK_PICKED);
     const task = typeof id === 'string' ? db.prepare(`${TASK} WHERE t.id=?`).get(id) as Task | undefined : undefined;
-    if (!task) throw new HttpError(404, NO_TASK);
+    if (!task) throw new HttpError(400, NO_TASK);
     return { about: 'task', task, screen: null, praise: praised(task) };
   }
   if (kind === 'screen') {
