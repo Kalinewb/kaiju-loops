@@ -1,9 +1,13 @@
 // Runs the commands that say a task is done. Each check is `{cmd, expect}`: `exit0` passes when the command exits 0;
 // `contains:<text>` passes when what the command printed (output and errors together) holds that text, whatever its exit.
 // "Could not run" is not "failed": a command that cannot start, or that runs past its time, says nothing about the change.
+// Two settings save and steady test runs, both off unless asked for: `cacheDir` skips a command that already passed on
+// these files (the full suite always runs), and `rerun` runs a failed command again up to twice before it counts.
 import type { CheckRunReport, CheckSpec, ChecksResult } from '../shared/runner-api.ts';
 import { parseExpect } from '../shared/runner-api.ts';
+import { isCleanTree, openPassCache } from './pass-cache.ts';
 import { exec } from './process.ts';
+import type { ExecResult } from './process.ts';
 
 export interface CheckRun { report: CheckRunReport; output: string }
 export interface ChecksOutcome {
@@ -22,7 +26,13 @@ export interface RunChecksOptions {
   clock?: () => number;
   /** Told each line of what ran, for the job log. */
   log?: (text: string) => void;
+  /** Where passes are kept, one folder per project. Without it nothing is kept or skipped. */
+  cacheDir?: string;
+  /** Run a failed command again, up to twice. A pass then counts, and is reported as flaky. */
+  rerun?: boolean;
 }
+
+const RERUNS = 2;
 
 const tail = (s: string, n = 4000) => (s.length > n ? s.slice(s.length - n) : s);
 
@@ -30,6 +40,7 @@ const tail = (s: string, n = 4000) => (s.length > n ? s.slice(s.length - n) : s)
 export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promise<ChecksOutcome> {
   const clock = o.clock ?? Date.now;
   const runs: CheckRun[] = [];
+  const cache = o.cacheDir ? openPassCache(o.cacheDir, clock) : null;
   if (checks.length === 0) return { result: { outcome: 'could_not_run', detail: 'There are no checks to run.' }, runs };
   for (const spec of checks) {
     const expect = parseExpect(spec.expect);
@@ -39,19 +50,36 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
       return { result: { outcome: 'could_not_run', detail: `The check "${spec.cmd}" expects "${spec.expect}", which is not understood (use exit0 or contains:<text>).` }, runs };
     }
     o.log?.(`$ ${spec.cmd}\n`);
+    // Looked at before every command: an earlier one may have changed the files.
+    const key = cache && o.treeSha && (await isCleanTree(o.cwd, o.treeSha)) ? { tree: o.treeSha, cmd: spec.cmd, expect: spec.expect } : null;
+    const kept = key && o.layer !== 'full' && !o.signal?.aborted ? cache!.find(key) : null;
+    if (kept) {
+      const output = 'passed before on this tree, not run again\n';
+      o.log?.(output);
+      runs.push({ report: { ...base, exit: kept.exit, ok: true, cached: true, duration_ms: 0 }, output });
+      continue;
+    }
     const started = clock();
-    const r = await exec('sh', ['-c', spec.cmd], { cwd: o.cwd, timeoutMs: o.timeoutS * 1000, signal: o.signal });
+    let r: ExecResult, output: string, couldNotRun: boolean, ok: boolean, tries = 0;
+    do {
+      if (tries > 0) o.log?.(`failed; run again (${tries} of ${RERUNS})\n`);
+      r = await exec('sh', ['-c', spec.cmd], { cwd: o.cwd, timeoutMs: o.timeoutS * 1000, signal: o.signal });
+      output = r.stdout + (r.stderr ? (r.stdout && !r.stdout.endsWith('\n') ? '\n' : '') + r.stderr : '');
+      o.log?.(tail(output, 20000) + (output.endsWith('\n') || !output ? '' : '\n'));
+      // A fast command can finish before the stop reaches it, so the stop itself is looked at too.
+      couldNotRun = Boolean(r.error || r.timedOut || r.signal || o.signal?.aborted);
+      ok = !couldNotRun && (expect.kind === 'exit0' ? r.code === 0 : output.includes(expect.text));
+      tries++;
+    } while (!ok && !couldNotRun && o.rerun && tries <= RERUNS);
     const duration = Math.max(0, clock() - started);
-    const output = r.stdout + (r.stderr ? (r.stdout && !r.stdout.endsWith('\n') ? '\n' : '') + r.stderr : '');
-    o.log?.(tail(output, 20000) + (output.endsWith('\n') || !output ? '' : '\n'));
-    if (r.error || r.timedOut || r.signal) {
-      const why = r.timedOut ? `"${spec.cmd}" ran longer than ${o.timeoutS} seconds and was stopped` : r.error ? `"${spec.cmd}" could not start: ${r.error}` : `"${spec.cmd}" was stopped by a signal (${r.signal})`;
-      runs.push({ report: { ...base, exit: r.code, ok: false, duration_ms: duration }, output });
+    runs.push({ report: { ...base, exit: r.code, ok, flaky: ok && tries > 1, duration_ms: duration }, output });
+    if (couldNotRun) {
+      const why = r.timedOut ? `"${spec.cmd}" ran longer than ${o.timeoutS} seconds and was stopped` : r.error ? `"${spec.cmd}" could not start: ${r.error}` : r.signal ? `"${spec.cmd}" was stopped by a signal (${r.signal})` : `"${spec.cmd}" was stopped because the job was stopped`;
       return { result: { outcome: 'could_not_run', detail: why }, runs };
     }
-    const ok = expect.kind === 'exit0' ? r.code === 0 : output.includes(expect.text);
-    runs.push({ report: { ...base, exit: r.code, ok, duration_ms: duration }, output });
     if (!ok) return { result: { outcome: 'failed', failed: { cmd: spec.cmd, exit: r.code, output_tail: tail(output) } }, runs };
+    // A command that changed the files did not pass on this tree alone.
+    if (key && (await isCleanTree(o.cwd, key.tree))) cache!.remember(key, { exit: r.code });
   }
   return { result: { outcome: 'passed' }, runs };
 }
