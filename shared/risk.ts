@@ -53,9 +53,45 @@ function matches(glob: string, file: string): boolean {
   return new RegExp(`^${source}$`, 's').test(bare(file));
 }
 
+/** True when at least one path could match both globs ('*' any characters, '/' included; '?' one character). */
+function globsOverlap(a: string, b: string): boolean {
+  const seen = new Map<number, boolean>();
+  const walk = (i: number, j: number): boolean => {
+    const key = i * (b.length + 1) + j;
+    const known = seen.get(key);
+    if (known !== undefined) return known;
+    let result: boolean;
+    if (i === a.length && j === b.length) result = true;
+    else if (a[i] === '*') result = walk(i + 1, j) || (j < b.length && walk(i, j + 1));
+    else if (b[j] === '*') result = walk(i, j + 1) || (i < a.length && walk(i + 1, j));
+    else if (i === a.length || j === b.length) result = false;
+    else result = (a[i] === '?' || b[j] === '?' || a[i] === b[j]) && walk(i + 1, j + 1);
+    seen.set(key, result);
+    return result;
+  };
+  return walk(0, 0);
+}
+
+/** The text of a glob before its first '*' or '?'. */
+const fixedStart = (glob: string) => glob.slice(0, glob.search(/[*?]/) < 0 ? glob.length : glob.search(/[*?]/));
+
+/**
+ * A planned entry counts as touching an area glob when it is that very file, when it is a pattern that could match
+ * some of the same paths, or when it is a folder the glob lies under. A literal entry is not taken for a folder
+ * against a suffix glob such as "*.service": at merge time the entries are real changed files.
+ */
+function covers(glob: string, entry: string): boolean {
+  if (matches(glob, entry)) return true;
+  const area = bare(glob);
+  const planned = bare(entry);
+  if (/[*?]/.test(planned)) return globsOverlap(area, planned);
+  const folder = planned.replace(/\/+$/, '');
+  return folder !== '' && fixedStart(area).startsWith(`${folder}/`);
+}
+
 export function sensitiveHits(files: string[], areas: Area[]): Hit[] {
   return areas.flatMap((area) => {
-    const touched = files.filter((file) => area.globs.some((glob) => matches(glob, file)));
+    const touched = files.filter((file) => area.globs.some((glob) => covers(glob, file)));
     return touched.length ? [{ name: area.name, globs: area.globs, files: touched }] : [];
   });
 }
