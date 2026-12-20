@@ -21,6 +21,7 @@ import { PHASES } from '../server/migrations/001-first.ts';
 /** The pinned fingerprint of the whole schema as each version left it. */
 const SCHEMA_HASHES: Record<number, string> = {
   1: '4aa79d326a52cfc484d81ce99ca5d04f085d8b312b6ed960d07030803ea78915',
+  2: '89fd9ff35d5bff5f71cd4d025955f2abe39dca21fff7d3f44d60c04128256c82',
 };
 
 interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
@@ -51,6 +52,11 @@ const UPGRADES: Record<number, UpgradeCase> = {
       assert.equal(one("SELECT value FROM prefs WHERE key='mode'").value, 'advanced');
       assert.equal(one("SELECT value FROM settings WHERE key='kept'").value, 'yes');
       assert.equal(one("SELECT name FROM machines WHERE id='m1'").name, 'Laptop');
+      // Version 2: what was there keeps its data and gets empty path lists.
+      assert.deepEqual({ ...one("SELECT name, protected_paths, test_paths, append_only_paths FROM projects WHERE id='p1'") },
+        { name: 'Notch', protected_paths: '[]', test_paths: '[]', append_only_paths: '[]' });
+      assert.deepEqual({ ...one("SELECT title, allow_paths, owner_allow_paths FROM tasks WHERE id='N-1'") },
+        { title: 'First task', allow_paths: '[]', owner_allow_paths: '[]' });
     },
   },
 };

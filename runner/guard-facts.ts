@@ -33,10 +33,22 @@ function read(dir: string, args: string[], signal?: AbortSignal): Promise<Buffer
 }
 const readText = async (dir: string, args: string[], signal?: AbortSignal) => (await read(dir, args, signal)).toString('utf8');
 
+type PathList = 'ownerOnlyGlobs' | 'protectedGlobs' | 'testGlobs' | 'appendOnlyGlobs' | 'allowPaths' | 'ownerAllowPaths';
+
+/**
+ * One path list of the job. A job written before the lists existed has none, and a stored value can be something else:
+ * either way it is thrown, because an empty list in its place would let everything through.
+ */
+function paths(p: ChecksPayload, name: PathList): string[] {
+  const list: unknown = p[name];
+  if (Array.isArray(list) && list.every((glob) => typeof glob === 'string')) return list;
+  throw new Error(`the job does not say which paths are protected: ${name} is not a list of text`);
+}
+
 /** Everything checkGuard needs to judge the commit `head`, which is checked out in `dir`. */
 export async function readGuardInput(dir: string, head: string, p: ChecksPayload, signal?: AbortSignal): Promise<GuardInput> {
-  // A job written before these lists existed has none. Without them the rules would let everything through.
-  if (!Array.isArray(p.ownerOnlyGlobs) || !Array.isArray(p.testGlobs)) throw new Error('the job does not say which paths are protected');
+  const task = { allowPaths: paths(p, 'allowPaths'), ownerAllowPaths: paths(p, 'ownerAllowPaths'), allowTestEdits: p.task.allow_test_edits };
+  const config = { protectedGlobs: paths(p, 'protectedGlobs'), ownerOnlyGlobs: paths(p, 'ownerOnlyGlobs'), testGlobs: paths(p, 'testGlobs'), appendOnlyGlobs: paths(p, 'appendOnlyGlobs') };
   const base = p.base_sha
     ? (await readText(dir, ['rev-parse', '--verify', `${p.base_sha}^{commit}`], signal)).trim()
     : (await readText(dir, ['merge-base', head, `refs/remotes/origin/${p.project.main_branch}`], signal)).trim();
@@ -54,11 +66,7 @@ export async function readGuardInput(dir: string, head: string, p: ChecksPayload
     }
   }
   const left = await read(dir, ['status', '--porcelain', '--untracked-files=no'], signal);
-  return {
-    changes, versions, uncommitted: left.length > 0,
-    task: { allowPaths: p.allowPaths, ownerAllowPaths: p.ownerAllowPaths, allowTestEdits: p.task.allow_test_edits },
-    config: { protectedGlobs: p.protectedGlobs, ownerOnlyGlobs: p.ownerOnlyGlobs, testGlobs: p.testGlobs, appendOnlyGlobs: p.appendOnlyGlobs },
-  };
+  return { changes, versions, uncommitted: left.length > 0, task, config };
 }
 
 /** `git diff --name-status -z`: a status and a path by turns, each ended by a NUL. */

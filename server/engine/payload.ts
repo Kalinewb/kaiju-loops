@@ -18,11 +18,17 @@ const FAILURE_CHARS = 4000;
 const BLOCKED_FAILURE_CHARS = 20_000;
 
 interface TaskRow {
-  id: string; project_id: string; title: string; body: string; hint: string | null; checks: string; files: string; allow_test_edits: number;
+  id: string; project_id: string; title: string; body: string; hint: string | null; checks: string; files: string; allow_test_edits: number; allow_paths: string; owner_allow_paths: string;
   model_tier: Tier | null; effort: Effort | null; assignee_person_id: string | null; priority: string; kind: string; attempts_count: number;
 }
-interface ProjectRow { id: string; key: string; name: string; repo_url: string | null; main_branch: string; stage: ProjectStage; check_config: string; owner_only_paths: string }
+interface ProjectRow { id: string; key: string; name: string; repo_url: string | null; main_branch: string; stage: ProjectStage; check_config: string; owner_only_paths: string; protected_paths: string; test_paths: string; append_only_paths: string }
 interface AttemptRow { id: string; task_id: string; n: number; branch: string | null; tier: Tier | null; head_sha: string | null; base_sha: string | null; machine_id: string | null; files_changed: string }
+
+/**
+ * A stored path list, sent as it is. It may hold something else than a list of text: the runner then fails the job
+ * (runner/guard-facts.ts), so a bad value is never taken for "no paths".
+ */
+const storedPaths = (json: string) => JSON.parse(json) as string[];
 
 /** Higher goes first in the queues of jobs: repair, then Critical, then the rest by priority. */
 export function jobPriority(t: { kind: string; priority: string }): number {
@@ -100,11 +106,13 @@ export function buildPayload(db: DatabaseSync, kind: JobKind, taskId: string, at
   }
   if (kind === 'checks') {
     const timeout = (JSON.parse(project.check_config) as { timeout_s?: number }).timeout_s;
+    // The project's own test paths add to the usual ones and never replace them.
+    const tests = storedPaths(project.test_paths);
     const p: ChecksPayload = {
       kind, ...base, base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', timeout_s: timeout && timeout > 0 ? timeout : DEFAULT_CHECK_TIMEOUT_S,
-      ownerOnlyGlobs: JSON.parse(project.owner_only_paths) as string[], testGlobs: DEFAULT_TEST_GLOBS,
-      // Nothing stores these lists yet, so they protect and open nothing.
-      protectedGlobs: [], appendOnlyGlobs: [], allowPaths: [], ownerAllowPaths: [],
+      ownerOnlyGlobs: storedPaths(project.owner_only_paths), protectedGlobs: storedPaths(project.protected_paths),
+      testGlobs: Array.isArray(tests) ? [...DEFAULT_TEST_GLOBS, ...tests] : tests, appendOnlyGlobs: storedPaths(project.append_only_paths),
+      allowPaths: storedPaths(task.allow_paths), ownerAllowPaths: storedPaths(task.owner_allow_paths),
     };
     return p;
   }
