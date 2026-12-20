@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Words } from '../../../shared/api.ts';
 import type { Priority } from '../../../shared/pick.ts';
-import { rulesFor } from '../../../shared/risk.ts';
+import { assessChange, rulesFor } from '../../../shared/risk.ts';
 import type { Risk } from '../../../shared/risk.ts';
 import { parseExpect } from '../../../shared/runner-api.ts';
 import type { CheckSpec, ProjectStage } from '../../../shared/runner-api.ts';
@@ -116,7 +116,7 @@ const PRIORITY_ORDER: Record<Priority, string> = {
   low: 'so among tasks for the same goal it is taken after the others',
 };
 
-interface Params { detail?: string; priority?: Priority; decision?: Decision }
+interface Params { detail?: string; priority?: Priority; decision?: Decision; size?: Size; limit?: string }
 const priorityName = (p: Params) => PRIORITY_NAME[p.priority ?? 'medium'];
 
 const WORDS = {
@@ -137,6 +137,10 @@ const WORDS = {
     plain: (p: Params) => p.decision === 'never' ? `The product manager marked it ${priorityName(p)}, and decided that it will not be done.`
       : p.decision === 'later' ? `The product manager marked it ${priorityName(p)}, for when it is taken up.`
         : `The product manager marked it ${priorityName(p)}, ${PRIORITY_ORDER[p.priority ?? 'medium']}.`,
+  },
+  triage_too_big: {
+    tech: (p: Params) => `triage: now, but size ${p.size} is above the limit of ${p.limit}, task is held · ${p.detail}`,
+    plain: () => 'This task is too big to build in one go. It needs to be split into smaller tasks, and nothing runs on it meanwhile.',
   },
   triage_ignored: {
     tech: (p: Params) => `triage answer: ignored field(s) that are not allowed: ${p.detail}`,
@@ -177,11 +181,21 @@ export function triageWords(code: TriageCode, params: Params = {}): TriageText {
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T => (list as readonly unknown[]).includes(v);
 
-/** A path or glob that stays inside the repository, without a leading "./". null when it is not one. */
+/**
+ * A path or glob that stays inside the repository, written plainly: no leading "./", no doubled slashes, no inner "/./"
+ * and no trailing "/.". null when it is not one, and when it names the whole repository ("." or "./").
+ */
 function repoPath(v: unknown): string | null {
   if (typeof v !== 'string') return null;
-  const path = v.trim().replace(/^(\.\/)+/, '');
-  return !path || /^[/~]|\0/.test(path) || path.split('/').includes('..') ? null : path;
+  const raw = v.trim();
+  if (/^[/~]|\0/.test(raw)) return null;
+  let path = raw;
+  for (let last = ''; last !== path;) {
+    last = path;
+    path = path.replace(/\/{2,}/g, '/').replace(/^\.\//, '').replace(/\/\.\//g, '/').replace(/\/\.$/, '');
+  }
+  // The same checks again: stripping "./" can uncover a home or absolute path.
+  return !path || path === '.' || /^[/~]/.test(path) || path.split('/').includes('..') ? null : path;
 }
 
 /** The allowed fields of an answer, what is wrong with them, and the names of everything else it held. */
@@ -254,15 +268,27 @@ export function applyTriage(ctx: EngineContext, taskId: string, raw: unknown, by
     if (a.decision === 'now' && !checks.length) return refused('triage_no_checks');
     if (a.decision === 'now' && !files.length) return refused('triage_no_files');
 
+    // A "now" above what the stage allows (raised when the files touch a sensitive area) is held to be split.
+    let limit: Size | null = null;
+    if (a.decision === 'now') {
+      const { project_id } = before;
+      const { stage: projectStage } = db.prepare('SELECT stage FROM projects WHERE id=?').get(project_id) as { stage: ProjectStage };
+      const areas = (db.prepare('SELECT name, globs FROM sensitive_areas WHERE project_id=?').all(project_id) as { name: string; globs: string }[])
+        .map((r) => ({ name: r.name, globs: JSON.parse(r.globs) as string[] }));
+      const max = assessChange({ stage: projectStage, risk: a.risk, files, areas }).rules.maxSize;
+      if (max !== 'any' && SIZES.indexOf(a.size) > SIZES.indexOf(max)) limit = max;
+    }
+
     const now = ctx.now();
-    const stage = STAGE_FOR[a.decision];
-    const why = triageWords('triage_priority', { priority: a.priority, decision: a.decision, detail: a.priority_reason });
+    const stage = limit ? 'held' : STAGE_FOR[a.decision];
+    const why = triageWords('triage_priority', { priority: a.priority, decision: limit ? 'later' : a.decision, detail: a.priority_reason });
     db.prepare(`UPDATE tasks SET stage=?, stage_since=?, updated_at=?, size=?, risk=?, priority=?,
         priority_reason_code=?, priority_reason_tech=?, priority_reason_plain=?, priority_reason_plain_by='template', checks=?, files=?
       WHERE id=?`)
       .run(stage, now, now, a.size, a.risk, a.priority, why.code, why.tech, why.plain, JSON.stringify(checks), JSON.stringify(files), taskId);
 
-    const text = triageWords(`triage_${a.decision}`, { detail: `size ${a.size}, risk ${a.risk}, priority ${a.priority}, ${checks.length} check(s), ${files.length} planned file(s): ${a.priority_reason}` });
+    const detail = `size ${a.size}, risk ${a.risk}, priority ${a.priority}, ${checks.length} check(s), ${files.length} planned file(s): ${a.priority_reason}`;
+    const text = limit ? triageWords('triage_too_big', { size: a.size, limit, detail }) : triageWords(`triage_${a.decision as 'now'}`, { detail });
     // Every wait has a cause: a queued task waits for its turn, and one set aside says so.
     setPhase(db, before, stage === 'ready' ? { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } } : null, now);
     if (stage === 'held') {
@@ -273,7 +299,7 @@ export function applyTriage(ctx: EngineContext, taskId: string, raw: unknown, by
     db.prepare(`INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data)
       VALUES (?,?,?,?,?,?,'moved',?,?,?,'template',?)`)
       .run(randomUUID(), now, before.project_id, taskId, by.personId ? 'person' : 'system', by.personId ?? null, text.code, text.tech, text.plain,
-        JSON.stringify({ decision: a.decision, ignored, ...(report ? { report } : {}) }));
+        JSON.stringify({ decision: a.decision, ...(limit ? { too_big: { size: a.size, limit } } : {}), ignored, ...(report ? { report } : {}) }));
 
     const changeId = record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before, after: getTask(db, taskId)! });
     const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(before.project_id) as { key: string };
