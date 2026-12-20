@@ -1,10 +1,11 @@
 // The runner's Spawner: every provider process is started through it (runner/adapters/types.ts). On Linux it runs
 // the process under bubblewrap: the system is read-only, only the folders the run was given are writable, /tmp is
-// private, there is no network unless the run may use it, and nothing outlives it. The behaviour is ported from
-// sandbox_wrap in the loop scripts. Where bubblewrap cannot start, the process is started directly and
-// sandboxStatus() says so. Provider details do not belong here: a provider's login folder arrives in extraWritable.
+// private, the desktop's and the system's message sockets are hidden, there is no network unless the run may use
+// it, and nothing outlives it. The behaviour is ported from sandbox_wrap in the loop scripts. Where bubblewrap
+// cannot start, the process is started directly and sandboxStatus() says so. Provider details do not belong here:
+// a provider's login folder arrives in extraWritable.
 import { spawn, spawnSync } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,8 @@ export interface SandboxMachine {
   extraWritable?: string[];
   /** Absolute folders that stay readable and unchangeable, also inside a writable folder or under /tmp. */
   extraReadonly?: string[];
+  /** Existing folders shown empty inside the sandbox. */
+  hidden?: string[];
 }
 
 /** How to find out whether a sandbox can be started. Everything is optional; tests replace what they need. */
@@ -66,6 +69,7 @@ function checked(path: string, machine: SandboxMachine, writable: boolean): stri
   if (!posix.isAbsolute(path)) refuse('not an absolute path');
   const folder = normal(path);
   if (folder === '/') refuse('it is the whole system');
+  if (folder === '/tmp') refuse("it is the system's shared temporary folder, and the run has a private one");
   if (writable && isInside(normal(machine.home), folder)) refuse('it is or holds the home folder');
   // The user's runtime folder holds the desktop's sockets; a socket answers even through a read-only mount.
   if (isInside(`/run/user/${machine.uid}`, folder)) refuse("it is or holds the user's runtime folder");
@@ -85,6 +89,7 @@ export function bwrapArgv(access: Access, machine: SandboxMachine): string[] {
     '--proc', '/proc',
     '--tmpfs', '/tmp',
     '--tmpfs', '/run/user',
+    ...(machine.hidden ?? []).flatMap((path) => ['--tmpfs', path]),
     // Sorted, so a folder is bound before the folders inside it and the inner rule is the one that holds.
     ...[...binds.keys()].sort().flatMap((path) => [binds.get(path)!, path, path]),
     // Its own process list: when the command ends or is stopped, everything it started ends with it, and it
@@ -113,7 +118,18 @@ function findProgram(name: string): string {
   return name;
 }
 
-const thisUser = () => ({ home: homedir(), uid: process.getuid?.() ?? 0 });
+const thisMachine = (): SandboxMachine => ({
+  home: homedir(),
+  uid: process.getuid?.() ?? 0,
+  // A socket answers without a network and through a read-only mount, so the system's message bus is hidden.
+  // Only where it exists: bwrap cannot make a folder on the read-only system.
+  hidden: ['/run/dbus'].filter((path) => existsSync(path)),
+});
+
+/** The folder a link leads to, or the path itself when there is nothing there yet. */
+function target(path: string): string {
+  try { return realpathSync(path); } catch { return path; }
+}
 
 /** Whether a sandbox can be started here, and if not, why (technical). */
 function probe(check: SandboxCheck): { ok: boolean; why: string } {
@@ -121,7 +137,7 @@ function probe(check: SandboxCheck): { ok: boolean; why: string } {
   if (platform !== 'linux') return { ok: false, why: `no sandbox on ${platform}` };
   if (check.available) return check.available() ? { ok: true, why: '' } : { ok: false, why: 'bubblewrap (bwrap) is not available' };
   // Start a real one: the program can be installed on a machine that does not let it make a sandbox.
-  const args = bwrapArgv({ mode: 'read', writable: [], tools: [], network: false }, thisUser());
+  const args = bwrapArgv({ mode: 'read', writable: [], tools: [], network: false }, thisMachine());
   const run = spawnSync(findProgram(check.bwrap ?? 'bwrap'), [...args, '--', process.execPath, '--version'], { encoding: 'utf8', timeout: 10_000 });
   if (run.status === 0) return { ok: true, why: '' };
   const reason = run.error?.message ?? run.stderr.trim().split('\n')[0];
@@ -170,8 +186,12 @@ export function createSandboxSpawner(access: Access, options: SandboxOptions = {
     return passThroughSpawner;
   }
 
-  const machine: SandboxMachine = { ...thisUser(), ...options };
+  const machine: SandboxMachine = { ...thisMachine(), ...options };
   const argv = bwrapArgv(access, machine); // refuses bad folders now, not at the first start
+  // That check reads names only, and a link can lead to a folder that must not be opened: check where they lead too.
+  bwrapArgv({ ...access, writable: access.writable.map(target) }, {
+    ...machine, home: target(machine.home), extraWritable: machine.extraWritable?.map(target), extraReadonly: machine.extraReadonly?.map(target),
+  });
   const program = findProgram(options.bwrap ?? 'bwrap');
   const bound = [...(access.mode === 'write' ? access.writable : []), ...(machine.extraWritable ?? []), ...(machine.extraReadonly ?? [])].map(normal);
 
