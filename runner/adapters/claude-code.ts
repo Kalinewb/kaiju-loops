@@ -5,11 +5,14 @@
 // The person's standing instructions (RoleRun.system) go in `--append-system-prompt`, which this Claude Code has, so
 // they are added to its own system prompt and are not put in front of the piece of work.
 //
+// The working folder belongs to the repository, so its Claude settings, hooks and MCP servers are not loaded: hooks run
+// outside Claude Code's sandbox, and an earlier change merged into the repository could add them.
+//
 // The environment of a run holds secrets: their values are taken out of every line before it is logged or read.
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { redact } from '../process.ts';
 import type { Access, LimitSeen, ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Spawner, Usage } from './types.ts';
@@ -77,7 +80,7 @@ function settingsFor(access: Access, cwd: string): object {
         ...(has('shell') ? ['Bash'] : []),
         ...(web ? ['WebFetch'] : []),
       ],
-      // What the run was not given is denied too: the repository's own settings could otherwise allow it.
+      // What the run was not given is denied too: the runner user's own settings could otherwise allow it.
       deny: [
         ...DENIED,
         ...(has('edit') ? [] : ['Edit', 'Write', 'NotebookEdit']),
@@ -88,7 +91,22 @@ function settingsFor(access: Access, cwd: string): object {
   };
 }
 
+/** The repository's written rules for agents, at the top of the working folder. */
+const RULE_FILES = ['AGENTS.md', 'CLAUDE.md'];
+
+/**
+ * The person's instructions, with a sentence that names the repository's rule files. Leaving out the project's settings
+ * may also stop Claude Code from reading CLAUDE.md by itself. The files are named, never copied in.
+ */
+function instructionsFor(r: RoleRun): string {
+  const there = RULE_FILES.filter((name) => statSync(join(r.cwd, name), { throwIfNoEntry: false })?.isFile());
+  if (!there.length) return r.system;
+  const sentence = `Before you start, read ${there.join(' and ')} in the working folder and follow what ${there.length > 1 ? 'they say' : 'it says'}.`;
+  return r.system ? `${r.system}\n\n${sentence}` : sentence;
+}
+
 function argumentsFor(r: RoleRun, settingsFile: string, promptOnStdin: boolean): string[] {
+  const system = instructionsFor(r);
   return [
     '-p', ...(promptOnStdin ? [] : [r.prompt]),
     '--output-format', 'stream-json', '--verbose',
@@ -96,8 +114,11 @@ function argumentsFor(r: RoleRun, settingsFile: string, promptOnStdin: boolean):
     '--effort', r.effort,
     '--permission-mode', 'dontAsk',
     '--permission-prompts', 'none',
+    // Only the runner user's own settings and this run's file, and no MCP server that the folder names.
+    '--setting-sources', 'user',
+    '--strict-mcp-config',
     '--settings', settingsFile,
-    ...(r.system ? ['--append-system-prompt', r.system] : []),
+    ...(system ? ['--append-system-prompt', system] : []),
     ...(r.budget.maxUsd === undefined ? [] : ['--max-budget-usd', String(r.budget.maxUsd)]),
     ...(r.output ? ['--json-schema', JSON.stringify(r.output.schema)] : []),
   ];
