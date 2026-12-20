@@ -20,7 +20,11 @@ export type Stage = 'triage' | 'ready' | 'building' | 'tests' | 'review' | 'merg
 export type PhaseName = 'waiting_start' | 'building' | 'waiting_tests' | 'tests' | 'waiting_review' | 'review' | 'merging' | 'waiting_red' | 'waiting_slot' | 'waiting_overlap' | 'waiting_limit' | 'waiting_deps' | 'asleep' | 'held';
 export type Outcome = 'merged' | 'checks_failed' | 'review_blocked' | 'guard_blocked' | 'conflict' | 'needs_you' | 'stopped' | 'lost' | 'limit' | 'env_failed' | 'requeued_red';
 
-export interface FlowTask { id: string; stage: Stage; attemptsCount: number; solo: boolean }
+export interface FlowTask {
+  id: string; stage: Stage; attemptsCount: number; solo: boolean;
+  /** How many attempts in a row ended env_failed before the one now ending (the engine reads it; see `ENV_FAILED_CAP`). */
+  envFailedInRow?: number;
+}
 export interface FlowAttempt { id: string; n: number }
 /** The rules of the project the task belongs to. */
 export interface FlowPolicy { projectStage: ProjectStage; maxAttempts: number }
@@ -74,6 +78,9 @@ export function escalate(tier: Tier, failures: number): Tier {
   return TIERS[Math.min(TIERS.indexOf(tier) + 1, TIERS.length - 1)];
 }
 
+/** After this many environment failures in a row, this one included, the task stops and asks the owner. */
+export const ENV_FAILED_CAP = 3;
+
 export const branchName = (taskId: string, n: number) => `loop/${taskId}-a${n}`;
 
 const waitingStart: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } };
@@ -96,16 +103,25 @@ function ended(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, o: Ended): Tr
     attemptEnd: { outcome: o.outcome, counted: o.counted, fail: words },
     task: { attemptsCount, ...(o.solo ? { solo: true } : {}) },
   };
-  if (o.counted && attemptsCount >= policy.maxAttempts) {
-    const last = typeof o.params.cmd === 'string' ? o.params.cmd : typeof o.params.why === 'string' ? o.params.why : undefined;
-    const body: Cause = { code: 'question_attempts_cap', params: { n: attemptsCount, last } };
+  const ask = (body: Cause, why: string, data: Record<string, unknown>) => {
     t.stage = 'held';
-    t.phase = { phase: 'held', cause: { code: 'held', params: { why: 'attempts used up' } } };
+    t.phase = { phase: 'held', cause: { code: 'held', params: { why } } };
     t.question = {
       kind: 'question', blocksText: 'This task waits for your answer. Nothing else on it runs until then.', body,
       choices: [{ label: 'Try again', action: 'retry', primary: true }, { label: 'Drop this task', action: 'drop' }],
     };
-    t.events.push({ kind: 'question', text: body, data: { attempts: attemptsCount } });
+    t.events.push({ kind: 'question', text: body, data });
+  };
+  if (o.counted && attemptsCount >= policy.maxAttempts) {
+    const last = typeof o.params.cmd === 'string' ? o.params.cmd : typeof o.params.why === 'string' ? o.params.why : undefined;
+    ask({ code: 'question_attempts_cap', params: { n: attemptsCount, last } }, 'attempts used up', { attempts: attemptsCount });
+  } else if (o.outcome === 'env_failed') {
+    // Not counted, so the attempt cap never sees it: a broken setting or machine would start a paid build for good.
+    const inRow = (task.envFailedInRow ?? 0) + 1;
+    if (inRow >= ENV_FAILED_CAP) {
+      const detail = typeof o.params.detail === 'string' ? o.params.detail : undefined;
+      ask({ code: 'question_env_cap', params: { n: inRow, last: detail } }, 'the machine failed repeatedly', { env_failures: inRow });
+    }
   }
   return t;
 }

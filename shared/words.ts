@@ -114,6 +114,12 @@ const T = {
     plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working. Tell them what to try next, or drop the task.`,
   },
 
+  // The question asked when the machine failed several times in a row. tech: n, last.  plain: none.
+  question_env_cap: {
+    tech: (p) => `environment failed ${count(p.n) ?? '?'} attempts in a row; stopped${p.last ? `; last: ${text(p.last, '')}` : ''}`,
+    plain: () => 'Something on the computer went wrong several times in a row, so the work has stopped and is not costing any more money. Fix the cause and try again, or drop the task.',
+  },
+
   // ---------- why something waits (phases.cause) ----------
   // tech: ahead, minutes.  plain: ahead, minutes.
   waiting_start: {

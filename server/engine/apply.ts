@@ -28,6 +28,22 @@ function tp(c: Cause | null | undefined): [string | null, string | null, string 
   return [w.code, w.tech, w.plain, 'template'];
 }
 
+/**
+ * How many attempts in a row, newest first, ended env_failed. The row ends at a counted attempt and at the latest question
+ * asked about the task; limits, lost leases, stops and other uncounted ends neither add to it nor reset it.
+ */
+export function envFailedInRow(db: DatabaseSync, taskId: string): number {
+  const q = db.prepare('SELECT MAX(created_at) AS at FROM questions WHERE task_id=?').get(taskId) as { at: number | null };
+  const rows = db.prepare('SELECT outcome, counted FROM attempts WHERE task_id=? AND ended_at IS NOT NULL AND ended_at > ? ORDER BY n DESC')
+    .all(taskId, q.at ?? -1) as { outcome: string | null; counted: number }[];
+  let n = 0;
+  for (const r of rows) {
+    if (r.counted === 1) break;
+    if (r.outcome === 'env_failed') n++;
+  }
+  return n;
+}
+
 export function getTask(db: DatabaseSync, id: string): TaskRow | undefined {
   return db.prepare('SELECT * FROM tasks WHERE id=?').get(id) as TaskRow | undefined;
 }
@@ -86,7 +102,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   // project's stage or areas were changed on the way.
   if (event.type === 'merge_done') stage = !attempt?.review_verdict ? 'prototype' : stage === 'prototype' ? 'development' : stage;
   const t = next(
-    { id: before.id, stage: before.stage, attemptsCount: before.attempts_count, solo: before.solo === 1 },
+    { id: before.id, stage: before.stage, attemptsCount: before.attempts_count, solo: before.solo === 1, envFailedInRow: attempt ? envFailedInRow(db, taskId) : 0 },
     attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3 },
   );
   if (!t) return null;
