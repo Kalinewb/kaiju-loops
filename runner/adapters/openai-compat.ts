@@ -1,0 +1,197 @@
+// Any server that speaks the OpenAI chat-completions HTTP API: OpenAI itself, local model servers, gateways.
+// It cannot change files and starts no process, so the core gives it only reading jobs with an answer it reads
+// as data (docs/ARCHITECTURE.md section 4).
+//
+// The connection comes from the environment the runner injects: OPENAI_BASE_URL (for example
+// http://127.0.0.1:1234/v1) and OPENAI_API_KEY, which a local server may not need. The key leaves this file only
+// in the Authorization header: never in the log, a result or an error text.
+//
+// Times (limit.resetsAt) are epoch milliseconds, as everywhere in the data.
+
+import type { ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Usage } from './types.ts';
+
+export interface OpenAiCompatOptions {
+  /** The models the owner configured for this provider, each with a tier. */
+  models: ModelInfo[];
+  fetch?: typeof fetch;
+}
+
+const CHECK_SECONDS = 15;
+const MESSAGE_LENGTH = 300;
+/** A key shorter than this is a stand-in for a local server ("x", "local"): it is not hidden inside an answer. */
+const SECRET_LENGTH = 8;
+const LONGEST_TIMER_MS = 2_147_483_647;
+const LAST_DATE_MS = 8.64e15;
+
+interface Server {
+  host: string;
+  headers: Record<string, string>;
+  url(path: string): string;
+  /** For every text that did not come from the model: takes the key out, however short it is. */
+  hide(text: string): string;
+  /** For the model's answer, which a short stand-in key must not mangle. */
+  hideInAnswer(text: string): string;
+}
+
+/** The server the environment points at, or why there is none. A problem never repeats the address. */
+function connect(env: Record<string, string>): Server | { problem: string } {
+  const address = env.OPENAI_BASE_URL?.trim();
+  if (!address) return { problem: 'OPENAI_BASE_URL is not set' };
+  const base = URL.parse(address);
+  if (!base || (base.protocol !== 'http:' && base.protocol !== 'https:')) return { problem: 'OPENAI_BASE_URL is not an http or https address' };
+  const key = env.OPENAI_API_KEY?.trim() ?? '';
+  const hide = (text: string) => (key ? text.split(key).join('[key]') : text);
+  return {
+    host: base.host,
+    headers: key ? { authorization: `Bearer ${key}` } : {},
+    url: (path) => {
+      const url = new URL(base);
+      url.pathname = url.pathname.replace(/\/+$/, '') + path;
+      return url.href;
+    },
+    hide,
+    hideInAnswer: (text) => (key.length >= SECRET_LENGTH ? hide(text) : text),
+  };
+}
+
+/** What went wrong on the way, as a code. Never the exception's message, which can quote a header or the address. */
+function failureCode(error: unknown): string {
+  const e = error as { name?: string; code?: unknown; cause?: { code?: unknown } } | undefined;
+  const code = e?.cause?.code ?? e?.code;
+  return typeof code === 'string' ? code : e?.name ?? 'unknown failure';
+}
+
+function parseJson(body: string): any {
+  try { return JSON.parse(body); } catch { return undefined; }
+}
+
+/** The server's own words about a failure, and whether it says the paid quota is used up. */
+function serverError(body: string): { message: string; quota: boolean } {
+  const data = parseJson(body);
+  const error = data?.error;
+  const message: string = [error?.message, error, data?.message, data?.detail].find((m) => typeof m === 'string' && m.trim() !== '') ?? body;
+  return { message, quota: [error?.code, error?.type].includes('insufficient_quota') };
+}
+
+/** One line, shortened. The key is taken out first, so that cutting can not leave half of it. */
+function short(server: Server, message: string): string {
+  const line = server.hide(message).replace(/\s+/g, ' ').trim();
+  return line.length > MESSAGE_LENGTH ? `${line.slice(0, MESSAGE_LENGTH)}…` : line;
+}
+
+/** Retry-After is a number of seconds or an HTTP date. */
+function retryAt(header: string | null): number | undefined {
+  const value = header?.trim() ?? '';
+  const at = /^\d+(\.\d+)?$/.test(value) ? Date.now() + Number(value) * 1000 : /[a-z]/i.test(value) ? Date.parse(value) : NaN;
+  return Math.abs(at) <= LAST_DATE_MS ? Math.round(at) : undefined;
+}
+
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+
+export function createOpenAiCompatAdapter(options: OpenAiCompatOptions): ProviderAdapter {
+  const send: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
+
+  async function check(env: Record<string, string>): Promise<{ ok: boolean; tech: string; plain: string }> {
+    const server = connect(env);
+    if ('problem' in server) {
+      return { ok: false, tech: server.problem, plain: 'Not connected: the address of this AI provider is missing or not valid. Add it to connect.' };
+    }
+    const unreachable = 'Not connected: this AI provider could not be reached. Check that it is running and that its address is right.';
+    try {
+      const response = await send(server.url('/models'), { headers: server.headers, signal: AbortSignal.timeout(CHECK_SECONDS * 1000) });
+      const body = await response.text();
+      if (response.status === 401 || response.status === 403) {
+        return { ok: false, tech: `the key was refused (HTTP ${response.status} from ${server.host})`, plain: 'Not connected: the key was refused. Check the key for this AI provider.' };
+      }
+      if (response.status !== 200) {
+        return {
+          ok: false,
+          tech: `HTTP ${response.status} from ${server.host}: ${short(server, serverError(body).message) || 'no message'}`,
+          plain: 'Not connected: this AI provider answered with a problem. Check its address, or try again later.',
+        };
+      }
+      const models = parseJson(body)?.data;
+      const found = Array.isArray(models) ? `${models.length} model(s)` : 'the list of models could not be read';
+      return { ok: true, tech: `connected to ${server.host}: ${found}`, plain: 'This AI provider is connected.' };
+    } catch (error) {
+      return { ok: false, tech: `could not reach ${server.host} (${failureCode(error)})`, plain: unreachable };
+    }
+  }
+
+  async function run(r: RoleRun): Promise<RoleResult> {
+    const started = performance.now();
+    const usage: Usage = { tokensIn: 0, tokensOut: 0, costEstimated: false };
+    const finish = (state: RunState, text: string, extra: Partial<RoleResult> = {}): RoleResult => {
+      r.log(`${state}: ${text}\n`);
+      return { state, text, usage, limitsSeen: [], durationMs: Math.round(performance.now() - started), ...extra };
+    };
+
+    if (r.access.mode === 'write') return finish('error', 'This provider cannot change files, so it only takes reading work. This run asks to write.');
+    const server = connect(r.env);
+    if ('problem' in server) return finish('env_failed', server.problem);
+
+    const timeout = AbortSignal.timeout(Math.min(Math.max(0, Math.ceil(r.budget.maxSeconds * 1000)), LONGEST_TIMER_MS));
+    let response: Response;
+    let body: string;
+    r.log(server.hide(`asking ${r.model} at ${server.host}\n`));
+    try {
+      response = await send(server.url('/chat/completions'), {
+        method: 'POST',
+        headers: { ...server.headers, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: r.model,
+          messages: [{ role: 'system', content: r.system }, { role: 'user', content: r.prompt }],
+          ...(r.output && { response_format: { type: 'json_schema', json_schema: { name: 'answer', schema: r.output.schema, strict: true } } }),
+        }),
+        signal: AbortSignal.any([r.signal, timeout]),
+      });
+      body = await response.text();
+    } catch (error) {
+      if (r.signal.aborted) return finish('aborted', 'The run was stopped before the answer arrived.');
+      if (timeout.aborted) return finish('timeout', `No answer from ${server.host} within ${r.budget.maxSeconds} seconds.`);
+      const code = failureCode(error);
+      // Node's fetch has its own limit on a silent server (5 minutes), which can be shorter than the run's budget.
+      if (code === 'UND_ERR_HEADERS_TIMEOUT' || code === 'UND_ERR_BODY_TIMEOUT') return finish('timeout', `${server.host} stayed silent for too long (${code}).`);
+      return finish('env_failed', `Could not reach ${server.host} (${code}).`);
+    }
+
+    const { status } = response;
+    if (status !== 200) {
+      const { message, quota } = serverError(body);
+      const said = short(server, message) || 'no message';
+      if (status === 429) {
+        const window = quota ? 'quota' : 'rate';
+        const resetsAt = retryAt(response.headers.get('retry-after'));
+        const when = resetsAt === undefined ? '' : `, retry after ${new Date(resetsAt).toISOString()}`;
+        const tech = `${quota ? 'Quota used up' : 'Rate limit'} at ${server.host} (HTTP 429)${when}: ${said}`;
+        return finish('limit', tech, { limit: { window, resetsAt, tech } });
+      }
+      if (status === 401 || status === 403) return finish('env_failed', `The key was refused (HTTP ${status} from ${server.host}): ${said}`);
+      return finish('error', short(server, message) || `HTTP ${status} from ${server.host} with no message`);
+    }
+
+    const data = parseJson(body);
+    usage.tokensIn = count(data?.usage?.prompt_tokens);
+    usage.tokensOut = count(data?.usage?.completion_tokens);
+    const choice = data?.choices?.[0];
+    const content: unknown = choice?.message?.content;
+    const stopped = typeof choice?.finish_reason === 'string' ? ` (finish_reason ${short(server, choice.finish_reason)})` : '';
+    if (typeof content !== 'string') {
+      const why = typeof choice?.message?.refusal === 'string' ? choice.message.refusal : serverError(body).message;
+      return finish('error', `The answer from ${server.host} was not valid: it holds no text${stopped}: ${short(server, why)}`);
+    }
+    const text = server.hideInAnswer(content);
+    if (!r.output) return finish('ok', text);
+    const structured = parseJson(text);
+    if (structured === undefined) return finish('error', `The answer was not valid: it is not the JSON that was asked for${stopped}. It began: ${short(server, text)}`);
+    return finish('ok', text, { structured });
+  }
+
+  return {
+    kind: 'openai-compat',
+    capabilities: { edits: false, shell: false, structured: true, reportsCost: false, reportsLimits: false },
+    models: () => options.models,
+    check,
+    run,
+  };
+}
