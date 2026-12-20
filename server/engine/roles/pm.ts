@@ -142,6 +142,10 @@ const WORDS = {
     tech: (p: Params) => `triage: now, but size ${p.size} is above the limit of ${p.limit}, task is held · ${p.detail}`,
     plain: () => 'This task is too big to build in one go. It needs to be split into smaller tasks, and nothing runs on it meanwhile.',
   },
+  triage_too_big_question: {
+    tech: (p: Params) => `triage: size ${p.size} is above the limit of ${p.limit} for this project, task is held and the owner is asked`,
+    plain: () => 'This task is larger than this project takes in one go, so it was set aside. Choose whether to build it anyway or drop it.',
+  },
   triage_ignored: {
     tech: (p: Params) => `triage answer: ignored field(s) that are not allowed: ${p.detail}`,
     plain: () => 'The product manager also tried to change things it may not change. Those were left as they were.',
@@ -294,6 +298,16 @@ export function applyTriage(ctx: EngineContext, taskId: string, raw: unknown, by
     if (stage === 'held') {
       db.prepare("INSERT INTO phases (id, task_id, project_id, phase, cause_code, cause_tech, cause_plain, cause_plain_by, started_at) VALUES (?,?,?,'held',?,?,?,'template',?)")
         .run(randomUUID(), taskId, before.project_id, text.code, text.tech, text.plain, now);
+    }
+    if (limit) {
+      // One open question per task: an earlier one (from a triage that was undone) is dismissed before a new one is written.
+      db.prepare("UPDATE questions SET state='dismissed', answered_at=? WHERE task_id=? AND kind='question' AND state='open' AND body_code='triage_too_big_question'")
+        .run(now, taskId);
+      const q = triageWords('triage_too_big_question', { size: a.size, limit });
+      db.prepare('INSERT INTO questions (id, project_id, task_id, kind, blocks_text, body_code, body_tech, body_plain, body_plain_by, choices, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+        .run(randomUUID(), before.project_id, taskId, 'question', 'This task stands still until you choose.', q.code, q.tech, q.plain, 'template',
+          JSON.stringify([{ label: 'Build it anyway', action: 'retry', primary: true }, { label: 'Drop this task', action: 'drop' }]), now);
+      ob.add('questions', (db.prepare('SELECT key FROM projects WHERE id=?').get(before.project_id) as { key: string }).key);
     }
     const report = ignored.length ? triageWords('triage_ignored', { detail: ignored.join(', ') }) : null;
     db.prepare(`INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data)
