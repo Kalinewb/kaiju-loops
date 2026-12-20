@@ -84,6 +84,8 @@ const limitOf = (res: RoleResult) => (res.limit ? { window: res.limit.window, ..
 export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResult> {
   const chosen = pick(env, p.role);
   if (typeof chosen === 'string') return { outcome: 'env_failed', files_changed: [], detail: chosen };
+  // A build changes files. A provider that cannot is this machine's set-up problem, so it must not use up an attempt.
+  if (!chosen.adapter.capabilities.edits) return { outcome: 'env_failed', files_changed: [], detail: `The "${chosen.adapter.kind}" provider can only read, so it cannot build this task.` };
   const ref = project(p);
   const wt = await createWorktree(env.home, ref, p.task.id, p.attempt.n);
   env.log(`worktree ${p.attempt.branch} from ${wt.baseSha.slice(0, 12)}\n`);

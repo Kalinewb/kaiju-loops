@@ -99,6 +99,6 @@ test('the adapter follows the contract: models by tier, a check with both wordin
   assert.equal(c.ok, true); assert.ok(c.tech && c.plain);
   assert.equal(fakeAdapter.kind, 'fake'); assert.equal(fakeAdapter.capabilities.edits, true);
   const reg = defaultAdapters();
-  assert.equal(reg.get('fake'), fakeAdapter); assert.equal(reg.get('claude-code'), undefined); assert.deepEqual(reg.kinds(), ['fake']);
+  assert.equal(reg.get('fake'), fakeAdapter); assert.equal(reg.get('claude-code')?.kind, 'claude-code'); assert.deepEqual(reg.kinds(), ['fake', 'claude-code', 'openai-compat']);
   assert.equal(registryOf([fakeAdapter, { ...fakeAdapter, kind: 'other' }]).all().length, 2);
 });
