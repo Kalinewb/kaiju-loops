@@ -1,0 +1,314 @@
+// Claude Code as a provider. Its command line, its settings file, its stream of messages and its model names are in
+// this file and nowhere else (docs/ARCHITECTURE.md section 4, AGENTS.md rule 6). It signs in with the machine's own
+// Claude Code login.
+//
+// The person's standing instructions (RoleRun.system) go in `--append-system-prompt`, which this Claude Code has, so
+// they are added to its own system prompt and are not put in front of the piece of work.
+//
+// The environment of a run holds secrets: their values are taken out of every line before it is logged or read.
+
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { redact } from '../process.ts';
+import type { Access, ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Spawner, Usage } from './types.ts';
+
+export interface ClaudeCodeOptions {
+  command?: string;
+  /** Starts the version check. A run always starts through the Spawner in its RoleRun. */
+  spawn?: Spawner;
+  /** How long a process gets to end by itself before it is killed, or to close its output after it ended. */
+  graceMs?: number;
+}
+
+const MODELS: ModelInfo[] = [
+  { id: 'haiku', tier: 'small', label: 'Haiku' },
+  { id: 'sonnet', tier: 'standard', label: 'Sonnet' },
+  { id: 'opus', tier: 'strong', label: 'Opus' },
+];
+const CHECK_SECONDS = 15;
+const GRACE_MS = 5000;
+const LONGEST_TIMER_MS = 2_147_483_647;
+/** Linux refuses one argument of 128 KiB or more. A longer prompt goes in on standard input. */
+const LONGEST_ARGUMENT_BYTES = 100_000;
+const STDERR_KEPT = 64 * 1024;
+
+/** Never allowed, whatever the run may otherwise do. */
+const DENIED = [
+  'Bash(sudo:*)', 'Bash(git push:*)', 'Bash(git tag:*)', 'Bash(git merge:*)', 'Bash(git rebase:*)',
+  'Bash(ssh:*)', 'Bash(scp:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(npm install:*)', 'Bash(npx:*)',
+  'Read(~/.ssh/**)', 'Read(~/.aws/**)', 'Read(~/.gnupg/**)', 'Read(~/.claude.json)',
+  // Where the Claude Code login is kept. What a run reads ends up in its log.
+  'Read(~/.claude/.credentials.json)',
+];
+
+/** The settings file of one run: what Claude Code may touch, from the run's Access. */
+function settingsFor(access: Access, cwd: string): object {
+  const has = (tool: Access['tools'][number]) => access.tools.includes(tool);
+  const web = has('web') && access.network;
+  return {
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+      // Without the shell tool this must be off: it would let sandboxed commands run anyway.
+      autoAllowBashIfSandboxed: has('shell'),
+      filesystem: {
+        allowWrite: [...access.writable, '/tmp'],
+        // Claude Code's sandbox lets commands write to the working folder unless told otherwise.
+        ...(access.mode === 'read' && { denyWrite: [cwd] }),
+      },
+      // An empty list is no network. There is no entry for "any host", so with network the list is left to Claude
+      // Code: the web tool is then allowed, and shell commands reach only hosts the machine's own settings name.
+      ...(!access.network && { network: { allowedDomains: [] } }),
+    },
+    permissions: {
+      denyInsteadOfPrompting: true,
+      allow: [
+        ...(has('read') ? ['Read', 'Grep', 'Glob'] : []),
+        ...(has('edit') ? ['Edit', 'Write'] : []),
+        ...(has('shell') ? ['Bash'] : []),
+        ...(web ? ['WebFetch'] : []),
+      ],
+      // What the run was not given is denied too: the repository's own settings could otherwise allow it.
+      deny: [
+        ...DENIED,
+        ...(has('edit') ? [] : ['Edit', 'Write', 'NotebookEdit']),
+        ...(has('shell') ? [] : ['Bash']),
+        ...(web ? [] : ['WebFetch', 'WebSearch']),
+      ],
+    },
+  };
+}
+
+function argumentsFor(r: RoleRun, settingsFile: string, promptOnStdin: boolean): string[] {
+  return [
+    '-p', ...(promptOnStdin ? [] : [r.prompt]),
+    '--output-format', 'stream-json', '--verbose',
+    '--model', r.model,
+    '--effort', r.effort,
+    '--permission-mode', 'dontAsk',
+    '--permission-prompts', 'none',
+    '--settings', settingsFile,
+    ...(r.system ? ['--append-system-prompt', r.system] : []),
+    ...(r.budget.maxUsd === undefined ? [] : ['--max-budget-usd', String(r.budget.maxUsd)]),
+    ...(r.output ? ['--json-schema', JSON.stringify(r.output.schema)] : []),
+  ];
+}
+
+interface Ended {
+  code: number | null;
+  /** Why the program could not be started. */
+  error?: string;
+  stderr: string;
+  /** Set when this file ended the process. */
+  stopped?: 'aborted' | 'timeout';
+}
+
+/**
+ * Reads a started process to its end, one line of output at a time, and ends it when the signal aborts or the time
+ * runs out. It is started in its own process group, so that what it started ends with it.
+ */
+function follow(child: ChildProcess, o: { seconds: number; graceMs: number; signal?: AbortSignal; onLine: (line: string) => void }): Promise<Ended> {
+  return new Promise((done) => {
+    let pending = '';
+    let stderr = '';
+    let error: string | undefined;
+    let stopped: Ended['stopped'];
+    let finished = false;
+    let killTimer: NodeJS.Timeout | undefined;
+    let drainTimer: NodeJS.Timeout | undefined;
+
+    const signalAll = (signal: NodeJS.Signals) => {
+      try {
+        if (child.pid) { process.kill(-child.pid, signal); return; }
+      } catch { /* it has no group of its own, or is already gone */ }
+      child.kill(signal);
+    };
+    const stop = (why: 'aborted' | 'timeout') => {
+      if (stopped) return;
+      stopped = why;
+      signalAll('SIGTERM');
+      killTimer = setTimeout(() => signalAll('SIGKILL'), o.graceMs);
+    };
+    const onAbort = () => stop('aborted');
+    const deadline = setTimeout(() => stop('timeout'), Math.min(Math.max(0, o.seconds * 1000), LONGEST_TIMER_MS));
+    o.signal?.addEventListener('abort', onAbort, { once: true });
+
+    const finish = (code: number | null) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(deadline);
+      clearTimeout(killTimer);
+      clearTimeout(drainTimer);
+      o.signal?.removeEventListener('abort', onAbort);
+      if (stopped) signalAll('SIGKILL'); // whatever in the group did not end when asked
+      if (pending) o.onLine(pending);
+      done({ code, error, stderr, stopped });
+    };
+
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      const lines = (pending + chunk).split('\n');
+      pending = lines.pop()!;
+      for (const line of lines) o.onLine(line);
+    });
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk: string) => { if (stderr.length < STDERR_KEPT) stderr += chunk; });
+    child.on('error', (e: NodeJS.ErrnoException) => {
+      if (child.pid !== undefined) return; // a signal that could not be sent; the end still comes
+      error = e.code ?? e.message;
+      finish(null);
+    });
+    // Something the process left behind can hold its output open for ever.
+    child.on('exit', () => { drainTimer = setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); }, o.graceMs); });
+    child.on('close', (code) => finish(code));
+    if (o.signal?.aborted) onAbort();
+  });
+}
+
+const firstLine = (text: string): string => text.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+
+/** Takes the value of every variable of a run out of a text, also as it is written inside JSON. */
+function hider(env: Record<string, string>): (text: string) => string {
+  const secrets = Object.values(env).flatMap((v) => [v, JSON.stringify(v).slice(1, -1)]);
+  return (text) => redact(text, secrets);
+}
+
+/** The message of the stream that ends a run, when this line is it. Blank and other lines are not. */
+function resultIn(line: string): Record<string, any> | undefined {
+  try {
+    const message = JSON.parse(line);
+    return message?.type === 'result' ? message : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+
+function usageOf(result: Record<string, any>): Usage {
+  const u = result.usage ?? {};
+  return {
+    tokensIn: count(u.input_tokens),
+    tokensOut: count(u.output_tokens),
+    tokensCache: count(u.cache_read_input_tokens) + count(u.cache_creation_input_tokens),
+    costUsd: typeof result.total_cost_usd === 'number' ? result.total_cost_usd : undefined,
+    costEstimated: false,
+  };
+}
+
+/** What kind of failure an error result is. A usage limit (KL-002) is to be told apart here, before the others. */
+function stateOfError(result: Record<string, any>): RunState {
+  if (result.subtype === 'error_max_budget_usd') return 'budget';
+  // The run never got to work (not signed in, a login that ran out, no connection): nothing was spent or written.
+  // That is this machine's trouble and not the task's, so it must not count as an attempt.
+  const neverWorked = result.terminal_reason === 'api_error' && !result.total_cost_usd && !count(result.usage?.output_tokens);
+  return neverWorked ? 'env_failed' : 'error';
+}
+
+function errorText(result: Record<string, any>): string {
+  if (typeof result.result === 'string' && result.result.trim()) return result.result;
+  const errors = Array.isArray(result.errors) ? result.errors.filter((e) => typeof e === 'string').join('; ') : '';
+  return errors || `Claude Code ended with an error and no message (${result.subtype ?? 'no kind given'}).`;
+}
+
+export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): ProviderAdapter {
+  const command = options.command ?? 'claude';
+  const startCheck: Spawner = options.spawn ?? ((cmd, args, o) => spawn(cmd, args, o));
+  const graceMs = options.graceMs ?? GRACE_MS;
+
+  async function check(env: Record<string, string>): Promise<{ ok: boolean; tech: string; plain: string }> {
+    const hide = hider(env);
+    let version = '';
+    let ended: Ended;
+    try {
+      const child = startCheck(command, ['--version'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      ended = await follow(child, { seconds: CHECK_SECONDS, graceMs, onLine: (line) => { version ||= line.trim(); } });
+    } catch (e) {
+      ended = { code: null, error: (e as NodeJS.ErrnoException).code ?? (e as Error).message, stderr: '' };
+    }
+    if (!ended.error && !ended.stopped && ended.code === 0) {
+      return { ok: true, tech: hide(`${command} --version: ${version || 'no output'}`), plain: 'Claude Code is installed on this machine.' };
+    }
+    const why = ended.error ?? (ended.stopped ? `no answer within ${CHECK_SECONDS} seconds` : `exit code ${ended.code}`);
+    const said = firstLine(ended.stderr);
+    return {
+      ok: false,
+      tech: hide(`${command} --version failed: ${why}${said ? `: ${said}` : ''}`),
+      plain: ended.error === 'ENOENT' ? 'Claude Code is not installed on this machine.' : 'Claude Code does not start on this machine.',
+    };
+  }
+
+  async function run(r: RoleRun): Promise<RoleResult> {
+    const started = performance.now();
+    const hide = hider(r.env);
+    let result: Record<string, any> | undefined;
+
+    const finish = (state: RunState, text: string, exitCode?: number | null): RoleResult => {
+      if (state !== 'ok') r.log(`${state}: ${hide(text)}\n`);
+      return {
+        state,
+        text: hide(text),
+        ...(state === 'ok' && result?.structured_output !== undefined && { structured: result.structured_output }),
+        usage: result ? usageOf(result) : { tokensIn: 0, tokensOut: 0, costEstimated: false },
+        limitsSeen: [],
+        durationMs: typeof result?.duration_ms === 'number' ? result.duration_ms : Math.round(performance.now() - started),
+        ...(typeof exitCode === 'number' && { exitCode }),
+      };
+    };
+
+    if (r.signal.aborted) return finish('aborted', 'The run was stopped before Claude Code was started.');
+
+    let folder: string | undefined;
+    let ended: Ended;
+    try {
+      // Next to the working folder, not in the temporary folder: the runner's sandbox gives a run a private /tmp, where
+      // the file would not be seen. The run may not write here either.
+      folder = mkdtempSync(join(dirname(resolve(r.cwd)), '.claude-run-'));
+      const settingsFile = join(folder, 'settings.json');
+      writeFileSync(settingsFile, JSON.stringify(settingsFor(r.access, r.cwd), null, 2), { mode: 0o600 });
+      // A prompt that starts with a dash would be read as a flag.
+      const onStdin = r.prompt.startsWith('-') || Buffer.byteLength(r.prompt) > LONGEST_ARGUMENT_BYTES;
+      const child = r.spawn(command, argumentsFor(r, settingsFile, onStdin), {
+        cwd: r.cwd, env: { ...process.env, ...r.env }, stdio: [onStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'], detached: true,
+      });
+      if (onStdin) {
+        child.stdin?.on('error', () => { /* it ended without reading its input */ });
+        child.stdin?.end(r.prompt);
+      }
+      ended = await follow(child, {
+        seconds: r.budget.maxSeconds, graceMs, signal: r.signal,
+        onLine: (raw) => {
+          const line = hide(raw);
+          r.log(`${line}\n`);
+          result = resultIn(line) ?? result;
+        },
+      });
+    } catch (e) {
+      return finish('env_failed', `Claude Code could not be started: ${(e as Error).message}`);
+    } finally {
+      if (folder) rmSync(folder, { recursive: true, force: true });
+    }
+
+    const { code } = ended;
+    if (ended.stopped === 'aborted') return finish('aborted', 'The run was stopped before it finished.', code);
+    // An answer that had already arrived when the time ran out still counts.
+    if (!result) {
+      if (ended.stopped === 'timeout') return finish('timeout', `Claude Code did not finish within ${r.budget.maxSeconds} seconds.`, code);
+      if (ended.error) return finish('env_failed', `Claude Code could not be started: ${command} (${ended.error})`);
+      return finish('env_failed', firstLine(ended.stderr) || `Claude Code ended without an answer (exit code ${code}).`, code);
+    }
+    if (result.is_error) return finish(stateOfError(result), errorText(result), code);
+    return finish('ok', typeof result.result === 'string' ? result.result : '', code);
+  }
+
+  return {
+    kind: 'claude-code',
+    capabilities: { edits: true, shell: true, structured: true, reportsCost: true, reportsLimits: true },
+    models: () => MODELS,
+    check,
+    run,
+  };
+}
