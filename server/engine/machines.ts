@@ -64,6 +64,9 @@ export function machineState(db: DatabaseSync, machineId: string): 'ready' | 'ru
 /** The settings key that holds whether a provider kind can edit on a machine. */
 export const editsKey = (machineId: string, kind: string): string => `provider_edits:${machineId}:${kind}`;
 
+/** The kinds a hello may create a provider for, and the plain name each gets. 'openai-compat' needs an address the owner gives. */
+const PROVIDER_NAMES: Record<string, string> = { 'claude-code': 'Claude', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', opencode: 'OpenCode' };
+
 /** Saves what the machine says about itself and its providers, and answers which of its jobs it may go on with. */
 export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, now: number, leaseMs: number): { response: HelloResponse; stateChanged: boolean } {
   return transaction(db, () => {
@@ -73,6 +76,11 @@ export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, no
     for (const p of req.providers) {
       // Whether this kind can change files, as this machine reports it. An older runner says nothing, and then nothing is known.
       if (typeof p.edits === 'boolean') db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(editsKey(machineId, p.kind), p.edits ? '1' : '0');
+      // A kind the server has not met yet becomes a provider; an existing one is left as the owner has it.
+      const name = Object.hasOwn(PROVIDER_NAMES, p.kind) ? PROVIDER_NAMES[p.kind] : undefined;
+      if (name && !db.prepare('SELECT 1 FROM providers WHERE kind=?').get(p.kind)) {
+        db.prepare("INSERT INTO providers (id, kind, name, models, base_url, created_at) VALUES (?,?,?,'[]',NULL,?)").run(randomUUID(), p.kind, name, now);
+      }
       const row = db.prepare('SELECT id FROM providers WHERE kind=?').all(p.kind) as { id: string }[];
       for (const { id } of row) {
         db.prepare(`INSERT INTO machine_providers (machine_id, provider_id, ok, checked_at, note_tech, note_plain) VALUES (?,?,?,?,?,?)
