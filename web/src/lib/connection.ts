@@ -38,6 +38,7 @@ export function retryWhileLost(probe: () => Promise<unknown>, everyMs = RETRY_MS
   const plan = () => {
     if (stopped || timer !== undefined || !lost) return;
     timer = setTimeout(async () => {
+      if (stopped || !lost) { timer = undefined; return; } // the server was reached while this one waited: no more asking
       await within(probe(), waitMs).catch(() => {});
       timer = undefined; plan();
     }, everyMs);
