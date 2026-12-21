@@ -5,8 +5,9 @@
 //  - at most one triage job is open for a project;
 //  - a refused or unusable answer writes only an open waiting phase with its cause, and after TRIAGE_MAX_REFUSED of them in
 //    a row no job is made for the task until the task is changed (its `updated_at` moves);
-//  - a usage limit or a failure of the machine is not refused, and the next try waits (the reset time, or 5 minutes); but
-//    after ENV_FAILED_CAP failures of the machine in a row no job is made for the task until it is changed either.
+//  - a usage limit or a failure of the machine is not refused, and the next try waits (a limit: the reset time, or the
+//    provider's 15 minutes of hold.ts when none was given; a failure of the machine: 5 minutes); but after
+//    ENV_FAILED_CAP failures of the machine in a row no job is made for the task until it is changed either.
 import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { PhaseSpec } from '../../shared/flow.ts';
@@ -15,7 +16,7 @@ import { record } from '../changes.ts';
 import { getTask, setPhase } from './apply.ts';
 import type { TaskRow } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { RETRY_AFTER_MS } from './hold.ts';
+import { LIMIT_FALLBACK_MS, RETRY_AFTER_MS } from './hold.ts';
 import type { Hold } from './hold.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import { machineFailedInRow as sharedMachineFailedInRow } from './machine-failed.ts';
@@ -83,8 +84,8 @@ const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
 /**
  * Until when new triage work waits, and what to show meanwhile. A usage limit holds the whole project (its product manager
- * has one provider) until the reset time, or for 5 minutes when none was given. A failure of the machine holds the task
- * that was running for 5 minutes. A lost lease holds nothing.
+ * has one provider) until the reset time, or for the provider's 15 minutes (LIMIT_FALLBACK_MS) when none was given. A
+ * failure of the machine holds the task that was running for 5 minutes (RETRY_AFTER_MS). A lost lease holds nothing.
  */
 export function triageHold(db: DatabaseSync, task: { id: string; project_id: string }, now: number): Hold | undefined {
   let hold: Hold | undefined;
@@ -94,7 +95,7 @@ export function triageHold(db: DatabaseSync, task: { id: string; project_id: str
     .all(task.project_id) as { ended_at: number; resets_at: number | null; window: string | null }[];
   for (const l of limits) {
     const given = l.resets_at !== null && l.resets_at > l.ended_at;
-    later({ until: given ? l.resets_at! : l.ended_at + RETRY_AFTER_MS, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: l.window ?? undefined, until: given ? clock(l.resets_at!) : undefined } } } });
+    later({ until: given ? l.resets_at! : l.ended_at + LIMIT_FALLBACK_MS, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: l.window ?? undefined, until: given ? clock(l.resets_at!) : undefined } } } });
   }
   const last = db.prepare(`SELECT state, ended_at, json_extract(result,'$.outcome') AS outcome FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS}
     AND state IN ('done','failed','lost') ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(task.id) as { state: string; ended_at: number | null; outcome: string | null } | undefined;
