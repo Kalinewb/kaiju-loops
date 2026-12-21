@@ -11,12 +11,18 @@ import { setPhase } from './apply.ts';
 export const FOLLOW_UP_CAP = 5;
 const TITLE_MAX = 80;
 
-/** The first sentence of a finding, cut at 80 characters. */
+/** The first sentence of a finding. Over 80 characters it is cut at a word and ends in '…'; with no word break, at 80. */
 export function followUpTitle(text: string): string {
   const flat = text.trim().replace(/\s+/g, ' ');
   const end = flat.search(/[.!?](\s|$)/);
   const sentence = end === -1 ? flat : flat.slice(0, end + 1);
-  return sentence.length <= TITLE_MAX ? sentence : sentence.slice(0, TITLE_MAX).trimEnd();
+  if (sentence.length <= TITLE_MAX) return sentence;
+  const space = sentence.slice(0, TITLE_MAX - 1).lastIndexOf(' ');
+  if (space > 0) {
+    const cut = sentence.slice(0, space).replace(/[\s.,;:!?\-–—]+$/u, '');
+    if (cut) return `${cut}…`;
+  }
+  return sentence.slice(0, TITLE_MAX).trimEnd();
 }
 
 /**
