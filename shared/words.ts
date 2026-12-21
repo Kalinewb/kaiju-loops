@@ -612,6 +612,9 @@ const T = {
   rule_no_person: { tech: () => 'rule refused: personId is missing or empty', plain: () => 'Choose who gets the task. Nothing was changed.' },
   rule_bad_tier: { tech: () => 'rule refused: tier is not small, standard or strong', plain: () => 'The model level must be small, standard or strong. Nothing was changed.' },
   rule_bad_place: { tech: (p) => `rule move refused: to is not an integer from 1 to ${count(p.n) ?? 0}`, plain: (p) => `Send "to" as a place in the list, from 1 to ${count(p.n) ?? 0}. Nothing was changed.` },
+  ask_bad_question: { tech: () => 'ask refused: q is not waiting, merged or failed', plain: () => 'VibMngr can answer three questions so far: why tasks are waiting, what merged today and what failed today. Nothing was changed.' },
+  loop_finish_hidden: { tech: () => 'loop settings refused: finish_by sent while goal is not fast', plain: () => 'A finish date only applies when the loop goes fast. Nothing was changed.' },
+  loop_share_hidden: { tech: () => 'loop settings refused: week_share sent while goal is not steady', plain: () => 'A share of the week only applies when the loop goes steady. Nothing was changed.' },
   // ---------- how a bisect of a red main line ends (runner/bisect.ts) ----------
   // tech: detail.  plain: none.
   no_green: { tech: (p) => text(p.detail, 'no_green'), plain: () => 'There is no earlier point where all tests passed, so the change that broke them cannot be found automatically. Nothing was taken back out.' },
@@ -694,3 +697,6 @@ export const INSIGHTS_NOW_REFUSAL_CODES = ['insights_bad_since', 'insights_proje
 
 /** The six reasons the "Who gets what" rule form refuses what was sent. */
 export const RULES_FORM_REFUSAL_CODES = ['rule_no_wording', 'rule_person_elsewhere', 'rule_bad_match', 'rule_no_person', 'rule_bad_tier', 'rule_bad_place'] as const satisfies readonly WordCode[];
+
+/** The reasons the Ask box and the loop settings routes refuse (a refused change carries the schema's own code, not one of these). */
+export const ASK_SETTINGS_REFUSAL_CODES = ['ask_bad_question', 'loop_finish_hidden', 'loop_share_hidden'] as const satisfies readonly WordCode[];

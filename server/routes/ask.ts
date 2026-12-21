@@ -7,12 +7,14 @@ import { ASK_TASKS_MAX, failedLead, isAskQuestion, mergedLead, waitingLead } fro
 import type { AskAnswer, AskGroup, AskTask } from '../../shared/ask.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { FAILURES, FAILURE_FALLBACK } from '../insights.ts';
-import { HttpError } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
+import { words } from '../../shared/words.ts';
 import type { Env } from '../http/guard.ts';
 import { LOOP_FIELDS, atWorkOf, boardTasks, idleWhy, loopWhy, recorded, say, startOfDay } from './now.ts';
 import type { LoopFields } from './now.ts';
 
-export const BAD_QUESTION = 'VibMngr can answer three questions so far: why tasks are waiting, what merged today and what failed today. Nothing was changed.';
+/** The plain text of `ask_bad_question`. */
+export const BAD_QUESTION = words('ask_bad_question').plain;
 
 interface Row extends LoopFields {
   id: string; title: string; stage: string; stage_since: number; assignee_owner: number; project_id: string; project_name: string;
@@ -110,7 +112,7 @@ export function askRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.get('/api/ask', (c) => {
     const { db } = ctx;
     const q = c.req.query('q');
-    if (!isAskQuestion(q)) throw new HttpError(400, BAD_QUESTION);
+    if (!isAskQuestion(q)) throw refusal(400, 'ask_bad_question');
     const since = startOfDay(c.req.query('since'));
     if (q === 'merged') {
       const groups = mergedGroups(db, since);

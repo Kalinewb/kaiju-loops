@@ -23,11 +23,8 @@ export interface LoopSettingsView { values: LoopSettingsValues; choices: { prese
 
 
 
-/** What is said when the chosen goal hides the value that was sent. */
-const HIDDEN: Record<string, string> = {
-  finish_by: 'A finish date only applies when the loop goes fast. Nothing was changed.',
-  week_share: 'A share of the week only applies when the loop goes steady. Nothing was changed.',
-};
+/** The refusal for each value the chosen goal can hide. Only these two fields of the loop form have a `showIf`. */
+const HIDDEN = { finish_by: 'loop_finish_hidden', week_share: 'loop_share_hidden' } as const;
 
 const FIELDS = ['preset_id', 'goal', 'finish_by', 'week_share', 'engineers_max', 'max_attempts', 'batch_merges', 'batch_age_s'] as const;
 
@@ -72,7 +69,10 @@ export function loopSettingsRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db'
     const project = c.req.param('project')!;
     find(db, project);
     const result = validateChange('loop', await jsonObject(c), { choices: { presets: presets(db) }, now: ctx.now() });
-    if (!result.ok) throw new HttpError(400, Object.values(result.errors)[0].plain);
+    if (!result.ok) {
+      const first = Object.values(result.errors)[0]; // the schema's own code and wordings, passed on as they are
+      throw new HttpError(400, first.plain, { code: first.code, tech: first.tech });
+    }
     const given: SettingsChange = result.change;
     const changeId = transaction(db, () => {
       const before = find(db, project);
@@ -81,7 +81,7 @@ export function loopSettingsRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db'
       const merged = { ...before, ...given };
       for (const f of SETUP.loop.fields) {
         if (Object.hasOwn(given, f.key) && given[f.key] !== before[f.key as string] && !isShown('loop', f, merged)) {
-          throw new HttpError(400, HIDDEN[f.key] ?? 'This does not apply with the chosen goal. Nothing was changed.');
+          throw refusal(400, HIDDEN[f.key as keyof typeof HIDDEN]);
         }
       }
       if (keys.length) db.prepare(`UPDATE loops SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE project_id=?`).run(...keys.map((k) => given[k] as SQLInputValue), project);
