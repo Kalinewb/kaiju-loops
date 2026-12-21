@@ -1,17 +1,18 @@
-// GET /api/ask?q=waiting&since= (docs/ARCHITECTURE.md section 6): the Ask box on Now. Reads only, answered from the tables.
+// GET /api/ask?q=waiting|merged|failed&since= (docs/ARCHITECTURE.md section 6): the Ask box on Now. Reads only, answered from the tables.
 // Every reason comes from what the engine recorded or from shared/words.ts, in both wordings.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import type { Words } from '../../shared/api.ts';
-import { ASK_TASKS_MAX, isAskQuestion, waitingLead } from '../../shared/ask.ts';
+import { ASK_TASKS_MAX, failedLead, isAskQuestion, mergedLead, waitingLead } from '../../shared/ask.ts';
 import type { AskAnswer, AskGroup, AskTask } from '../../shared/ask.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { FAILURES, FAILURE_FALLBACK } from '../insights.ts';
 import { HttpError } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { LOOP_FIELDS, atWorkOf, boardTasks, idleWhy, loopWhy, recorded, say, startOfDay } from './now.ts';
 import type { LoopFields } from './now.ts';
 
-export const BAD_QUESTION = 'VibMngr can answer only one question so far: why tasks are waiting. Nothing was changed.';
+export const BAD_QUESTION = 'VibMngr can answer three questions so far: why tasks are waiting, what merged today and what failed today. Nothing was changed.';
 
 interface Row extends LoopFields {
   id: string; title: string; stage: string; stage_since: number; assignee_owner: number; project_id: string; project_name: string;
@@ -67,12 +68,55 @@ function waitingGroups(db: DatabaseSync): AskGroup[] {
   return groups.sort((a, b) => b.count - a.count || a.tasks[0].at - b.tasks[0].at || (a.projectName ?? '').localeCompare(b.projectName ?? '') || a.text.plain.localeCompare(b.text.plain));
 }
 
+/** What merged today, as the board's "Merged today" column has it (stage merged, merged at or after the start of the day), one group per project. */
+function mergedGroups(db: DatabaseSync, since: number): AskGroup[] {
+  const rows = db.prepare(`SELECT t.id, t.title, t.merged_at AS at, t.project_id, p.name AS project_name FROM tasks t JOIN projects p ON p.id=t.project_id
+    WHERE t.stage='merged' AND t.merged_at >= ? ORDER BY t.merged_at DESC, t.id`).all(since) as unknown as { id: string; title: string; at: number; project_id: string; project_name: string }[];
+  // By id, not by name: two projects may have the same name.
+  const by = new Map<string, { projectName: string; tasks: AskTask[] }>();
+  for (const r of rows) {
+    const g = by.get(r.project_id) ?? { projectName: r.project_name, tasks: [] };
+    g.tasks.push({ id: r.id, title: r.title, projectName: r.project_name, at: r.at });
+    by.set(r.project_id, g);
+  }
+  return [...by.values()].map(({ projectName, tasks }) => ({
+    text: { tech: 'merged', plain: 'Merged today.' }, projectName, count: tasks.length, taskCount: tasks.length, tasks: tasks.slice(0, ASK_TASKS_MAX),
+  } satisfies AskGroup)).sort((a, b) => b.count - a.count || b.tasks[0].at - a.tasks[0].at || (a.projectName ?? '').localeCompare(b.projectName ?? ''));
+}
+
+/** The tries that failed today: counted, not merged, not put back for a red main line. Grouped by the recorded failure code, else the outcome. */
+function failedAnswer(db: DatabaseSync, since: number): { lead: Words; groups: AskGroup[] } {
+  const rows = db.prepare(`SELECT a.task_id AS id, t.title, p.name AS projectName, a.ended_at AS at, COALESCE(a.fail_code, a.outcome) AS code, t.stage
+    FROM attempts a JOIN tasks t ON t.id=a.task_id JOIN projects p ON p.id=t.project_id
+    WHERE a.counted=1 AND a.outcome<>'merged' AND a.outcome<>'requeued_red' AND a.ended_at >= ?
+    ORDER BY a.ended_at DESC, a.id`).all(since) as unknown as (AskTask & { code: string; stage: string })[];
+  const by = new Map<string, { tries: number; tasks: Map<string, AskTask> }>();
+  for (const r of rows) {
+    const g = by.get(r.code) ?? { tries: 0, tasks: new Map<string, AskTask>() };
+    g.tries++;
+    if (!g.tasks.has(r.id)) g.tasks.set(r.id, { id: r.id, title: r.title, projectName: r.projectName, at: r.at, mergedSince: r.stage === 'merged' });
+    by.set(r.code, g);
+  }
+  const groups = [...by.entries()].map(([code, g]) => {
+    const tasks = [...g.tasks.values()]; // newest first, as read
+    return { code, group: { text: FAILURES[code] ?? { tech: code, plain: FAILURE_FALLBACK }, projectName: null, count: g.tries, taskCount: tasks.length, tasks: tasks.slice(0, ASK_TASKS_MAX) } satisfies AskGroup };
+  }).sort((a, b) => b.group.count - a.group.count || a.code.localeCompare(b.code)).map((x) => x.group);
+  const all = new Map<string, boolean>();
+  for (const r of rows) all.set(r.id, r.stage === 'merged');
+  return { lead: failedLead(rows.length, all.size, [...all.values()].filter(Boolean).length), groups };
+}
+
 export function askRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.get('/api/ask', (c) => {
     const { db } = ctx;
     const q = c.req.query('q');
     if (!isAskQuestion(q)) throw new HttpError(400, BAD_QUESTION);
     const since = startOfDay(c.req.query('since'));
+    if (q === 'merged') {
+      const groups = mergedGroups(db, since);
+      return c.json({ q, lead: mergedLead(groups.reduce((n, g) => n + g.count, 0)), groups } satisfies AskAnswer);
+    }
+    if (q === 'failed') return c.json({ q, ...failedAnswer(db, since) } satisfies AskAnswer);
     const groups = waitingGroups(db);
     const waiting = groups.reduce((n, g) => n + g.count, 0);
     // Nobody waiting and nobody at work: say why nobody is at work.

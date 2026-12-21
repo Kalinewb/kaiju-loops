@@ -53,14 +53,19 @@ async function now(t: TestContext, ask: () => Response | object, o: { mode?: Mod
   return { ...m, asks, section, panel, button };
 }
 
-test('nothing is asked until the button is pressed; the box is a heading and one plain button, with no input', async (t) => {
+test('nothing is asked until the button is pressed; the box is a heading, a labelled input, a plain Send and the three questions', async (t) => {
   const m = await now(t, () => answer([STOPPED]));
   assert.equal(m.asks(), 0);
   assert.ok(m.section(), 'the Ask box is drawn when a project exists');
   assert.match(m.section()!.textContent, /^Ask/);
   assert.ok(m.button(BUTTON));
-  assert.equal((m.section()!.all() as Node_[]).filter((n) => n.nodeName === 'INPUT' || n.nodeName === 'TEXTAREA').length, 0, 'the text input is the next task');
-  assert.equal((m.section()!.all() as Node_[]).filter((n) => n.nodeName === 'BUTTON').length, 1, 'one button until it is pressed');
+  assert.equal((m.box.all() as Node_[]).filter((n) => n.nodeName === 'H2' && n.textContent === 'Ask').length, 1, 'one Ask section');
+  const inputs = (m.section()!.all() as Node_[]).filter((n) => n.nodeName === 'INPUT' || n.nodeName === 'TEXTAREA');
+  assert.equal(inputs.length, 1, 'one input');
+  const label = find(m.section()!, (n) => n.nodeName === 'LABEL')!;
+  assert.equal(label.textContent, 'Ask, or add an idea…');
+  assert.equal(props(label).htmlFor, props(inputs[0]).id, 'the label names the input');
+  assert.deepEqual((m.section()!.all() as Node_[]).filter((n) => n.nodeName === 'BUTTON').map((n) => n.textContent), ['Send', BUTTON, 'Merged today', 'Failed today'], 'Send and the three questions, all in the one section');
   assert.equal(filled(m.section()!).length, 0, 'no filled button');
   assert.equal(m.panel(), undefined);
 });

@@ -184,7 +184,7 @@ export function mergedPerDay(db: DatabaseSync, r: InsightsRange, { timeZone = 'U
 }
 
 /** The short names of the bars under "Why do attempts fail?". */
-const FAILURES: Record<string, Words> = {
+export const FAILURES: Record<string, Words> = {
   checks_failed: { tech: 'checks_failed', plain: 'Tests' },
   build_failed: { tech: 'build_failed', plain: 'No usable change' },
   review_blocked: { tech: 'review_blocked', plain: 'Review' },
@@ -192,6 +192,9 @@ const FAILURES: Record<string, Words> = {
   conflict: { tech: 'conflict', plain: 'Merge conflict' },
   requeued_red: { tech: 'requeued_red', plain: 'Waited because the main line was red' },
 };
+
+/** What an unknown failure code is called. */
+export const FAILURE_FALLBACK = 'Something else';
 
 /**
  * "Why do attempts fail?": attempts that counted as a failed try, plus those put back because the main line was red.
@@ -207,7 +210,7 @@ export function failureReasons(db: DatabaseSync, r: InsightsRange) {
     projects: projects(db, r).map((p) => {
       const own = failed.filter((x) => x.projectId === p.projectId);
       const reasons = [...new Set(own.map((x) => x.code))]
-        .map((code) => ({ code, ...(FAILURES[code] ?? { tech: code, plain: 'Something else' }), attempts: own.filter((x) => x.code === code).length }))
+        .map((code) => ({ code, ...(FAILURES[code] ?? { tech: code, plain: FAILURE_FALLBACK }), attempts: own.filter((x) => x.code === code).length }))
         .sort((a, b) => b.attempts - a.attempts || a.code.localeCompare(b.code));
       return { ...p, reasons, ...figure(own.length, 'no_failures') };
     }),

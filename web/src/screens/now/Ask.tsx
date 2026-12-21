@@ -1,26 +1,39 @@
-// The Ask box on Now, under "Needs you": one plain button, "Why is it waiting?", and its answer under it. UX: Mental Model
-// (every wait has a cause, and the answer names it), Hick's Law (one choice until there are more), Cognitive Load (five
-// titles, then "and N more"). A plain panel, not a chat: no bubbles, no history. Asked only when pressed; while open it
-// is read on the topics that change it, so it stays true. A failed read shows its reason here and touches nothing else.
+// The Ask box on Now, under "Needs you": the input "Ask, or add an idea…", three plain buttons ("Why is it waiting?",
+// "Merged today", "Failed today") and the answer under them. Typed text is told apart by shared/ask.ts: a question is
+// answered, anything else is an idea (Postel's Law); a wrong reading never loses an idea. While an idea is being sent the
+// input is read-only and the box says so, so no typed word is lost. UX: Mental Model (every wait has a cause, and the
+// answer names it), Hick's Law (three choices), Cognitive Load (five titles, then "and N more"). A plain panel, not a
+// chat: no bubbles, no history. Asked only when pressed; while open it is read on the topics that change it, so it stays
+// true. A failed read shows its reason here and touches nothing else.
 import { useId, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import type { Words } from '../../../../shared/api.ts';
-import type { AskAnswer, AskGroup } from '../../../../shared/ask.ts';
+import { ASK_BUTTONS, ASK_QUESTIONS, UNKNOWN_QUESTION, classifyTyped } from '../../../../shared/ask.ts';
+import type { AskAnswer, AskGroup, AskQuestion } from '../../../../shared/ask.ts';
+import { IDEA_SAVED } from '../../app/IdeaPanel.tsx';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { useAppearance } from '../../lib/appearance.ts';
 import { useMode } from '../../lib/mode.ts';
+import { api } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
+import { useOnce } from '../../lib/ui.ts';
+import { offerUndo, undoChange } from '../../lib/undo.ts';
+import { Field } from '../../components/Field.tsx';
 
 const TOPICS = ['tasks', 'loops', 'events'] as const;
 /** Titles shown before "and N more", and the titles on a page in E-ink. */
 const SHOWN = 5;
+const SENDING: Words = { tech: 'sending the idea', plain: 'Sending…' };
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 function Wording({ t }: { t: Words }) {
   return useMode() === 'simple' ? <>{t.plain}</> : <span className="mono">{t.tech}</span>;
 }
 
-function Group({ group: g }: { group: AskGroup }) {
+function Group({ group: g, q }: { group: AskGroup; q: AskQuestion }) {
   const simple = useMode() === 'simple';
   const eink = useAppearance()[0] === 'eink';
   // Elsewhere five titles are shown; in E-ink every listed title is, in pages.
@@ -29,11 +42,11 @@ function Group({ group: g }: { group: AskGroup }) {
   return (
     <li className="space-y-1">
       <p className="font-medium">
-        <span className="figures">{g.count} {g.count === 1 ? 'task' : 'tasks'}</span>: <Wording t={g.text} />
+        <span className="figures">{q === 'failed' ? `${plural(g.count, 'try', 'tries')} on ${plural(g.taskCount, 'task', 'tasks')}` : plural(g.count, 'task', 'tasks')}</span>: <Wording t={g.text} />
       </p>
       <p className="text-sm text-mut">{g.projectName ?? 'All projects'}</p>
       <Paged items={titles} pageSize={SHOWN} label={`Tasks: ${g.text.plain}`}>
-        {(x) => <span className="block">{!simple && <span className="mono">{x.id} · </span>}{x.title}</span>}
+        {(x) => <span className="block">{!simple && <span className="mono">{x.id} · </span>}{x.title}{x.mergedSince && <span className="text-mut"> · {simple ? 'merged since' : 'merged_since'}</span>}</span>}
       </Paged>
       {more > 0 && <p className="text-sm text-mut">and {more} more</p>}
     </li>
@@ -44,30 +57,91 @@ function Answer({ answer }: { answer: AskAnswer }) {
   return (
     <div role="status" className="box space-y-3 p-3 [overflow-wrap:anywhere]">
       <p className="font-medium"><Wording t={answer.lead} /></p>
-      {answer.groups.length > 0 && <ul aria-label="Reasons" className="space-y-3">{answer.groups.map((g, i) => <Group key={i} group={g} />)}</ul>}
+      {answer.groups.length > 0 && <ul aria-label="Reasons" className="space-y-3">{answer.groups.map((g, i) => <Group key={i} group={g} q={answer.q} />)}</ul>}
+    </div>
+  );
+}
+
+/** The answer to one question, read while it is open on the topics that change it. A failed read shows its reason and touches nothing else. */
+function Panel({ q, since, onClose }: { q: AskQuestion; since: number; onClose: () => void }) {
+  const { data, error, reload } = useResource<AskAnswer>(`/api/ask?q=${q}&since=${since}`, TOPICS);
+  return (
+    <div className="space-y-2">
+      {/* When only the latest read failed, what was read before stays on screen under the reason. */}
+      {(error || !data) && <LoadState error={error} onRetry={reload} />}
+      {data && data.q === q && <Answer answer={data} />}
+      <Button variant="quiet" onClick={onClose}>Close</Button>
     </div>
   );
 }
 
 export function Ask({ since }: { since: number }) {
   const heading = useId();
-  const [open, setOpen] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
-  const { data, error, reload } = useResource<AskAnswer>(open ? `/api/ask?q=waiting&since=${since}` : null, TOPICS);
+  const [shown, setShown] = useState<AskQuestion | null>(null);
+  const [text, setText] = useState('');
+  // What the input holds right now, for the code that runs when an answer arrives long after the press.
+  const typed = useRef('');
+  const write = (value: string) => { typed.current = value; setText(value); };
+  // The text that was asked as a question: while it stands, "Add it as an idea" is offered.
+  const [asked, setAsked] = useState(false);
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [sending, once] = useOnce();
+  const input = useRef<HTMLInputElement>(null);
+  const openers = useRef<Partial<Record<AskQuestion, HTMLButtonElement | null>>>({});
+  const open = (q: AskQuestion) => { setShown(q); setNote(''); };
   // The button that opened the answer is still there, so the keyboard goes back to it.
-  const close = () => { setOpen(false); opener.current?.focus(); };
+  const close = (q: AskQuestion) => () => { setShown(null); openers.current[q]?.focus(); };
+
+  const addIdea = (idea: string) => once(async () => {
+    const sent = idea.trim();
+    if (!sent) return;
+    setProblem('');
+    try {
+      const { changeId } = await api.sendIdea({ text: sent });
+      // Only what was sent is cleared away: other words in the input were not sent, so they stay and nothing says "Saved".
+      if (typed.current !== idea) return;
+      write(''); setAsked(false); setNote(''); setShown(null); setSaved(true);
+      // Undo takes the idea back and puts the words back in the input, unless something new is already there.
+      if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); write(typed.current || sent); setSaved(false); }, 'Idea taken back.');
+    } catch (x) { setProblem((x as Error).message); }
+  });
+
+  const send = (e: FormEvent) => {
+    e.preventDefault();
+    if (sending) return;
+    const t = classifyTyped(text);
+    setSaved(false); setProblem('');
+    if (t.kind === 'empty') return;
+    if (t.kind === 'idea') { void addIdea(text); return; }
+    setAsked(true);
+    if (t.kind === 'question') { open(t.q); return; }
+    setShown(null); setNote(UNKNOWN_QUESTION);
+  };
+
+  const chip = (q: AskQuestion) => (
+    <Button key={q} ref={(el) => { openers.current[q] = el; }} aria-expanded={shown === q} onClick={() => { setSaved(false); open(q); }}>{ASK_BUTTONS[q]}</Button>
+  );
+
   return (
     <section aria-labelledby={heading} data-pick="the Ask box" className="min-w-0 space-y-2">
       <h2 id={heading} className="text-lg">Ask</h2>
-      <Button ref={opener} aria-expanded={open} onClick={() => setOpen(true)}>Why is it waiting?</Button>
-      {open && (
-        <div className="space-y-2">
-          {/* When only the latest read failed, what was read before stays on screen under the reason. */}
-          {(error || !data) && <LoadState error={error} onRetry={reload} />}
-          {data && <Answer answer={data} />}
-          <Button variant="quiet" onClick={close}>Close</Button>
+      <form className="space-y-2" onSubmit={send}>
+        <Field label="Ask, or add an idea…" error={problem}>
+          {(c) => <input {...c} ref={input} type="text" readOnly={sending} value={text} onChange={(e) => { write(e.target.value); setAsked(false); setNote(''); }} />}
+        </Field>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit">Send</Button>
+          {sending && <span role="status"><Wording t={SENDING} /></span>}
         </div>
-      )}
+      </form>
+      <div className="flex flex-wrap gap-2">{ASK_QUESTIONS.map(chip)}</div>
+      {note && <p role="status" className="text-sm">{note}</p>}
+      {/* This button goes away once the idea is saved, so the keyboard moves to the input first. */}
+      {asked && <Button onClick={() => { input.current?.focus(); void addIdea(text); }}>Add it as an idea</Button>}
+      {saved && <p role="status">{IDEA_SAVED}</p>}
+      {shown && <Panel q={shown} since={since} onClose={close(shown)} />}
     </section>
   );
 }

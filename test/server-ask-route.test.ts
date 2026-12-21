@@ -70,7 +70,7 @@ test('it needs a login, and a read-only token may ask', async (t) => {
 
 test('an unknown question and a missing or invalid time get plain 400s', async (t) => {
   const s = await server(t, null);
-  for (const q of ['', 'q=', 'q=merged', 'q=WAITING', 'q=waiting%20', 'q=drop%20table']) {
+  for (const q of ['', 'q=', 'q=cost', 'q=WAITING', 'q=waiting%20', 'q=drop%20table']) {
     const r = await s.call('GET', `/api/ask?${q}${q ? '&' : ''}since=${DAY}`);
     assert.equal(r.status, 400, q);
     assert.equal(r.json.error, BAD_QUESTION);
