@@ -11,9 +11,10 @@ export const RULES_FALLBACK = 'Everything else → the next free engineer on Son
 
 export function Rules({ rows, onEdit, onRemove, onAdd, onMove }: {
   rows: RuleRow[];
-  onEdit: (id: string) => void;
+  /** Edit and Add need a form; a button is drawn only when its handler is given, so none does nothing. */
+  onEdit?: (id: string) => void;
   onRemove: (id: string) => void;
-  onAdd: () => void;
+  onAdd?: () => void;
   onMove: (id: string, to: number) => void;
 }) {
   const heading = useId();
@@ -34,14 +35,14 @@ export function Rules({ rows, onEdit, onRemove, onAdd, onMove }: {
                 </span>
                 <Button onClick={() => onMove(row.id, i - 1)} disabled={i === 0} aria-label={`Move up: ${row.labelPlain}`}>Move up</Button>
                 <Button onClick={() => onMove(row.id, i + 1)} disabled={i === rows.length - 1} aria-label={`Move down: ${row.labelPlain}`}>Move down</Button>
-                <Button onClick={() => onEdit(row.id)} aria-label={`Edit: ${row.labelPlain}`}>Edit</Button>
+                {onEdit && <Button onClick={() => onEdit(row.id)} aria-label={`Edit: ${row.labelPlain}`}>Edit</Button>}
                 <Button variant="danger" onClick={() => onRemove(row.id)} aria-label={`Remove: ${row.labelPlain}`}>Remove</Button>
               </li>
             ))}
           </ol>
         )}
       {rows.length > 0 && <p className="text-mut">{RULES_FALLBACK}</p>}
-      <Button onClick={() => onAdd()}>Add a rule</Button>
+      {onAdd && <Button onClick={() => onAdd()}>Add a rule</Button>}
     </section>
   );
 }
