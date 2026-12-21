@@ -58,11 +58,17 @@ interface Store {
   /** Applied, and not yet seen in `values`. `base` is what was stored at the time. */
   sent: Map<string, { value: SettingValue; base: unknown }>;
   errors: Map<string, Problem>;
+  /** The newest save of each field, so an older one that fails late says nothing about it. */
+  newest: Map<string, object>;
+  /** Saves whose answer has not come yet. These never reject. */
+  pending: Set<Promise<void>>;
+  /** Fields whose newest save failed, until somebody asks (`allSaved`). */
+  failed: Set<string>;
 }
 
 export function useSettings({ kind, values, choices, onChange }: SettingsProps) {
   // A ref, not state: leaving a field and pressing Next arrive before the next draw, and must not send twice.
-  const store = useRef<Store>({ typed: new Map(), sent: new Map(), errors: new Map() }).current;
+  const store = useRef<Store>({ typed: new Map(), sent: new Map(), errors: new Map(), newest: new Map(), pending: new Set(), failed: new Set() }).current;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
 
   // Once the stored value moves (the save arrived, or Undo), it is what counts.
@@ -79,14 +85,21 @@ export function useSettings({ kind, values, choices, onChange }: SettingsProps) 
   /** Sends one change. Until the stored values move, what was sent is what is shown. */
   function send(change: SettingsChange): void {
     const mine = Object.entries(change).map(([key, v]) => [key, { value: v, base: values[key] }] as const);
-    for (const [key, entry] of mine) store.sent.set(key, entry);
+    for (const [key, entry] of mine) { store.sent.set(key, entry); store.newest.set(key, entry); store.failed.delete(key); }
     const notSaved = () => {
-      for (const [key, entry] of mine) if (store.sent.get(key) === entry) store.sent.delete(key);
+      for (const [key, entry] of mine) {
+        if (store.sent.get(key) === entry) store.sent.delete(key);
+        if (store.newest.get(key) === entry) store.failed.add(key);
+      }
       redraw();
     };
     const answer = onChange(change);
     if (answer === false) notSaved();
-    else if (answer instanceof Promise) answer.then((ok) => { if (ok === false) notSaved(); }, notSaved);
+    else if (answer instanceof Promise) {
+      const answered = (ok: unknown) => { store.pending.delete(save); if (ok === false) notSaved(); };
+      const save: Promise<void> = answer.then(answered, () => answered(false));
+      store.pending.add(save);
+    }
   }
 
   /** Checks one value and, when it is new, sends it. False when it was refused. */
@@ -128,8 +141,18 @@ export function useSettings({ kind, values, choices, onChange }: SettingsProps) 
     text: (field: SetupField) => store.typed.get(field.key) ?? format(field, value(field)),
     error: (field: SetupField) => store.errors.get(field.key),
     type: (field: SetupField, raw: string) => { store.typed.set(field.key, raw); redraw(); },
+    /** True while this field holds typed text that is not applied yet. */
+    typing: (field: SetupField) => store.typed.has(field.key),
     commit,
     choose: apply,
+    /** Resolves once every save sent so far is answered; null when none is on its way. Then ask `allSaved`. */
+    pending: (): Promise<unknown> | null => (store.pending.size ? Promise.all(store.pending) : null),
+    /** False when a save failed since the last time this was asked, and no newer one of that field took its place. */
+    allSaved(): boolean {
+      const fine = store.failed.size === 0;
+      store.failed.clear();
+      return fine;
+    },
     /** Applies what is still being typed. A field that is out of the picture is left alone. */
     flush: (fields: readonly SetupField[]) => fields.filter(shown).forEach(commit),
     /** Applies what is typed and marks what is still missing. True when these fields may be left behind. */
@@ -138,6 +161,8 @@ export function useSettings({ kind, values, choices, onChange }: SettingsProps) 
       // Hidden fields never hold anyone back: there would be nothing on screen to put right.
       for (const field of fields.filter(shown)) {
         if (!commit(field)) { fine = false; continue; }
+        // It was filled in, and the save failed: "Fill this in" would be wrong. `allSaved` tells the caller.
+        if (store.failed.has(field.key)) continue;
         const result = field.validation.required ? validateChange(kind, { [field.key]: value(field) }, { choices }) : null;
         if (result && !result.ok) { store.errors.set(field.key, result.errors[field.key]); fine = false; }
       }
