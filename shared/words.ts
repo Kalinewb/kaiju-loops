@@ -178,6 +178,11 @@ const T = {
     tech: (p) => `waiting for the product manager to split the task${count(p.n) === undefined ? '' : ` after ${plural(count(p.n)!, 'counted attempt', 'counted attempts')}`}`,
     plain: () => 'The engineers used up their tries, so the product manager is cutting this task into smaller parts. Nothing else runs on it meanwhile.',
   },
+  // The product manager could not run on the machine too often in a row while splitting: no more tries until the task is changed. tech: n.  plain: n.
+  split_machine_stopped: {
+    tech: (p) => `split stopped after ${count(p.n) ?? 'several'} environment failures in a row, until the task is changed`,
+    plain: (p) => `The product manager could not run on the computer ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row while splitting this task, so it has stopped trying instead of trying for ever. You can drop this task, or change it and put it back in the queue.`,
+  },
   // The task was cut up: it is dropped and its parts are ready. One line of the task's history. tech: keys, n.  plain: parts, titles (the names of the new tasks).
   split_done: {
     tech: (p) => `split into ${text(p.keys, 'smaller tasks')}${count(p.n) === undefined ? '' : ` after ${plural(count(p.n)!, 'counted attempt', 'counted attempts')}`}; the task is dropped`,
@@ -518,9 +523,9 @@ export const WORD_CODES = Object.keys(T) as WordCode[];
 /** The codes that explain why an attempt did not merge: the same names as `attempts.outcome`, without `merged`. */
 export const ATTEMPT_FAILURE_CODES = ['checks_failed', 'review_blocked', 'guard_blocked', 'conflict', 'needs_you', 'stopped', 'lost', 'limit', 'env_failed', 'requeued_red'] as const satisfies readonly WordCode[];
 /** The codes that say why something waits: the same names as the waiting phases, plus asleep and held, plus the five that name their own reason. */
-export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'waiting_pace', 'waiting_machine', 'waiting_reader', 'waiting_retry', 'waiting_pm', 'waiting_triage', 'triage_stopped', 'triage_machine_stopped', 'split_waiting'] as const satisfies readonly WordCode[];
+export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'waiting_pace', 'waiting_machine', 'waiting_reader', 'waiting_retry', 'waiting_pm', 'waiting_triage', 'triage_stopped', 'triage_machine_stopped', 'split_waiting', 'split_machine_stopped'] as const satisfies readonly WordCode[];
 /** The codes of the split step: the wait, the event, why an answer was refused, and the question when it cannot be split. */
-export const SPLIT_CODES = ['split_waiting', 'split_done', 'split_unreadable', 'split_declined', 'split_count', 'split_part_title', 'split_part_checks', 'split_part_files', 'split_overlap', 'split_failed', 'question_cannot_split'] as const satisfies readonly WordCode[];
+export const SPLIT_CODES = ['split_waiting', 'split_machine_stopped', 'split_done', 'split_unreadable', 'split_declined', 'split_count', 'split_part_title', 'split_part_checks', 'split_part_files', 'split_overlap', 'split_failed', 'question_cannot_split'] as const satisfies readonly WordCode[];
 export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished'] as const satisfies readonly WordCode[];
 export const RED_MAIN_CODES = ['red_main_prototype', 'red_main_development', 'red_main_maintained'] as const satisfies readonly WordCode[];
 /** The four reasons Undo is refused. */

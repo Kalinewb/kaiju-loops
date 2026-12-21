@@ -13,7 +13,7 @@
 // A task the owner took for themselves ("Me: the loop leaves it alone") is never given to the product manager, and an answer
 // that arrives after the owner took it is not applied: it keeps its wait, which the owner sees as "you do this yourself".
 import type { DatabaseSync } from 'node:sqlite';
-import { attemptsQuestion } from '../../shared/flow.ts';
+import { ENV_FAILED_CAP, attemptsQuestion } from '../../shared/flow.ts';
 import type { Cause, PhaseSpec } from '../../shared/flow.ts';
 import type { RoleJobResult, RolePayload } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
@@ -54,6 +54,24 @@ export function awaitingSplit(db: DatabaseSync, task: { id: string; stage: strin
 }
 
 /**
+ * How many split runs of this task ended in a failure of the machine in a row, newest first, since the task was last changed:
+ * a job that failed, or ended with env_failed. A usable or refused answer ends the row; a usage limit and a lost lease neither
+ * add to it nor end it (the same rules as triage.ts `machineFailedInRow`).
+ */
+export function splitMachineFailedInRow(db: DatabaseSync, taskId: string): number {
+  const rows = db.prepare(`SELECT state, result FROM jobs WHERE task_id=? AND ${SPLIT_JOBS} AND state IN ('done','failed')
+    AND created_at >= (SELECT updated_at FROM tasks WHERE id=?) ORDER BY created_at DESC, rowid DESC`).all(taskId, taskId) as { state: string; result: string | null }[];
+  let n = 0;
+  for (const r of rows) {
+    if (r.state === 'failed') { n++; continue; }
+    const outcome = r.result ? (JSON.parse(r.result) as { outcome?: string }).outcome : undefined;
+    if (outcome === 'env_failed') n++;
+    else if (outcome !== 'limit') break;
+  }
+  return n;
+}
+
+/**
  * Until when the task's split waits after a failure of the machine (5 minutes), and what to show meanwhile. A usage limit holds
  * the product manager's provider as a whole, which claim.ts reads from hold.ts; this is only the task's own retry.
  */
@@ -69,7 +87,7 @@ export function splitHold(db: DatabaseSync, task: { id: string }, now: number): 
 export function nextSplitTask(db: DatabaseSync, projectId: string, now: number): TaskRow | undefined {
   const tasks = db.prepare(`SELECT t.* FROM tasks t WHERE t.project_id=? AND t.stage='held' AND t.parent_id IS NULL AND t.assignee_owner=0
     AND EXISTS (SELECT 1 FROM phases p WHERE p.task_id=t.id AND p.ended_at IS NULL AND p.cause_code IN (${WAITS})) ORDER BY t.stage_since, t.seq, t.id`).all(projectId) as TaskRow[];
-  return tasks.find((t) => !splitHold(db, t, now));
+  return tasks.find((t) => splitMachineFailedInRow(db, t.id) < ENV_FAILED_CAP && !splitHold(db, t, now));
 }
 
 /**
@@ -118,7 +136,11 @@ export function finishSplit(ctx: EngineContext, ob: Outbox, job: JobRow, done: D
   const result = 'result' in done ? done.result : undefined;
 
   if (!result || result.outcome === 'limit' || result.outcome === 'env_failed') {
-    const wait = waitAfter(result, fresh?.ended_at ?? now);
+    // The machine failed ENV_FAILED_CAP times in a row: stop, with a recorded cause, instead of trying for ever.
+    const failed = splitMachineFailedInRow(db, task.id);
+    const wait: PhaseSpec = result?.outcome !== 'limit' && failed >= ENV_FAILED_CAP
+      ? { phase: 'held', cause: { code: 'split_machine_stopped', params: { n: failed } } }
+      : waitAfter(result, fresh?.ended_at ?? now);
     if (setPhase(db, task, wait, now)) ob.add('tasks', key);
     settle(db, job.id);
     return;
