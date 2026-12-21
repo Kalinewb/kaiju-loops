@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Installs the VibMngr runner for the current user and joins it to a server, in one command:
+#   curl -fsSL https://<server>/install-runner.sh | bash -s -- --join CODE
+# Safe to run again: it updates the files, keeps the token it already has and restarts the service.
+#
+# Options: --join CODE (or the VIBMNGR_JOIN_CODE setting)   --server URL (or VIBMNGR_SERVER)
+#   --home DIR (the runner's folder, default ~/.local/share/vibmngr-runner)   --name NAME (how this machine is shown)
+#   --source DIR (a VibMngr folder to install from instead of downloading)   --dry-run (say what would happen, change nothing)
+#   --node PATH --git PATH --curl PATH --tar PATH --systemctl PATH --unit-dir DIR (stand-ins for tools and folders)
+# The join code and the token are never printed and never written to a log or to the service file.
+set -u
+umask 077
+
+say() { printf '%s\n' "$*"; }
+fail() { # fail "what happened" "what to do"
+  printf 'Could not finish: %s\n' "$1" >&2
+  [ -n "${2:-}" ] && printf 'What to do: %s\n' "$2" >&2
+  exit 1
+}
+
+JOIN="${VIBMNGR_JOIN_CODE:-}"; SERVER="${VIBMNGR_SERVER:-}"; HOME_DIR="${VIBMNGR_RUNNER_HOME:-}"; NAME=""; SOURCE=""; DRY=0
+NODE="${VIBMNGR_NODE:-node}"; GIT="${VIBMNGR_GIT:-git}"; CURL="${VIBMNGR_CURL:-curl}"; TAR="${VIBMNGR_TAR:-tar}"
+SYSTEMCTL="${VIBMNGR_SYSTEMCTL:-systemctl}"; UNIT_DIR="${VIBMNGR_UNIT_DIR:-}"
+
+need_value() { [ "$2" -ge 2 ] || fail "$1 needs a value after it." "Write it like this: $1 VALUE"; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --join=*) JOIN="${1#*=}"; shift ;;       --server=*) SERVER="${1#*=}"; shift ;;   --home=*) HOME_DIR="${1#*=}"; shift ;;
+    --name=*) NAME="${1#*=}"; shift ;;       --source=*) SOURCE="${1#*=}"; shift ;;   --node=*) NODE="${1#*=}"; shift ;;
+    --git=*) GIT="${1#*=}"; shift ;;         --curl=*) CURL="${1#*=}"; shift ;;       --tar=*) TAR="${1#*=}"; shift ;;
+    --systemctl=*) SYSTEMCTL="${1#*=}"; shift ;; --unit-dir=*) UNIT_DIR="${1#*=}"; shift ;;
+    --join) need_value "$1" $#; JOIN="$2"; shift 2 ;;     --server) need_value "$1" $#; SERVER="$2"; shift 2 ;;
+    --home) need_value "$1" $#; HOME_DIR="$2"; shift 2 ;; --name) need_value "$1" $#; NAME="$2"; shift 2 ;;
+    --source) need_value "$1" $#; SOURCE="$2"; shift 2 ;; --node) need_value "$1" $#; NODE="$2"; shift 2 ;;
+    --git) need_value "$1" $#; GIT="$2"; shift 2 ;;       --curl) need_value "$1" $#; CURL="$2"; shift 2 ;;
+    --tar) need_value "$1" $#; TAR="$2"; shift 2 ;;       --systemctl) need_value "$1" $#; SYSTEMCTL="$2"; shift 2 ;;
+    --unit-dir) need_value "$1" $#; UNIT_DIR="$2"; shift 2 ;;
+    --dry-run|-n) DRY=1; shift ;;
+    -h|--help) sed -n '2,11p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) fail "I do not know the option \"$1\"." "Use the line from \"Add a machine\" in VibMngr as it is. It has only --join and --server." ;;
+  esac
+done
+
+# Forgive input: stray spaces, quotes, a missing https://, a slash at the end.
+trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; v="${v#[\"\']}"; v="${v%[\"\']}"; printf '%s' "$v"; }
+JOIN="$(trim "$JOIN")"; SERVER="$(trim "$SERVER")"
+[ -n "$JOIN" ] || fail "There is no join code." "Open \"Add a machine\" in VibMngr and copy the whole line again. The code works once and lasts 10 minutes."
+[ -n "$SERVER" ] || fail "I do not know where VibMngr is." "Add --server with the address you open VibMngr at, for example --server https://vibmngr.example.com"
+case "$SERVER" in *://*) ;; *) SERVER="https://$SERVER" ;; esac
+SERVER="${SERVER%/}"
+case "$SERVER" in http://*|https://*) ;; *) fail "The address \"$SERVER\" does not start with http:// or https://." "Use the address you open VibMngr at in your browser." ;; esac
+
+# Plain http is only for this machine or a private network.
+HOSTPART="${SERVER#*://}"; HOSTPART="${HOSTPART%%/*}"; HOSTPART="${HOSTPART##*@}"
+case "$HOSTPART" in \[*\]*) HOSTONLY="${HOSTPART%%\]*}"; HOSTONLY="${HOSTONLY#\[}" ;; *) HOSTONLY="${HOSTPART%%:*}" ;; esac
+HOSTONLY="$(printf '%s' "$HOSTONLY" | tr 'A-Z' 'a-z')"
+is_private_host() {
+  case "$1" in
+    localhost|*.localhost|::1) return 0 ;;
+    fc[0-9a-f][0-9a-f]:*|fd[0-9a-f][0-9a-f]:*|fe80:*) return 0 ;;
+  esac
+  # The number patterns count only for a real a.b.c.d address, never for a name such as 10.0.0.1.example.com.
+  [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  case "$1" in
+    127.*|10.*|192.168.*|169.254.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 0 ;;
+  esac
+  return 1
+}
+case "$SERVER" in
+  http://*) is_private_host "$HOSTONLY" || fail "\"$SERVER\" is a public address that does not use https. Your token would travel in the open." "Use the https:// address of VibMngr. Plain http is only for this machine or a private network." ;;
+esac
+
+[ "$(id -u)" != "0" ] || [ -n "${VIBMNGR_ALLOW_ROOT:-}" ] || fail "This was started as the administrator (root). The runner should run as your own user." "Run the same line again as the user that should run the loops, without sudo."
+[ -n "${HOME:-}" ] || fail "I cannot tell which folder is your home." "Run it as your own user, in a normal terminal."
+[ -n "$HOME_DIR" ] || HOME_DIR="$HOME/.local/share/vibmngr-runner"
+[ -n "$UNIT_DIR" ] || UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+[ -n "$NAME" ] || NAME="$( (hostname) 2>/dev/null || echo this-machine)"
+case "$HOME_DIR$SERVER$NAME" in *$'\n'*|*'"'*|*'%'*) fail "The folder, address or name has a character I cannot put in a service file (a quote, a percent sign or a line break)." "Use plain letters, numbers, dots and dashes." ;; esac
+
+# Tools.
+have() { command -v "$1" >/dev/null 2>&1; }
+have "$NODE" || fail "Node is not installed (version 24 or newer is needed)." "Install Node 24 from https://nodejs.org or with your package manager, then run the same line again."
+NODEV="$("$NODE" --version 2>/dev/null | head -n1)"; NODEMAJOR="${NODEV#v}"; NODEMAJOR="${NODEMAJOR%%.*}"
+case "$NODEMAJOR" in ''|*[!0-9]*) fail "I could not read the Node version (\"$NODEV\")." "Check that \"$NODE --version\" works, then run the same line again." ;; esac
+[ "$NODEMAJOR" -ge 24 ] || fail "Node $NODEV is too old. Version 24 or newer is needed." "Install Node 24 from https://nodejs.org, then run the same line again."
+have "$GIT" || fail "Git is not installed. The runner needs it to work on your projects." "Install git with your package manager, then run the same line again."
+NODE_PATH_FULL="$(command -v "$NODE")"
+if [ -z "$SOURCE" ]; then
+  have "$CURL" || fail "Curl is not installed, so I cannot download the runner." "Install curl with your package manager, then run the same line again."
+  have "$TAR" || fail "Tar is not installed, so I cannot unpack the runner." "Install tar with your package manager, then run the same line again."
+else
+  [ -f "$SOURCE/runner/index.ts" ] || fail "The folder \"$SOURCE\" does not hold the runner." "Point --source at a VibMngr folder, or leave it out to download the runner."
+fi
+
+APP="$HOME_DIR/app"; TOKEN="$HOME_DIR/token"; UNIT="$UNIT_DIR/vibmngr-runner.service"
+JOINED=0; [ -s "$TOKEN" ] && JOINED=1
+
+if [ "$DRY" = 1 ]; then
+  say "Dry run: nothing will be changed and nothing will be downloaded."
+  say "  Node $NODEV and git are here."
+  say "  Runner folder: $HOME_DIR"
+  if [ -n "$SOURCE" ]; then say "  Install the runner from: $SOURCE"; else say "  Download the runner from: $SERVER/runner-package.tgz"; fi
+  if [ "$JOINED" = 1 ]; then say "  This machine has joined already: the join code is kept unused."; else say "  Join $SERVER once as \"$NAME\" with the code you gave (it is not shown)."; fi
+  say "  Keep the token file private (owner only)."
+  say "  Write the service: $UNIT, then start it."
+  exit 0
+fi
+
+# Install (a new copy next to the old one, then swapped in, so a stopped download leaves the old one working).
+mkdir -p "$HOME_DIR" || fail "I could not make the folder $HOME_DIR." "Check that you may write there, or choose another with --home."
+chmod 700 "$HOME_DIR" 2>/dev/null
+STAGE="$(mktemp -d "$HOME_DIR/.install.XXXXXX")" || fail "I could not make a working folder inside $HOME_DIR." "Check that the disk is not full and that you may write there."
+trap 'rm -rf "$STAGE"' EXIT
+if [ -n "$SOURCE" ]; then
+  mkdir -p "$STAGE/new" && cp -R "$SOURCE/runner" "$SOURCE/shared" "$SOURCE/package.json" "$STAGE/new/" 2>/dev/null \
+    || fail "I could not copy the runner from $SOURCE." "Check that the folder is whole (runner, shared and package.json) and that the disk is not full."
+else
+  # An https server may never send us on to plain http (a redirect could otherwise get around the rule above).
+  case "$SERVER" in https://*) PROTOS='=https' ;; *) PROTOS='=http,https' ;; esac
+  "$CURL" -fsSL --proto "$PROTOS" --proto-redir "$PROTOS" -o "$STAGE/pkg.tgz" "$SERVER/runner-package.tgz" \
+    || fail "I could not download the runner from $SERVER." "Check that the address is right and that this machine can reach it, then run the same line again."
+  mkdir -p "$STAGE/new" && "$TAR" -xzf "$STAGE/pkg.tgz" -C "$STAGE/new" \
+    || fail "The runner download could not be unpacked." "Run the same line again. If it keeps failing, ask whoever runs VibMngr."
+  [ -f "$STAGE/new/runner/index.ts" ] || fail "The download did not hold the runner." "Run the same line again. If it keeps failing, ask whoever runs VibMngr."
+fi
+rm -rf "$APP.old"; [ -e "$APP" ] && mv "$APP" "$APP.old"
+mv "$STAGE/new" "$APP" || fail "I could not put the runner in place in $HOME_DIR." "Check that you may write there, then run the same line again."
+rm -rf "$APP.old"
+say "Installed the runner in $HOME_DIR."
+
+# Join once. A machine that has a token keeps it, and the code stays unused.
+if [ "$JOINED" = 1 ]; then
+  say "This machine has joined already. Keeping its token."
+else
+  OUT="$("$NODE" "$APP/runner/index.ts" --join "$JOIN" --server "$SERVER" --home "$HOME_DIR" --name "$NAME" 2>&1)"; STATUS=$?
+  if [ "$STATUS" -ne 0 ]; then
+    SAFE="${OUT//"$JOIN"/[code]}"
+    printf 'Could not finish: VibMngr did not accept this machine.\n' >&2
+    printf 'What to do: Make a new line with "Add a machine" (a code works once and lasts 10 minutes) and run it again. If it fails again, check that this machine can reach %s.\n' "$SERVER" >&2
+    printf 'Technical detail: %s\n' "$(printf '%s' "$SAFE" | head -n 3)" >&2
+    exit 1
+  fi
+  [ -s "$TOKEN" ] || fail "VibMngr answered, but no token was saved." "Make a new line with \"Add a machine\" and run it again."
+  say "Joined $SERVER as \"$NAME\"."
+fi
+chmod 600 "$TOKEN" || fail "I could not make the token private." "Run: chmod 600 \"$TOKEN\""
+
+# The service: no code and no token in it, the runner reads its own token file.
+mkdir -p "$UNIT_DIR" || fail "I could not make the folder $UNIT_DIR." "Check that you may write there."
+cat > "$UNIT.tmp" <<UNITEOF
+[Unit]
+Description=VibMngr runner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart="$NODE_PATH_FULL" "$APP/runner/index.ts" --server "$SERVER" --home "$HOME_DIR" --name "$NAME"
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNITEOF
+mv "$UNIT.tmp" "$UNIT" || fail "I could not write the service file $UNIT." "Check that you may write there."
+if have "$SYSTEMCTL"; then
+  if "$SYSTEMCTL" --user daemon-reload && "$SYSTEMCTL" --user enable vibmngr-runner.service && "$SYSTEMCTL" --user restart vibmngr-runner.service; then
+    say "The runner is running and starts again after a restart of your session."
+    say "To keep it running when you are logged out, run once: loginctl enable-linger \$USER"
+  else
+    fail "The service is written but would not start." "Run: systemctl --user status vibmngr-runner.service  (it says why). Then run the same line again."
+  fi
+else
+  say "This machine has no service manager I know, so the runner is not started."
+  say "Start it by hand with: \"$NODE_PATH_FULL\" \"$APP/runner/index.ts\" --server \"$SERVER\" --home \"$HOME_DIR\""
+fi
+say "Done. The machine shows up under \"Where the loops run\"."
