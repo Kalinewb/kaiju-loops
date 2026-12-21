@@ -9,16 +9,16 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { HttpError, jsonObject } from '../http/errors.ts';
+import { jsonObject } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
 import { say } from './now.ts';
-import { NO_SUCH_TASK } from './tasks.ts';
 
 export interface TaskAssigned { changeId: string | null; note: { code: string } & Words }
 
-export const TASK_ENDED = 'This task is already finished or dropped, so nobody can be given it. Nothing was changed.';
-export const NOT_ON_PROJECT = 'That person does not work on this task\'s project. Choose someone from this project. Nothing was changed.';
-export const CHOOSE_WHO = 'Choose who has this task: the lead, you, or a person from its project. Nothing was changed.';
+export const TASK_ENDED = words('assign_task_ended').plain;
+export const NOT_ON_PROJECT = words('assign_person_elsewhere').plain;
+export const CHOOSE_WHO = words('assign_no_choice').plain;
 
 const COLUMNS = ['assign_mode', 'assignee_person_id', 'assignee_owner', 'assign_reason_code', 'assign_reason_tech', 'assign_reason_plain'] as const;
 
@@ -34,7 +34,7 @@ registerUndoable('task_assignee', {
     try {
       db.prepare(`UPDATE tasks SET ${COLUMNS.map((c) => `${c}=?`).join(', ')}, updated_at=? WHERE id=?`)
         .run(...COLUMNS.map((c) => row![c] as string | number | null), Date.now(), id);
-    } catch { throw new HttpError(409, words('restore_person_gone').plain, { code: 'restore_person_gone', tech: words('restore_person_gone').tech }); }
+    } catch { throw refusal(409, 'restore_person_gone'); }
   },
 });
 
@@ -46,13 +46,13 @@ export function taskAssignRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' |
   app.post('/api/tasks/:id/assign', async (c) => {
     const body = await jsonObject(c);
     const to: unknown = body.to;
-    if (typeof to !== 'string' || !to.trim()) throw new HttpError(400, CHOOSE_WHO);
+    if (typeof to !== 'string' || !to.trim()) throw refusal(400, 'assign_no_choice');
     const id = c.req.param('id');
 
     const done = transaction(db, (): TaskAssigned => {
       const t = db.prepare('SELECT project_id, stage FROM tasks WHERE id=?').get(id) as { project_id: string; stage: string } | undefined;
-      if (!t) throw new HttpError(404, NO_SUCH_TASK);
-      if (t.stage === 'merged' || t.stage === 'dropped') throw new HttpError(409, TASK_ENDED);
+      if (!t) throw refusal(404, 'refusal_task_gone');
+      if (t.stage === 'merged' || t.stage === 'dropped') throw refusal(409, 'assign_task_ended');
       const before = readAssignee(db, id)!;
       let after: Row; let note: TaskAssigned['note'];
       if (to === 'auto') {
@@ -64,8 +64,8 @@ export function taskAssignRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' |
         note = { code: 'assign_owner', ...w };
       } else {
         const p = db.prepare('SELECT name, project_id, working FROM people WHERE id=?').get(to) as { name: string; project_id: string; working: number } | undefined;
-        if (!p) throw new HttpError(400, CHOOSE_WHO);
-        if (p.project_id !== t.project_id || !p.working) throw new HttpError(409, NOT_ON_PROJECT);
+        if (!p) throw refusal(400, 'assign_no_choice');
+        if (p.project_id !== t.project_id || !p.working) throw refusal(409, 'assign_person_elsewhere');
         const w = say('assign_manual', { person: p.name });
         after = { assign_mode: 'manual', assignee_person_id: to, assignee_owner: 0, assign_reason_code: 'assign_manual', assign_reason_tech: w.tech, assign_reason_plain: w.plain };
         note = { code: 'assign_manual', ...w };

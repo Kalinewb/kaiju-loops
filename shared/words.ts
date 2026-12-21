@@ -580,6 +580,12 @@ const T = {
   prefs_bad_mode: { tech: () => 'prefs refused: mode is not one of simple, advanced', plain: () => 'The mode must be "simple" or "advanced". Nothing was changed.' },
   prefs_bad_setup: { tech: () => 'prefs refused: setup is not one of guided, all', plain: () => 'The setup view must be "guided" or "all". Nothing was changed.' },
   question_holds_task: { tech: () => "question refused: dismiss on a question whose task is in stage held and whose choices include retry or drop", plain: () => 'A task is on hold until you answer this, so it cannot be dismissed. Nothing was changed. Choose one of the answers instead.' },
+  // ---------- task detail and "Assigned to" refusals (server/routes/tasks.ts, task-assign.ts) ----------
+  // tech: none.  plain: none.
+  refusal_task_gone: { tech: () => 'task refused: no task has that id', plain: () => 'That task is not there any more. Go back to Now and pick another one.' },
+  assign_task_ended: { tech: () => 'assign refused: the task stage is merged or dropped', plain: () => 'This task is already finished or dropped, so nobody can be given it. Nothing was changed.' },
+  assign_person_elsewhere: { tech: () => "assign refused: the person is not working on the task's project", plain: () => "That person does not work on this task's project. Choose someone from this project. Nothing was changed." },
+  assign_no_choice: { tech: () => 'assign refused: to is missing, empty, or names no person', plain: () => 'Choose who has this task: the lead, you, or a person from its project. Nothing was changed.' },
   // ---------- feedback and idea refusals (server/routes/feedback.ts) ----------
   // tech: none.  plain: max for the two limits.
   feedback_no_idea: { tech: () => 'idea refused: text is missing or empty', plain: () => 'Write what should be built or fixed, then press "Add" again. Nothing was saved.' },
@@ -672,6 +678,9 @@ export function words(code: string, params: WordParams = {}): Words & { code: st
 
 /** The eleven reasons the idea and feedback routes refuse what was sent. */
 export const FEEDBACK_REFUSAL_CODES = ['feedback_no_idea', 'feedback_idea_too_long', 'feedback_project_gone', 'feedback_no_verdict', 'feedback_no_about', 'feedback_no_task', 'feedback_no_task_picked', 'feedback_no_pick', 'feedback_name_too_long', 'feedback_note_not_text', 'feedback_note_too_long'] as const satisfies readonly WordCode[];
+
+/** The four reasons the task detail and "Assigned to" routes refuse. */
+export const ASSIGN_REFUSAL_CODES = ['refusal_task_gone', 'assign_task_ended', 'assign_person_elsewhere', 'assign_no_choice'] as const satisfies readonly WordCode[];
 
 /** The three reasons the loops routes refuse a start or an Undo. */
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly WordCode[];

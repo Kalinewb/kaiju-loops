@@ -7,11 +7,11 @@ import type { Priority } from '../../shared/pick.ts';
 import type { AssigneeChoice, AttemptLine, TaskDetail } from '../../shared/task-detail.ts';
 import { isWordCode, words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { HttpError } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
 import { recorded, say, taskStatus } from './now.ts';
 
-export const NO_SUCH_TASK = 'That task is not there any more. Go back to Now and pick another one.';
+export const NO_SUCH_TASK = words('refusal_task_gone').plain;
 
 interface Row {
   id: string; title: string; stage: Stage; priority: Priority; stage_since: number; project_id: string; project_name: string;
@@ -71,7 +71,7 @@ export function readTaskDetail(ctx: EngineContext, id: string): TaskDetail | nul
 export function taskRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.get('/api/tasks/:id', (c) => {
     const detail = readTaskDetail(ctx, c.req.param('id'));
-    if (!detail) throw new HttpError(404, NO_SUCH_TASK);
+    if (!detail) throw refusal(404, 'refusal_task_gone');
     return c.json(detail);
   });
 }
