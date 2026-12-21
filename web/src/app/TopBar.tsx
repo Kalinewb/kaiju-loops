@@ -8,6 +8,7 @@ import { MODE_LABEL, useMode } from '../lib/mode.ts';
 import { useNarrow } from '../lib/narrow.ts';
 import { ALL_PROJECTS, useProjectChoices, useScope } from '../lib/scope.ts';
 import { TABS } from './router.tsx';
+import { TopMeters } from './TopMeters.tsx';
 
 export type PanelName = 'idea' | 'feedback' | 'view';
 
@@ -54,6 +55,7 @@ export function TopBar({ open, onToggle }: { open: PanelName | null; onToggle: (
             {TABS.map((t) => <NavLink key={t.to} to={t.to} className={tabClass}>{t.label}</NavLink>)}
           </nav>
         )}
+        <TopMeters />
         <div className="ml-auto flex items-center gap-2">
           {!narrow && <Button variant="filled" {...toggle('idea')}>+ Idea</Button>}
           <Button variant="plain" {...toggle('feedback')}>Feedback</Button>
