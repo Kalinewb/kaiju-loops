@@ -7,7 +7,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Auth, LoginLimiter } from './auth.ts';
 import { createGuard } from './http/guard.ts';
 import type { Env } from './http/guard.ts';
-import { HttpError, jsonObject } from './http/errors.ts';
+import { jsonObject } from './http/errors.ts';
+import { refusal } from './http/refusal.ts';
 import { undo, undoableTopic } from './changes.ts';
 import { getMe, patchPrefs } from './prefs.ts';
 import { Hub, streamHandler } from './stream.ts';
@@ -89,7 +90,7 @@ export function createApp(o: AppOptions) {
     last_error: o.dailyCopies?.lastError() ?? null,
   }));
   app.post('/api/backups', (c) => {
-    if (!o.copyNow) throw new HttpError(503, 'VibMngr was started without a place for safety copies, so no copy was made. Ask whoever set up VibMngr to start it the usual way.');
+    if (!o.copyNow) throw refusal(503, 'backup_no_place');
     return c.json({ ok: true, name: basename(o.copyNow()) }, 201);
   });
 

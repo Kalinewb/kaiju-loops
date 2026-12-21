@@ -622,6 +622,10 @@ const T = {
   token_bad_scope: { tech: (p) => `token refused: "scope" was not one of ${text(p.levels, 'the person levels')} (400); a machine token is made by the join flow`, plain: (p) => `Unknown token power level. Use one of: ${text(p.levels, 'read, operate, full')}. A machine's token is made by adding a machine.` },
   token_revoke_self: { tech: () => 'token revoke refused: a token cannot revoke the token making the request (409)', plain: () => 'This is the token making this request, so it cannot revoke itself. Revoke it in the app.' },
   json_not_object: { tech: () => 'request refused: the body was not valid JSON, or was JSON but not an object (400)', plain: () => 'The request was not valid JSON. Send a JSON object.' },
+  // Safety copies: the copy made on request (server/app.ts, server/backup.ts) and the daily one (server/daily-copies.ts).
+  backup_no_place: { tech: () => 'safety copy refused: the server was started with no copy folder given, so there is nowhere to write a copy (503)', plain: () => 'VibMngr was started without a place for safety copies, so no copy was made. Ask whoever set up VibMngr to start it the usual way.' },
+  backup_not_copied: { tech: () => 'safety copy failed: the copy could not be written to the manual-copies folder; the unfinished file was removed and the cause is in the server log (500)', plain: () => 'VibMngr could not make a safety copy of its data. Ask whoever set up VibMngr to check the free disk space on the server, then try again.' },
+  backup_daily_failed: { tech: () => 'daily safety copy failed: the copy could not be written to the daily-copies folder; the unfinished file was removed, no earlier copy was deleted, and the cause is in the server log', plain: () => "Today's safety copy could not be made, so the copies from earlier days were kept. The disk may be full: ask whoever set up VibMngr to free some space." },
   // ---------- task detail and "Assigned to" refusals (server/routes/tasks.ts, task-assign.ts) ----------
   // tech: none.  plain: none.
   refusal_task_gone: { tech: () => 'task refused: no task has that id', plain: () => 'That task is not there any more. Go back to Now and pick another one.' },
@@ -752,6 +756,9 @@ export const QUESTION_REFUSAL_CODES = ['question_not_there', 'question_already_a
 
 /** The refusals of the token routes and of a body that is not a JSON object. */
 export const TOKEN_REFUSAL_CODES = ['token_text_needed', 'token_bad_scope', 'token_revoke_self', 'json_not_object'] as const satisfies readonly WordCode[];
+
+/** The two reasons a safety copy asked for is not made. */
+export const BACKUP_REFUSAL_CODES = ['backup_no_place', 'backup_not_copied'] as const satisfies readonly WordCode[];
 
 /** The five reasons an Undo cannot put a row back. */
 export const RESTORE_CODES = ['restore_newer_work', 'restore_person_gone', 'restore_team_gone', 'restore_need_gone', 'restore_circle'] as const satisfies readonly WordCode[];

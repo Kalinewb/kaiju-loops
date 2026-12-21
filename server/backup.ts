@@ -3,11 +3,9 @@
 import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { HttpError } from './http/errors.ts';
+import { refusal } from './http/refusal.ts';
 
 export const COPY_FOLDER = 'manual-copies';
-
-export const DATABASE_NOT_COPIED = 'VibMngr could not make a safety copy of its data. Ask whoever set up VibMngr to check the free disk space on the server, then try again.';
 
 const COPY_NAME = /^vibmngr-[0-9TZ-]+(-\d+)?\.db$/;
 // lstat, so that a link counts as taken even when it points nowhere.
@@ -34,7 +32,7 @@ export function safetyCopy(db: DatabaseSync, dataDir: string): string {
     console.error(e);
     // Only this attempt's unfinished file; earlier copies are never touched.
     try { rmSync(building, { force: true }); } catch (left) { console.error(left); }
-    throw new HttpError(500, DATABASE_NOT_COPIED);
+    throw refusal(500, 'backup_not_copied');
   }
 }
 

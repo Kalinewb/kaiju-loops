@@ -5,9 +5,8 @@ import { constants, copyFileSync, lstatSync, mkdirSync, readdirSync, renameSync,
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { words } from '../shared/words.ts';
 import { openDb } from './db.ts';
-
-export const COPY_FAILED = 'Today\'s safety copy could not be made, so the copies from earlier days were kept. The disk may be full: ask whoever set up VibMngr to free some space.';
 
 const COPY_NAME = /^vibmngr-\d{4}-\d{2}-\d{2}(-\d+)?\.db$/;
 /** A copy opened for reading, left behind when VibMngr stopped in the middle. */
@@ -94,7 +93,7 @@ export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: Dat
       console.error(e);
       // Only what this attempt made; it also gives its disk space back.
       if (partial) { remove(partial); remove(`${partial}-journal`); }
-      lastError = COPY_FAILED;
+      lastError = words('backup_daily_failed').plain;
     }
   }
 
@@ -108,7 +107,7 @@ export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: Dat
       copyIfDue();
     } catch (e) {
       console.error(e);
-      lastError = COPY_FAILED;
+      lastError = words('backup_daily_failed').plain;
     } finally {
       running = false;
     }
