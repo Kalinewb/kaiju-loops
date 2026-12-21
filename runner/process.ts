@@ -99,6 +99,18 @@ export function redact(text: string, secrets: Iterable<string>): string {
   return out;
 }
 
+/** A copy of any JSON value with every secret replaced in every string in it (object keys are left alone). */
+export function redactDeep<T>(value: T, secrets: Iterable<string>): T {
+  const list = [...secrets];
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') return redact(v, list);
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return v;
+  };
+  return walk(value) as T;
+}
+
 export const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
   const t = setTimeout(done, ms); t.unref?.();
   function done() { clearTimeout(t); signal?.removeEventListener('abort', done); resolve(); }

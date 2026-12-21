@@ -12,7 +12,7 @@ import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { RunnerHome, pruneAllAttemptRefs } from './git.ts';
 import { runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
-import { redact, sleep } from './process.ts';
+import { redact, redactDeep, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { HEARTBEAT_SECONDS } from '../shared/runner-api.ts';
 import type { ClaimedJob, FinishRequest, HelloRequest, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
@@ -183,16 +183,16 @@ export class Runner {
     let body: FinishRequest;
     try {
       const result: JobResult = await runJob(env, job.payload);
-      body = { result };
+      body = { result: redactDeep(result, secrets) };
     } catch (e) {
       // The runner itself failed (not the change): the server counts it as an environment failure.
       body = { error: redact((e as Error).message, secrets) };
-      env.log(`runner error: ${(e as Error).message}\n`);
+      env.log(`runner error: ${body.error}\n`);
     }
     // Everything the job saw is reported before it is finished, so the server never has a finished job with a gap.
     try {
       await flushLog();
-      await this.client.events(job.id, events);
+      await this.client.events(job.id, redactDeep(events, secrets));
       await this.client.finish(job.id, body);
     } catch (e) {
       if (e instanceof ApiError && e.status === 400 && !('error' in body)) {
