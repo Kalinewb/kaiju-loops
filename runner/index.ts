@@ -13,7 +13,7 @@ import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { RunnerHome, pruneAllAttemptRefs } from './git.ts';
 import { runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
-import { redact, redactDeep, sleep } from './process.ts';
+import { makeLogHider, redact, redactDeep, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { words } from '../shared/words.ts';
 import { HEARTBEAT_SECONDS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
@@ -181,6 +181,8 @@ export class Runner {
     if (job.connection?.api_key) secrets.add(job.connection.api_key);
     const kind = job.payload.kind === 'checks' || job.payload.kind === 'merge' || job.payload.kind === 'batch' || job.payload.kind === 'bisect' ? null : job.payload.role.provider_kind;
     const events: RunnerEvent[] = [];
+    // One hider for the whole job: a key that arrives split across two log pieces is held until it can be told from other text.
+    const hider = makeLogHider(secrets);
     let logged = 0, buffer = '';
     const flushLog = async () => {
       if (!buffer) return;
@@ -199,7 +201,7 @@ export class Runner {
     const env: JobEnv = {
       home: this.home, adapters: this.adapters, defaultAdapter: this.config.adapter, secrets: kind ? connectionEnvFor(kind, job.connection) : {},
       emit: (e) => { events.push(e); }, log: (t) => {
-        buffer += redact(t, secrets);
+        buffer += hider.push(t);
         if (buffer.length >= MAX_LOG_CHUNK) flushing = flushing.then(flushLog);
       }, signal: abort.signal, now: this.now,
       sandbox: this.config.sandbox, secretFiles: [this.config.tokenFile],
@@ -213,6 +215,7 @@ export class Runner {
       body = { error: redact((e as Error).message, secrets) };
       env.log(`runner error: ${body.error}\n`);
     }
+    buffer += hider.flush(); // what the hider still held is text too, and goes out before the job ends
     // Everything the job saw is reported before it is finished, so the server never has a finished job with a gap.
     try {
       await flushing;

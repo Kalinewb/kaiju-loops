@@ -99,6 +99,36 @@ export function redact(text: string, secrets: Iterable<string>): string {
   return out;
 }
 
+/** What a log hider is: the next piece in, the text that is safe to send now out; `flush` gives back what was held. */
+export interface LogHider { push(piece: string): string; flush(): string }
+
+/**
+ * A hider for a stream of log pieces. A secret that starts at the end of one piece and goes on in the next is still
+ * hidden: the end of a piece that could be the start of a secret (at most the longest secret's length minus 1) is held
+ * back and joined to the next piece. Nothing is dropped and the order is kept; `flush` returns what is still held.
+ */
+export function makeLogHider(secrets: Iterable<string>): LogHider {
+  const list = [...secrets].filter((s) => s.length >= 4);
+  const keep = list.reduce((n, s) => Math.max(n, s.length - 1), 0);
+  let held = '';
+  return {
+    push(piece) {
+      const out = redact(held + piece, list);
+      held = '';
+      for (let k = Math.min(keep, out.length); k >= 1; k--) {
+        const tail = out.slice(out.length - k);
+        if (list.some((s) => s.length > k && s.startsWith(tail))) { held = tail; return out.slice(0, out.length - k); }
+      }
+      return out;
+    },
+    flush() {
+      const rest = redact(held, list);
+      held = '';
+      return rest;
+    },
+  };
+}
+
 /** A copy of any JSON value with every secret replaced in every string in it (object keys are left alone). */
 export function redactDeep<T>(value: T, secrets: Iterable<string>): T {
   const list = [...secrets];
