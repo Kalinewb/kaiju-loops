@@ -1,6 +1,10 @@
 // What GET /api/now answers and the Now screen reads. Both sides import it from here, so they cannot drift.
+import type { Words } from './api.ts';
 import type { BoardCard } from './board.ts';
 import type { NowFigures, RedMain, TeamMove } from './now-status.ts';
+
+/** A task the owner stopped: it stays held until they press Start. */
+export interface StoppedTask { id: string; title: string; projectName: string; status: Words }
 
 export interface NowAnswer {
   /** How many projects exist. With none, the screen offers to add one. */
@@ -13,4 +17,6 @@ export interface NowAnswer {
   figures: NowFigures;
   /** The newest first. */
   moves: TeamMove[];
+  /** Tasks the owner stopped, the one stopped first first. Left out when none is stopped. */
+  stopped?: StoppedTask[];
 }

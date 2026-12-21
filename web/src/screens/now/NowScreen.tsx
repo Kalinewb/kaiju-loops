@@ -21,6 +21,7 @@ import { Detail } from './Detail.tsx';
 import { Ask } from './Ask.tsx';
 import { Board } from './Board.tsx';
 import { NeedsYou } from './NeedsYou.tsx';
+import { Stopped } from './Stopped.tsx';
 import { Figures, RedLine, TeamMoves } from './Status.tsx';
 
 const TOPICS = ['tasks', 'events', 'loops', 'machines', 'questions'] as const;
@@ -152,6 +153,7 @@ export function NowScreen() {
           <div className="grid items-start gap-4 wide:grid-cols-[18.75rem_minmax(0,1fr)]">
             <div className="min-w-0 space-y-4">
               <Questions />
+              <Stopped tasks={data.stopped} reload={reload} />
               <Ask since={since} />
             </div>
             <Board cards={data.cards} onOpen={show} since={since} />

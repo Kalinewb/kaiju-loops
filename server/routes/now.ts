@@ -5,7 +5,7 @@ import type { Hono } from 'hono';
 import type { Words } from '../../shared/api.ts';
 import type { LoopState } from '../../shared/loops.ts';
 import type { BoardCard } from '../../shared/board.ts';
-import type { NowAnswer } from '../../shared/now.ts';
+import type { NowAnswer, StoppedTask } from '../../shared/now.ts';
 import type { NowFigures, RedMain, TeamMove, Waiting } from '../../shared/now-status.ts';
 import { compareTasks } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
@@ -218,6 +218,16 @@ function moves(db: DatabaseSync): TeamMove[] {
   });
 }
 
+/** Tasks the owner stopped: held with the cause 'held_stopped' (never a question, never a split), the one stopped first first. */
+function stoppedTasks(db: DatabaseSync): StoppedTask[] {
+  const rows = db.prepare(`SELECT t.id, t.title, p.name AS project_name, ph.cause_code, ph.cause_tech, ph.cause_plain
+    FROM tasks t JOIN projects p ON p.id=t.project_id
+      JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
+    WHERE t.stage='held' AND ph.cause_code='held_stopped' ORDER BY t.stage_since, t.id`).all() as unknown as
+    { id: string; title: string; project_name: string; cause_code: string; cause_tech: string | null; cause_plain: string | null }[];
+  return rows.map((r) => ({ id: r.id, title: r.title, projectName: r.project_name, status: recorded(r.cause_code, r.cause_tech, r.cause_plain) ?? say('held_stopped') }));
+}
+
 export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.get('/api/now', (c) => {
     const { db } = ctx;
@@ -229,6 +239,8 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
       projects: (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n,
       since, cards: tasks.map((t) => card(t, now, ahead.get(t.id))), red: redLines(db, now), figures: figures(db, tasks), moves: moves(db),
     };
+    const stopped = stoppedTasks(db);
+    if (stopped.length) answer.stopped = stopped;
     return c.json(answer);
   });
 }
