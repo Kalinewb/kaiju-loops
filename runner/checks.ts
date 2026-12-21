@@ -80,6 +80,8 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
       couldNotRun = Boolean(r.error || r.timedOut || r.signal || o.signal?.aborted);
       ok = !couldNotRun && (expect.kind === 'exit0' ? r.code === 0 : output.includes(expect.text));
       tries++;
+      // A command that moved the commit is not run again: its second run would hide what the first one said.
+      if (!ok && o.expectedCommit && !o.signal?.aborted && (await movedCommit(o.cwd, o.expectedCommit))) break;
     } while (!ok && !couldNotRun && o.rerun && tries <= RERUNS);
     const duration = Math.max(0, clock() - started);
     // A check may only judge the change. A command that moved the commit fails, whatever else happened to it, unless the job was stopped.

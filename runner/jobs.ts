@@ -177,7 +177,8 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
     return refused;
   }
   const tree = (await git(wt.dir, ['rev-parse', 'HEAD^{tree}'])).out;
-  const { result, runs } = await runChecks(p.task.checks, { cwd: wt.dir, timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now });
+  const cacheDir = join(env.home.root, 'cache', 'pass', safeName(p.project.id));
+  const { result, runs } = await runChecks(p.task.checks, { cwd: wt.dir, timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now, cacheDir, rerun: true });
   for (const r of runs) env.emit({ id: randomUUID(), kind: 'check_run', data: r.report });
   if (result.outcome !== 'passed') await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
   return result;
