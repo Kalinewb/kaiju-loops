@@ -18,6 +18,7 @@ import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
 import { Detail } from './Detail.tsx';
+import { JobLogView } from './JobLogView.tsx';
 import { Ask } from './Ask.tsx';
 import { Board } from './Board.tsx';
 import { NeedsYou } from './NeedsYou.tsx';
@@ -77,6 +78,8 @@ function Questions() {
 function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const { data, error, reload } = useResource<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, DETAIL_TOPICS);
   const [, once] = useOnce();
+  // Each press of "Open the log" counts, so the view mounts again and reads the newest text.
+  const [logOpen, setLogOpen] = useState(0);
   useEffect(() => {
     // Nothing to show and no way to get it: say why and go back to the board.
     if (error && !data) { toast(error, { tone: 'bad' }); onClose(); }
@@ -133,6 +136,7 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
       {...(ended ? {} : { onAssign: (to: string) => { void assign(to); }, onHint: (text: string) => { void hint(text); } })}
       {...(data.stage === 'ready' ? { onTop: () => { void top(); } } : {})}
       {...(STOPPABLE.includes(data.stage) ? { onStop: () => { void stop(); } } : {})}
+      {...(data.logJob ? { onLog: () => setLogOpen((n) => Math.abs(n) + 1), ...(logOpen > 0 ? { log: <JobLogView key={`${data.logJob}-${logOpen}`} jobId={data.logJob} onClose={() => setLogOpen(0)} /> } : {}) } : {})}
       {...(data.stage === 'held' ? { onStart: () => { void start(); } } : {})} />
   );
 }

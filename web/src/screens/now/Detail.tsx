@@ -3,6 +3,7 @@
 // the dangerous one apart at the far end (Hick, Fitts), and who has the task comes with the reason. Props only; no
 // confirmation dialogs: whoever mounts this offers Undo.
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { PRIORITY_LETTER } from '../../../../shared/board.ts';
 import { taskSteps } from '../../../../shared/task-detail.ts';
 import type { TaskDetail } from '../../../../shared/task-detail.ts';
@@ -27,6 +28,8 @@ export interface DetailActions {
   /** Puts a held task back in the queue. */
   onStart?: () => void;
   onLog?: () => void;
+  /** The opened log, drawn under the actions. */
+  log?: ReactNode;
   onFeedback?: (verdict: 'good' | 'bad') => void;
 }
 
@@ -56,7 +59,7 @@ function Hint({ onHint }: { onHint: (text: string) => void }) {
   );
 }
 
-function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, onFeedback }: { task: TaskDetail } & Omit<DetailActions, 'onClose'>) {
+function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, log, onFeedback }: { task: TaskDetail } & Omit<DetailActions, 'onClose'>) {
   const simple = useMode() === 'simple';
   const say = (w: Wording) => (simple ? w.plain : w.tech);
   const [hinting, setHinting] = useState(false);
@@ -112,6 +115,7 @@ function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, onFeedbac
           {onStop && <Button variant="danger" className="ml-auto" onClick={() => onStop()}>Stop</Button>}
         </div>
       )}
+      {log}
       {/* Sending closes the input; whoever mounts this says whether it arrived. */}
       {onHint && hinting && <Hint onHint={(text) => { setHinting(false); onHint(text); }} />}
     </div>
