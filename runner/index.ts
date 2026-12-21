@@ -102,7 +102,7 @@ export class Runner {
     const providers: ProviderReport[] = [];
     for (const a of this.adapters.all()) {
       const c = await a.check({}).catch((e: Error) => ({ ok: false, tech: e.message, plain: 'This provider could not be checked.' }));
-      providers.push({ kind: a.kind, ...c });
+      providers.push({ kind: a.kind, ...c, edits: a.capabilities.edits });
     }
     const req: HelloRequest = {
       version: RUNNER_VERSION, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), providers,

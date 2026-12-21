@@ -61,6 +61,9 @@ export function machineState(db: DatabaseSync, machineId: string): 'ready' | 'ru
   return n > 0 ? 'running' : 'ready';
 }
 
+/** The settings key that holds whether a provider kind can edit on a machine. */
+export const editsKey = (machineId: string, kind: string): string => `provider_edits:${machineId}:${kind}`;
+
 /** Saves what the machine says about itself and its providers, and answers which of its jobs it may go on with. */
 export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, now: number, leaseMs: number): { response: HelloResponse; stateChanged: boolean } {
   return transaction(db, () => {
@@ -68,6 +71,8 @@ export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, no
     db.prepare('UPDATE machines SET cores=?, mem_mb=?, labels=?, version=?, os=?, last_seen_at=? WHERE id=?')
       .run(req.cores, req.mem_mb, JSON.stringify(req.labels ?? []), req.version, req.os, now, machineId);
     for (const p of req.providers) {
+      // Whether this kind can change files, as this machine reports it. An older runner says nothing, and then nothing is known.
+      if (typeof p.edits === 'boolean') db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(editsKey(machineId, p.kind), p.edits ? '1' : '0');
       const row = db.prepare('SELECT id FROM providers WHERE kind=?').all(p.kind) as { id: string }[];
       for (const { id } of row) {
         db.prepare(`INSERT INTO machine_providers (machine_id, provider_id, ok, checked_at, note_tech, note_plain) VALUES (?,?,?,?,?,?)

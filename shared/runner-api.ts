@@ -25,7 +25,8 @@ export interface JoinResponse { machine_id: string; token: string }
 
 // ---------- hello and heartbeat ----------
 /** What one provider adapter said about itself when the runner started. */
-export interface ProviderReport { kind: string; ok: boolean; tech: string; plain: string }
+/** `edits`: whether the provider can change files (a build needs it). Left out by an older runner, which means unknown. */
+export interface ProviderReport { kind: string; ok: boolean; tech: string; plain: string; edits?: boolean }
 /** A job this runner is still working on (hello) or running right now (heartbeat). */
 export interface InFlight { job_id: string }
 
@@ -355,7 +356,7 @@ export function parseHello(raw: unknown): Parsed<HelloRequest> {
   const providers: ProviderReport[] = [];
   for (const p of Array.isArray(raw.providers) ? raw.providers.slice(0, 50) : []) {
     if (!isObj(p) || !str(p.kind, 60) || typeof p.ok !== 'boolean' || !str(p.tech ?? '', 2000) || !str(p.plain ?? '', 2000)) return bad('A provider report needs its kind, whether it works, and both wordings.');
-    providers.push({ kind: p.kind, ok: p.ok, tech: (p.tech as string | undefined) ?? '', plain: (p.plain as string | undefined) ?? '' });
+    providers.push({ kind: p.kind, ok: p.ok, tech: (p.tech as string | undefined) ?? '', plain: (p.plain as string | undefined) ?? '', ...(typeof p.edits === 'boolean' ? { edits: p.edits } : {}) });
   }
   const inFlight: InFlight[] = [];
   for (const j of Array.isArray(raw.in_flight) ? raw.in_flight.slice(0, 200) : []) {

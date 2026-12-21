@@ -20,6 +20,7 @@ import type { Hold, ProviderHold } from './hold.ts';
 import { getJob, leaseJob, leaseNext, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
+import { editsKey } from './machines.ts';
 import { nextTriageTask, openTriageJobs, pmPerson, startTriageJob } from './triage.ts';
 
 interface MachineRow { id: string; engineer_slots: number; test_slots: number }
@@ -105,9 +106,18 @@ function paceHold(ctx: EngineContext, projectId: string, kind: string | null): H
   return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_pace', params: { used, share, next: next === undefined ? undefined : localTime(next, now) } } } };
 }
 
-/** Does the task still show a hold, a pace wait included? Asked once the hold is over, so that a wait never names a time that has passed. */
+/** The wait of a task whose person uses a kind that this machine reported as unable to edit: no build can start for it. */
+function readerHold(db: DatabaseSync, machineId: string, personId: string | null | undefined): PhaseSpec | undefined {
+  if (!personId) return undefined;
+  const p = db.prepare('SELECT p.name, v.kind FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(personId) as { name: string; kind: string } | undefined;
+  if (!p) return undefined;
+  const reported = db.prepare('SELECT value FROM settings WHERE key=?').get(editsKey(machineId, p.kind)) as { value: string } | undefined;
+  return reported?.value === '0' ? { phase: 'waiting_start', cause: { code: 'waiting_reader', params: { person: p.name, kind: p.kind } } } : undefined;
+}
+
+/** Does the task still show a hold, a pace wait or a reader wait included? Asked once the hold is over, so that a wait never names a time that has passed. */
 const showsHold = (db: DatabaseSync, taskId: string): boolean =>
-  showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code='waiting_pace'").get(taskId) !== undefined;
+  showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_pace','waiting_reader')").get(taskId) !== undefined;
 
 /** Of two holds, the one that lasts longer. */
 const longer = (a: Hold | undefined, b: Hold | undefined): Hold | undefined => (a && b ? (b.until > a.until ? b : a) : a ?? b);
@@ -191,7 +201,9 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
       const personId = chooseAssignee(db, t)?.person.id ?? t.assignee_person_id;
       const person = personId ? db.prepare('SELECT v.kind FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(personId) as { kind: string } | undefined : undefined;
       const hold = longer(taskHold(db, { id: t.id, assignee_person_id: personId }, holds, ctx.now()), paceHold(ctx, t.project_id, person?.kind ?? null));
+      const reader = hold ? undefined : readerHold(db, machine.id, personId);
       if (hold) setPhase(db, t, hold.phase, ctx.now());
+      else if (reader) setPhase(db, t, reader, ctx.now());
       else ready.push(t);
     }
     if (!ready.length) continue;
