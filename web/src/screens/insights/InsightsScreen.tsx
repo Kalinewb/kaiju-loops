@@ -3,8 +3,10 @@
 // screen while the new ones arrive.
 import { useRef, useState } from 'react';
 import type { InsightsAnswer } from '../../../../shared/insights.ts';
+import { insightsFinding } from '../../../../shared/insights-finding.ts';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
+import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
 import { Page } from '../Page.tsx';
 import { Charts } from './Charts.tsx';
@@ -31,6 +33,9 @@ export function InsightsScreen() {
   if (data) last.current = data;
   const shown = data ?? last.current;
 
+  const advanced = useMode() !== 'simple';
+  const finding = shown ? insightsFinding(shown.data.time) : null;
+
   return (
     <Page title="Insights">
       <p className="text-mut">Each chart is titled with the question it answers and says how much it rests on.</p>
@@ -42,6 +47,13 @@ export function InsightsScreen() {
         ))}
       </div>
       {error && <LoadState error={error} onRetry={reload} />}
+      {finding && (
+        <section aria-label="What stands out" className="box space-y-1 p-4">
+          <h2 className="text-lg">What stands out</h2>
+          <p>{finding.plain}</p>
+          {advanced && <p className="mono text-sm text-mut [overflow-wrap:anywhere]">{finding.tech}</p>}
+        </section>
+      )}
       {shown ? <div aria-busy={refreshing}><Charts data={shown.data} jobNames={shown.jobNames} /></div> : !error && <LoadState error={null} />}
     </Page>
   );

@@ -7,9 +7,10 @@ import { useId } from 'react';
 import type { ReactNode } from 'react';
 import type { Figure, InsightsData, Note, ProjectRef, TimeGroup } from '../../../../shared/insights.ts';
 import {
-  count, DOLLAR_NOTE, duration, MODEL_WORK_GROUPS, NO_PERSON_PLAIN, NO_PROJECTS, NOT_ENOUGH, percent, shortDay,
+  count, DOLLAR_NOTE, duration, NO_PERSON_PLAIN, NO_PROJECTS, NOT_ENOUGH, percent, shortDay,
   TIME_GROUPS, UNNAMED_JOB_PLAIN, usd,
 } from '../../../../shared/insights.ts';
+import { modelWorkShare } from '../../../../shared/insights-finding.ts';
 import { Words } from '../../components/Words.tsx';
 import { useMode } from '../../lib/mode.ts';
 import { cx } from '../../lib/ui.ts';
@@ -165,7 +166,7 @@ function TimeChart({ data }: { data: InsightsData['time'] }) {
           const parts = TIME_GROUPS
             .map((g) => ({ ...g, ...(p.groups.find((x) => x.group === g.group) ?? { ms: 0, share: null }) }))
             .filter((g) => g.ms > 0);
-          const model = p.totalMs > 0 ? parts.filter((g) => MODEL_WORK_GROUPS.includes(g.group)).reduce((n, g) => n + g.ms, 0) / p.totalMs : null;
+          const model = modelWorkShare(p);
           const summary = parts.map((g) => `${g.words.plain} ${percent(g.share) ?? ''}`).join(', ');
           return (
             <>
