@@ -33,7 +33,7 @@ From the architecture review of 2026-12-20 (Opus, read-only). Paths under `/home
   - `PUT /api/runner/jobs/:id/log?offset=`: appends log text.
   - `POST /api/runner/jobs/:id/finish`: a second finish is ignored.
 - **Auth**:
-  - "Add a machine" makes a one-time join code (10 minutes). The install line is `curl -fsSL https://<server>/install-runner.sh | bash -s -- --join CODE`.
+  - "Add a machine" makes a one-time join code (10 minutes). The install line is `curl -fsSL https://<server>/install-runner.sh | VIBMNGR_JOIN_CODE=CODE VIBMNGR_SERVER=https://<server> bash`. The code travels in the environment, so the process list never shows it.
   - The runner trades the code for a machine token `vmr_…`, stored hashed in the existing `api_tokens` table with a new scope `runner`.
   - `tokenMay('runner', …)` allows only `/api/runner/*`.
   - The existing rule that tokens need HTTPS unless on a private address is kept (`app.ts:282`).
@@ -80,7 +80,7 @@ Conventions:
 - `machines(id, name, cores int, mem_mb int, labels json ["screen"], engineer_slots int, test_slots int default 1, state ready|running|asleep|offline, last_seen_at, version, os)`.
 - `providers(id, kind claude-code|codex-cli|gemini-cli|opencode|openai-compat, name, base_url, models json [{id,tier small|standard|strong,label}], reports_limits int, created_at)`.
 - `machine_providers(machine_id, provider_id, ok int, checked_at, note_tech, note_plain)`. Feeds "connected".
-- `projects(id, key text 'N', name, repo_url, main_branch, release_branch, machine_id, stage prototype|development|maintained, check_config json {static[], full[], affects[{paths,cmd}], timeout_s, suite_cmd}, owner_only_paths json, deploy json, red_since, red (tp), setup_state setting_up|ready, created_at)`.
+- `projects(id, key text 'N', name, repo_url, main_branch, release_branch, machine_id, stage prototype|development|maintained, check_config json {static[], full[], affects[{paths,cmd}], timeout_s, suite_cmd}, owner_only_paths json, protected_paths json [globs], test_paths json [globs], append_only_paths json [globs], deploy json, red_since, red (tp), setup_state setting_up|ready, created_at)`.
 - `sensitive_areas(id, project_id, name, globs json, sort)`. The editable chips.
 - `loops(project_id PK, state running|stopping|stopped|setting_up, preset_id, goal fast|steady, finish_by, week_share int, engineers_max int, batch_merges int 5, batch_age_s int 21600, max_attempts int 3, state_reason (tp))`.
 - `presets(id, name, line, people json [{template,count}], defaults json, builtin int)`. Built-ins are seeded from `shared/presets.ts`.
@@ -101,7 +101,7 @@ Conventions:
   - `assignee_person_id, assignee_owner int, assign_mode auto|manual, assign_reason (tp)`.
   - `model_tier, effort`.
   - `checks json [{cmd, expect exit0|contains:…}]`: never empty once ready.
-  - `files json [globs]`, `allow_test_edits int`, `parallel none|race|split`, `solo int`: set after a merge conflict.
+  - `files json [globs]`, `allow_paths json [globs]`, `owner_allow_paths json [globs]` (only the owner sets it), `allow_test_edits int`, `parallel none|race|split`, `solo int`: set after a merge conflict.
   - `attempts_count, hint, merged_at, merged_sha, created_at, updated_at`.
 - `task_deps(task_id, dep_id)`.
 - `attempts(id, task_id, n, machine_id, person_id, provider_id, model_id, tier, branch, base_sha, head_sha, started_at, ended_at, outcome merged|checks_failed|review_blocked|guard_blocked|conflict|needs_you|stopped|lost|limit|env_failed|requeued_red, fail (tp), counted int, files_changed json, review_verdict json)`.
@@ -167,6 +167,7 @@ interface ProviderAdapter {
 - **Claude Code details that must stay inside `claude-code.ts`:**
   - `--permission-mode dontAsk`, the `--settings` file and the tool allow-lists (`run.sh:171-173`).
   - Parsing `stream-json`: `total_cost_usd` and `rate_limit_event` utilization and `resetsAt` (`usage.py:62-90`).
+  - `--setting-sources user` and `--strict-mcp-config`.
   - `--max-budget-usd`, the `--effort` flag, and the names haiku/sonnet/opus.
   - The `NEEDS-HUMAN:` convention, which becomes a structured field `needs_you` in the output schema.
 - **What the core sees:** tiers, effort, access, budget and `RoleResult` only. Sandboxing (bubblewrap) belongs to the runner's `Spawner`, not the adapter. On macOS and Windows the Spawner is a pass-through and the adapter's own permissions are the only limit; the UI says so.
