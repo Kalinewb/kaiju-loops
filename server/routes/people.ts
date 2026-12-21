@@ -1,6 +1,5 @@
 // "People" on the Loop page (docs/design/screens.md): the team of a loop. Nothing is deleted: a person who is not
 // `working` rests. Every change is one line in the undo log, so one Undo takes it back, and the open screens are told.
-import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import { words } from '../../shared/words.ts';
@@ -9,6 +8,8 @@ import type { Option, Problem, SettingsChange } from '../../shared/setup-schema.
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
+import { insertPerson } from '../engine/team.ts';
+import type { PersonRow } from '../engine/team.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
@@ -116,12 +117,9 @@ export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
     const full = { ...defaultsOf('person'), ...given };
     const whole = validateChange('person', full, { choices: { providers: providersOf(db) } });
     if (!whole.ok) refused(whole.errors);
-    const id = randomUUID();
     return change(c, () => {
-      const { n } = db.prepare('SELECT coalesce(max(sort), 0) + 1 AS n FROM people WHERE project_id=?').get(project) as { n: number };
-      const keys = Object.keys(COLUMN_OF);
-      db.prepare(`INSERT INTO people (id, project_id, sort, ${keys.map((k) => COLUMN_OF[k]).join(', ')}) VALUES (?,?,?,${keys.map(() => '?').join(',')})`)
-        .run(id, project, n, ...keys.map((k) => stored(k, whole.change[k])));
+      const row = Object.fromEntries(Object.keys(COLUMN_OF).map((k) => [COLUMN_OF[k], stored(k, whole.change[k])])) as unknown as PersonRow;
+      const id = insertPerson(db, project, row);
       const changeId = record(db, { ...by(c), table: 'people', rowId: id, before: null, after: readPerson(db, id) });
       return { person: viewOf(db, id), changeId };
     }, 201);

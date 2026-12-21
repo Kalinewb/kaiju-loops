@@ -8,26 +8,40 @@ import type { TeamMember } from '../../shared/setup-schema.ts';
 /** The preset a loop without a chosen team starts from. */
 export const DEFAULT_PRESET_ID = 'product-team';
 
+/** The stored column values of one person (everything but id, project and sort). */
+export interface PersonRow {
+  template: string; name: string; job_line: string; instructions: string; may: string; runs: string; runs_arg: number | null;
+  working: number; model_tier: string; provider_id: string | null; model_id: string | null; effort: string; spend_share: number; count: number;
+}
+
 /**
- * Adds one person made from a template, at the end of the project's people. It stores what the "Add a person" route
- * stores for the same template with nothing typed, except `count`, which a preset sets. Returns the new person's id,
- * or null when the template is not known.
+ * The one insert of a person: takes the next `sort` of the project's people (largest plus one), makes the id, stores the
+ * row and returns the id. The people route and a preset's people both add through it.
  */
-export function addPersonFromTemplate(db: DatabaseSync, projectId: string, template: string, count = 1): string | null {
-  const t = PERSON_TEMPLATES[template];
-  if (!t) return null;
+export function insertPerson(db: DatabaseSync, projectId: string, row: PersonRow): string {
   const id = randomUUID();
   const { n } = db.prepare('SELECT coalesce(max(sort), 0) + 1 AS n FROM people WHERE project_id=?').get(projectId) as { n: number };
-  const v = personValues(template, count, n);
   db.prepare(`INSERT INTO people (id, project_id, sort, template, job_line, instructions, name, count, may, runs, runs_arg, working,
       model_tier, provider_id, model_id, effort, spend_share) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(id, projectId, v.sort, v.template, v.job_line, v.instructions, v.name, v.count, v.may, v.runs, v.runs_arg, v.working,
-      v.model_tier, v.provider_id, v.model_id, v.effort, v.spend_share);
+    .run(id, projectId, n, row.template, row.job_line, row.instructions, row.name, row.count, row.may, row.runs, row.runs_arg, row.working,
+      row.model_tier, row.provider_id, row.model_id, row.effort, row.spend_share);
   return id;
 }
 
+/**
+ * Adds one person made from a template, at the end of the project's people, through `insertPerson`. It stores the
+ * template's values and the `count` a preset sets. The "Add a person" route does not do this: it stores what it is sent
+ * (the form fills the template's values itself before posting). Returns the new person's id, or null when the template
+ * is not known.
+ */
+export function addPersonFromTemplate(db: DatabaseSync, projectId: string, template: string, count = 1): string | null {
+  if (!PERSON_TEMPLATES[template]) return null;
+  const { sort: _sort, ...row } = personValues(template, count, 0);
+  return insertPerson(db, projectId, row);
+}
+
 /** What a person made from a template is stored as; the one place that says it. */
-function personValues(template: string, count: number, sort: number) {
+function personValues(template: string, count: number, sort: number): PersonRow & { sort: number } {
   const t = PERSON_TEMPLATES[template];
   const needsNumber = t.runs === 'every_n_merges' || t.runs === 'every_minutes';
   return {
