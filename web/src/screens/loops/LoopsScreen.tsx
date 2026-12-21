@@ -18,10 +18,11 @@ const STAGE: Record<LoopEntry['stage'], string> = { prototype: 'Prototype', deve
 const canStart = (l: LoopEntry) => l.setup_state === 'ready' && !!l.machine && (l.state === 'setting_up' || l.state === 'stopped');
 
 /** One change: sent through `recorded`, so the connection, the sign-in and every list follow. A refusal is shown in the server's words. */
-async function change(method: string, path: string, body: unknown, said: string, setBusy: (b: boolean) => void) {
+async function change(method: string, path: string, body: unknown, saying: string | ((reply: LoopEntry | undefined) => string), setBusy: (b: boolean) => void) {
   setBusy(true);
   try {
-    const { changeId } = await recorded(method, path, body);
+    const { reply, changeId } = await recorded<LoopEntry | undefined>(method, path, body);
+    const said = typeof saying === 'function' ? saying(reply) : saying;
     if (changeId) offerUndo(said, () => undoChange(changeId));
     else toast(said);
   } catch (x) { toast((x as Error).message, { tone: 'bad' }); }
@@ -57,7 +58,7 @@ function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; 
         <div className="flex flex-wrap gap-2">
           {loop.setup_state !== 'ready' && <LinkButton to="/setup">Finish the setup</LinkButton>}
           {canStart(loop) && <Button variant={first ? 'filled' : 'plain'} disabled={busy} onClick={() => void change('POST', `${base}/start`, {}, `${loop.name} is running.`, setBusy)}>Start</Button>}
-          {running && <Button disabled={busy} onClick={() => void change('POST', `${base}/stop`, {}, `${loop.name} is stopped.`, setBusy)}>Stop</Button>}
+          {running && <Button disabled={busy} onClick={() => void change('POST', `${base}/stop`, {}, (r) => (r?.state === 'stopping' ? `${loop.name} is stopping. It finishes what it has started.` : `${loop.name} is stopped.`), setBusy)}>Stop</Button>}
         </div>
       </section>
     </li>
