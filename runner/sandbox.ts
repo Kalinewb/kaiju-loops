@@ -248,7 +248,7 @@ export function sandboxStatus(check: SandboxCheck = {}): SandboxStatus {
           ? `no sandbox (${why}): builds and reading runs that start a process are refused; a provider that starts no process still works`
           : `no sandbox (${why}): processes start directly`,
         plain: linux
-          ? 'This machine cannot keep the AI inside the project folder, so nothing is built here, and a review that has to start a program is refused. Ask whoever looks after the machine to set that up.'
+          ? 'This machine cannot keep the AI inside the project folder, so nothing is built here, and a review that needs the internet is refused. Ask whoever looks after the machine to set that up.'
           : 'On this machine nothing keeps the AI inside the project folder, so only its own permissions limit it.',
       };
 }

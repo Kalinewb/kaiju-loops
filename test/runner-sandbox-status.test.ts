@@ -13,7 +13,7 @@ test('on Linux without a sandbox the status says what is refused, in both wordin
   assert.match(status.tech, /^no sandbox \(.+\): builds and reading runs that start a process are refused; a provider that starts no process still works$/);
   assert.equal(
     status.plain,
-    'This machine cannot keep the AI inside the project folder, so nothing is built here, and a review that has to start a program is refused. Ask whoever looks after the machine to set that up.',
+    'This machine cannot keep the AI inside the project folder, so nothing is built here, and a review that needs the internet is refused. Ask whoever looks after the machine to set that up.',
   );
   assert.doesNotMatch(status.plain, /\/|bwrap|bubblewrap|sandbox|only its own permissions/i);
 });
@@ -38,6 +38,8 @@ test('the Linux wording agrees with the spawner: builds refused, reading runs wi
   const reading = createSandboxSpawner(access({ mode: 'read', network: true }), MISSING);
   assert.notEqual(reading, passThroughSpawner);
   assert.throws(() => reading(process.execPath, ['-e', '0'], { stdio: 'pipe' }), (e: unknown) => e instanceof SandboxError && e.code === 'sandbox_missing');
-  // The tech wording promises that a provider which starts no process still works: building the spawner does not throw.
-  assert.equal(sandboxStatus(MISSING).sandboxed, false);
+  // A reading run with no network starts directly, so the plain wording does not refuse it: building the spawner does not throw.
+  assert.doesNotThrow(() => createSandboxSpawner(access({ mode: 'read', network: false }), MISSING));
+  // One with network is built, and throws only when asked to start something.
+  assert.doesNotThrow(() => createSandboxSpawner(access({ mode: 'read', network: true }), MISSING));
 });
