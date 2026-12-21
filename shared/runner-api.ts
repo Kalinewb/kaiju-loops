@@ -108,6 +108,24 @@ export interface BatchPayload {
   /** The longest one command may run. */
   timeout_s: number;
 }
+/**
+ * Find the task that broke a project's main line and take its change out (KL-019). Not part of JobPayload, JobKind or
+ * JOB_KINDS yet: a later task carries the kind through the server.
+ */
+export interface BisectPayload {
+  kind: 'bisect';
+  project: ProjectInfo;
+  /** The last main-line commit whose whole suite passed; null when none is on record. */
+  green: string | null;
+  /** The main-line commit whose suite failed. */
+  red: string;
+  /** The recorded moves of the main line from `green` to `red`, oldest first. A move no task made has a null task_id. */
+  merged: { task_id: string | null; from: string; sha: string }[];
+  /** The commands that failed on the red commit. */
+  checks: CheckSpec[];
+  /** The longest one command may run. */
+  timeout_s: number;
+}
 export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | BatchPayload;
 
 /**
@@ -181,7 +199,25 @@ export interface BatchResult {
 }
 /** The most failing commands a batch result may name. */
 export const BATCH_FAILURES_MAX = 500;
-export type JobResult = BuildResult | ChecksResult | ReviewResult | MergeResult | RoleJobResult | BatchResult;
+/**
+ * What a bisect job reports. `done`: it looked, and `outcomes` says what happened, in order (the last one says how it ended).
+ * The plain wording of a code is not sent: the server takes it from shared/words.ts. `not_run`: nothing was looked at
+ * (no checks, the repository could not be reached, the commits are not there, or the job was stopped).
+ */
+export type BisectJobResult =
+  | {
+    outcome: 'done';
+    culprit: string | null;
+    revert_sha: string | null;
+    suspects: string[];
+    outcomes: { code: string; tech: string }[];
+    failed?: { cmd: string; exit: number | null; output_tail: string };
+  }
+  | { outcome: 'not_run'; detail: string };
+/** The most a bisect result may list. */
+export const BISECT_LIST_MAX = 5000;
+export const BISECT_OUTCOMES_MAX = 50;
+export type JobResult = BuildResult | ChecksResult | ReviewResult | MergeResult | RoleJobResult | BatchResult | BisectJobResult;
 
 /** POST /api/runner/jobs/:id/finish. A second finish for the same job is ignored. `error`: the runner itself failed. */
 export type FinishRequest = { result: JobResult } | { error: string };
@@ -241,7 +277,7 @@ function parseLimit(v: unknown): { window: string; resets_at?: number; tech: str
 const isProblem = (v: unknown): v is Problem => isObj(v) && v.ok === false && typeof v.problem === 'string';
 
 /** Checks the result a runner sends for a job of this kind, and returns only the fields the server knows. */
-export function parseResult(kind: JobKind | 'role' | 'batch', raw: unknown): Parsed<JobResult> {
+export function parseResult(kind: JobKind | 'role' | 'batch' | 'bisect', raw: unknown): Parsed<JobResult> {
   if (!isObj(raw)) return bad('The result must be an object.');
   if (kind === 'role') {
     if (!oneOf(raw.outcome, ['ok', 'limit', 'error', 'env_failed'] as const)) return bad('The result of this role has an unknown outcome.');
@@ -256,6 +292,31 @@ export function parseResult(kind: JobKind | 'role' | 'batch', raw: unknown): Par
     if (raw.answer !== undefined) value.answer = raw.answer;
     if (raw.detail !== undefined) value.detail = raw.detail as string;
     if (limit) value.limit = limit;
+    return { ok: true, value };
+  }
+  if (kind === 'bisect') {
+    if (!oneOf(raw.outcome, ['done', 'not_run'] as const)) return bad('The bisect result has an unknown outcome.');
+    if (raw.outcome === 'not_run') {
+      if (!str(raw.detail, 4000)) return bad('A bisect that was not run must say why, as text.');
+      return { ok: true, value: { outcome: 'not_run', detail: raw.detail } };
+    }
+    const task = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 200;
+    if (raw.culprit !== null && !task(raw.culprit)) return bad('The culprit must be a task id or null.');
+    if (raw.revert_sha !== null && !(str(raw.revert_sha, 64) && SHA.test(raw.revert_sha))) return bad('The revert has a commit that is not a commit id.');
+    if (!Array.isArray(raw.suspects) || raw.suspects.length > BISECT_LIST_MAX || !raw.suspects.every(task)) return bad('The suspects must be a list of task ids.');
+    const list = raw.outcomes;
+    if (!Array.isArray(list) || list.length === 0 || list.length > BISECT_OUTCOMES_MAX) return bad(`A bisect that ran must say what happened, in 1 to ${BISECT_OUTCOMES_MAX} steps.`);
+    const outcomes: { code: string; tech: string }[] = [];
+    for (const o of list) {
+      if (!isObj(o) || !str(o.code, 100) || !o.code || !str(o.tech, 4000)) return bad('Each step must have a code and a technical wording, as text.');
+      outcomes.push({ code: o.code, tech: o.tech });
+    }
+    const value: BisectJobResult = { outcome: 'done', culprit: raw.culprit as string | null, revert_sha: raw.revert_sha as string | null, suspects: raw.suspects as string[], outcomes };
+    if (raw.failed !== undefined) {
+      const f = raw.failed;
+      if (!isObj(f) || !str(f.cmd, 4000) || !(f.exit === null || num(f.exit)) || !str(f.output_tail ?? '', 20000)) return bad('The failed command must have its text, its exit code and the end of its output.');
+      value.failed = { cmd: f.cmd, exit: f.exit as number | null, output_tail: (f.output_tail as string | undefined) ?? '' };
+    }
     return { ok: true, value };
   }
   if (kind === 'batch') {
