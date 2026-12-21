@@ -2,6 +2,7 @@
 // `lost`, which does not count against the task, and the task waits as "asleep" with the cause in both wordings.
 import type { EngineContext } from './context.ts';
 import { applyEvent, inTransaction } from './apply.ts';
+import { endLostBatches } from './batch-job.ts';
 import { expireJobs } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 
@@ -28,6 +29,8 @@ export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow
         }, job.attempt_id);
       }
     }
+    // A whole-suite run whose job was lost has no one to report it: end it as not run so the main line is tested again.
+    if (lost.some((j) => j.kind === 'batch')) endLostBatches(ctx);
     return lost;
   });
 }
