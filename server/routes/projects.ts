@@ -90,7 +90,7 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
   if (row === null) {
     // Removing it would lose what was planned or done for it.
     // The team its preset gave, with nothing changed, is not work: finishing the setup makes it again.
-    const used = ['tasks', 'goals', 'ideas', 'people', 'sensitive_areas']
+    const used = ['tasks', 'goals', 'ideas', 'people', 'sensitive_areas', 'assign_rules', 'lessons']
       .some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id) && !(t === 'people' && teamIsUntouched(db, id)));
     if (used) throw refusal(409, 'project_has_work');
     try {
