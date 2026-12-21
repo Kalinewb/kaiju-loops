@@ -28,6 +28,7 @@ import { loopSettingsRoutes } from './routes/loop-settings.ts';
 import { taskRoutes } from './routes/tasks.ts';
 import { taskAssignRoutes } from './routes/task-assign.ts';
 import { taskStopRoutes } from './routes/task-stop.ts';
+import { taskHintRoutes } from './routes/task-hint.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { questionRoutes } from './routes/questions.ts';
 import { machineRoutes } from './routes/machines.ts';
@@ -102,6 +103,7 @@ export function createApp(o: AppOptions) {
   taskRoutes(app, engine); // a card's detail
   taskAssignRoutes(app, engine); // its "Assigned to"
   taskStopRoutes(app, engine); // its "Stop"
+  taskHintRoutes(app, engine); // its "Give a hint"
 
   // ---------- the Plan screen: goals in order, the queue, ideas ----------
   planRoutes(app, engine);

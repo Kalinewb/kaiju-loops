@@ -123,6 +123,14 @@ const routes = [
     state: (s: Server) => texts(s, "SELECT assign_mode || ' ' || coalesce(assignee_person_id, 'nobody') || ' ' || assignee_owner AS v FROM tasks"),
     unchanged: 'auto nobody 0', changed: 'manual e1 0',
   },
+  {
+    name: 'POST /api/tasks/:id/hint',
+    method: 'POST', path: () => '/api/tasks/N-1/hint', body: { text: 'x' },
+    ok: 200, again: { path: '/api/tasks/N-1/hint', body: { text: 'y' }, changed: 'y' },
+    seed: seedPlain,
+    state: (s: Server) => texts(s, "SELECT coalesce(hint, 'none') AS v FROM tasks"),
+    unchanged: 'none', changed: 'x',
+  },
 ];
 
 for (const r of routes) {

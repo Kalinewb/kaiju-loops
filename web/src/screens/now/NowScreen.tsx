@@ -94,6 +94,13 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
       else toast(reply.note.plain);
     } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); } // Refused: the choice goes back to what the server holds.
   });
+  const hint = (text: string) => once(async () => {
+    try {
+      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/hint`, { text });
+      if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
+      else toast(reply.note.plain);
+    } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); }
+  });
   const feedback = (verdict: 'good' | 'bad') => once(async () => {
     try {
       const { reply, changeId } = await api.sendFeedback({ verdict, about: { kind: 'task', id } }) as { reply: { text: string }; changeId: string | undefined };
@@ -101,11 +108,11 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
       else toast(reply.text);
     } catch (x) { toast((x as Error).message, { tone: 'bad' }); }
   });
-  // Nobody can be given a merged or dropped task, and "Move to top" only reorders the ready ones.
+  // Nobody can be given a merged or dropped task, nor a hint (no attempt would read it), and "Move to top" only reorders the ready ones.
   const ended = data.stage === 'merged' || data.stage === 'dropped';
   return (
     <Detail task={data} onClose={onClose} onFeedback={feedback}
-      {...(ended ? {} : { onAssign: (to: string) => { void assign(to); } })}
+      {...(ended ? {} : { onAssign: (to: string) => { void assign(to); }, onHint: (text: string) => { void hint(text); } })}
       {...(data.stage === 'ready' ? { onTop: () => { void top(); } } : {})} />
   );
 }

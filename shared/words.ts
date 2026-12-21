@@ -621,6 +621,12 @@ const T = {
   stop_task_ended: { tech: () => 'stop refused: the task stage is merged or dropped', plain: () => 'This task is already finished or dropped, so there is nothing to stop. Nothing was changed.' },
   stop_task_held: { tech: () => 'stop refused: the task is already held', plain: () => 'This task is already on hold, so there is nothing to stop. Nothing was changed.' },
   stop_task_shaping: { tech: () => 'stop refused: the task is in triage, nothing runs on it', plain: () => 'This task is still being shaped, so nothing is running on it. Change it or drop it instead. Nothing was changed.' },
+  // ---------- "Give a hint" (server/routes/task-hint.ts) ----------
+  hint_no_text: { tech: () => 'hint refused: text is missing, not text, or empty after trimming', plain: () => 'Write the hint first. Nothing was changed.' },
+  hint_too_long: { tech: () => 'hint refused: text is longer than 1000 characters', plain: () => 'That hint is too long. Keep it under 1000 characters. Nothing was changed.' },
+  hint_task_ended: { tech: () => 'hint refused: the task stage is merged or dropped', plain: () => 'This task is already finished or dropped, so a hint would never be read. Nothing was changed.' },
+  hint_saved: { tech: () => 'hint saved on the task; read by the next attempt, not by one already running', plain: () => 'Hint saved. The next attempt at this task will read it. An attempt already at work does not see it.' },
+  hint_same: { tech: () => 'hint unchanged: the task already holds this text', plain: () => 'This hint is already saved. The next attempt at this task will read it.' },
   // ---------- feedback and idea refusals (server/routes/feedback.ts) ----------
   // tech: none.  plain: max for the two limits.
   feedback_no_idea: { tech: () => 'idea refused: text is missing or empty', plain: () => 'Write what should be built or fixed, then press "Add" again. Nothing was saved.' },
@@ -748,6 +754,8 @@ export const ASSIGN_REFUSAL_CODES = ['refusal_task_gone', 'assign_task_ended', '
 
 /** The four reasons the owner's Stop on a task refuses. */
 export const STOP_REFUSAL_CODES = ['refusal_task_gone', 'stop_task_ended', 'stop_task_held', 'stop_task_shaping'] as const satisfies readonly WordCode[];
+/** The four reasons "Give a hint" refuses. */
+export const HINT_REFUSAL_CODES = ['hint_no_text', 'hint_too_long', 'refusal_task_gone', 'hint_task_ended'] as const satisfies readonly WordCode[];
 
 /** The three reasons the loops routes refuse a start or an Undo. */
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly WordCode[];
