@@ -137,8 +137,8 @@ function redLines(db: DatabaseSync, now: number): RedMain[] {
 }
 
 /** How many tasks are in this wait, with the recorded cause of the one that has waited longest. */
-function waiting(tasks: TaskRow[], stage: BoardStage, phase: string): Waiting {
-  const all = tasks.filter((t) => t.stage === stage && t.phase === phase && !t.assignee_owner).sort((a, b) => a.phase_since! - b.phase_since!);
+function waiting(tasks: TaskRow[], stage: BoardStage, phase: string, only: (t: TaskRow) => boolean = () => true): Waiting {
+  const all = tasks.filter((t) => t.stage === stage && t.phase === phase && !t.assignee_owner && only(t)).sort((a, b) => a.phase_since! - b.phase_since!);
   return { count: all.length, cause: all.length ? waitOf(all[0]) : say('waiting_nothing') };
 }
 
@@ -163,7 +163,8 @@ function figures(db: DatabaseSync, tasks: TaskRow[]): NowFigures {
     atWork, engineers,
     idle: atWork ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks),
     tests: waiting(tasks, 'tests', 'waiting_tests'),
-    slot: waiting(tasks, 'ready', 'waiting_slot'),
+    // A ready task whose loop is not running waits for its loop, which its card says; it is not waiting for an engineer.
+    slot: waiting(tasks, 'ready', 'waiting_slot', (t) => loopWhy(t) === null),
     mergedToday: tasks.filter((t) => t.stage === 'merged').length,
   };
 }
