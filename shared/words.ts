@@ -478,6 +478,11 @@ const T = {
   read_checks: { tech: () => 'setup read refused: checks is not 1 to 8 objects of exactly cmd and expect, with a one-line cmd of at most 500 characters and an expect of exit0 or contains:', plain: () => 'The reading of the project had checks that could not be used, so nothing was filled in.' },
   read_stage: { tech: () => 'setup read refused: stage is not prototype, development or maintained', plain: () => 'The reading of the project did not say how far along it is in a way that could be used, so nothing was filled in.' },
   read_areas: { tech: () => 'setup read refused: sensitive_areas is not at most 20 safe paths inside the repository', plain: () => 'The reading of the project listed sensitive files or folders that could not be used, so nothing was filled in.' },
+  // Undo was refused. The optional param `table` (the kind of record, never shown in plain) is read by the technical wording only.
+  undo_not_found: { tech: (p) => `undo refused: change ${text(p.table, 'unknown')} was not found in the change log`, plain: () => 'There is nothing to undo here. It may be older than VibMngr keeps, or it was never made.' },
+  undo_already: { tech: (p) => `undo refused: change ${text(p.table, 'unknown')} was already undone`, plain: () => 'This was already undone, so nothing was changed.' },
+  undo_changed_since: { tech: (p) => `undo refused: row of ${text(p.table, 'unknown')} was changed after the change, so undoing it would lose the newer change`, plain: () => 'This was changed again after that, so undoing it now would lose the newer change. Nothing was changed.' },
+  undo_unknown_table: { tech: (p) => `undo refused: ${text(p.table, 'unknown')} is not registered as undoable`, plain: () => 'This kind of change cannot be undone, so nothing was changed.' },
 } satisfies Record<string, Template>;
 
 export type WordCode = keyof typeof T;
@@ -494,6 +499,8 @@ export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', '
 export const SPLIT_CODES = ['split_waiting', 'split_done', 'split_unreadable', 'split_declined', 'split_count', 'split_part_title', 'split_part_checks', 'split_part_files', 'split_overlap', 'question_cannot_split'] as const satisfies readonly WordCode[];
 export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished'] as const satisfies readonly WordCode[];
 export const RED_MAIN_CODES = ['red_main_prototype', 'red_main_development', 'red_main_maintained'] as const satisfies readonly WordCode[];
+/** The four reasons Undo is refused. */
+export const UNDO_CODES = ['undo_not_found', 'undo_already', 'undo_changed_since', 'undo_unknown_table'] as const satisfies readonly WordCode[];
 
 export function isWordCode(code: string): code is WordCode { return Object.hasOwn(T, code); }
 

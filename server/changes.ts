@@ -6,6 +6,7 @@ import type { StreamMessage } from '../shared/api.ts';
 import { OWNER_ID } from './auth.ts';
 import { transaction } from './db.ts';
 import { HttpError } from './http/errors.ts';
+import { words } from '../shared/words.ts';
 
 export type Row = Record<string, unknown>;
 
@@ -36,10 +37,10 @@ const tables = new Map<string, Undoable>();
 export function registerUndoable(table: string, how: Undoable): void { tables.set(table, how); }
 export function undoableTopic(table: string): StreamMessage['topic'] | undefined { return tables.get(table)?.topic; }
 
-export const UNDO_NOT_FOUND = 'There is nothing to undo here. It may be older than VibMngr keeps, or it was never made.';
-export const UNDO_ALREADY = 'This was already undone, so nothing was changed.';
-export const UNDO_CHANGED_SINCE = 'This was changed again after that, so undoing it now would lose the newer change. Nothing was changed.';
-export const UNDO_UNKNOWN_TABLE = 'This kind of change cannot be undone, so nothing was changed.';
+export const UNDO_NOT_FOUND = words('undo_not_found').plain;
+export const UNDO_ALREADY = words('undo_already').plain;
+export const UNDO_CHANGED_SINCE = words('undo_changed_since').plain;
+export const UNDO_UNKNOWN_TABLE = words('undo_unknown_table').plain;
 
 const text = (row: Row | null) => (row === null ? null : JSON.stringify(row));
 /** Key order never matters when two rows are compared. */
