@@ -96,6 +96,24 @@ export interface RolePayload {
 export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload;
 
 /**
+ * The whole test suite on one commit of a project's main line. Not part of JobPayload, JobKind or JOB_KINDS yet: widening
+ * those breaks the server's reading of a payload (server/engine/payload.ts, claim.ts). The server task that hands these
+ * jobs out narrows those files first and then moves 'batch' in. Until then the runner takes a RunnablePayload.
+ */
+export interface BatchPayload {
+  kind: 'batch';
+  batch_id: string;
+  project: ProjectInfo;
+  /** The main-line commit to test. */
+  sha: string;
+  /** Every one of these is run on its own, so one that fails does not hide the others. */
+  checks: CheckSpec[];
+  /** The longest one command may run. */
+  timeout_s: number;
+}
+export type RunnablePayload = JobPayload | BatchPayload;
+
+/**
  * Where a provider is and how to get in, for a build, review or role job whose provider needs it. Added when the job is
  * handed out and never stored with the job: the key stays out of the database.
  */
@@ -149,7 +167,20 @@ export interface RoleJobResult {
   limit?: { window: string; resets_at?: number; tech: string };
   detail?: string;
 }
-export type JobResult = BuildResult | ChecksResult | ReviewResult | MergeResult | RoleJobResult;
+/**
+ * What a batch job reports. `green`: every command passed. `red`: `failures` names every command that failed, with what it
+ * expected and how it ended (`exit` is null when it left no exit code). `not_run`: nothing can be said about the code
+ * (a command could not start or ran too long, the job was stopped, the commit is not on the remote, or there are no checks).
+ */
+export interface BatchFailure { cmd: string; expect: string; exit: number | null }
+export interface BatchResult {
+  outcome: 'green' | 'red' | 'not_run';
+  failures?: BatchFailure[];
+  detail?: string;
+}
+/** The most failing commands a batch result may name. */
+export const BATCH_FAILURES_MAX = 500;
+export type JobResult = BuildResult | ChecksResult | ReviewResult | MergeResult | RoleJobResult | BatchResult;
 
 /** POST /api/runner/jobs/:id/finish. A second finish for the same job is ignored. `error`: the runner itself failed. */
 export type FinishRequest = { result: JobResult } | { error: string };
@@ -209,7 +240,7 @@ function parseLimit(v: unknown): { window: string; resets_at?: number; tech: str
 const isProblem = (v: unknown): v is Problem => isObj(v) && v.ok === false && typeof v.problem === 'string';
 
 /** Checks the result a runner sends for a job of this kind, and returns only the fields the server knows. */
-export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobResult> {
+export function parseResult(kind: JobKind | 'role' | 'batch', raw: unknown): Parsed<JobResult> {
   if (!isObj(raw)) return bad('The result must be an object.');
   if (kind === 'role') {
     if (!oneOf(raw.outcome, ['ok', 'limit', 'error', 'env_failed'] as const)) return bad('The result of this role has an unknown outcome.');
@@ -224,6 +255,22 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
     if (raw.answer !== undefined) value.answer = raw.answer;
     if (raw.detail !== undefined) value.detail = raw.detail as string;
     if (limit) value.limit = limit;
+    return { ok: true, value };
+  }
+  if (kind === 'batch') {
+    if (!oneOf(raw.outcome, ['green', 'red', 'not_run'] as const)) return bad('The batch result has an unknown outcome.');
+    if (raw.detail !== undefined && !str(raw.detail, 4000)) return bad('The detail must be text.');
+    const value: BatchResult = { outcome: raw.outcome };
+    if (raw.detail !== undefined) value.detail = raw.detail as string;
+    if (raw.outcome === 'red') {
+      const list = raw.failures;
+      if (!Array.isArray(list) || list.length === 0 || list.length > BATCH_FAILURES_MAX) return bad(`A red batch must name the commands that failed, from 1 to ${BATCH_FAILURES_MAX} of them.`);
+      value.failures = [];
+      for (const f of list) {
+        if (!isObj(f) || !str(f.cmd, 4000) || !f.cmd || !str(f.expect, 4000) || !f.expect || !(f.exit === null || num(f.exit))) return bad('A failed command must have its text, what it expected and its exit code.');
+        value.failures.push({ cmd: f.cmd, expect: f.expect, exit: f.exit as number | null });
+      }
+    }
     return { ok: true, value };
   }
   if (kind === 'build') {

@@ -12,6 +12,7 @@ import { runChecks } from './checks.ts';
 import { RunnerHome, changedFiles, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, safeName } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
+import { runBatchJob } from './batch.ts';
 import { mergeAttempt } from './merge.ts';
 import { serial } from './process.ts';
 import { spawnerForRun } from './run-sandbox.ts';
@@ -20,7 +21,7 @@ import type { SandboxOptions } from './sandbox.ts';
 import { checkGuard } from '../shared/guard.ts';
 import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
 import type {
-  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, RoleJobResult, RolePayload, RunnerEvent,
+  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, RoleJobResult, RolePayload, RunnablePayload, RunnerEvent,
 } from '../shared/runner-api.ts';
 
 /** What a job may use. The runner builds one per job. */
@@ -275,12 +276,13 @@ export async function runRoleJob(env: JobEnv, p: RolePayload): Promise<RoleJobRe
 }
 
 /** Does the job. Throws only when the runner itself failed (the caller reports that as the job failing, not as the change failing). */
-export function runJob(env: JobEnv, payload: JobPayload): Promise<JobResult> {
+export function runJob(env: JobEnv, payload: RunnablePayload): Promise<JobResult> {
   switch (payload.kind) {
     case 'build': return runBuild(env, payload);
     case 'checks': return runChecksJob(env, payload);
     case 'review': return runReview(env, payload);
     case 'merge': return runMerge(env, payload);
     case 'role': return runRoleJob(env, payload);
+    case 'batch': return runBatchJob(env, payload);
   }
 }
