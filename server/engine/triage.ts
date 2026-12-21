@@ -20,7 +20,7 @@ import type { EngineContext, Outbox } from './context.ts';
 import { LIMIT_FALLBACK_MS, RETRY_AFTER_MS } from './hold.ts';
 import type { Hold } from './hold.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
-import { machineFailedInRow as sharedMachineFailedInRow } from './machine-failed.ts';
+import { latestEndedJob, machineFailedInRow as sharedMachineFailedInRow, openJobs } from './machine-failed.ts';
 import type { JobRow } from './jobs.ts';
 import { jobPriority } from './payload.ts';
 import { PM_SCHEMA, buildTriagePrompt, applyTriage, triageWords } from './roles/pm.ts';
@@ -56,7 +56,7 @@ export const pmPerson = (db: DatabaseSync, projectId: string): RolePerson => per
 
 /** How many triage jobs of the project are open (queued, or leased to a machine). */
 export function openTriageJobs(db: DatabaseSync, projectId: string): number {
-  return (db.prepare(`SELECT count(*) AS n FROM jobs WHERE project_id=? AND ${TRIAGE_JOBS} AND state IN ('queued','leased')`).get(projectId) as { n: number }).n;
+  return openJobs(db, projectId, TRIAGE_JOBS);
 }
 
 /**
@@ -100,8 +100,7 @@ export function triageHold(db: DatabaseSync, task: { id: string; project_id: str
     const given = l.resets_at !== null && l.resets_at > l.ended_at;
     later({ until: given ? l.resets_at! : l.ended_at + LIMIT_FALLBACK_MS, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: l.window ?? undefined, until: given ? timeOfDay(l.resets_at!) : undefined } } } });
   }
-  const last = db.prepare(`SELECT state, ended_at, json_extract(result,'$.outcome') AS outcome FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS}
-    AND state IN ('done','failed','lost') ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(task.id) as { state: string; ended_at: number | null; outcome: string | null } | undefined;
+  const last = latestEndedJob(db, task.id, TRIAGE_JOBS);
   if (last && last.ended_at !== null && (last.state === 'failed' || (last.state === 'done' && last.outcome === 'env_failed'))) {
     const until = last.ended_at + RETRY_AFTER_MS;
     later({ until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(until) } } } });

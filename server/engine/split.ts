@@ -26,7 +26,7 @@ import type { EngineContext, Outbox } from './context.ts';
 import { LIMIT_FALLBACK_MS, RETRY_AFTER_MS } from './hold.ts';
 import type { Hold } from './hold.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
-import { machineFailedInRow as sharedMachineFailedInRow } from './machine-failed.ts';
+import { latestEndedJob, machineFailedInRow as sharedMachineFailedInRow, openJobs } from './machine-failed.ts';
 import type { JobRow } from './jobs.ts';
 import { jobPriority } from './payload.ts';
 import { SPLIT_JOBS, SPLIT_SCHEMA, buildSplitPrompt, readSplit } from './roles/split.ts';
@@ -44,7 +44,7 @@ const splitWaiting = (n: number): PhaseSpec => ({ phase: 'held', cause: { code: 
 
 /** How many split jobs of the project are open (queued, or leased to a machine). */
 export function openSplitJobs(db: DatabaseSync, projectId: string): number {
-  return (db.prepare(`SELECT count(*) AS n FROM jobs WHERE project_id=? AND ${SPLIT_JOBS} AND state IN ('queued','leased')`).get(projectId) as { n: number }).n;
+  return openJobs(db, projectId, SPLIT_JOBS);
 }
 
 /** Is the task waiting for the product manager's split? Held, no parent, and the open wait is one of the split's own. */
@@ -56,7 +56,7 @@ export function awaitingSplit(db: DatabaseSync, task: { id: string; stage: strin
 /**
  * How many split runs of this task ended in a failure of the machine in a row, newest first, since the task was last changed:
  * a job that failed, or ended with env_failed. A usable or refused answer ends the row; a usage limit and a lost lease neither
- * add to it nor end it (the same rules as triage.ts `machineFailedInRow`).
+ * add to it nor end it (the rule is in machine-failed.ts `machineFailedInRow`).
  */
 export function splitMachineFailedInRow(db: DatabaseSync, taskId: string): number {
   return sharedMachineFailedInRow(db, taskId, SPLIT_JOBS);
@@ -67,8 +67,7 @@ export function splitMachineFailedInRow(db: DatabaseSync, taskId: string): numbe
  * the product manager's provider as a whole, which claim.ts reads from hold.ts; this is only the task's own retry.
  */
 export function splitHold(db: DatabaseSync, task: { id: string }, now: number): Hold | undefined {
-  const last = db.prepare(`SELECT state, ended_at, json_extract(result,'$.outcome') AS outcome FROM jobs WHERE task_id=? AND ${SPLIT_JOBS}
-    AND state IN ('done','failed','lost') ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(task.id) as { state: string; ended_at: number | null; outcome: string | null } | undefined;
+  const last = latestEndedJob(db, task.id, SPLIT_JOBS);
   if (!last || last.ended_at === null || !(last.state === 'failed' || (last.state === 'done' && last.outcome === 'env_failed'))) return undefined;
   const until = last.ended_at + RETRY_AFTER_MS;
   return until > now ? { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(until) } } } } : undefined;

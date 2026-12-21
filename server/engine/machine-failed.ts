@@ -23,3 +23,24 @@ export function machineFailedInRow(db: DatabaseSync, taskId: string, jobFilter: 
   }
   return n;
 }
+
+/**
+ * How many jobs of one kind of role job are open for the project: queued, or leased to a machine.
+ *
+ * `jobFilter` is the SQL fragment that picks the jobs (TRIAGE_JOBS or SPLIT_JOBS). It is a constant of the engine, never text
+ * from a person.
+ */
+export function openJobs(db: DatabaseSync, projectId: string, jobFilter: string): number {
+  return (db.prepare(`SELECT count(*) AS n FROM jobs WHERE project_id=? AND ${jobFilter} AND state IN ('queued','leased')`).get(projectId) as { n: number }).n;
+}
+
+/**
+ * The newest job of one kind of role job for this task that has ended (done, failed or lost), or undefined when none has.
+ *
+ * `jobFilter` is the SQL fragment that picks the jobs (TRIAGE_JOBS or SPLIT_JOBS). It is a constant of the engine, never text
+ * from a person.
+ */
+export function latestEndedJob(db: DatabaseSync, taskId: string, jobFilter: string): { state: string; ended_at: number | null; outcome: string | null } | undefined {
+  return db.prepare(`SELECT state, ended_at, json_extract(result,'$.outcome') AS outcome FROM jobs WHERE task_id=? AND ${jobFilter}
+    AND state IN ('done','failed','lost') ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(taskId) as { state: string; ended_at: number | null; outcome: string | null } | undefined;
+}
