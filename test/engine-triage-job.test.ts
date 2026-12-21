@@ -318,6 +318,8 @@ test('a failure of the machine is not counted either, and the next try waits 5 m
     w.c.tick(5 * MINUTE - 1000);
     assert.equal(w.claim(), null, 'not before the 5 minutes are over');
     w.c.tick(1000);
+    // Three failures of the machine in a row stop the task (test/engine-triage-env-cap.test.ts), so a change by the owner starts the row again.
+    if (i === 1) w.s.db.prepare("UPDATE tasks SET updated_at=? WHERE id='N-2'").run(w.c.now);
   }
   assert.equal(w.roleJobs().length, 4);
   assert.equal(w.roleJobs()[0].state, 'failed');

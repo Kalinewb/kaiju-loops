@@ -5,8 +5,10 @@
 //  - at most one triage job is open for a project;
 //  - a refused or unusable answer writes only an open waiting phase with its cause, and after TRIAGE_MAX_REFUSED of them in
 //    a row no job is made for the task until the task is changed (its `updated_at` moves);
-//  - a usage limit or a failure of the machine is not counted, and the next try waits (the reset time, or 5 minutes).
+//  - a usage limit or a failure of the machine is not refused, and the next try waits (the reset time, or 5 minutes); but
+//    after ENV_FAILED_CAP failures of the machine in a row no job is made for the task until it is changed either.
 import type { DatabaseSync } from 'node:sqlite';
+import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { PhaseSpec } from '../../shared/flow.ts';
 import type { RoleInfo, RoleJobResult, RolePayload, Tier, Effort } from '../../shared/runner-api.ts';
 import { record } from '../changes.ts';
@@ -66,6 +68,24 @@ export function refusedInRow(db: DatabaseSync, taskId: string): number {
   return n;
 }
 
+/**
+ * How many triage runs of this task ended in a failure of the machine in a row, newest first, since the task was last
+ * changed: a job that failed, or ended with env_failed. A usable or refused answer ends the row; a usage limit and a lost
+ * lease neither add to it nor end it.
+ */
+export function machineFailedInRow(db: DatabaseSync, taskId: string): number {
+  const rows = db.prepare(`SELECT state, result FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS} AND state IN ('done','failed')
+    AND created_at >= (SELECT updated_at FROM tasks WHERE id=?) ORDER BY created_at DESC, rowid DESC`).all(taskId, taskId) as { state: string; result: string | null }[];
+  let n = 0;
+  for (const r of rows) {
+    if (r.state === 'failed') { n++; continue; }
+    const outcome = r.result ? (JSON.parse(r.result) as { outcome?: string }).outcome : undefined;
+    if (outcome === 'env_failed') n++;
+    else if (outcome !== 'limit') break;
+  }
+  return n;
+}
+
 /** The time of day, written as hold.ts writes it, so the same wait is not recorded twice. */
 const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
@@ -96,7 +116,7 @@ export function triageHold(db: DatabaseSync, task: { id: string; project_id: str
 /** The oldest task of the project in triage that may be given to the product manager now. */
 export function nextTriageTask(db: DatabaseSync, projectId: string, now: number): TaskRow | undefined {
   const tasks = db.prepare("SELECT * FROM tasks WHERE project_id=? AND stage='triage' ORDER BY created_at, seq, id").all(projectId) as TaskRow[];
-  return tasks.find((t) => refusedInRow(db, t.id) < TRIAGE_MAX_REFUSED && !triageHold(db, t, now));
+  return tasks.find((t) => refusedInRow(db, t.id) < TRIAGE_MAX_REFUSED && machineFailedInRow(db, t.id) < ENV_FAILED_CAP && !triageHold(db, t, now));
 }
 
 /**
@@ -137,6 +157,14 @@ export function finishTriage(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
   const result = 'result' in done ? done.result : undefined;
 
   if (!result || result.outcome === 'limit' || result.outcome === 'env_failed') {
+    const failed = machineFailedInRow(db, task.id);
+    if (failed >= ENV_FAILED_CAP) {
+      // Every wait has a cause: this one says why no more tries are made, and it stays until the task is changed.
+      const last = 'error' in done ? done.error : result?.detail;
+      const stopped: PhaseSpec = { phase: 'waiting_start', cause: { code: 'triage_machine_stopped', params: { n: failed, last: last ? last.slice(0, 500) : undefined } } };
+      if (setPhase(db, task, stopped, now)) ob.add('tasks', key);
+      return;
+    }
     const hold = triageHold(db, task, now);
     if (hold && setPhase(db, task, hold.phase, now)) ob.add('tasks', key);
     return;
