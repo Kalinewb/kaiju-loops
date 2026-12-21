@@ -26,10 +26,6 @@ export interface ProjectList { projects: ProjectView[]; choices: { machines: Opt
 /** What a project without a name is called until the owner names it. */
 export const DRAFT_NAME = 'New project';
 
-const NEEDS_REPO = 'Say where the code is before you finish: add the web address of the repository, or the folder on the machine. Nothing was changed.';
-const NEEDS_NAME = 'Give the project a name before you finish. Nothing was changed.';
-const HAS_WORK = 'This project already has goals, ideas or tasks, so it was kept. Nothing was changed.';
-
 const FIELDS = ['repo_url', 'main_branch', 'release_branch', 'name', 'machine_id', 'stage', 'owner_only_paths'] as const;
 const COLUMNS = [...FIELDS, 'key', 'setup_state'] as const;
 
@@ -93,11 +89,11 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
   if (row === null) {
     // Removing it would lose what was planned or done for it.
     const used = ['tasks', 'goals', 'ideas', 'people', 'sensitive_areas'].some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id));
-    if (used) throw new HttpError(409, HAS_WORK);
+    if (used) throw refusal(409, 'project_has_work');
     try {
       db.prepare('DELETE FROM loops WHERE project_id=?').run(id);
       db.prepare('DELETE FROM projects WHERE id=?').run(id);
-    } catch { throw new HttpError(409, HAS_WORK); }
+    } catch { throw refusal(409, 'project_has_work'); }
     return;
   }
   const values = COLUMNS.map((c) => (c === 'owner_only_paths' ? JSON.stringify(row[c]) : row[c]) as SQLInputValue);
@@ -112,10 +108,13 @@ registerUndoable('projects', { topic: 'loops', read: readProject, write: writePr
 
 // ---------- the routes ----------
 
-/** Checks a change with the schema; a refusal answers with the plain text of its first problem. */
+/** Checks a change with the schema; a refusal answers with the code and wordings of its first problem. */
 function checked(db: DatabaseSync, body: unknown): SettingsChange {
   const result = validateChange('project', body, { choices: { machines: machines(db) } });
-  if (!result.ok) throw new HttpError(400, Object.values(result.errors)[0].plain);
+  if (!result.ok) {
+    const first = Object.values(result.errors)[0]; // the schema's own code and wordings, passed on as they are
+    throw new HttpError(400, first.plain, { code: first.code, tech: first.tech });
+  }
   return result.change;
 }
 
@@ -179,8 +178,8 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
     const id = c.req.param('id');
     return change(c, () => {
       const p = find(db, id);
-      if (!p.repo_url?.trim()) throw new HttpError(400, NEEDS_REPO);
-      if (!p.name.trim() || p.name === DRAFT_NAME) throw new HttpError(400, NEEDS_NAME);
+      if (!p.repo_url?.trim()) throw refusal(400, 'project_needs_repo');
+      if (!p.name.trim() || p.name === DRAFT_NAME) throw refusal(400, 'project_needs_name');
       const before = readProject(db, id)!;
       db.prepare("UPDATE projects SET setup_state='ready' WHERE id=?").run(id);
       // The key is the prefix of every task id, so it only follows the name while there are no tasks.

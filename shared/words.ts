@@ -615,6 +615,9 @@ const T = {
   ask_bad_question: { tech: () => 'ask refused: q is not waiting, merged or failed', plain: () => 'VibMngr can answer three questions so far: why tasks are waiting, what merged today and what failed today. Nothing was changed.' },
   loop_finish_hidden: { tech: () => 'loop settings refused: finish_by sent while goal is not fast', plain: () => 'A finish date only applies when the loop goes fast. Nothing was changed.' },
   loop_share_hidden: { tech: () => 'loop settings refused: week_share sent while goal is not steady', plain: () => 'A share of the week only applies when the loop goes steady. Nothing was changed.' },
+  project_has_work: { tech: () => 'project refused: it holds goals, ideas, tasks, people or sensitive areas, or its rows cannot be removed', plain: () => 'This project already has goals, ideas or tasks, so it was kept. Nothing was changed.' },
+  project_needs_repo: { tech: () => 'project finish refused: repo_url is empty', plain: () => 'Say where the code is before you finish: add the web address of the repository, or the folder on the machine. Nothing was changed.' },
+  project_needs_name: { tech: () => 'project finish refused: name is empty or still the draft name', plain: () => 'Give the project a name before you finish. Nothing was changed.' },
   // ---------- how a bisect of a red main line ends (runner/bisect.ts) ----------
   // tech: detail.  plain: none.
   no_green: { tech: (p) => text(p.detail, 'no_green'), plain: () => 'There is no earlier point where all tests passed, so the change that broke them cannot be found automatically. Nothing was taken back out.' },
@@ -700,3 +703,6 @@ export const RULES_FORM_REFUSAL_CODES = ['rule_no_wording', 'rule_person_elsewhe
 
 /** The reasons the Ask box and the loop settings routes refuse (a refused change carries the schema's own code, not one of these). */
 export const ASK_SETTINGS_REFUSAL_CODES = ['ask_bad_question', 'loop_finish_hidden', 'loop_share_hidden'] as const satisfies readonly WordCode[];
+
+/** The reasons the project routes refuse (a refused change carries the schema's own code, not one of these). */
+export const PROJECT_REFUSAL_CODES = ['project_has_work', 'project_needs_repo', 'project_needs_name'] as const satisfies readonly WordCode[];
