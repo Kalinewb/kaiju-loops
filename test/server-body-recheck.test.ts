@@ -1,11 +1,13 @@
 // A caller that is revoked or logged out while a route's JSON body is still arriving gets nothing from that route:
 // `jsonObject` asks the guard's re-check once the body is in, so no route has to remember to. Shown for the
 // preferences and for a rule; POST /api/tokens and change-password have their own cases in server-token-post-race.test.ts.
+// Also shown for a goal, a project, a question's answer, feedback and who does a task.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setup } from './helpers/server.ts';
 import type { Reply } from './helpers/server.ts';
 import { all, joinMachine, one, seedProject } from './helpers/engine.ts';
+import { addTask } from './helpers/engine.ts';
 
 type Server = ReturnType<typeof setup>;
 
@@ -43,7 +45,28 @@ function seedRule(s: Server): string {
   return 'r1';
 }
 
+/** A project with one ready task, for the routes that need no more than that. */
+function seedPlain(s: Server): void {
+  seedProject(s.db, joinMachine(s.db).machine_id);
+}
+
+/** Two tasks on hold, each with one open question whose answer puts it back in the queue. */
+function seedQuestions(s: Server): void {
+  seedPlain(s);
+  addTask(s.db, 'N-2', 2);
+  s.db.prepare("UPDATE tasks SET stage='held'").run();
+  const ask = s.db.prepare("INSERT INTO questions (id, project_id, task_id, kind, body_code, body_tech, body_plain, choices, created_at) VALUES (?,'p1',?,'limit','limit','3 attempts failed','This was tried three times.',?,1)");
+  const choices = JSON.stringify([{ label: 'Try again', action: 'retry' }]);
+  ask.run('q1', 'N-1', choices);
+  ask.run('q2', 'N-2', choices);
+}
+
+/** One text column of every row, oldest first, as one line to compare. */
+const texts = (s: Server, sql: string) => all<{ v: string }>(s.db, sql).map((r) => r.v).join(', ');
+
+// An entry with `again` names its own second request for the unrevoked case, and `ok`, the status a change answers with.
 /** The two routes the test is run against: what each sends, and how to see that it changed nothing. */
+// "The two" are the first two entries. The five after them are the plan, project, question, feedback and assign routes.
 const routes = [
   {
     name: 'PATCH /api/me/prefs',
@@ -58,6 +81,47 @@ const routes = [
     seed: seedRule,
     state: async (s: Server) => ruleLabel(s)[0],
     unchanged: 'old words', changed: 'New words',
+  },
+  {
+    name: 'POST /api/goals',
+    method: 'POST', path: () => '/api/goals', body: { title: 'First goal' },
+    ok: 201, again: { path: '/api/goals', body: { title: 'Second goal' }, changed: 'First goal, Second goal' },
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT title AS v FROM goals ORDER BY rowid'),
+    unchanged: '', changed: 'First goal',
+  },
+  {
+    name: 'PATCH /api/projects/:id',
+    method: 'PATCH', path: () => '/api/projects/p1', body: { name: 'Paper' },
+    ok: 200, again: { path: '/api/projects/p1', body: { name: 'Pencil' }, changed: 'Pencil' },
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM projects'),
+    unchanged: 'Notch', changed: 'Paper',
+  },
+  {
+    name: 'POST /api/questions/:id/answer',
+    method: 'POST', path: () => '/api/questions/q1/answer', body: { choice: 'Try again' },
+    ok: 200, again: { path: '/api/questions/q2/answer', body: { choice: 'Try again' }, changed: 'answered ready, answered ready' },
+    seed: seedQuestions,
+    state: (s: Server) => texts(s, "SELECT q.state || ' ' || t.stage AS v FROM questions q JOIN tasks t ON t.id=q.task_id ORDER BY q.id"),
+    unchanged: 'open held, open held', changed: 'answered ready, open held',
+  },
+  {
+    // Good feedback also keeps a lesson, so both tables are read.
+    name: 'POST /api/feedback',
+    method: 'POST', path: () => '/api/feedback', body: { verdict: 'good', about: { kind: 'screen', name: 'Now' }, note: 'Calm' },
+    ok: 201, again: { path: '/api/feedback', body: { verdict: 'bad', about: { kind: 'screen', name: 'Plan' }, note: 'Busy' }, changed: 'good Calm, bad Busy, lesson Calm' },
+    seed: seedPlain,
+    state: (s: Server) => texts(s, "SELECT v FROM (SELECT 1 AS part, rowid AS n, polarity || ' ' || text AS v FROM feedback UNION ALL SELECT 2, rowid, 'lesson ' || text FROM lessons) ORDER BY part, n"),
+    unchanged: '', changed: 'good Calm, lesson Calm',
+  },
+  {
+    name: 'POST /api/tasks/:id/assign',
+    method: 'POST', path: () => '/api/tasks/N-1/assign', body: { to: 'e1' },
+    ok: 200, again: { path: '/api/tasks/N-1/assign', body: { to: 'owner' }, changed: 'manual e1 1' },
+    seed: seedRule, // it adds the person the task is given to
+    state: (s: Server) => texts(s, "SELECT assign_mode || ' ' || coalesce(assignee_person_id, 'nobody') || ' ' || assignee_owner AS v FROM tasks"),
+    unchanged: 'auto nobody 0', changed: 'manual e1 0',
   },
 ];
 
@@ -95,6 +159,27 @@ for (const r of routes) {
     assert.equal(await r.state(s), r.unchanged);
     assert.equal(undoLines(s), lines);
   });
+
+  const { again } = r;
+  if (again) {
+    test(`${r.name}: a caller that is not revoked while its body is held back still gets its change`, async (t) => {
+      const s = setup(); t.after(s.close);
+      const full = await s.makeToken('full');
+      r.seed(s);
+      assert.equal(await r.state(s), r.unchanged);
+      const lines = undoLines(s);
+      const byToken = await held(s, r.method, r.path(), asToken(full), r.body).finish();
+      assert.equal(byToken.status, r.ok);
+      assert.equal(await r.state(s), r.changed);
+      assert.equal(undoLines(s), lines + 1);
+      const cookie = (await s.login()).headers.get('set-cookie')!.split(';')[0];
+      const byLogin = await held(s, r.method, again.path, { cookie }, again.body).finish();
+      assert.equal(byLogin.status, r.ok);
+      assert.equal(await r.state(s), again.changed);
+      assert.equal(undoLines(s), lines + 2);
+    });
+    continue;
+  }
 
   test(`${r.name}: a caller that is not revoked while its body is held back still gets its change`, async (t) => {
     const s = setup(); t.after(s.close);
