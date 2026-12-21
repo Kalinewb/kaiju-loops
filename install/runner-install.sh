@@ -6,7 +6,7 @@
 # Options: --join CODE (or the VIBMNGR_JOIN_CODE setting)   --server URL (or VIBMNGR_SERVER)
 #   --home DIR (the runner's folder, default ~/.local/share/vibmngr-runner)   --name NAME (how this machine is shown)
 #   --source DIR (a VibMngr folder to install from instead of downloading)   --dry-run (say what would happen, change nothing)
-#   --node PATH --git PATH --curl PATH --tar PATH --systemctl PATH --unit-dir DIR (stand-ins for tools and folders)
+#   --node PATH --git PATH --curl PATH --tar PATH --systemctl PATH --loginctl PATH --unit-dir DIR (stand-ins for tools and folders)
 # The join code and the token are never printed and never written to a log or to the service file.
 set -u
 umask 077
@@ -18,9 +18,23 @@ fail() { # fail "what happened" "what to do"
   exit 1
 }
 
+usage() { # The help lives here, not in the file's comments, so it also works when the script is piped to bash.
+  cat <<'HELPEOF'
+Installs the VibMngr runner for the current user and joins it to a server, in one command:
+  curl -fsSL https://<server>/install-runner.sh | bash -s -- --join CODE
+Safe to run again: it updates the files, keeps the token it already has and restarts the service.
+
+Options: --join CODE (or the VIBMNGR_JOIN_CODE setting)   --server URL (or VIBMNGR_SERVER)
+  --home DIR (the runner's folder, default ~/.local/share/vibmngr-runner)   --name NAME (how this machine is shown)
+  --source DIR (a VibMngr folder to install from instead of downloading)   --dry-run (say what would happen, change nothing)
+  --node PATH --git PATH --curl PATH --tar PATH --systemctl PATH --loginctl PATH --unit-dir DIR (stand-ins for tools and folders)
+The join code and the token are never printed and never written to a log or to the service file.
+HELPEOF
+}
+
 JOIN="${VIBMNGR_JOIN_CODE:-}"; SERVER="${VIBMNGR_SERVER:-}"; HOME_DIR="${VIBMNGR_RUNNER_HOME:-}"; NAME=""; SOURCE=""; DRY=0
 NODE="${VIBMNGR_NODE:-node}"; GIT="${VIBMNGR_GIT:-git}"; CURL="${VIBMNGR_CURL:-curl}"; TAR="${VIBMNGR_TAR:-tar}"
-SYSTEMCTL="${VIBMNGR_SYSTEMCTL:-systemctl}"; UNIT_DIR="${VIBMNGR_UNIT_DIR:-}"
+SYSTEMCTL="${VIBMNGR_SYSTEMCTL:-systemctl}"; LOGINCTL="${VIBMNGR_LOGINCTL:-loginctl}"; UNIT_DIR="${VIBMNGR_UNIT_DIR:-}"
 
 need_value() { [ "$2" -ge 2 ] || fail "$1 needs a value after it." "Write it like this: $1 VALUE"; }
 while [ $# -gt 0 ]; do
@@ -28,15 +42,15 @@ while [ $# -gt 0 ]; do
     --join=*) JOIN="${1#*=}"; shift ;;       --server=*) SERVER="${1#*=}"; shift ;;   --home=*) HOME_DIR="${1#*=}"; shift ;;
     --name=*) NAME="${1#*=}"; shift ;;       --source=*) SOURCE="${1#*=}"; shift ;;   --node=*) NODE="${1#*=}"; shift ;;
     --git=*) GIT="${1#*=}"; shift ;;         --curl=*) CURL="${1#*=}"; shift ;;       --tar=*) TAR="${1#*=}"; shift ;;
-    --systemctl=*) SYSTEMCTL="${1#*=}"; shift ;; --unit-dir=*) UNIT_DIR="${1#*=}"; shift ;;
+    --systemctl=*) SYSTEMCTL="${1#*=}"; shift ;; --loginctl=*) LOGINCTL="${1#*=}"; shift ;; --unit-dir=*) UNIT_DIR="${1#*=}"; shift ;;
     --join) need_value "$1" $#; JOIN="$2"; shift 2 ;;     --server) need_value "$1" $#; SERVER="$2"; shift 2 ;;
     --home) need_value "$1" $#; HOME_DIR="$2"; shift 2 ;; --name) need_value "$1" $#; NAME="$2"; shift 2 ;;
     --source) need_value "$1" $#; SOURCE="$2"; shift 2 ;; --node) need_value "$1" $#; NODE="$2"; shift 2 ;;
     --git) need_value "$1" $#; GIT="$2"; shift 2 ;;       --curl) need_value "$1" $#; CURL="$2"; shift 2 ;;
     --tar) need_value "$1" $#; TAR="$2"; shift 2 ;;       --systemctl) need_value "$1" $#; SYSTEMCTL="$2"; shift 2 ;;
-    --unit-dir) need_value "$1" $#; UNIT_DIR="$2"; shift 2 ;;
+    --unit-dir) need_value "$1" $#; UNIT_DIR="$2"; shift 2 ;; --loginctl) need_value "$1" $#; LOGINCTL="$2"; shift 2 ;;
     --dry-run|-n) DRY=1; shift ;;
-    -h|--help) sed -n '2,11p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) fail "I do not know the option \"$1\"." "Use the line from \"Add a machine\" in VibMngr as it is. It has only --join and --server." ;;
   esac
 done
@@ -147,6 +161,10 @@ chmod 600 "$TOKEN" || fail "I could not make the token private." "Run: chmod 600
 
 # The service: no code and no token in it, the runner reads its own token file.
 mkdir -p "$UNIT_DIR" || fail "I could not make the folder $UNIT_DIR." "Check that you may write there."
+# systemd expands $ and \ inside a command line: write each doubled so the value arrives as it is.
+unit_escape() { local v="$1"; v="${v//\\/\\\\}"; v="${v//\$/\$\$}"; printf '%s' "$v"; }
+U_NODE="$(unit_escape "$NODE_PATH_FULL")"; U_APP="$(unit_escape "$APP")"; U_SERVER="$(unit_escape "$SERVER")"
+U_HOME="$(unit_escape "$HOME_DIR")"; U_NAME="$(unit_escape "$NAME")"
 cat > "$UNIT.tmp" <<UNITEOF
 [Unit]
 Description=VibMngr runner
@@ -154,7 +172,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart="$NODE_PATH_FULL" "$APP/runner/index.ts" --server "$SERVER" --home "$HOME_DIR" --name "$NAME"
+ExecStart="$U_NODE" "$U_APP/runner/index.ts" --server "$U_SERVER" --home "$U_HOME" --name "$U_NAME"
 Restart=always
 RestartSec=5
 
@@ -162,10 +180,20 @@ RestartSec=5
 WantedBy=default.target
 UNITEOF
 mv "$UNIT.tmp" "$UNIT" || fail "I could not write the service file $UNIT." "Check that you may write there."
+# Without "linger" the user's services stop when the user logs out.
+keep_after_logout() {
+  local who="${USER:-$(id -un 2>/dev/null)}" state=""
+  if have "$LOGINCTL"; then
+    state="$("$LOGINCTL" show-user "$who" -p Linger 2>/dev/null)"
+    if [ "$state" = "Linger=yes" ]; then say "The runner keeps running after you log out."; return 0; fi
+    if "$LOGINCTL" enable-linger "$who" >/dev/null 2>&1; then say "I turned on keeping the runner running after you log out."; return 0; fi
+  fi
+  say "The runner will stop when you log out. To keep it running, run this once: loginctl enable-linger $who"
+}
 if have "$SYSTEMCTL"; then
   if "$SYSTEMCTL" --user daemon-reload && "$SYSTEMCTL" --user enable vibmngr-runner.service && "$SYSTEMCTL" --user restart vibmngr-runner.service; then
     say "The runner is running and starts again after a restart of your session."
-    say "To keep it running when you are logged out, run once: loginctl enable-linger \$USER"
+    keep_after_logout
   else
     fail "The service is written but would not start." "Run: systemctl --user status vibmngr-runner.service  (it says why). Then run the same line again."
   fi
