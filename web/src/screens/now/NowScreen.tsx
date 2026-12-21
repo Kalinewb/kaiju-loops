@@ -110,6 +110,13 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
       else toast(reply.note.plain);
     } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); } // Refused: the task may have moved on, or it is being added to the project right now.
   });
+  const start = () => once(async () => {
+    try {
+      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/start`, {});
+      if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
+      else toast(reply.note.plain);
+    } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); }
+  });
   const feedback = (verdict: 'good' | 'bad') => once(async () => {
     try {
       const { reply, changeId } = await api.sendFeedback({ verdict, about: { kind: 'task', id } }) as { reply: { text: string }; changeId: string | undefined };
@@ -124,7 +131,8 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
     <Detail task={data} onClose={onClose} onFeedback={feedback}
       {...(ended ? {} : { onAssign: (to: string) => { void assign(to); }, onHint: (text: string) => { void hint(text); } })}
       {...(data.stage === 'ready' ? { onTop: () => { void top(); } } : {})}
-      {...(STOPPABLE.includes(data.stage) ? { onStop: () => { void stop(); } } : {})} />
+      {...(STOPPABLE.includes(data.stage) ? { onStop: () => { void stop(); } } : {})}
+      {...(data.stage === 'held' ? { onStart: () => { void start(); } } : {})} />
   );
 }
 

@@ -24,6 +24,8 @@ export interface DetailActions {
   onHint?: (text: string) => void;
   onTop?: () => void;
   onStop?: () => void;
+  /** Puts a held task back in the queue. */
+  onStart?: () => void;
   onLog?: () => void;
   onFeedback?: (verdict: 'good' | 'bad') => void;
 }
@@ -54,7 +56,7 @@ function Hint({ onHint }: { onHint: (text: string) => void }) {
   );
 }
 
-function Body({ task, onAssign, onHint, onTop, onStop, onLog, onFeedback }: { task: TaskDetail } & Omit<DetailActions, 'onClose'>) {
+function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, onFeedback }: { task: TaskDetail } & Omit<DetailActions, 'onClose'>) {
   const simple = useMode() === 'simple';
   const say = (w: Wording) => (simple ? w.plain : w.tech);
   const [hinting, setHinting] = useState(false);
@@ -101,11 +103,12 @@ function Body({ task, onAssign, onHint, onTop, onStop, onLog, onFeedback }: { ta
           <p className="text-mut">{say(task.reason)}</p>
         </div>
       )}
-      {(onHint || onTop || onLog || onStop) && (
+      {(onHint || onTop || onLog || onStop || onStart) && (
         <div className="flex flex-wrap gap-2">
           {onHint && <Button aria-expanded={hinting} onClick={() => setHinting(!hinting)}>Give a hint</Button>}
           {onTop && <Button onClick={() => onTop()}>Move to top</Button>}
           {onLog && <Button onClick={() => onLog()}>Open the log</Button>}
+          {onStart && <Button className="ml-auto" onClick={() => onStart()}>Start</Button>}
           {onStop && <Button variant="danger" className="ml-auto" onClick={() => onStop()}>Stop</Button>}
         </div>
       )}
