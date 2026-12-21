@@ -92,7 +92,7 @@ export function storeEvents(ctx: EngineContext, machineId: string, jobId: string
     if (!p.ok) throw refusal(400, 'runner_event_bad', {}, { problem: p.problem });
     checked.push(p.value);
   }
-  return inTransaction(ctx, () => {
+  return inTransaction(ctx, (ob) => {
     // The person whose work it was: the attempt's, or, for a role job, the one its payload names (when they are still there).
     const attempt = job.attempt_id ? db.prepare('SELECT person_id FROM attempts WHERE id=?').get(job.attempt_id) as { person_id: string | null } | undefined
       : job.kind === 'role' ? db.prepare("SELECT p.id AS person_id FROM people p WHERE p.id = json_extract(?, '$.person_id')").get(job.payload) as { person_id: string | null } | undefined : undefined;
@@ -116,6 +116,7 @@ export function storeEvents(ctx: EngineContext, machineId: string, jobId: string
       }
       // `progress` only shows the machine is alive. It is not kept.
     }
+    if (stored > 0) ob.add('events');
     return stored;
   });
 }
