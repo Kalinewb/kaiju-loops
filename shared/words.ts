@@ -239,7 +239,7 @@ const T = {
   // The question asked when a task used up its tries and could not be split. tech: n, last, detail.  plain: n, reason (the refusal's own plain text).
   question_cannot_split: {
     tech: (p) => `attempt cap reached after ${count(p.n) ?? '?'} counted attempts${p.last ? `; last: ${text(p.last, '')}` : ''}; split not possible${p.detail ? `: ${text(p.detail, '')}` : ''}`,
-    plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working, and the product manager could not cut it into smaller parts either.${text(p.reason, '') ? ` ${text(p.reason, '')}` : ''} Tell them what to try next, or drop the task.`,
+    plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working, and splitting it into smaller parts did not work either.${text(p.reason, '') ? ` ${text(p.reason, '')}` : ''} Tell them what to try next, or drop the task.`,
   },
   waiting_tests: {
     tech: (p) => `waiting for the tests${count(p.ahead) === undefined ? '' : ` · ${count(p.ahead)} ahead`}${count(p.minutes) === undefined ? '' : ` · ${Math.round(count(p.minutes)!)} min`}`,
