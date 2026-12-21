@@ -22,6 +22,7 @@ import { PHASES } from '../server/migrations/001-first.ts';
 const SCHEMA_HASHES: Record<number, string> = {
   1: '4aa79d326a52cfc484d81ce99ca5d04f085d8b312b6ed960d07030803ea78915',
   2: '89fd9ff35d5bff5f71cd4d025955f2abe39dca21fff7d3f44d60c04128256c82',
+  3: '128b52ebeba2877e58a0b8eeeba1eba915234b5b1512cda9095ebdd1fa614654',
 };
 
 interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
@@ -57,6 +58,39 @@ const UPGRADES: Record<number, UpgradeCase> = {
         { name: 'Notch', protected_paths: '[]', test_paths: '[]', append_only_paths: '[]' });
       assert.deepEqual({ ...one("SELECT title, allow_paths, owner_allow_paths FROM tasks WHERE id='N-1'") },
         { title: 'First task', allow_paths: '[]', owner_allow_paths: '[]' });
+    },
+  },
+  // Version 2: a queued, a leased and a done job, a model run and a check run that point at jobs. Version 3 rebuilds the
+  // jobs table, so every job and every row that refers to one must come through with its values.
+  2: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000);
+        INSERT INTO tasks (id, project_id, seq, title, stage, stage_since, checks, created_at, updated_at)
+          VALUES ('N-1', 'p1', 1, 'First task', 'ready', 1000, '[{"cmd":"npm test","expect":"exit0"}]', 1000, 1000);
+        INSERT INTO attempts (id, task_id, n, started_at) VALUES ('a1', 'N-1', 1, 1000);
+        INSERT INTO jobs (id, kind, task_id, attempt_id, project_id, machine_id, priority, payload, state, lease_until, created_at, started_at, ended_at, result)
+          VALUES ('j-queued', 'build', 'N-1', 'a1', 'p1', 'm1', 2, '{"n":1}', 'queued', NULL, 1100, NULL, NULL, NULL),
+                 ('j-leased', 'checks', 'N-1', 'a1', 'p1', 'm1', 1, '{"n":2}', 'leased', 5000, 1200, 1300, NULL, NULL),
+                 ('j-done', 'batch', NULL, NULL, 'p1', NULL, 0, '{}', 'done', NULL, 1400, 1500, 1600, '{"ok":true}');
+        INSERT INTO model_runs (id, job_id, attempt_id, task_id, project_id, role, started_at, state)
+          VALUES ('mr1', 'j-leased', 'a1', 'N-1', 'p1', 'builder', 1300, 'ok');
+        INSERT INTO check_runs (id, job_id, attempt_id, layer, cmd, ok)
+          VALUES ('cr1', 'j-done', NULL, 'full', 'npm test', 1);
+      `);
+    },
+    check(db) {
+      const rows = (sql: string) => db.prepare(sql).all().map((r) => ({ ...r }));
+      assert.deepEqual(rows('SELECT * FROM jobs ORDER BY id'), [
+        { id: 'j-done', kind: 'batch', task_id: null, attempt_id: null, project_id: 'p1', machine_id: null, priority: 0, payload: '{}', state: 'done', lease_until: null, created_at: 1400, started_at: 1500, ended_at: 1600, result: '{"ok":true}' },
+        { id: 'j-leased', kind: 'checks', task_id: 'N-1', attempt_id: 'a1', project_id: 'p1', machine_id: 'm1', priority: 1, payload: '{"n":2}', state: 'leased', lease_until: 5000, created_at: 1200, started_at: 1300, ended_at: null, result: null },
+        { id: 'j-queued', kind: 'build', task_id: 'N-1', attempt_id: 'a1', project_id: 'p1', machine_id: 'm1', priority: 2, payload: '{"n":1}', state: 'queued', lease_until: null, created_at: 1100, started_at: null, ended_at: null, result: null },
+      ]);
+      assert.deepEqual(rows("SELECT id, job_id, role, started_at FROM model_runs"), [{ id: 'mr1', job_id: 'j-leased', role: 'builder', started_at: 1300 }]);
+      assert.deepEqual(rows("SELECT id, job_id, layer, cmd, ok FROM check_runs"), [{ id: 'cr1', job_id: 'j-done', layer: 'full', cmd: 'npm test', ok: 1 }]);
+      // Version 3: the job table now takes the bisect kind.
+      db.exec("INSERT INTO jobs (id, kind, project_id, created_at) VALUES ('j-bisect', 'bisect', 'p1', 2000)");
     },
   },
 };

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import * as first from './001-first.ts';
 import * as guardPaths from './002-guard-paths.ts';
+import * as jobKindBisect from './003-job-kind-bisect.ts';
 
 export interface Migration { version: number; name: string; up: (db: DatabaseSync) => void }
 
@@ -12,6 +13,7 @@ export interface Migration { version: number; name: string; up: (db: DatabaseSyn
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'first', up: first.up },
   { version: 2, name: 'guard-paths', up: guardPaths.up },
+  { version: 3, name: 'job-kind-bisect', up: jobKindBisect.up },
 ];
 
 export const LATEST_VERSION: number = MIGRATIONS.length;
