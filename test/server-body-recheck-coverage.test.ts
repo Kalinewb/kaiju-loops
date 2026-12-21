@@ -1,0 +1,249 @@
+// No route that reads a JSON body may skip the "revoked while sending" check, and a new one cannot skip it unnoticed.
+// Part one reads the server's source: every write route (post, patch, put, delete) whose handler calls `jsonObject` or
+// `optionalBody` must be proved by a case below, proved by the table in server-body-recheck.test.ts, or be on the EXEMPT
+// list with its reason. Part two is the case for each route that is not exempt and not in that table: a request whose
+// body is held back, the token revoked (or the login ended), then the body sent: nothing changes and the answer is 401.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { setup } from './helpers/server.ts';
+import type { Reply } from './helpers/server.ts';
+import { all, joinMachine, one, seedProject } from './helpers/engine.ts';
+
+type Server = ReturnType<typeof setup>;
+
+const BAD_TOKEN = 'This access token is not valid. It may have been revoked or mistyped. Make a new one in the app.';
+const LOG_IN = 'Please log in.';
+const settle = () => new Promise((r) => setTimeout(r, 50));
+
+/** Routes that read a body and are not shown here, each with why. A route is matched by "METHOD /path". */
+const EXEMPT: Record<string, string> = {
+  'POST /api/runner/join': 'a machine joining spends a join code; it has no caller to revoke',
+  'POST /api/runner/hello': 'checked by the runner token and covered by the runner route tests',
+  'POST /api/runner/heartbeat': 'checked by the runner token and covered by the runner route tests',
+  'POST /api/runner/claim': 'checked by the runner token and covered by the runner route tests',
+  'POST /api/runner/jobs/:id/events': 'checked by the runner token and covered by the runner route tests',
+  'POST /api/runner/jobs/:id/finish': 'checked by the runner token and covered by the runner route tests',
+};
+
+// ---- Part one: the scanner ----
+
+interface Source { file: string; text: string }
+const REGISTRATION = /app\.(post|patch|put|delete)\(\s*'([^']+)'/g;
+
+/** Every "METHOD /path" in the sources whose handler (the text up to the next registration) reads a body. */
+function bodyRoutes(sources: Source[]): string[] {
+  const found: string[] = [];
+  for (const { text } of sources) {
+    const any = [...text.matchAll(/app\.(get|post|patch|put|delete)\(\s*'[^']+'/g)];
+    for (const m of text.matchAll(REGISTRATION)) {
+      const next = any.find((a) => a.index! > m.index!);
+      const handler = text.slice(m.index!, next?.index ?? text.length);
+      if (/\b(jsonObject|optionalBody)\(/.test(handler)) found.push(`${m[1].toUpperCase()} ${m[2]}`);
+    }
+  }
+  return found;
+}
+
+function serverSources(): Source[] {
+  const files = [...readdirSync('server/routes').filter((f) => f.endsWith('.ts')).map((f) => `server/routes/${f}`), 'server/app.ts'];
+  return files.map((file) => ({ file, text: readFileSync(file, 'utf8') }));
+}
+
+/** The routes the first test file proves in its table: read from its `name: 'METHOD /path'` lines. */
+const inTable = (): string[] =>
+  [...readFileSync('test/server-body-recheck.test.ts', 'utf8').matchAll(/name: '((?:POST|PATCH|PUT|DELETE) [^']+)'/g)].map((m) => m[1]);
+
+/** What is proved, and what is not: the routes found that no case and no exemption names. */
+const unproved = (sources: Source[], mine: string[]) => bodyRoutes(sources).filter((r) => !mine.includes(r) && !(r in EXEMPT) && !inTable().includes(r));
+
+// ---- Part two: the cases ----
+
+function held(s: Server, method: string, path: string, headers: Record<string, string>, body: unknown) {
+  let send!: () => void;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      send = () => { controller.enqueue(new TextEncoder().encode(JSON.stringify(body))); controller.close(); };
+    },
+  });
+  const answer: Promise<Reply> = Promise.resolve(s.app.request(path, {
+    method,
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': '192.168.1.5', 'x-forwarded-proto': 'http', ...headers },
+    body: stream,
+    duplex: 'half',
+  } as RequestInit)).then(s.read);
+  return { finish: async () => { await settle(); send(); return answer; } };
+}
+
+const asToken = (token: string) => ({ authorization: `Bearer ${token}` });
+const undoLines = (s: Server) => one<{ n: number }>(s.db, 'SELECT count(*) AS n FROM changes').n;
+const texts = (s: Server, sql: string) => all<{ v: string }>(s.db, sql).map((r) => r.v).join(', ');
+
+function seedPlain(s: Server): void { seedProject(s.db, joinMachine(s.db).machine_id); }
+
+/** A project with an engineer e1 and two rules, r1 then r2. */
+function seedRules(s: Server): void {
+  seedPlain(s);
+  s.db.prepare("INSERT INTO people (id, project_id, template, name) VALUES ('e1','p1','engineer','Engineer 1')").run();
+  const rule = s.db.prepare("INSERT INTO assign_rules (id, project_id, sort, match, person_id, then_person_id, label_tech, label_plain) VALUES (?,'p1',?,'{}','e1',NULL,'tech',?)");
+  rule.run('r1', 1, 'First rule');
+  rule.run('r2', 2, 'Second rule');
+}
+
+function seedGoals(s: Server): void {
+  seedPlain(s);
+  const goal = s.db.prepare("INSERT INTO goals (id, project_id, rank, title, created_at) VALUES (?,'p1',?,?,1)");
+  goal.run('g1', 1, 'First goal');
+  goal.run('g2', 2, 'Second goal');
+}
+
+function seedIdea(s: Server): void {
+  seedPlain(s);
+  s.db.prepare("INSERT INTO ideas (id, project_id, text, created_at) VALUES ('i1','p1','Dark mode',1)").run();
+}
+
+const routes = [
+  {
+    name: 'POST /api/projects/:project/people', method: 'POST', path: '/api/projects/p1/people',
+    body: { name: 'Ada', job_line: 'Builds things', template: 'engineer' }, ok: 201,
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM people ORDER BY rowid'),
+    unchanged: '', changed: 'Ada',
+  },
+  {
+    name: 'PATCH /api/people/:id', method: 'PATCH', path: '/api/people/e1', body: { name: 'Renamed' }, ok: 200,
+    seed: seedRules,
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM people'),
+    unchanged: 'Engineer 1', changed: 'Renamed',
+  },
+  {
+    name: 'POST /api/projects/:project/rules', method: 'POST', path: '/api/projects/p1/rules',
+    body: { personId: 'e1', labelTech: 'tech', labelPlain: 'Third rule' }, ok: 201,
+    seed: seedRules,
+    state: (s: Server) => texts(s, 'SELECT label_plain AS v FROM assign_rules ORDER BY sort'),
+    unchanged: 'First rule, Second rule', changed: 'First rule, Second rule, Third rule',
+  },
+  {
+    name: 'POST /api/rules/:id/move', method: 'POST', path: '/api/rules/r1/move', body: { to: 2 }, ok: 200,
+    seed: seedRules,
+    state: (s: Server) => texts(s, 'SELECT id AS v FROM assign_rules ORDER BY sort'),
+    unchanged: 'r1, r2', changed: 'r2, r1',
+  },
+  {
+    name: 'PATCH /api/loops/:project/settings', method: 'PATCH', path: '/api/loops/p1/settings', body: { engineers_max: 4 }, ok: 200,
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT engineers_max AS v FROM loops'),
+    unchanged: '2', changed: '4',
+  },
+  {
+    name: 'PATCH /api/goals/:id', method: 'PATCH', path: '/api/goals/g1', body: { title: 'Renamed goal' }, ok: 200,
+    seed: seedGoals,
+    state: (s: Server) => texts(s, 'SELECT title AS v FROM goals ORDER BY rank'),
+    unchanged: 'First goal, Second goal', changed: 'Renamed goal, Second goal',
+  },
+  {
+    name: 'POST /api/goals/:id/move', method: 'POST', path: '/api/goals/g2/move', body: { dir: 'up' }, ok: 200,
+    seed: seedGoals,
+    state: (s: Server) => texts(s, 'SELECT id AS v FROM goals ORDER BY rank'),
+    unchanged: 'g1, g2', changed: 'g2, g1',
+  },
+  {
+    name: 'POST /api/tasks/:id/top', method: 'POST', path: '/api/tasks/N-1/top', body: {}, ok: 200,
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT queue_pin AS v FROM tasks'),
+    unchanged: '0', changed: '1',
+  },
+  {
+    name: 'POST /api/ideas/:id/shape', method: 'POST', path: '/api/ideas/i1/shape', body: {}, ok: 200,
+    seed: seedIdea,
+    state: (s: Server) => texts(s, "SELECT state || ' ' || (SELECT count(*) FROM tasks) AS v FROM ideas"),
+    unchanged: 'new 1', changed: 'shaping 2',
+  },
+  {
+    name: 'POST /api/projects', method: 'POST', path: '/api/projects', body: { name: 'Paper' }, ok: 201,
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM projects ORDER BY rowid'),
+    unchanged: 'Notch', changed: 'Notch, Paper',
+  },
+  {
+    name: 'POST /api/ideas', method: 'POST', path: '/api/ideas', body: { text: 'Export as CSV' }, ok: 201,
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT text AS v FROM ideas'),
+    unchanged: '', changed: 'Export as CSV',
+  },
+];
+
+test('every route that reads a JSON body is proved here, in the first file, or exempt with a reason', () => {
+  const sources = serverSources();
+  const found = bodyRoutes(sources);
+  assert.ok(found.length >= 20, `the scan found only ${found.length} routes; has the way routes are registered changed?`);
+  const missing = unproved(sources, routes.map((r) => r.name));
+  assert.deepEqual(missing, [], `these routes read a body and are neither proved nor exempt: ${missing.join('; ')}`);
+});
+
+test('every exempt route still exists, and has a reason', () => {
+  const found = bodyRoutes(serverSources());
+  for (const [route, reason] of Object.entries(EXEMPT)) {
+    assert.ok(found.includes(route), `${route} is exempt but no longer reads a body: remove it from EXEMPT`);
+    assert.ok(reason.length > 10, `${route} needs a one-line reason`);
+  }
+  for (const r of routes) assert.ok(found.includes(r.name), `${r.name} has a case here but no longer reads a body`);
+});
+
+test('the scan reports a body-reading route nobody proved (a fake source line is added)', () => {
+  const fake: Source = { file: 'server/routes/fake.ts', text: "app.post('/api/fake/thing', async (c) => {\n  const body = await jsonObject(c);\n});\napp.get('/api/fake/read', (c) => c.json({}));" };
+  const missing = unproved([...serverSources(), fake], routes.map((r) => r.name));
+  assert.deepEqual(missing, ['POST /api/fake/thing']);
+  const optional: Source = { file: 'server/routes/fake.ts', text: "app.delete('/api/fake/:id', async (c) => { await optionalBody(c); });" };
+  assert.deepEqual(unproved([optional], []), ['DELETE /api/fake/:id']);
+  // A write route that reads no body is not asked for.
+  assert.deepEqual(unproved([{ file: 'x.ts', text: "app.post('/api/fake/none', (c) => c.json({}));" }], []), []);
+});
+
+for (const r of routes) {
+  test(`${r.name}: a full token revoked while its body is held back changes nothing`, async (t) => {
+    const s = setup(); t.after(s.close);
+    await s.login();
+    r.seed(s);
+    const victim = (await s.call('POST', '/api/tokens', { name: 'victim', scope: 'full' })).json.token as string;
+    const id = (await s.call('GET', '/api/tokens')).json.find((x: any) => x.name === 'victim').id as string;
+    assert.equal(await r.state(s), r.unchanged);
+    const lines = undoLines(s);
+    const post = held(s, r.method, r.path, asToken(victim), r.body);
+    await settle();
+    assert.equal((await s.call('DELETE', `/api/tokens/${id}`)).status, 200);
+    const answer = await post.finish();
+    assert.equal(answer.status, 401);
+    assert.equal(answer.json.error, BAD_TOKEN);
+    assert.equal(await r.state(s), r.unchanged);
+    assert.equal(undoLines(s), lines);
+  });
+
+  test(`${r.name}: a browser login that logs out while its body is held back changes nothing`, async (t) => {
+    const s = setup(); t.after(s.close);
+    const cookie = (await s.login()).headers.get('set-cookie')!.split(';')[0];
+    r.seed(s);
+    const lines = undoLines(s);
+    const post = held(s, r.method, r.path, { cookie }, r.body);
+    await settle();
+    assert.equal((await s.call('POST', '/api/auth/logout')).status, 200);
+    const answer = await post.finish();
+    assert.equal(answer.status, 401);
+    assert.equal(answer.json.error, LOG_IN);
+    await s.login();
+    assert.equal(await r.state(s), r.unchanged);
+    assert.equal(undoLines(s), lines);
+  });
+
+  test(`${r.name}: a caller that is not revoked while its body is held back still gets its change`, async (t) => {
+    const s = setup(); t.after(s.close);
+    const full = await s.makeToken('full');
+    r.seed(s);
+    assert.equal(await r.state(s), r.unchanged);
+    const lines = undoLines(s);
+    const answer = await held(s, r.method, r.path, asToken(full), r.body).finish();
+    assert.equal(answer.status, r.ok, JSON.stringify(answer.json));
+    assert.equal(await r.state(s), r.changed);
+    assert.equal(undoLines(s), lines + 1);
+  });
+}
