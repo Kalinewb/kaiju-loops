@@ -19,6 +19,8 @@ export interface TaskDetail extends Pick<BoardCard, 'id' | 'stage' | 'priority' 
   assigned: string;
   /** Why it is assigned that way. */
   reason: Words;
+  /** The id of the newest job of this task, the one GET /api/jobs/:id/log reads; left out when the task has no job yet. */
+  logJob?: string;
 }
 
 export interface Step { key: ColumnKey; name: string; state: 'done' | 'current' | 'todo' }

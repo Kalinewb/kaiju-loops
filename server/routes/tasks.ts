@@ -60,11 +60,13 @@ export function readTaskDetail(ctx: EngineContext, id: string): TaskDetail | nul
   const reason = t.assignee_owner ? say('assign_owner')
     : recorded(t.assign_code, t.assign_tech, t.assign_plain)
       ?? { tech: 'not assigned yet', plain: 'Nobody has this task yet. The lead picks someone when it is its turn.' };
+  const logJob = (db.prepare('SELECT id FROM jobs WHERE task_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(id) as { id: string } | undefined)?.id;
   return {
     id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: taskStatus(db, id, ctx.now())!,
     ...(problem && { problem }), attempts, assignees: assigneesOf(db, t),
     assigned: t.assignee_owner ? 'owner' : t.assign_mode === 'manual' && t.assignee_person_id ? t.assignee_person_id : 'auto',
     reason,
+    ...(logJob && { logJob }),
   };
 }
 
