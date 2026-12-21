@@ -11,6 +11,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { giveTeamIfNone, teamIsUntouched } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
@@ -88,7 +89,9 @@ function readProject(db: DatabaseSync, id: string): Row | null {
 function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
   if (row === null) {
     // Removing it would lose what was planned or done for it.
-    const used = ['tasks', 'goals', 'ideas', 'people', 'sensitive_areas'].some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id));
+    // The team its preset gave, with nothing changed, is not work: finishing the setup makes it again.
+    const used = ['tasks', 'goals', 'ideas', 'people', 'sensitive_areas']
+      .some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id) && !(t === 'people' && teamIsUntouched(db, id)));
     if (used) throw refusal(409, 'project_has_work');
     try {
       db.prepare('DELETE FROM loops WHERE project_id=?').run(id);
@@ -186,6 +189,8 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
       if (!db.prepare('SELECT 1 FROM tasks WHERE project_id=?').get(id)) {
         db.prepare('UPDATE projects SET key=? WHERE id=?').run(uniqueKey(db, p.name, id), id);
       }
+      // The loop's team: the people of its preset, only when it has none (Undo leaves them, so finishing again adds nobody).
+      giveTeamIfNone(db, id);
       const after = readProject(db, id)!;
       return { id, changeId: JSON.stringify(before) === JSON.stringify(after) ? null : log(c, id, before) };
     });
