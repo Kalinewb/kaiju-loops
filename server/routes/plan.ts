@@ -5,11 +5,13 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
+import type { PhaseSpec } from '../../shared/flow.ts';
 import type { Words } from '../../shared/api.ts';
 import type { Changed, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../shared/plan.ts';
 import { compareTasks } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import { words } from '../../shared/words.ts';
+import { setPhase } from '../engine/apply.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
@@ -32,6 +34,9 @@ const NO_PROJECTS = 'Add a project first, then press "Shape it" again. Nothing w
 const GOAL_IN_USE = 'Tasks already serve this goal, so it was left on the plan. Nothing was changed.';
 const WORK_STARTED = 'Work has already started on this idea, so it was left as it is. Nothing was changed.';
 const CANNOT_RESTORE = 'This cannot be put back, because newer work has taken its place. Nothing was changed.';
+
+/** A new task in triage waits for the product manager; the wait ends when the product manager takes it. */
+const WAITING_PM: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_pm', params: {} } };
 
 const note = (code: string, tech: string, plain: string) => ({ code, tech, plain });
 
@@ -181,12 +186,17 @@ function writeShape(db: DatabaseSync, ideaId: string, row: Row): void {
   if (now && !then) {
     if (db.prepare('SELECT 1 FROM task_deps WHERE dep_id=? OR task_id=?').get(String(now.id), String(now.id))) throw new HttpError(409, WORK_STARTED);
     // Anything recorded about the task (a job, an attempt, an event) still points at it, and SQLite refuses.
-    try { db.prepare('DELETE FROM tasks WHERE id=?').run(String(now.id)); }
+    // The wait recorded when it was shaped goes with it; any other phase means work started, and the delete is refused.
+    try {
+      db.prepare("DELETE FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code='waiting_pm'").run(String(now.id));
+      db.prepare('DELETE FROM tasks WHERE id=?').run(String(now.id));
+    }
     catch { throw new HttpError(409, WORK_STARTED); }
   } else if (then && !now) {
     const columns = Object.keys(then);
     try {
       db.prepare(`INSERT INTO tasks (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(',')})`).run(...columns.map((c) => then[c] as SQLInputValue));
+      setPhase(db, { id: String(then.id), project_id: String(then.project_id) }, WAITING_PM, Date.now());
     } catch { throw new HttpError(409, CANNOT_RESTORE); }
   }
   db.prepare('UPDATE ideas SET state=?, task_ids=? WHERE id=?').run(String(row.state), String(row.task_ids), ideaId);
@@ -353,13 +363,14 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const now = ctx.now();
       db.prepare("INSERT INTO tasks (id, project_id, seq, title, body, source, source_ref, stage, stage_since, created_at, updated_at) VALUES (?,?,?,?,?,'idea',?,'triage',?,?,?)")
         .run(taskId, target, seq, taskTitle(idea.text), idea.text, id, now, now, now);
+      setPhase(db, { id: taskId, project_id: target }, WAITING_PM, now);
       db.prepare("UPDATE ideas SET state='shaping', task_ids=? WHERE id=?").run(JSON.stringify([...(JSON.parse(idea.task_ids) as string[]), taskId]), id);
       const changeId = record(db, { ...by(c), table: 'idea_shape', rowId: id, before, after: readShape(db, id) });
       return {
         changeId,
         note: note('idea_shaping', `idea ${id} shaping as ${taskId} (triage)`, 'The product manager is shaping it: it gets a size, a risk level and its checks, then joins the queue.'),
       };
-    });
+    }, 'tasks');
   });
 
   app.post('/api/ideas/:id/drop', (c) => {
