@@ -381,6 +381,13 @@ const T = {
     tech: () => 'queue_pin set by the owner',
     plain: () => 'You moved it to the top.',
   },
+  // A machine's state on the Machines screen. tech: the state name.  plain: none.
+  machine_ready: { tech: () => 'ready', plain: () => 'Ready for work.' },
+  machine_running: { tech: () => 'running', plain: () => 'Working on a task.' },
+  machine_asleep: { tech: () => 'asleep', plain: () => 'Asleep. Work resumes when it wakes.' },
+  machine_offline: { tech: () => 'offline', plain: () => 'Not connected right now.' },
+  // Shown with the one-time line for adding a machine.
+  machine_join_note: { tech: () => 'join code: single use, expires after 10 minutes', plain: () => 'Run this on the computer you want to add. It works once, for 10 minutes.' },
 } satisfies Record<string, Template>;
 
 export type WordCode = keyof typeof T;

@@ -26,6 +26,7 @@ import { taskRoutes } from './routes/tasks.ts';
 import { taskAssignRoutes } from './routes/task-assign.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { questionRoutes } from './routes/questions.ts';
+import { machineRoutes } from './routes/machines.ts';
 import { runnerJoinRoute, runnerRoutes } from './routes/runner.ts';
 
 export interface AppOptions {
@@ -100,6 +101,7 @@ export function createApp(o: AppOptions) {
   ruleRoutes(app, engine);
   projectRoutes(app, engine);
   loopRoutes(app, engine);
+  machineRoutes(app, engine); // "Where the loops run": the machines, and the one-time line that adds one
 
   app.all('/api/*', (c) => c.json({ error: 'This address is not part of VibMngr. If a program sent it, update that program or check the address it uses.' }, 404));
 

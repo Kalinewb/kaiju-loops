@@ -126,7 +126,7 @@ export const PERSON_SCOPES = ['read', 'operate', 'full'] as const;
 /** What a machine's token may reach, and what no other token may reach. */
 const RUNNER_ROUTES = /^\/api\/runner(\/|$)/;
 /** The keys to the house: only a full token (or you, logged in) may call these. */
-const OWNER_ONLY = /^\/api\/(auth|tokens|backups|settings)(\/|$)/;
+const OWNER_ONLY = /^\/api\/(auth|tokens|backups|settings|machines\/join-code)(\/|$)/;
 
 /**
  * The one place that decides which API calls a token may make. Written once for every route, so a new route needs
