@@ -3,8 +3,8 @@
 // verdict when asked, and can report cost and tokens or simulate a limit, an error or a timeout.
 //
 // The script is JSON, found (first match wins) in the run's environment (`VIBMNGR_FAKE_SCRIPT`), then in the prompt
-// as a line `FAKE-SCRIPT: {...}`. It is either one script, or `{ "build": {...}, "review": {...}, "triage": {...}, "split": {...} }` to script the
-// roles. A triage run (recognised by the `decision` property of its schema) and a split run (by `can_split`) answer without writing anything. With no script a build writes one file and commits it, and a review passes.
+// as a line `FAKE-SCRIPT: {...}`. It is either one script, or `{ "build": {...}, "review": {...}, "triage": {...}, "split": {...}, "lead": {...} }` to script the
+// roles. A triage run (recognised by the `decision` property of its schema), a split run (by `can_split`) and a lead run (by `updates`) answer without writing anything. With no script a build writes one file and commits it, and a review passes.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import type { ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Usage } from './types.ts';
@@ -20,6 +20,8 @@ export interface FakeScript {
   triage?: Record<string, unknown>;
   /** What a split run (the product manager cutting a task into parts) says. Without it, a split answers with two parts on different files. */
   split?: Record<string, unknown>;
+  /** What a lead run (the lead's moves on the tasks) says. Without it, a lead answers with no updates. */
+  lead?: Record<string, unknown>;
   /** A build that cannot go on without the owner. */
   needsYou?: string;
   /** End in this state instead of ok. `limit` uses `limit`. */
@@ -30,7 +32,7 @@ export interface FakeScript {
   /** Wait this long before answering. */
   delayMs?: number;
 }
-interface Scripts { build?: FakeScript; review?: FakeScript; triage?: FakeScript; split?: FakeScript }
+interface Scripts { build?: FakeScript; review?: FakeScript; triage?: FakeScript; split?: FakeScript; lead?: FakeScript }
 
 const MARK = 'FAKE-SCRIPT:';
 const DEFAULT_USAGE: Usage = { tokensIn: 1200, tokensOut: 340, tokensCache: 80, costUsd: 0.0123, costEstimated: false };
@@ -45,6 +47,12 @@ function isTriage(schema: unknown): boolean {
 function isSplit(schema: unknown): boolean {
   const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
   return !!props && typeof props === 'object' && 'can_split' in props;
+}
+
+/** The lead's schema is the only one with an `updates` property. */
+function isLead(schema: unknown): boolean {
+  const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  return !!props && typeof props === 'object' && 'updates' in props;
 }
 
 const DEFAULT_SPLIT = {
@@ -71,8 +79,12 @@ export function readScript(run: Pick<RoleRun, 'env' | 'prompt' | 'output'>): Fak
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { problem: 'The fake script must be a JSON object.' };
   const both = parsed as Scripts & FakeScript;
   const title = (run.output?.schema as { title?: string } | undefined)?.title;
-  const role: 'build' | 'review' | 'triage' | 'split' = isTriage(run.output?.schema) ? 'triage' : isSplit(run.output?.schema) ? 'split' : title === 'review' ? 'review' : 'build';
-  if (!both.build && !both.review) return both; // one script; its `triage` field is the answer
+  const role: 'build' | 'review' | 'triage' | 'split' | 'lead' = isLead(run.output?.schema) ? 'lead' : isTriage(run.output?.schema) ? 'triage' : isSplit(run.output?.schema) ? 'split' : title === 'review' ? 'review' : 'build';
+  if (!both.build && !both.review) return both; // one script; its `triage`, `split` and `lead` fields are the answers
+  if (role === 'lead') { // the `lead` key is a script of its own, or the answer itself
+    const ld = both.lead as (FakeScript & { updates?: unknown }) | undefined;
+    return (ld && typeof ld === 'object' ? ('updates' in ld ? { lead: ld as Record<string, unknown> } : ld) : {}) as FakeScript;
+  }
   if (role === 'split') { // the `split` key is a script of its own, or the answer itself
     const sp = both.split as (FakeScript & { can_split?: unknown }) | undefined;
     return (sp && typeof sp === 'object' ? ('can_split' in sp ? { split: sp as Record<string, unknown> } : sp) : {}) as FakeScript;
@@ -130,6 +142,12 @@ export const fakeAdapter: ProviderAdapter = {
     if (script.state && script.state !== 'ok') {
       r.log(`fake provider: ending in state ${script.state}\n`);
       return done(script.state, { text: script.text ?? `fake ${script.state}`, exitCode: script.state === 'error' ? 1 : undefined }, usage);
+    }
+
+    if (isLead(r.output?.schema)) {
+      const structured = structuredClone(script.lead ?? { updates: [] }); // a fresh copy: a caller may change it
+      r.log('fake lead: answered\n');
+      return done('ok', { text: script.text ?? 'The lead has nothing to change.', structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
     }
 
     if (isTriage(r.output?.schema)) {

@@ -96,6 +96,21 @@ export interface RolePayload {
   max_usd: number | null;
 }
 /**
+ * The lead's work: it reads the main line and answers as data (priorities and dependencies among the tasks). It has no task of
+ * its own, so this has no `task` field; the prompt holds everything it needs.
+ */
+export interface LeadPayload {
+  kind: 'role';
+  role_name: 'lead';
+  person_id: string | null;
+  project: ProjectInfo;
+  prompt: string;
+  schema: object;
+  role: RoleInfo;
+  max_seconds: number;
+  max_usd: number | null;
+}
+/**
  * The whole test suite on one commit of a project's main line. It has no task, attempt or role, so it counts as a test run
  * for the job slots and needs no provider.
  */
@@ -128,7 +143,7 @@ export interface BisectPayload {
   /** The longest one command may run. */
   timeout_s: number;
 }
-export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | BatchPayload | BisectPayload;
+export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | BatchPayload | BisectPayload;
 
 /**
  * Where a provider is and how to get in, for a build, review or role job whose provider needs it. Added when the job is
@@ -136,10 +151,10 @@ export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePay
  */
 export interface ProviderConnection { base_url?: string; api_key?: string }
 /**
- * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the
- * batch and bisect jobs. The runner reads it as ClaimedJob<JobPayload>, since it can be handed any kind.
+ * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, batch and bisect jobs (the lead has no task; the server hands it out from its next task on).
+ * Reading `payload.task` stays safe on the default. The runner reads it as ClaimedJob<JobPayload>, since it can be handed any kind.
  */
-export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
+export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | LeadPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
 
 // ---------- results ----------
 export interface BuildResult {
@@ -226,7 +241,7 @@ export type FinishRequest = { result: JobResult } | { error: string };
 export interface FinishResponse { ok: true; ignored: boolean }
 
 // ---------- events and log ----------
-export type ModelRunRole = 'build' | 'review' | 'pm';
+export type ModelRunRole = 'build' | 'review' | 'pm' | 'lead';
 export interface ModelRunReport {
   role: ModelRunRole;
   provider_kind: string | null; model_id: string | null; effort: string | null;
@@ -427,7 +442,7 @@ export function parseEvent(raw: unknown): Parsed<RunnerEvent> {
       if (!okLimits) return bad(`The usage figures are not in the right shape. Send at most ${MAX_LIMITS_PER_RUN}, each with a window, a percent used and, if known, a reset time.`);
       limits = (list as LimitReport[]).map((l) => ({ window: l.window, used_pct: l.used_pct, ...(l.resets_at !== undefined ? { resets_at: l.resets_at } : {}) }));
     }
-    if (!oneOf(d.role, ['build', 'review', 'pm'] as const) || !okTimes || !okUsage || !okText || typeof d.cost_estimated !== 'boolean' || !oneOf(d.state, ['ok', 'error', 'limit', 'timeout', 'budget', 'aborted', 'env_failed'] as const)) return bad('The model run is not in the right shape.');
+    if (!oneOf(d.role, ['build', 'review', 'pm', 'lead'] as const) || !okTimes || !okUsage || !okText || typeof d.cost_estimated !== 'boolean' || !oneOf(d.state, ['ok', 'error', 'limit', 'timeout', 'budget', 'aborted', 'env_failed'] as const)) return bad('The model run is not in the right shape.');
     return { ok: true, value: { id: raw.id, kind: 'model_run', data: {
       role: d.role, provider_kind: (d.provider_kind as string | null | undefined) ?? null, model_id: (d.model_id as string | null | undefined) ?? null, effort: (d.effort as string | null | undefined) ?? null,
       started_at: d.started_at as number, ended_at: d.ended_at as number, cost_usd: (d.cost_usd as number | null | undefined) ?? null, cost_estimated: d.cost_estimated,

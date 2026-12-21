@@ -210,7 +210,7 @@ test('the model run is kept with the role "pm", for the person who did it', (t) 
   assert.equal(storeEvents(w.ctx, w.m.machine_id, job.id, [run]), 1);
   const row = one<any>(w.s.db, 'SELECT * FROM model_runs WHERE id=?', run.id);
   assert.equal(row.role, 'pm'); assert.equal(row.task_id, 'N-2'); assert.equal(row.attempt_id, null); assert.equal(row.person_id, 'pm1'); assert.equal(row.project_id, 'p1');
-  assert.equal(parseEvent({ ...run, id: crypto.randomUUID(), data: { ...run.data, role: 'lead' } }).ok, false, 'a role the server does not know is refused');
+  assert.equal(parseEvent({ ...run, id: crypto.randomUUID(), data: { ...run.data, role: 'janitor' } }).ok, false, 'a role the server does not know is refused');
 });
 
 test('a refused answer writes nothing to the task but an open wait with its cause; the third one stops the jobs, and a change to the task starts them again', (t) => {

@@ -22,7 +22,7 @@ import type { SandboxOptions } from './sandbox.ts';
 import { checkGuard } from '../shared/guard.ts';
 import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
 import type {
-  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, RoleJobResult, RolePayload, RunnerEvent,
+  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, LeadPayload, RoleJobResult, RolePayload, RunnerEvent,
 } from '../shared/runner-api.ts';
 
 /** What a job may use. The runner builds one per job. */
@@ -59,6 +59,7 @@ export const REVIEW_SCHEMA = {
 };
 
 const PRODUCT_MANAGER = 'You are the product manager of a software project. You may read the files of your working folder, which holds the main line of the project, but you change nothing and run nothing. Answer only with the data that was asked for.';
+const LEAD = 'You are the lead of a software project. You may read the files of your working folder, which holds the main line of the project, but you change nothing and run nothing. Answer only with the data that was asked for.';
 const ENGINEER = 'You are an engineer on a software project. Make the change the task asks for in the files of your working folder, keep it small, and commit it with git. Do not touch anything outside the task. If you cannot go on without an answer from the owner, say so as "needs_you" and stop.';
 const REVIEWER = 'You are the reviewer of one change. Read the task and the diff. A finding is "blocking" only when the change is wrong, unsafe or does not do what the task says; everything else is "follow_up". Answer with the verdict as data.';
 
@@ -261,19 +262,21 @@ async function withCheckout<T>(env: JobEnv, ref: ProjectRef, work: (dir: string)
  * data. It works with a provider that cannot edit: the prompt holds what it needs, and a checkout is there for those that read.
  * The answer is returned as it came; the server checks it.
  */
-export async function runRoleJob(env: JobEnv, p: RolePayload): Promise<RoleJobResult> {
+export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload): Promise<RoleJobResult> {
+  const lead = p.role_name === 'lead';
+  const who = lead ? 'lead' : 'product manager';
   const chosen = pick(env, p.role);
   if (typeof chosen === 'string') return { outcome: 'env_failed', detail: chosen };
-  const res = await withCheckout(env, project(p), (dir) => runRole(env, 'pm', chosen.adapter, {
-    cwd: dir, system: PRODUCT_MANAGER, prompt: p.prompt, model: chosen.model, effort: p.role.effort,
+  const res = await withCheckout(env, project(p), (dir) => runRole(env, lead ? 'lead' : 'pm', chosen.adapter, {
+    cwd: dir, system: lead ? LEAD : PRODUCT_MANAGER, prompt: p.prompt, model: chosen.model, effort: p.role.effort,
     access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: p.schema }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
   }));
   if (res.state === 'limit') return { outcome: 'limit', limit: limitOf(res), detail: res.limit?.tech };
   if (res.state === 'env_failed') return { outcome: 'env_failed', detail: res.text.slice(0, 1000) || undefined };
   // Stopped (the owner, or this runner closing): nothing was answered, and it is not the answer's fault.
-  if (res.state === 'aborted') return { outcome: 'env_failed', detail: 'The run was stopped before the product manager answered.' };
-  if (res.state !== 'ok') return { outcome: 'error', detail: `The product manager's run ended in "${res.state}". ${res.text.slice(0, 500)}`.trim() };
-  if (res.structured === undefined) return { outcome: 'error', detail: 'The product manager did not answer with the data that was asked for.' };
+  if (res.state === 'aborted') return { outcome: 'env_failed', detail: `The run was stopped before the ${who} answered.` };
+  if (res.state !== 'ok') return { outcome: 'error', detail: `The ${who}'s run ended in "${res.state}". ${res.text.slice(0, 500)}`.trim() };
+  if (res.structured === undefined) return { outcome: 'error', detail: `The ${who} did not answer with the data that was asked for.` };
   return { outcome: 'ok', answer: res.structured };
 }
 
