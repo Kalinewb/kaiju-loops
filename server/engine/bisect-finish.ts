@@ -4,7 +4,7 @@
 // so its next attempt can do better. Every ending, good or bad, says so in words. Written in the style of finishBatch:
 // direct writes inside finishWork's transaction.
 import type { BisectJobResult } from '../../shared/runner-api.ts';
-import { BISECT_CODES, words } from '../../shared/words.ts';
+import { words } from '../../shared/words.ts';
 import { record } from '../changes.ts';
 import { eventRow, getTask, setPhase } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
@@ -16,16 +16,15 @@ export const HINT_MAX_CHARS = 4000;
 
 interface Ended { code: string; detail: string | undefined; culprit: string | null; revertSha: string | null; suspects: string[]; failed?: { cmd: string; output_tail: string } }
 
-/** What the runner said, as one ending: the last step's code (one this product has words for, or 'error') and the facts. */
+/** What the runner said, as one ending: the last step's code as the runner sent it (the report route has already refused any that is not a way a bisect ends) and the facts. */
 function ending(done: { error: string } | { result: BisectJobResult }): Ended {
   const none = { culprit: null, revertSha: null, suspects: [] as string[] };
   if ('error' in done) return { code: 'error', detail: undefined, ...none };
   const r = done.result;
   if (r.outcome === 'not_run') return { code: 'could_not_run', detail: r.detail, ...none };
   const last = r.outcomes[r.outcomes.length - 1];
-  const known = (BISECT_CODES as readonly string[]).includes(last.code);
   return {
-    code: known ? last.code : 'error', detail: last.tech, culprit: r.culprit, revertSha: r.revert_sha, suspects: r.suspects,
+    code: last.code, detail: last.tech, culprit: r.culprit, revertSha: r.revert_sha, suspects: r.suspects,
     ...(r.failed ? { failed: { cmd: r.failed.cmd, output_tail: r.failed.output_tail } } : {}),
   };
 }
