@@ -1,7 +1,7 @@
 // The runner protocol (docs/ARCHITECTURE.md section 2): `/api/runner/*`. A machine's own token reaches these and
 // nothing else; the guard refuses every other login and token. Only `join` is open, because it is how the token is made.
 import type { Hono } from 'hono';
-import { HttpError, jsonObject, recheckCaller } from '../http/errors.ts';
+import { jsonObject, recheckCaller } from '../http/errors.ts';
 import type { Env, PublicTools } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 import { isPrivateIp } from '../auth.ts';
@@ -23,7 +23,7 @@ export function runnerJoinRoute(app: Hono<Env>, ctx: EngineContext, tools: Publi
     const wait = tools.limiter.retryAfter(joinKey(ip));
     if (wait) throw refusal(429, 'runner_join_too_many', { minutes: Math.ceil(wait / 60) });
     const body = parseJoin(await jsonObject(c));
-    if (!body.ok) throw new HttpError(400, body.problem);
+    if (!body.ok) throw refusal(400, 'runner_join_bad_body', { problem: body.problem });
     if (!spendJoinCode(ctx.db, body.value.code, ctx.now())) {
       tools.limiter.fail(joinKey(ip));
       throw refusal(401, 'runner_join_wrong_code');
@@ -46,7 +46,7 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.post('/api/runner/hello', async (c) => {
     const id = machine(c);
     const body = parseHello(await jsonObject(c));
-    if (!body.ok) throw new HttpError(400, body.problem);
+    if (!body.ok) throw refusal(400, 'runner_hello_bad_body', { problem: body.problem });
     const { response, stateChanged } = hello(ctx.db, id, body.value, ctx.now(), ctx.leaseMs);
     if (stateChanged) ctx.publish({ topic: 'machines' });
     return c.json(response);
@@ -55,7 +55,7 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.post('/api/runner/heartbeat', async (c) => {
     const id = machine(c);
     const body = parseHeartbeat(await jsonObject(c));
-    if (!body.ok) throw new HttpError(400, body.problem);
+    if (!body.ok) throw refusal(400, 'runner_heartbeat_bad_body', { problem: body.problem });
     const { commands, stateChanged } = heartbeat(ctx.db, id, body.value.running, ctx.now(), ctx.leaseMs);
     if (stateChanged) ctx.publish({ topic: 'machines' });
     return c.json({ commands } satisfies HeartbeatResponse);
@@ -64,7 +64,7 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.post('/api/runner/claim', async (c) => {
     const id = machine(c);
     const body = parseClaim(await jsonObject(c));
-    if (!body.ok) throw new HttpError(400, body.problem);
+    if (!body.ok) throw refusal(400, 'runner_claim_bad_body', { problem: body.problem });
     return c.json({ job: claimWork(ctx, id, body.value) } satisfies ClaimResponse);
   });
 

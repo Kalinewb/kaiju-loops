@@ -571,6 +571,10 @@ const T = {
   runner_join_wrong_code: { tech: () => 'join refused: the join code is unknown, already spent, or older than 10 minutes (401); the failure counts toward the lockout', plain: () => 'This join code is not valid. It may have been used already, or it is older than 10 minutes. Make a new one with "Add a machine".' },
   runner_token_no_machine: { tech: () => 'runner request refused: the bearer token is not bound to a machine (403)', plain: () => 'This token does not belong to a machine.' },
   runner_events_bad_list: { tech: () => 'events refused: "events" was not an array or held more than 500 entries (400)', plain: () => 'Send "events" as a list of at most 500.' },
+  runner_join_bad_body: { tech: (p) => `join refused: the request body could not be read (400): ${text(p.problem, 'no detail')}`, plain: () => 'The request to add this machine could not be read. Nothing was changed.' },
+  runner_hello_bad_body: { tech: (p) => `hello refused: the request body could not be read (400): ${text(p.problem, 'no detail')}`, plain: () => 'The machine\'s report about itself could not be read. Nothing was changed.' },
+  runner_heartbeat_bad_body: { tech: (p) => `heartbeat refused: the request body could not be read (400): ${text(p.problem, 'no detail')}`, plain: () => 'The machine\'s sign of life could not be read. Nothing was changed.' },
+  runner_claim_bad_body: { tech: (p) => `claim refused: the request body could not be read (400): ${text(p.problem, 'no detail')}`, plain: () => 'The machine\'s request for work could not be read. Nothing was changed.' },
   // The Needs you routes refused a change. Nothing was changed in any of these.
   runner_job_not_yours: { tech: () => 'runner request refused: no job with this id is leased to this machine', plain: () => "This job is not one of this machine's jobs. It may have been handed back." },
   runner_job_not_handed: { tech: () => 'finish refused: the job is still queued and was never leased', plain: () => 'This job was never handed to the machine, so it cannot be finished.' },
@@ -678,6 +682,9 @@ export const RUNNER_REFUSAL_CODES = ['runner_job_not_yours', 'runner_job_not_han
 
 /** The five static refusals of the runner's join route, its token check and its events route. */
 export const RUNNER_ROUTE_REFUSAL_CODES = ['runner_join_needs_https', 'runner_join_too_many', 'runner_join_wrong_code', 'runner_token_no_machine', 'runner_events_bad_list'] as const satisfies readonly WordCode[];
+
+/** The four refusals of a badly shaped body on the runner's join, hello, heartbeat and claim routes. */
+export const RUNNER_BODY_REFUSAL_CODES = ['runner_join_bad_body', 'runner_hello_bad_body', 'runner_heartbeat_bad_body', 'runner_claim_bad_body'] as const satisfies readonly WordCode[];
 
 /** The six reasons the Needs you routes refuse a change. */
 export const QUESTION_REFUSAL_CODES = ['question_not_there', 'question_already_answered', 'question_already_dismissed', 'question_no_choice', 'question_wrong_choice', 'question_holds_task'] as const satisfies readonly WordCode[];
