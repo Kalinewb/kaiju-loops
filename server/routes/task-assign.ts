@@ -57,7 +57,7 @@ export function taskAssignRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' |
       let after: Row; let note: TaskAssigned['note'];
       if (to === 'auto') {
         after = { assign_mode: 'auto', assignee_person_id: null, assignee_owner: 0, assign_reason_code: null, assign_reason_tech: null, assign_reason_plain: null };
-        note = { code: 'assign_auto', tech: 'assignment handed back to the lead', plain: 'The lead will decide who does this when it is its turn.' };
+        note = { code: 'assign_auto', ...say('assign_auto') };
       } else if (to === 'owner') {
         const w = say('assign_owner');
         after = { ...before, assignee_owner: 1, assign_reason_code: 'assign_owner', assign_reason_tech: w.tech, assign_reason_plain: w.plain };

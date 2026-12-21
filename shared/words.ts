@@ -481,6 +481,11 @@ const T = {
     tech: () => 'not assigned: no person chosen yet',
     plain: () => 'Not assigned yet.',
   },
+  // The owner handed the task back to the lead (the note of the "Assigned to" answer).
+  assign_auto: {
+    tech: () => 'assignment handed back to the lead',
+    plain: () => 'The lead will decide who does this when it is its turn.',
+  },
   assign_owner: {
     tech: () => 'assigned to the owner: the loop leaves it alone',
     plain: () => 'You said you will do this yourself, so the loop leaves it alone.',
