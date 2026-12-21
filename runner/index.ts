@@ -134,7 +134,7 @@ export class Runner {
 
   private free() {
     const used = (kinds: string[]) => [...this.active.values()].filter((a) => kinds.includes(a.kind)).length;
-    return { free_engineer_slots: Math.max(0, this.config.engineerSlots - used(['build', 'review'])), free_test_slots: Math.max(0, this.config.testSlots - used(['checks'])) };
+    return { free_engineer_slots: Math.max(0, this.config.engineerSlots - used(['build', 'review', 'role'])), free_test_slots: Math.max(0, this.config.testSlots - used(['checks'])) };
   }
 
   /** Asks for one job and starts it. Returns the job's promise, or null when there was nothing (or no room). */
@@ -166,7 +166,7 @@ export class Runner {
     const secrets = new Set<string>();
     // The key came with this job only. It goes to the provider through the environment and out of every text that is sent back.
     if (job.connection?.api_key) secrets.add(job.connection.api_key);
-    const kind = job.payload.kind === 'build' || job.payload.kind === 'review' ? job.payload.role.provider_kind : null;
+    const kind = job.payload.kind === 'checks' || job.payload.kind === 'merge' ? null : job.payload.role.provider_kind;
     const events: RunnerEvent[] = [];
     let logged = 0, buffer = '';
     const flushLog = async () => {

@@ -73,10 +73,27 @@ export interface ChecksPayload extends PayloadBase {
 }
 export interface ReviewPayload extends PayloadBase { kind: 'review'; role: RoleInfo; base_sha: string; head_sha: string; max_seconds: number; max_usd: number | null }
 export interface MergePayload extends PayloadBase { kind: 'merge'; head_sha: string; project_stage: ProjectStage }
-export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload;
+/**
+ * Work for one role outside any attempt: it reads the main line and answers as data. Today that is the product manager's
+ * triage of one task. `schema` is the shape of the answer; the server checks the answer in full before it uses any of it.
+ */
+export interface RolePayload {
+  kind: 'role';
+  role_name: 'pm';
+  /** The person the work is for, so that its cost is theirs. null when the project has none. */
+  person_id: string | null;
+  project: ProjectInfo;
+  task: { id: string; title: string };
+  prompt: string;
+  schema: object;
+  role: RoleInfo;
+  max_seconds: number;
+  max_usd: number | null;
+}
+export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload;
 
 /**
- * Where a provider is and how to get in, for a build or review job whose provider needs it. Added when the job is
+ * Where a provider is and how to get in, for a build, review or role job whose provider needs it. Added when the job is
  * handed out and never stored with the job: the key stays out of the database.
  */
 export interface ProviderConnection { base_url?: string; api_key?: string }
@@ -117,15 +134,28 @@ export interface MergeResult {
   /** merged: the commit that is now the tip of the main line. */
   sha?: string; files?: string[]; base?: string; detail?: string;
 }
-export type JobResult = BuildResult | ChecksResult | ReviewResult | MergeResult;
+/** The most a role's answer may hold, as text: a longer one is refused at the boundary. */
+export const ROLE_ANSWER_MAX_CHARS = 200_000;
+/**
+ * What a role job reports. `ok`: it answered, and `answer` is that data, as it came (the server checks it). `error`: the
+ * run gave no usable answer. `limit` and `env_failed` are failures of the provider's plan or of the machine, not of the answer.
+ */
+export interface RoleJobResult {
+  outcome: 'ok' | 'limit' | 'error' | 'env_failed';
+  answer?: unknown;
+  limit?: { window: string; resets_at?: number; tech: string };
+  detail?: string;
+}
+export type JobResult = BuildResult | ChecksResult | ReviewResult | MergeResult | RoleJobResult;
 
 /** POST /api/runner/jobs/:id/finish. A second finish for the same job is ignored. `error`: the runner itself failed. */
 export type FinishRequest = { result: JobResult } | { error: string };
 export interface FinishResponse { ok: true; ignored: boolean }
 
 // ---------- events and log ----------
+export type ModelRunRole = 'build' | 'review' | 'pm';
 export interface ModelRunReport {
-  role: 'build' | 'review';
+  role: ModelRunRole;
   provider_kind: string | null; model_id: string | null; effort: string | null;
   started_at: number; ended_at: number;
   cost_usd: number | null; cost_estimated: boolean;
@@ -176,8 +206,23 @@ function parseLimit(v: unknown): { window: string; resets_at?: number; tech: str
 const isProblem = (v: unknown): v is Problem => isObj(v) && v.ok === false && typeof v.problem === 'string';
 
 /** Checks the result a runner sends for a job of this kind, and returns only the fields the server knows. */
-export function parseResult(kind: JobKind, raw: unknown): Parsed<JobResult> {
+export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobResult> {
   if (!isObj(raw)) return bad('The result must be an object.');
+  if (kind === 'role') {
+    if (!oneOf(raw.outcome, ['ok', 'limit', 'error', 'env_failed'] as const)) return bad('The result of this role has an unknown outcome.');
+    if (raw.detail !== undefined && !str(raw.detail, 4000)) return bad('The detail must be text.');
+    const limit = parseLimit(raw.limit);
+    if (isProblem(limit)) return limit;
+    // The answer is whatever the model said. It may be of any shape: the server judges it, and a bad one is a refused answer, not a bad result.
+    let size = 0;
+    try { size = raw.answer === undefined ? 0 : (JSON.stringify(raw.answer) ?? '').length; } catch { return bad('The answer must be data that can be written as JSON.'); }
+    if (size > ROLE_ANSWER_MAX_CHARS) return bad(`The answer is too long: at most ${ROLE_ANSWER_MAX_CHARS.toLocaleString('en-US')} characters are kept.`);
+    const value: RoleJobResult = { outcome: raw.outcome };
+    if (raw.answer !== undefined) value.answer = raw.answer;
+    if (raw.detail !== undefined) value.detail = raw.detail as string;
+    if (limit) value.limit = limit;
+    return { ok: true, value };
+  }
   if (kind === 'build') {
     if (!oneOf(raw.outcome, BUILD_OUTCOMES)) return bad('The build result has an unknown outcome.');
     if (!strList(raw.files_changed ?? [])) return bad('The build result must list the files changed as text.');
@@ -267,7 +312,7 @@ export function parseEvent(raw: unknown): Parsed<RunnerEvent> {
       if (!okLimits) return bad(`The usage figures are not in the right shape. Send at most ${MAX_LIMITS_PER_RUN}, each with a window, a percent used and, if known, a reset time.`);
       limits = (list as LimitReport[]).map((l) => ({ window: l.window, used_pct: l.used_pct, ...(l.resets_at !== undefined ? { resets_at: l.resets_at } : {}) }));
     }
-    if (!oneOf(d.role, ['build', 'review'] as const) || !okTimes || !okUsage || !okText || typeof d.cost_estimated !== 'boolean' || !oneOf(d.state, ['ok', 'error', 'limit', 'timeout', 'budget', 'aborted', 'env_failed'] as const)) return bad('The model run is not in the right shape.');
+    if (!oneOf(d.role, ['build', 'review', 'pm'] as const) || !okTimes || !okUsage || !okText || typeof d.cost_estimated !== 'boolean' || !oneOf(d.state, ['ok', 'error', 'limit', 'timeout', 'budget', 'aborted', 'env_failed'] as const)) return bad('The model run is not in the right shape.');
     return { ok: true, value: { id: raw.id, kind: 'model_run', data: {
       role: d.role, provider_kind: (d.provider_kind as string | null | undefined) ?? null, model_id: (d.model_id as string | null | undefined) ?? null, effort: (d.effort as string | null | undefined) ?? null,
       started_at: d.started_at as number, ended_at: d.ended_at as number, cost_usd: (d.cost_usd as number | null | undefined) ?? null, cost_estimated: d.cost_estimated,

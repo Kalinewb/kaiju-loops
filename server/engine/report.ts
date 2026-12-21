@@ -4,13 +4,14 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FlowEvent } from '../../shared/flow.ts';
 import { SAFE_ID, parseEvent, parseResult } from '../../shared/runner-api.ts';
-import type { BuildResult, ChecksResult, FinishRequest, FinishResponse, MergeResult, ReviewResult, RunnerEvent } from '../../shared/runner-api.ts';
+import type { BuildResult, ChecksResult, FinishRequest, FinishResponse, JobKind, MergeResult, ReviewResult, RoleJobResult, RunnerEvent } from '../../shared/runner-api.ts';
 import { HttpError } from '../http/errors.ts';
 import { applyEvent, inTransaction } from './apply.ts';
 import type { EngineContext } from './context.ts';
 import { finishJob, getJob } from './jobs.ts';
 import { machineState } from './machines.ts';
 import type { JobRow } from './jobs.ts';
+import { finishTriage } from './triage.ts';
 
 /** The most one job's log may hold, and the most one request may add. */
 export const MAX_LOG_BYTES = 20 * 1024 * 1024;
@@ -47,13 +48,15 @@ export function finishWork(ctx: EngineContext, machineId: string, jobId: string,
       if (typeof req.error !== 'string') throw new HttpError(400, 'The error must be text.');
       state = 'failed'; result = { error: req.error.slice(0, 4000) }; event = { type: 'job_failed', error: req.error.slice(0, 500) };
     } else {
-      const parsed = parseResult(job.kind as 'build', req.result);
+      const parsed = parseResult(job.kind as JobKind | 'role', req.result);
       if (!parsed.ok) throw new HttpError(400, `${parsed.problem} Nothing was changed.`);
       result = parsed.value; event = flowEvent(job, parsed.value);
     }
     const { first } = finishJob(ctx.db, jobId, machineId, state, result, ctx.now());
     if (!first) return { ok: true, ignored: true };
-    if (job.task_id) applyEvent(ctx, ob, job.task_id, event, job.attempt_id);
+    // A role job has no attempt: its own finish decides what its answer means, and it never reaches the flow's merge.
+    if (job.kind === 'role') finishTriage(ctx, ob, job, 'error' in req ? { error: req.error } : { result: result as RoleJobResult });
+    else if (job.task_id) applyEvent(ctx, ob, job.task_id, event, job.attempt_id);
     // The machine is `ready` again once its last job is done.
     const now = machineState(ctx.db, machineId);
     if (ctx.db.prepare("UPDATE machines SET state=? WHERE id=? AND state IN ('ready','running') AND state <> ?").run(now, machineId, now).changes) ob.add('machines');
@@ -72,7 +75,9 @@ export function storeEvents(ctx: EngineContext, machineId: string, jobId: string
     checked.push(p.value);
   }
   return inTransaction(ctx, () => {
-    const attempt = job.attempt_id ? db.prepare('SELECT person_id FROM attempts WHERE id=?').get(job.attempt_id) as { person_id: string | null } | undefined : undefined;
+    // The person whose work it was: the attempt's, or, for a role job, the one its payload names (when they are still there).
+    const attempt = job.attempt_id ? db.prepare('SELECT person_id FROM attempts WHERE id=?').get(job.attempt_id) as { person_id: string | null } | undefined
+      : job.kind === 'role' ? db.prepare("SELECT p.id AS person_id FROM people p WHERE p.id = json_extract(?, '$.person_id')").get(job.payload) as { person_id: string | null } | undefined : undefined;
     let stored = 0;
     for (const e of checked) {
       if (e.kind === 'model_run') {

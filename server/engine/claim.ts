@@ -1,6 +1,7 @@
 // A runner asks for work. Jobs already waiting for it come first (merge, then tests, then review); then, if it has an
-// engineer slot, the best ready task that overlaps nothing running becomes a new attempt and its build job. Builds and
-// reviews wait while their provider's limit lasts, and a task rests after a failure of the machine (hold.ts).
+// engineer slot, the oldest task in triage goes to the product manager (triage.ts), and after that the best ready task
+// that overlaps nothing running becomes a new attempt and its build job. Builds, reviews and triage wait while their
+// provider's limit lasts, and a task rests after a failure of the machine (hold.ts).
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
@@ -16,18 +17,23 @@ import type { Hold, ProviderHold } from './hold.ts';
 import { getJob, leaseJob, leaseNext, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
+import { nextTriageTask, openTriageJobs, pmPerson, startTriageJob } from './triage.ts';
 
 interface MachineRow { id: string; engineer_slots: number; test_slots: number }
 type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; files: string };
 
 /**
- * Where the provider of a build or review is and the key to get in: the provider of the task's assigned person, when it
- * is the kind the job names. Read when the job is handed out and never written to a row. Nothing to send gives undefined.
+ * Where the provider of a build, review or triage is and the key to get in: the provider of the task's assigned person (of
+ * the product manager, for triage), when it is the kind the job names. Read when the job is handed out and never written to
+ * a row. Nothing to send gives undefined.
  */
 function connectionOf(ctx: EngineContext, job: JobRow, payload: JobPayload): ProviderConnection | undefined {
-  if ((payload.kind !== 'build' && payload.kind !== 'review') || !payload.role.provider_kind || !job.task_id) return undefined;
-  const provider = ctx.db.prepare(`SELECT v.id, v.kind, v.base_url FROM tasks t JOIN people p ON p.id = t.assignee_person_id JOIN providers v ON v.id = p.provider_id
-    WHERE t.id=?`).get(job.task_id) as { id: string; kind: string; base_url: string | null } | undefined;
+  if (payload.kind === 'checks' || payload.kind === 'merge' || !payload.role.provider_kind) return undefined;
+  const sql = `SELECT v.id, v.kind, v.base_url FROM people p JOIN providers v ON v.id = p.provider_id`;
+  const provider = (payload.kind === 'role'
+    ? payload.person_id ? ctx.db.prepare(`${sql} WHERE p.id=?`).get(payload.person_id) : undefined
+    : job.task_id ? ctx.db.prepare(`SELECT v.id, v.kind, v.base_url FROM tasks t JOIN people p ON p.id = t.assignee_person_id JOIN providers v ON v.id = p.provider_id
+        WHERE t.id=?`).get(job.task_id) : undefined) as { id: string; kind: string; base_url: string | null } | undefined;
   if (!provider || provider.kind !== payload.role.provider_kind) return undefined;
   const base_url = provider.base_url?.trim();
   const api_key = providerKey(ctx.dataDir, provider.id);
@@ -144,6 +150,28 @@ function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]
   return taken;
 }
 
+/**
+ * Gives the oldest task in triage of a running loop on this machine to the product manager, as a job that takes an engineer
+ * slot. Not while the project has a triage job open, while its engineers are all busy, or while the product manager's
+ * provider is held by a usage limit or by the pace (the holds that stop a build stop this too).
+ */
+function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
+  const { db } = ctx;
+  const loops = db.prepare(`SELECT l.project_id, l.engineers_max FROM loops l JOIN projects p ON p.id = l.project_id
+    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number }[];
+  for (const loop of loops) {
+    if (openTriageJobs(db, loop.project_id) > 0) continue;
+    const kind = pmPerson(db, loop.project_id).role.provider_kind;
+    if (holds.some((h) => h.provider === kind) || paceHold(ctx, loop.project_id, kind)) continue;
+    const building = (db.prepare("SELECT id FROM tasks WHERE project_id=? AND stage IN ('building','review')").all(loop.project_id) as { id: string }[]).filter((b) => !held.has(b.id)).length;
+    if (building >= Math.min(loop.engineers_max, machine.engineer_slots)) continue;
+    const task = nextTriageTask(db, loop.project_id, ctx.now());
+    const job = task && startTriageJob(ctx, ob, task, machine.id);
+    if (job) return job;
+  }
+  return null;
+}
+
 /** Starts a new attempt for the best ready task this machine may take, or says nothing can start. */
 function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
@@ -161,8 +189,9 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
       else ready.push(t);
     }
     if (!ready.length) continue;
-    // A review held by a limit or by the pace takes no engineer; one that is running, or queued only for a free slot, does.
-    const building = (db.prepare("SELECT id FROM tasks WHERE project_id=? AND stage IN ('building','review')").all(loop.project_id) as { id: string }[]).filter((b) => !held.has(b.id)).length;
+    // A review held by a limit or by the pace takes no engineer; one that is running, or queued only for a free slot, does. So does a triage run.
+    const building = (db.prepare("SELECT id FROM tasks WHERE project_id=? AND stage IN ('building','review')").all(loop.project_id) as { id: string }[]).filter((b) => !held.has(b.id)).length
+      + openTriageJobs(db, loop.project_id);
     const max = Math.min(loop.engineers_max, machine.engineer_slots);
     if (building >= max) {
       for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'waiting_slot', params: { busy: building, max } } }, ctx.now());
@@ -209,14 +238,14 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     const { db } = ctx;
     const machine = db.prepare('SELECT id, engineer_slots, test_slots FROM machines WHERE id=?').get(machineId) as MachineRow | undefined;
     if (!machine) return null;
-    const engineerFree = req.free_engineer_slots > 0 && leasedCount(db, machineId, ['build', 'review']) < machine.engineer_slots;
+    const engineerFree = req.free_engineer_slots > 0 && leasedCount(db, machineId, ['build', 'review', 'role']) < machine.engineer_slots;
     const testFree = req.free_test_slots > 0 && leasedCount(db, machineId, ['checks']) < machine.test_slots;
     let job: JobRow | null = takeQueued(ctx, ob, machineId, ['merge']);
     if (!job && testFree) job = takeQueued(ctx, ob, machineId, ['checks']);
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
-      job = takeReview(ctx, machineId, holds, held) ?? startAttempt(ctx, ob, machine, holds, held);
+      job = takeReview(ctx, machineId, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held);
     }
     if (job) db.prepare("UPDATE machines SET state='running' WHERE id=?").run(machineId);
     return job ? claimed(ctx, job) : null;

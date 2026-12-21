@@ -2,24 +2,25 @@
 // (shared/runner-api.ts); the runner reports it. Nothing here knows how a provider works: it talks to the
 // ProviderAdapter contract only.
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
-import { RunnerHome, changedFiles, discardAttempt, createWorktree, ensureWorktree, git } from './git.ts';
+import { RunnerHome, changedFiles, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, safeName } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { mergeAttempt } from './merge.ts';
+import { serial } from './process.ts';
 import { spawnerForRun } from './run-sandbox.ts';
 import { SandboxError } from './sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { checkGuard } from '../shared/guard.ts';
 import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
 import type {
-  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, RunnerEvent,
+  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, RoleJobResult, RolePayload, RunnerEvent,
 } from '../shared/runner-api.ts';
 
 /** What a job may use. The runner builds one per job. */
@@ -28,7 +29,7 @@ export interface JobEnv {
   adapters: AdapterRegistry;
   /** The adapter used when the job names none. */
   defaultAdapter: string | null;
-  /** Secrets for this job's provider, passed to the adapter as environment variables. Empty until the keys task. */
+  /** The connection variables of this job's provider (its key and address), sent with the job and passed to the adapter as environment variables. Empty when the job has none. */
   secrets: Record<string, string>;
   emit: (event: RunnerEvent) => void;
   log: (text: string) => void;
@@ -55,6 +56,7 @@ export const REVIEW_SCHEMA = {
   },
 };
 
+const PRODUCT_MANAGER = 'You are the product manager of a software project. You may read the files of your working folder, which holds the main line of the project, but you change nothing and run nothing. Answer only with the data that was asked for.';
 const ENGINEER = 'You are an engineer on a software project. Make the change the task asks for in the files of your working folder, keep it small, and commit it with git. Do not touch anything outside the task. If you cannot go on without an answer from the owner, say so as "needs_you" and stop.';
 const REVIEWER = 'You are the reviewer of one change. Read the task and the diff. A finding is "blocking" only when the change is wrong, unsafe or does not do what the task says; everything else is "follow_up". Answer with the verdict as data.';
 
@@ -86,7 +88,7 @@ function roleRun(env: JobEnv, o: Work, spawn: RoleRun['spawn']): RoleRun {
   };
 }
 
-function reportRun(env: JobEnv, role: 'build' | 'review', kind: string | null, r: RoleRun, res: RoleResult, startedAt: number) {
+function reportRun(env: JobEnv, role: ModelRunRole, kind: string | null, r: RoleRun, res: RoleResult, startedAt: number) {
   const data: ModelRunReport = {
     role, provider_kind: kind, model_id: r.model, effort: r.effort, started_at: startedAt, ended_at: env.now(),
     cost_usd: res.usage.costUsd ?? null, cost_estimated: res.usage.costEstimated, tokens_in: res.usage.tokensIn, tokens_out: res.usage.tokensOut, tokens_cache: res.usage.tokensCache ?? null, state: res.state,
@@ -99,7 +101,7 @@ function reportRun(env: JobEnv, role: 'build' | 'review', kind: string | null, r
  * Has the provider do one piece of work inside the sandbox, and reports the run. When the run may not start on this
  * machine, nothing is started, and the result says why as a failure of the machine.
  */
-async function runRole(env: JobEnv, role: 'build' | 'review', adapter: ProviderAdapter, work: Work): Promise<RoleResult> {
+async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter, work: Work): Promise<RoleResult> {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vibmngr-run-')));
   try {
     const spawn = await spawnerForRun({
@@ -231,6 +233,47 @@ export async function runMerge(env: JobEnv, p: MergePayload): Promise<MergeResul
   return result;
 }
 
+/**
+ * A throwaway checkout of the main line, for a role that only reads: detached (no branch is made), and removed when `work`
+ * ends, however it ends. It lives beside the attempts' worktrees and is never one of them.
+ */
+async function withCheckout<T>(env: JobEnv, ref: ProjectRef, work: (dir: string) => Promise<T>): Promise<T> {
+  const repo = await ensureClone(env.home, ref);
+  const dir = join(env.home.root, 'worktrees', safeName(ref.key), `read-${randomUUID()}`);
+  await serial(repo, async () => {
+    const sha = (await git(repo, ['rev-parse', `refs/remotes/origin/${ref.main_branch}`])).out;
+    mkdirSync(dirname(dir), { recursive: true });
+    await git(repo, ['worktree', 'add', '--detach', dir, sha]);
+  });
+  try { return await work(dir); } finally {
+    await serial(repo, async () => {
+      if ((await git(repo, ['worktree', 'remove', '--force', dir], { allowFail: true })).code !== 0) rmSync(dir, { recursive: true, force: true });
+      await git(repo, ['worktree', 'prune'], { allowFail: true });
+    });
+  }
+}
+
+/**
+ * The product manager's triage of one task: reads the main line, with no network and no way to change anything, and answers as
+ * data. It works with a provider that cannot edit: the prompt holds what it needs, and a checkout is there for those that read.
+ * The answer is returned as it came; the server checks it.
+ */
+export async function runRoleJob(env: JobEnv, p: RolePayload): Promise<RoleJobResult> {
+  const chosen = pick(env, p.role);
+  if (typeof chosen === 'string') return { outcome: 'env_failed', detail: chosen };
+  const res = await withCheckout(env, project(p), (dir) => runRole(env, 'pm', chosen.adapter, {
+    cwd: dir, system: PRODUCT_MANAGER, prompt: p.prompt, model: chosen.model, effort: p.role.effort,
+    access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: p.schema }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
+  }));
+  if (res.state === 'limit') return { outcome: 'limit', limit: limitOf(res), detail: res.limit?.tech };
+  if (res.state === 'env_failed') return { outcome: 'env_failed', detail: res.text.slice(0, 1000) || undefined };
+  // Stopped (the owner, or this runner closing): nothing was answered, and it is not the answer's fault.
+  if (res.state === 'aborted') return { outcome: 'env_failed', detail: 'The run was stopped before the product manager answered.' };
+  if (res.state !== 'ok') return { outcome: 'error', detail: `The product manager's run ended in "${res.state}". ${res.text.slice(0, 500)}`.trim() };
+  if (res.structured === undefined) return { outcome: 'error', detail: 'The product manager did not answer with the data that was asked for.' };
+  return { outcome: 'ok', answer: res.structured };
+}
+
 /** Does the job. Throws only when the runner itself failed (the caller reports that as the job failing, not as the change failing). */
 export function runJob(env: JobEnv, payload: JobPayload): Promise<JobResult> {
   switch (payload.kind) {
@@ -238,5 +281,6 @@ export function runJob(env: JobEnv, payload: JobPayload): Promise<JobResult> {
     case 'checks': return runChecksJob(env, payload);
     case 'review': return runReview(env, payload);
     case 'merge': return runMerge(env, payload);
+    case 'role': return runRoleJob(env, payload);
   }
 }
