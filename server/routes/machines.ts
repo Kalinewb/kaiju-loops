@@ -18,6 +18,12 @@ function sizeLine(cores: number | null, memMb: number | null): string | null {
   return parts.length ? parts.join(', ') : null;
 }
 
+/** A host name or IP address, or an IPv6 address in square brackets, with an optional port: nothing a shell would read as more. */
+const SAFE_ADDRESS = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/;
+
+/** True only for a host name or IP address (or bracketed IPv6) with an optional port; a newline, even a trailing one, is refused. */
+export function isSafeAddress(host: string): boolean { return SAFE_ADDRESS.test(host); }
+
 export function machineRoutes(app: Hono<Env>, ctx: EngineContext): void {
   const { db } = ctx;
 
@@ -35,9 +41,13 @@ export function machineRoutes(app: Hono<Env>, ctx: EngineContext): void {
   });
 
   app.post('/api/machines/join-code', (c) => {
+    const host = c.req.header('x-forwarded-host')?.split(',')[0].trim() || c.req.header('host') || new URL(c.req.url).host;
+    if (!isSafeAddress(host)) {
+      const w = words('machine_join_address_refused');
+      return c.json({ error: w.plain, code: w.code, tech: w.tech }, 400);
+    }
     const { code, expiresAt } = createJoinCode(db, ctx.now());
     const proto = c.req.header('x-forwarded-proto')?.split(',')[0].trim() === 'https' ? 'https' : new URL(c.req.url).protocol.replace(':', '');
-    const host = c.req.header('x-forwarded-host')?.split(',')[0].trim() || c.req.header('host') || new URL(c.req.url).host;
     const answer: JoinCodeAnswer = {
       code, expiresAt,
       command: `curl -fsSL ${proto}://${host}/install-runner.sh | bash -s -- --join ${code}`,
