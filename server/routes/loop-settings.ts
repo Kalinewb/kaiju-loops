@@ -4,7 +4,7 @@
 // these eight columns only, never the loop's state or its reason, so undoing after a Stop does not start the loop again.
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
-import { validateChange } from '../../shared/setup-schema.ts';
+import { SETUP, isShown, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, SettingsChange } from '../../shared/setup-schema.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
@@ -22,6 +22,12 @@ export interface LoopSettingsView { values: LoopSettingsValues; choices: { prese
 const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one. Nothing was changed.';
 
 const CANNOT_RESTORE = 'This cannot be put back, because the team it names is not there any more. Nothing was changed.';
+
+/** What is said when the chosen goal hides the value that was sent. */
+const HIDDEN: Record<string, string> = {
+  finish_by: 'A finish date only applies when the loop goes fast. Nothing was changed.',
+  week_share: 'A share of the week only applies when the loop goes steady. Nothing was changed.',
+};
 
 const FIELDS = ['preset_id', 'goal', 'finish_by', 'week_share', 'engineers_max', 'max_attempts', 'batch_merges', 'batch_age_s'] as const;
 
@@ -71,6 +77,13 @@ export function loopSettingsRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db'
     const changeId = transaction(db, () => {
       const before = find(db, project);
       const keys = Object.keys(given);
+      // A value the chosen goal hides would be stored and never shown: refuse it. The stored value again is no change.
+      const merged = { ...before, ...given };
+      for (const f of SETUP.loop.fields) {
+        if (Object.hasOwn(given, f.key) && given[f.key] !== before[f.key as string] && !isShown('loop', f, merged)) {
+          throw new HttpError(400, HIDDEN[f.key] ?? 'This does not apply with the chosen goal. Nothing was changed.');
+        }
+      }
       if (keys.length) db.prepare(`UPDATE loops SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE project_id=?`).run(...keys.map((k) => given[k] as SQLInputValue), project);
       const after = find(db, project);
       // Sending what is already stored changes nothing, so it leaves no line to undo.
