@@ -12,7 +12,7 @@ export function Segmented<V extends string>({ label, value, options, onChange, c
       <legend className="sr-only">{label}</legend>
       <div className="inline-flex max-w-full flex-wrap overflow-hidden rounded-ui border border-field bg-panel">
         {options.map((o) => (
-          <label key={o.value} className="relative flex min-h-target min-w-target cursor-pointer items-center justify-center px-4 text-base font-medium text-mut hover:text-fg has-checked:bg-acc has-checked:text-accfg has-focus-visible:outline-2 has-focus-visible:-outline-offset-4 has-focus-visible:outline-acc">
+          <label key={o.value} className="relative flex min-h-target min-w-target cursor-pointer items-center justify-center px-4 text-base font-medium text-mut hover:text-fg has-checked:bg-acc has-checked:text-accfg has-focus-visible:outline-2 has-focus-visible:-outline-offset-4 has-focus-visible:outline-acc has-checked:has-focus-visible:outline-accfg">
             <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} className="sr-only" />
             {o.label}
           </label>

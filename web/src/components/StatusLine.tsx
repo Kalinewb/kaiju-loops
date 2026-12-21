@@ -13,7 +13,7 @@ export function StatusLine({ state, children, why }: { state: LineState; childre
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
-    <div data-state={state} className={cx('rounded-ui border px-4 py-2', LOOK[state])} style={{ borderWidth: 'var(--bw)' }}>
+    <div data-state={state} className={cx('rounded-ui border-[length:var(--bw)] border-solid px-4 py-2', LOOK[state])}>
       <div className="flex flex-wrap items-center gap-x-3">
         <strong>{WORD[state]}</strong>
         <span className="min-w-0 flex-1">{children}</span>

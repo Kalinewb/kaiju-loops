@@ -44,7 +44,7 @@
 
 :root {
   /* Control borders must be seen (3:1), so they are a mix of tokens, never a new colour. */
-  --field: color-mix(in srgb, var(--mut) 62%, var(--bg));
+  --field: color-mix(in srgb, var(--mut) 70%, var(--bg));
   --dur-fast: 120ms; --dur-base: 200ms;
 }
 
