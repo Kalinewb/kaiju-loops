@@ -540,6 +540,15 @@ const T = {
   restore_need_gone: { tech: () => 'undo refused: the row could not be written back, a row it references no longer exists', plain: () => 'This cannot be put back, because something it needs is not there any more. Nothing was changed.' },
   restore_circle: { tech: () => 'undo refused: the old dependencies would close a dependency cycle between tasks', plain: () => 'Putting back what this task waited for would make tasks wait for each other in a circle, so it was left as it is. Nothing was changed.' },
   undo_unknown_table: { tech: (p) => `undo refused: ${text(p.table, 'unknown')} is not registered as undoable`, plain: () => 'This kind of change cannot be undone, so nothing was changed.' },
+  // The Plan's routes refused a change. Nothing was changed in any of these.
+  plan_no_goal: { tech: () => 'plan refused: the goal does not exist or is no longer open', plain: () => 'This goal is no longer on the plan. Nothing was changed.' },
+  plan_no_idea: { tech: () => 'plan refused: the idea does not exist', plain: () => 'This idea is no longer there. Nothing was changed.' },
+  plan_idea_done: { tech: () => "plan refused: the idea's state is not new (already shaping, shaped or dropped)", plain: () => 'This idea was already shaped or dropped, so nothing was changed.' },
+  plan_not_queued: { tech: () => 'plan refused: the task is not in stage ready in the queue order, so it cannot be pinned to the top', plain: () => 'Only a task that is waiting in the queue can be moved to the top. Nothing was changed.' },
+  plan_needs_project: { tech: () => 'plan refused: the idea has no project, none was sent, and more than one project exists', plain: () => 'Choose which project this idea is for, then press "Shape it" again. Nothing was changed.' },
+  plan_no_projects: { tech: () => 'plan refused: the idea has no project, none was sent, and no project exists', plain: () => 'Add a project first, then press "Shape it" again. Nothing was changed.' },
+  plan_goal_in_use: { tech: () => 'plan refused: tasks reference the goal, so it cannot be deleted', plain: () => 'Tasks already serve this goal, so it was left on the plan. Nothing was changed.' },
+  plan_work_started: { tech: () => 'plan refused: the task made from the idea has dependencies, jobs or history, so undoing the shaping would lose work', plain: () => 'Work has already started on this idea, so it was left as it is. Nothing was changed.' },
   // ---------- how a bisect of a red main line ends (runner/bisect.ts) ----------
   // tech: detail.  plain: none.
   no_green: { tech: (p) => text(p.detail, 'no_green'), plain: () => 'There is no earlier point where all tests passed, so the change that broke them cannot be found automatically. Nothing was taken back out.' },
@@ -575,6 +584,9 @@ export const RED_MAIN_CODES = ['red_main_prototype', 'red_main_development', 're
 export const BISECT_CODES = ['no_green', 'moved_by_hand', 'flaky', 'could_not_run', 'outside_code', 'several_suspects', 'not_a_task', 'culprit_found', 'reverted', 'revert_conflict', 'already_gone', 'main_rewritten', 'push_failed', 'error'] as const satisfies readonly WordCode[];
 /** The four reasons Undo is refused. */
 export const UNDO_CODES = ['undo_not_found', 'undo_already', 'undo_changed_since', 'undo_unknown_table'] as const satisfies readonly WordCode[];
+
+/** The eight reasons the Plan's routes refuse a change. */
+export const PLAN_REFUSAL_CODES = ['plan_no_goal', 'plan_no_idea', 'plan_idea_done', 'plan_not_queued', 'plan_needs_project', 'plan_no_projects', 'plan_goal_in_use', 'plan_work_started'] as const satisfies readonly WordCode[];
 
 /** The five reasons an Undo cannot put a row back. */
 export const RESTORE_CODES = ['restore_newer_work', 'restore_person_gone', 'restore_team_gone', 'restore_need_gone', 'restore_circle'] as const satisfies readonly WordCode[];
