@@ -11,6 +11,7 @@ import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
 import { AddPerson } from './AddPerson.tsx';
+import { LoopSettings } from './LoopSettings.tsx';
 import { People } from './People.tsx';
 import type { PersonRow } from './People.tsx';
 import { Rules } from './Rules.tsx';
@@ -76,6 +77,7 @@ export function LoopScreen() {
     <Page title={`${project} · loop`}>
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
       <SetupViewSwitch />
+      <LoopSettings project={project} />
       {(rules.error || !rows) && <LoadState error={rules.error} onRetry={rules.reload} />}
       {rows && <Rules rows={rows} onMove={move} onRemove={remove} />}
       {(people.error || !people.data) && <LoadState error={people.error} onRetry={people.reload} />}
