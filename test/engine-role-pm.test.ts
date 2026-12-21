@@ -25,7 +25,7 @@ function world(task: { checks?: { cmd: string; expect: string }[]; files?: strin
 }
 
 test('the schema asks for exactly the allowed fields, in the form strict providers accept', () => {
-  assert.deepEqual(Object.keys(PM_SCHEMA.properties).sort(), ['checks', 'decision', 'files', 'priority', 'priority_reason', 'risk', 'size']);
+  assert.deepEqual(Object.keys(PM_SCHEMA.properties).sort(), ['checks', 'decision', 'files', 'goal', 'priority', 'priority_reason', 'risk', 'size']);
   const walk = (node: any) => {
     if (node.type === 'object') {
       assert.equal(node.additionalProperties, false);

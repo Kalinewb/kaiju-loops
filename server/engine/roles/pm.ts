@@ -34,6 +34,8 @@ export interface TriageAnswer {
   priority_reason: string;
   checks: CheckSpec[];
   files: string[];
+  /** The id of the goal the task serves; '' when it names none. */
+  goal: string;
 }
 
 /** Every property is required and nothing else is allowed, as providers with strict structured output ask. */
@@ -53,6 +55,7 @@ export const PM_SCHEMA = object({
     }),
   },
   files: { type: 'array', description: 'The files or globs the change will touch, from the top of the repository.', items: { type: 'string' } },
+  goal: { type: 'string', description: 'The id of the goal this task serves, taken from the list of goals, or an empty text when it serves none. Never make an id up.' },
 });
 
 const ANSWER_FIELDS = Object.keys(PM_SCHEMA.properties);
@@ -71,7 +74,7 @@ export function buildTriagePrompt(db: DatabaseSync, taskId: string): string | nu
   const task = getTask(db, taskId);
   if (!task || task.stage !== 'triage') return null;
   const project = db.prepare('SELECT name, stage, check_config FROM projects WHERE id=?').get(task.project_id) as { name: string; stage: ProjectStage; check_config: string };
-  const goals = db.prepare("SELECT title FROM goals WHERE (project_id=? OR project_id IS NULL) AND state='open' ORDER BY rank, created_at").all(task.project_id) as { title: string }[];
+  const goals = db.prepare("SELECT id, title FROM goals WHERE (project_id=? OR project_id IS NULL) AND state='open' ORDER BY rank, created_at").all(task.project_id) as { id: string; title: string }[];
   const areas = db.prepare('SELECT name, globs FROM sensitive_areas WHERE project_id=? ORDER BY sort, name').all(task.project_id) as { name: string; globs: string }[];
   // Newest first, so the cut drops the oldest.
   const others = db.prepare('SELECT id, stage, title FROM tasks WHERE project_id=? AND id<>? ORDER BY seq DESC LIMIT ?').all(task.project_id, task.id, SHOWN_TASKS) as object[];
@@ -93,10 +96,11 @@ export function buildTriagePrompt(db: DatabaseSync, taskId: string): string | nu
     '- Risk is low, medium or high: how much harm a wrong change could do. A change to a sensitive area is rarely low.',
     '- Checks are commands that fail until the task is done and pass afterwards, each with expect "exit0" or "contains:<text>". A task without checks is refused.',
     '- Files are the paths or globs the change will touch. Two tasks that touch the same files are not built at once. Name at least one for "now".',
+    '- Goal is the id of the goal the task serves, copied from the list of goals, or an empty text when it serves none. Never make an id up.',
     '',
     `Project: ${JSON.stringify(project.name)}`,
     `How the project is checked: ${project.check_config}`,
-    `Goals, the most important first: ${JSON.stringify(goals.map((g) => g.title))}`,
+    `Goals, the most important first: ${JSON.stringify(goals.map((g) => ({ id: g.id, title: g.title })))}`,
     `Sensitive areas: ${JSON.stringify(areas.map((a) => ({ name: a.name, files: storedList(a.globs) })))}`,
     `Other tasks, to spot duplicates: ${JSON.stringify(others)}`,
     '',
@@ -240,7 +244,11 @@ function readAnswer(raw: unknown): { answer: TriageAnswer | null; problems: stri
     else if (!files.includes(path)) files.push(path);
   });
 
-  const answer = problems.length ? null : { decision, size, risk, priority, priority_reason: reason, checks, files };
+  // Answers written before this field existed have none; that leaves the task's goal as it is.
+  if (raw.goal !== undefined && typeof raw.goal !== 'string') problems.push('goal must be a text');
+  const goal = typeof raw.goal === 'string' ? raw.goal.trim() : '';
+
+  const answer = problems.length ? null : { decision, size, risk, priority, priority_reason: reason, checks, files, goal };
   return { answer, problems, ignored };
 }
 
@@ -261,8 +269,8 @@ export function applyTriage(ctx: EngineContext, taskId: string, raw: unknown, by
   return inTransaction(ctx, (ob): TriageResult => {
     const { db } = ctx;
     const read = readAnswer(raw);
-    const ignored = listed(read.ignored);
-    const refused = (code: TriageCode, detail?: string): TriageResult => ({ ok: false, ignored, ...triageWords(code, { detail }) });
+    const ignoredNames = [...read.ignored];
+    const refused = (code: TriageCode, detail?: string): TriageResult => ({ ok: false, ignored: listed(ignoredNames), ...triageWords(code, { detail }) });
 
     const before = getTask(db, taskId);
     if (!before) return refused('triage_no_task', taskId);
@@ -285,13 +293,21 @@ export function applyTriage(ctx: EngineContext, taskId: string, raw: unknown, by
       if (max !== 'any' && SIZES.indexOf(a.size) > SIZES.indexOf(max)) limit = max;
     }
 
+    // A goal that is not an open one of this project (or a global one) is ignored, and the task keeps the goal it has.
+    let goalId = before.goal_id as string | null;
+    if (a.goal) {
+      const found = db.prepare("SELECT id FROM goals WHERE id=? AND state='open' AND (project_id=? OR project_id IS NULL)").get(a.goal, before.project_id) as { id: string } | undefined;
+      if (found) goalId = found.id; else ignoredNames.push('goal');
+    }
+    const ignored = listed(ignoredNames);
+
     const now = ctx.now();
     const stage = limit ? 'held' : STAGE_FOR[a.decision];
     const why = triageWords('triage_priority', { priority: a.priority, decision: limit ? 'later' : a.decision, detail: a.priority_reason });
     db.prepare(`UPDATE tasks SET stage=?, stage_since=?, updated_at=?, size=?, risk=?, priority=?,
-        priority_reason_code=?, priority_reason_tech=?, priority_reason_plain=?, priority_reason_plain_by='template', checks=?, files=?
+        priority_reason_code=?, priority_reason_tech=?, priority_reason_plain=?, priority_reason_plain_by='template', checks=?, files=?, goal_id=?
       WHERE id=?`)
-      .run(stage, now, now, a.size, a.risk, a.priority, why.code, why.tech, why.plain, JSON.stringify(checks), JSON.stringify(files), taskId);
+      .run(stage, now, now, a.size, a.risk, a.priority, why.code, why.tech, why.plain, JSON.stringify(checks), JSON.stringify(files), goalId, taskId);
 
     const detail = `size ${a.size}, risk ${a.risk}, priority ${a.priority}, ${checks.length} check(s), ${files.length} planned file(s): ${a.priority_reason}`;
     const text = limit ? triageWords('triage_too_big', { size: a.size, limit, detail }) : triageWords(`triage_${a.decision as 'now'}`, { detail });

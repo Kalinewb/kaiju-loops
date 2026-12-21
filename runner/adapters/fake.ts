@@ -58,6 +58,7 @@ const DEFAULT_SPLIT = {
 const DEFAULT_TRIAGE = {
   decision: 'now', size: 'S', risk: 'low', priority: 'medium',
   priority_reason: 'The fake provider puts every task in the queue.',
+  goal: '',
   checks: [{ cmd: 'true', expect: 'exit0' }], files: ['fake-triage.txt'],
 };
 
