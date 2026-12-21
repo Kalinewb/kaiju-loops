@@ -55,6 +55,8 @@ const WILD = /[*?]/;
  * must never stall or stop a risk decision, and a doubt here means more care, never less.
  */
 const LONGEST_GLOB = 1024;
+/** A long file against a glob with a wildcard is walked exactly only while file length x glob length stays this small. */
+const WALK_BUDGET = 4_000_000;
 
 /**
  * '*' is any characters, '/' included; '?' is one character; everything else is itself. No RegExp: one '.*' per '*'
@@ -62,7 +64,9 @@ const LONGEST_GLOB = 1024;
  * lengths multiplied.
  */
 function matches(glob: string, file: string): boolean {
-  if (glob.length > LONGEST_GLOB && file.length > LONGEST_GLOB && WILD.test(glob)) return file.startsWith(fixedStart(glob));
+  if (file.length > LONGEST_GLOB && WILD.test(glob) && (glob.length > LONGEST_GLOB || file.length * glob.length > WALK_BUDGET)) {
+    return file.startsWith(fixedStart(glob));
+  }
   let g = 0;
   let f = 0;
   let star = -1;
