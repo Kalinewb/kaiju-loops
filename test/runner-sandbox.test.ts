@@ -152,7 +152,7 @@ test('the status says whether the AI is kept in, in both wordings', () => {
   assert.equal(off.sandboxed, false);
   assert.equal(off.code, 'sandbox_off');
   assert.match(off.tech, /bwrap/);
-  assert.equal(off.plain, 'On this machine nothing keeps the AI inside the project folder, so only its own permissions limit it.');
+  assert.equal(off.plain, 'This machine cannot keep the AI inside the project folder, so nothing is built here, and a review that has to start a program is refused. Ask whoever looks after the machine to set that up.');
   assert.match(sandboxStatus({ platform: 'darwin' }).tech, /darwin/);
   const on = sandboxStatus({ platform: 'linux', available: () => true });
   assert.equal(on.sandboxed, true);

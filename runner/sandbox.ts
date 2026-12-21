@@ -3,7 +3,9 @@
 // private, the desktop's and the system's message sockets, the container sockets and the owner's keys and sign-ins are
 // hidden, there is no network unless the run may use it, and nothing outlives it. The behaviour is ported from
 // sandbox_wrap in the loop scripts. Where bubblewrap cannot start, createSandboxSpawner says what is refused (on Linux,
-// unless allowed) and what is started directly, and sandboxStatus() says that there is no sandbox. Provider details do
+// unless allowed: a build, and a reading run with network, start no process) and what is started directly (other
+// systems, a reading run without network), and sandboxStatus() says that there is no sandbox and, on Linux, what that
+// refuses. Provider details do
 // not belong here, beyond the list of where secrets are kept: what a provider needs for its sign-in arrives in `placed`.
 import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
@@ -231,6 +233,7 @@ export function sandboxAvailable(check: SandboxCheck = {}): boolean {
 /** Which of the two this machine does, for the screen that shows it. */
 export function sandboxStatus(check: SandboxCheck = {}): SandboxStatus {
   const { ok, why } = probe(check);
+  const linux = (check.platform ?? process.platform) === 'linux';
   return ok
     ? {
         code: 'sandbox_on',
@@ -241,8 +244,12 @@ export function sandboxStatus(check: SandboxCheck = {}): SandboxStatus {
     : {
         code: 'sandbox_off',
         sandboxed: false,
-        tech: `no sandbox (${why}): processes start directly`,
-        plain: 'On this machine nothing keeps the AI inside the project folder, so only its own permissions limit it.',
+        tech: linux
+          ? `no sandbox (${why}): builds and reading runs that start a process are refused; a provider that starts no process still works`
+          : `no sandbox (${why}): processes start directly`,
+        plain: linux
+          ? 'This machine cannot keep the AI inside the project folder, so nothing is built here, and a review that has to start a program is refused. Ask whoever looks after the machine to set that up.'
+          : 'On this machine nothing keeps the AI inside the project folder, so only its own permissions limit it.',
       };
 }
 
