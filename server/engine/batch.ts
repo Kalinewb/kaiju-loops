@@ -56,6 +56,21 @@ const projectRow = (db: DatabaseSync, id: string) =>
 const running = (db: DatabaseSync, projectId: string) =>
   db.prepare('SELECT 1 FROM batches WHERE project_id=? AND ended_at IS NULL').get(projectId) !== undefined;
 
+/**
+ * A red main line whose latest result names a revert commit and has had no run since: that commit, not the merged
+ * task's, holds the main line now, and it is tested at once. A run that started after the result and could not run
+ * ends this, so that case falls back to the ordinary retry rule. Null when there is no such wait.
+ */
+export function pendingRevert(db: DatabaseSync, projectId: string): { sha: string; endedAt: number } | null {
+  const project = projectRow(db, projectId);
+  if (!project || project.red_since === null) return null;
+  const last = db.prepare('SELECT revert_sha, ended_at FROM batches WHERE project_id=? AND result IS NOT NULL ORDER BY ended_at DESC, started_at DESC LIMIT 1').get(projectId) as
+    { revert_sha: string | null; ended_at: number } | undefined;
+  if (!last?.revert_sha) return null;
+  if (db.prepare('SELECT 1 FROM batches WHERE project_id=? AND started_at >= ?').get(projectId, last.ended_at)) return null;
+  return { sha: last.revert_sha, endedAt: last.ended_at };
+}
+
 /** Is it time to run the whole suite on this project's main line? Never while a run is going. */
 export function isBatchDue(db: DatabaseSync, projectId: string, now: number): boolean {
   const project = projectRow(db, projectId);
@@ -69,7 +84,7 @@ export function isBatchDue(db: DatabaseSync, projectId: string, now: number): bo
     .get(projectId, last?.started_at ?? 0, last?.sha ?? '') as { n: number };
   // As in the loop: with no run on record there is nothing to wait for.
   if (!last) return red || n > 0;
-  if (red) return n > 0 || now - last.ended_at >= RED_RETRY_MS;
+  if (red) return n > 0 || pendingRevert(db, projectId) !== null || now - last.ended_at >= RED_RETRY_MS;
   const loop = db.prepare('SELECT batch_merges, batch_age_s FROM loops WHERE project_id=?').get(projectId) as { batch_merges: number; batch_age_s: number } | undefined;
   return n >= (loop?.batch_merges ?? DEFAULT_MERGES) || (n > 0 && now - last.ended_at >= (loop?.batch_age_s ?? DEFAULT_AGE_S) * 1000);
 }

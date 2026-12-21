@@ -2,7 +2,7 @@
 // batch.ts (when a run is due, what red and green do); this file is the job that carries a run to a machine and back.
 import type { BatchPayload, ProjectInfo } from '../../shared/runner-api.ts';
 import type { BatchResult } from '../../shared/runner-api.ts';
-import { applyBatchResult, isBatchDue, startBatch } from './batch.ts';
+import { applyBatchResult, isBatchDue, pendingRevert, startBatch } from './batch.ts';
 import type { BatchOutcome } from './batch.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
@@ -21,7 +21,7 @@ export function endLostBatches(ctx: EngineContext): void {
 
 /**
  * For each project on this machine whose loop is running and whose whole suite is due: starts the run on the latest merged
- * commit, makes its batch job for this machine, leases it and returns it. A project with no `full` commands or no merged
+ * commit (or the revert commit while a red main line waits for one), makes its batch job for this machine, leases it and returns it. A project with no `full` commands or no merged
  * task starts nothing and writes nothing.
  */
 export function takeBatch(ctx: EngineContext, _ob: Outbox, machine: { id: string }): JobRow | null {
@@ -32,14 +32,17 @@ export function takeBatch(ctx: EngineContext, _ob: Outbox, machine: { id: string
   for (const p of projects) {
     const { full: checks, timeout_s } = readCheckConfig(p.check_config);
     if (!checks.length || !isBatchDue(db, p.id, now)) continue;
-    const latest = db.prepare("SELECT merged_sha FROM tasks WHERE project_id=? AND stage='merged' AND merged_at IS NOT NULL AND merged_sha IS NOT NULL ORDER BY merged_at DESC, seq DESC LIMIT 1")
-      .get(p.id) as { merged_sha: string } | undefined;
-    if (!latest) continue;
-    const batchId = startBatch(db, p.id, latest.merged_sha, now);
+    const latest = db.prepare("SELECT merged_sha, merged_at FROM tasks WHERE project_id=? AND stage='merged' AND merged_at IS NOT NULL AND merged_sha IS NOT NULL ORDER BY merged_at DESC, seq DESC LIMIT 1")
+      .get(p.id) as { merged_sha: string; merged_at: number } | undefined;
+    // After a revert the commit that holds it is tested, unless a task merged after that red run ended.
+    const revert = pendingRevert(db, p.id);
+    const sha = revert && !(latest && latest.merged_at > revert.endedAt) ? revert.sha : latest?.merged_sha;
+    if (!sha) continue;
+    const batchId = startBatch(db, p.id, sha, now);
     if (!batchId) continue;
     const payload: BatchPayload = {
       kind: 'batch', batch_id: batchId, project: { id: p.id, key: p.key, name: p.name, repo_url: p.repo_url, main_branch: p.main_branch },
-      sha: latest.merged_sha, checks, timeout_s,
+      sha, checks, timeout_s,
     };
     const id = createJob(db, { kind: 'batch', projectId: p.id, machineId: machine.id, payload }, now);
     leaseJob(db, id, now, ctx.leaseMs);
