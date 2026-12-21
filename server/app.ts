@@ -20,6 +20,7 @@ import { askRoutes } from './routes/ask.ts';
 import { insightsRoutes } from './routes/insights.ts';
 import { nowRoutes } from './routes/now.ts';
 import { planRoutes } from './routes/plan.ts';
+import './engine/task-undo.ts'; // the one Undo for the tasks table: a pin, and what the product manager and the lead changed
 import { peopleRoutes } from './routes/people.ts';
 import { ruleRoutes } from './routes/rules.ts';
 import { loopRoutes } from './routes/loops.ts';

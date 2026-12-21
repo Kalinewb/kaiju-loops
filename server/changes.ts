@@ -21,10 +21,11 @@ export interface ChangeInput {
 
 /**
  * How one table reads and writes its rows for Undo. A table's `rowId` and row shape are whatever the table's own
- * route records; `read` must give the same shape that was recorded, or null when the row is not there.
+ * route records; `read` must give the same shape that was recorded, or null when the row is not there. A table whose
+ * changes record more than one shape gets the recorded `after` row as a third argument, to read the same shape as it.
  */
 export interface Undoable {
-  read(db: DatabaseSync, rowId: string): Row | null;
+  read(db: DatabaseSync, rowId: string, recorded?: Row | null): Row | null;
   write(db: DatabaseSync, rowId: string, row: Row | null): void;
   /** The screens to tell, after an undo, that something changed. */
   topic?: StreamMessage['topic'];
@@ -73,7 +74,7 @@ export function undo(db: DatabaseSync, changeId: string, by: { actor: string; vi
     const how = tables.get(c.table_name);
     if (!how) throw new HttpError(409, UNDO_UNKNOWN_TABLE);
     const before = parse(c.before), after = parse(c.after);
-    if (!same(how.read(db, c.row_id), after)) throw new HttpError(409, UNDO_CHANGED_SINCE);
+    if (!same(how.read(db, c.row_id, after), after)) throw new HttpError(409, UNDO_CHANGED_SINCE);
     how.write(db, c.row_id, before);
     const next = record(db, { ...by, table: c.table_name, rowId: c.row_id, before: after, after: before });
     db.prepare('UPDATE changes SET undone_by=? WHERE id=?').run(next, c.id);
