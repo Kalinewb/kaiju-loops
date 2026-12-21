@@ -43,9 +43,14 @@ export interface RunnerConfig {
 const DEFAULT_HOME = '/var/lib/vibmngr-runner';
 const int = (v: string | undefined, d: number) => { const n = Number(v); return Number.isInteger(n) && n >= 0 && v !== undefined && v !== '' ? n : d; };
 
+/** A token file counts only when it holds text: missing, empty or whitespace-only means this machine has not joined. */
+function hasToken(tokenFile: string): boolean {
+  try { return readFileSync(tokenFile, 'utf8').trim().length > 0; } catch { return false; }
+}
+
 /** Settings from flags first, then the environment (VIBMNGR_SERVER, VIBMNGR_RUNNER_HOME, VIBMNGR_RUNNER_TOKEN_FILE, VIBMNGR_ADAPTER ...).
  *  The installer hands the one-time join code over in VIBMNGR_JOIN_CODE, because the process list shows flags.
- *  A code from the environment is used only while the token file does not exist; an explicit --join flag is always returned. */
+ *  A code from the environment is used only while the token file holds no token; an explicit --join flag is always returned. */
 export function configFromArgs(argv: string[], env: Record<string, string | undefined> = process.env): { config: RunnerConfig; join?: string } {
   const { values } = parseArgs({
     args: argv, strict: true,
@@ -59,7 +64,7 @@ export function configFromArgs(argv: string[], env: Record<string, string | unde
   const home = resolve(values.home ?? env.VIBMNGR_RUNNER_HOME ?? DEFAULT_HOME);
   const tokenFile = resolve(values['token-file'] ?? env.VIBMNGR_RUNNER_TOKEN_FILE ?? join(home, 'token'));
   return {
-    join: values.join ?? (existsSync(tokenFile) ? undefined : (env.VIBMNGR_JOIN_CODE || undefined)),
+    join: values.join ?? (hasToken(tokenFile) ? undefined : (env.VIBMNGR_JOIN_CODE || undefined)),
     config: {
       server, home, tokenFile,
       adapter: values.adapter ?? env.VIBMNGR_ADAPTER ?? null,
@@ -265,7 +270,7 @@ async function main() {
     console.log(`Joined ${config.server} as "${config.name}". The token is in ${config.tokenFile}. Start the runner again without a join code to begin.`);
     return;
   }
-  if (!existsSync(config.tokenFile)) throw new Error(`This machine has not joined yet: ${config.tokenFile} is missing. Run once with --join CODE, or with VIBMNGR_JOIN_CODE set (from "Add a machine").`);
+  if (!hasToken(config.tokenFile)) throw new Error(`This machine has not joined yet: ${config.tokenFile} is missing or empty. Run once with --join CODE, or with VIBMNGR_JOIN_CODE set (from "Add a machine").`);
   const runner = new Runner(config);
   runner.begin();
   const quit = () => { void runner.stop().then(() => process.exit(0)); };

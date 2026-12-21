@@ -70,3 +70,21 @@ test('the runner names the flag and the setting when it has not joined, and afte
   assert.match(joined.out, /Start the runner again without a join code to begin\./);
   assert.doesNotMatch(joined.out, /vmr_the-secret|vmj_fromenv/, 'neither the token nor the code is printed');
 });
+
+test('an empty token file counts as no token', (t) => {
+  const home = tempDir('vibmngr-home-'); t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(join(home, 'token'), '');
+  assert.equal(configFromArgs([], { VIBMNGR_SERVER: 's', VIBMNGR_RUNNER_HOME: home, VIBMNGR_JOIN_CODE: 'vmj_fromenv' }).join, 'vmj_fromenv');
+});
+
+test('a whitespace-only token file counts as no token', (t) => {
+  const home = tempDir('vibmngr-home-'); t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(join(home, 'token'), '  \n');
+  assert.equal(configFromArgs([], { VIBMNGR_SERVER: 's', VIBMNGR_RUNNER_HOME: home, VIBMNGR_JOIN_CODE: 'vmj_fromenv' }).join, 'vmj_fromenv');
+});
+
+test('a token file with text counts as a token', (t) => {
+  const home = tempDir('vibmngr-home-'); t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(join(home, 'token'), 'tok\n');
+  assert.equal(configFromArgs([], { VIBMNGR_SERVER: 's', VIBMNGR_RUNNER_HOME: home, VIBMNGR_JOIN_CODE: 'vmj_fromenv' }).join, undefined);
+});
