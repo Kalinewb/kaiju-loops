@@ -60,6 +60,7 @@ function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; 
           {loop.setup_state !== 'ready' && <LinkButton to="/setup">Finish the setup</LinkButton>}
           {canStart(loop) && <Button variant={first ? 'filled' : 'plain'} disabled={busy} onClick={() => void change('POST', `${base}/start`, {}, `${loop.name} is running.`, setBusy)}>Start</Button>}
           {running && <Button disabled={busy} onClick={() => void change('POST', `${base}/stop`, {}, (r) => (r?.state === 'stopping' ? `${loop.name} is stopping. It finishes what it has started.` : `${loop.name} is stopped.`), setBusy)}>Stop</Button>}
+          <LinkButton to={`/loop/${encodeURIComponent(loop.project_id)}`}>Open loop</LinkButton>
         </div>
       </section>
     </li>
