@@ -14,8 +14,8 @@ exceptions and direction. The owner is not a manager of people and should not ha
 
 ## Decisions (the owner's, 2026-12-20, in their words where quoted)
 
-- "Lets make it the perfect ai coding tool." No approval gate, no confirmation dialogs (undo instead), no
-  who-wrote-this labels, no experimental switches: a feature that ships is on.
+- "Lets make it the perfect ai coding tool." No confirmation dialogs (undo instead), no who-wrote-this labels, no
+  experimental switches: a feature that ships is on. (The "no approval gate" part was replaced on 2026-12-22, below.)
 - "I want modular loop managment, risk factor based on if a a project is in dev or meintained. Setup with ai. quick
   ideas. simple to use. Good quality data. Statistics. charts."
 - "I want apperances: Light, dark, amoled, eink."
@@ -29,6 +29,54 @@ exceptions and direction. The owner is not a manager of people and should not ha
 - "We should make 2 modes. simple and advanced. Simple should be more for anyone that does not really have any
   technical knowledge and knowhow. So technical text is made easier and hidden unless needed."
 - "I want to test no more than needed." The cheapest check that judges a change.
+
+## Decisions (the owner's, 2026-12-22)
+
+These come from the owner's draft summary of the product and replace anything above that disagrees.
+
+- **Who it is for:** people who vibe code and are starting with loops. Their pain: loops sprint, hit usage limits and
+  lose the agents' work. The goal is quality software that can be maintained, not quick vibe coding.
+- **Approvals:** the owner approves by default. In each project the owner picks what needs approval, and can turn
+  approvals off for that project ("this is something that can be overwritten if someone wants to yolo"). No approval
+  step exists outside this per-project choice.
+- **One UI or two modes:** build both, so they can be tested side by side: the Simple and Advanced modes, and one UI for
+  everyone where agent text is plain and the technical detail is one click deeper.
+- **One owner per installation** stays (no multi-user accounts).
+- **Providers:** people use different providers, some through an API and some through a CLI on a subscription (Claude,
+  Codex, Gemini and others). Install, setup and pacing must work for both kinds.
+- **License:** AGPL, the license most self-hosted apps use, once a lawyer has checked it. Until then the repo stays MIT.
+- **Open:** whether the review agent can be turned off (on by default either way).
+
+## Ideas to build (the owner's draft, 2026-12-22; they join the build order, they do not reorder it)
+
+- **First run:** a welcome that shows one screen at a time: owner account, AI provider and GitHub, pace, then "Start
+  building" or "Look around". Local network only by default. No config files, little terminal. MCP servers and custom
+  tools sit under an advanced path. The installer warns and asks before it adds anything extra.
+- **Starting a project:** "What do you want to build?" (typed or spoken), questions that adapt to the answers,
+  inspiration, then a plain summary and a clickable mock to confirm. Everything in the confirmed mock must be built.
+  A sparring agent suggests without pushing (yes, no or later, with the cost stated). The planner flags projects that
+  hold other people's data or have many users. Build one working slice at a time.
+- **Dry run:** the project start can run without starting loops or repos, spending nothing beyond the question agent.
+  Used to test that flow once it is built.
+- **Pace and budget:** paces like steady, make the week last, leave room for me, full speed (the names still need
+  rewording). A forecast of usage, daily and total credit limits, clean pause and resume. Add agents gradually and
+  show why the number changes.
+- **Waiting:** an optional timeout: after a set number of hours waiting for the owner, a board of agents decides.
+  Notifications are built in.
+- **Quality:** a stuck detector with adjustable limits. Prevent merge conflicts, and flag and fix any that happen. A
+  weekly check of what was built against the plan, extras included. Shared project memory.
+- **Maintenance:** a standby that wakes on issues and pull requests. Dev and main branches, click-through QA with the
+  owner's sign-off. Full history stays in the loop. Automatic backups with a tested restore, one-click updates with
+  rollback, cleanup of temporary files.
+- **Security:** sandboxed agents and a narrow GitHub token. Secrets stay out of the repo, and viewing them needs 2FA.
+  Push-based 2FA, and a banner when the app is reached from outside the local network.
+- **Screens:** one shared database for the UI and the agents. Newest message at the bottom, markdown rendered. Every
+  task says which part of the app it touches. An alternative front door to try: a plain status paragraph with the
+  talk box.
+- **Around the product:** README, wiki and a "Report a bug" link to GitHub. Local models as an optional extra. A
+  hosted service later, if it takes off.
+- **To research:** usage limits per provider; review agents in the loop or on pull requests; logging in to providers
+  from inside the app; voice transcription (local or cloud); what each agent needs to read; names for the paces.
 
 ## How it is built (decided under the owner's delegation, 2026-12-20)
 

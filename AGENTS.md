@@ -18,7 +18,8 @@ three references for everything; check them before designing anything new.
 2. **Every recorded failure, reason, status and assignment has both wordings**: `_code`, `_tech`, `_plain`. A plain
    text always exists, from `shared/words.ts`, before any model improves it.
 3. **Every wait has a cause.** No `waiting_*` phase is written without one.
-4. **No approval gates, no confirmation dialogs, no experimental switches.** Change it and offer Undo.
+4. **No confirmation dialogs, no experimental switches.** Change it and offer Undo. Approvals are the owner's choice per
+   project (on by default, the owner can turn them off); add no other approval step. See `docs/PRODUCT.md`.
 5. **Never lose data.** A schema change is a new numbered migration with a test that upgrades every earlier schema.
 6. **Provider details stay in their adapter.** The core knows tiers, effort, access, budget and `RoleResult` only.
 7. **Secrets never reach the database, a log, a test fixture or a commit.**

@@ -427,7 +427,8 @@ Exit test: `npm run typecheck && node --test test/ && npm run build` all pass, a
 
 1. Maintained and high risk: no approval gate. The change merges after tests and review on the strong tier, the owner is
    told in Needs you with "Undo this merge", and a release is one button. (The owner removed approval gates.)
-2. One login per installation, plus access tokens. `users` exists so settings can belong to a person later.
+   Replaced on 2026-12-22: the owner approves by default and can turn approvals off per project (`PRODUCT.md`).
+2. One login per installation, plus access tokens (confirmed by the owner, 2026-12-22). `users` exists so settings can belong to a person later.
 3. Provider keys are entered in the web app, kept on the server outside the database, and sent to a machine only with a
    job that needs them. Claude Code uses its own login on the machine.
 4. One project runs on one machine at a time.
