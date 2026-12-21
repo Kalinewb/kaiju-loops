@@ -535,6 +535,22 @@ const T = {
   restore_need_gone: { tech: () => 'undo refused: the row could not be written back, a row it references no longer exists', plain: () => 'This cannot be put back, because something it needs is not there any more. Nothing was changed.' },
   restore_circle: { tech: () => 'undo refused: the old dependencies would close a dependency cycle between tasks', plain: () => 'Putting back what this task waited for would make tasks wait for each other in a circle, so it was left as it is. Nothing was changed.' },
   undo_unknown_table: { tech: (p) => `undo refused: ${text(p.table, 'unknown')} is not registered as undoable`, plain: () => 'This kind of change cannot be undone, so nothing was changed.' },
+  // ---------- how a bisect of a red main line ends (runner/bisect.ts) ----------
+  // tech: detail.  plain: none.
+  no_green: { tech: (p) => text(p.detail, 'no_green'), plain: () => 'There is no earlier point where all tests passed, so the change that broke them cannot be found automatically. Nothing was taken back out.' },
+  moved_by_hand: { tech: (p) => text(p.detail, 'moved_by_hand'), plain: () => 'The main line was changed outside the team since the tests last passed, so the change that broke them cannot be found safely. Nothing was taken back out.' },
+  flaky: { tech: (p) => text(p.detail, 'flaky'), plain: () => 'The tests failed and then passed on the same work, so they are not reliable. No task is blamed and nothing was taken back out.' },
+  could_not_run: { tech: (p) => text(p.detail, 'could_not_run'), plain: () => 'The tests could not be run, so no task is blamed and nothing was taken back out.' },
+  outside_code: { tech: (p) => text(p.detail, 'outside_code'), plain: () => 'The tests now fail even on work that passed before, so the cause is outside the project\'s code, such as a tool or the computer. Nothing was taken back out.' },
+  several_suspects: { tech: (p) => text(p.detail, 'several_suspects'), plain: () => 'More than one task could have broken the tests, so none was taken back out by guesswork.' },
+  not_a_task: { tech: (p) => text(p.detail, 'not_a_task'), plain: () => 'The tests broke with a change to the main line that no task made. Nothing was taken back out.' },
+  culprit_found: { tech: (p) => text(p.detail, 'culprit_found'), plain: () => 'Found the task whose change broke the tests.' },
+  reverted: { tech: (p) => text(p.detail, 'reverted'), plain: () => 'The change that broke the tests was taken back out of the main line. Its task needs to be done again.' },
+  revert_conflict: { tech: (p) => text(p.detail, 'revert_conflict'), plain: () => 'The change that broke the tests could not be taken back out cleanly, because later work builds on it. The main line was left as it is and needs a repair.' },
+  already_gone: { tech: (p) => text(p.detail, 'already_gone'), plain: () => 'The change that broke the tests is no longer on the main line, so there was nothing to take back out.' },
+  main_rewritten: { tech: (p) => text(p.detail, 'main_rewritten'), plain: () => 'The main line was rewritten while the tests were being checked, so nothing was taken back out.' },
+  push_failed: { tech: (p) => text(p.detail, 'push_failed'), plain: () => 'The change that broke the tests could not be taken back out, because the main line did not accept the update. It is still there.' },
+  error: { tech: (p) => text(p.detail, 'error'), plain: () => 'Something on the computer went wrong while looking for the change that broke the tests. Nothing was taken back out.' },
 } satisfies Record<string, Template>;
 
 export type WordCode = keyof typeof T;
@@ -551,6 +567,7 @@ export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', '
 export const SPLIT_CODES = ['split_waiting', 'split_machine_stopped', 'split_done', 'split_unreadable', 'split_declined', 'split_count', 'split_part_title', 'split_part_checks', 'split_part_files', 'split_overlap', 'split_failed', 'question_cannot_split'] as const satisfies readonly WordCode[];
 export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished'] as const satisfies readonly WordCode[];
 export const RED_MAIN_CODES = ['red_main_prototype', 'red_main_development', 'red_main_maintained'] as const satisfies readonly WordCode[];
+export const BISECT_CODES = ['no_green', 'moved_by_hand', 'flaky', 'could_not_run', 'outside_code', 'several_suspects', 'not_a_task', 'culprit_found', 'reverted', 'revert_conflict', 'already_gone', 'main_rewritten', 'push_failed', 'error'] as const satisfies readonly WordCode[];
 /** The four reasons Undo is refused. */
 export const UNDO_CODES = ['undo_not_found', 'undo_already', 'undo_changed_since', 'undo_unknown_table'] as const satisfies readonly WordCode[];
 

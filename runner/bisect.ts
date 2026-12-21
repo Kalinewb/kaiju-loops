@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChecksResult } from '../shared/runner-api.ts';
+import { words } from '../shared/words.ts';
 import { git } from './git.ts';
 import { serial } from './process.ts';
 
@@ -61,26 +62,12 @@ export interface BisectResult {
   failed?: ChecksResult['failed'];
 }
 
-const PLAIN: Record<BisectCode, string> = {
-  no_green: 'There is no earlier point where all tests passed, so the change that broke them cannot be found automatically. Nothing was taken back out.',
-  moved_by_hand: 'The main line was changed outside the team since the tests last passed, so the change that broke them cannot be found safely. Nothing was taken back out.',
-  flaky: 'The tests failed and then passed on the same work, so they are not reliable. No task is blamed and nothing was taken back out.',
-  could_not_run: 'The tests could not be run, so no task is blamed and nothing was taken back out.',
-  outside_code: 'The tests now fail even on work that passed before, so the cause is outside the project\'s code, such as a tool or the computer. Nothing was taken back out.',
-  several_suspects: 'More than one task could have broken the tests, so none was taken back out by guesswork.',
-  not_a_task: 'The tests broke with a change to the main line that no task made. Nothing was taken back out.',
-  culprit_found: 'Found the task whose change broke the tests.',
-  reverted: 'The change that broke the tests was taken back out of the main line. Its task needs to be done again.',
-  revert_conflict: 'The change that broke the tests could not be taken back out cleanly, because later work builds on it. The main line was left as it is and needs a repair.',
-  already_gone: 'The change that broke the tests is no longer on the main line, so there was nothing to take back out.',
-  main_rewritten: 'The main line was rewritten while the tests were being checked, so nothing was taken back out.',
-  push_failed: 'The change that broke the tests could not be taken back out, because the main line did not accept the update. It is still there.',
-  error: 'Something on the computer went wrong while looking for the change that broke the tests. Nothing was taken back out.',
-};
-
 const PUSH_TRIES = 3;
 const short = (sha: string) => sha.slice(0, 7);
-const outcome = (code: BisectCode, tech: string): BisectOutcome => ({ code, tech: tech.slice(0, 1000), plain: PLAIN[code] });
+const outcome = (code: BisectCode, detail: string): BisectOutcome => {
+  const w = words(code, { detail });
+  return { code, tech: w.tech.slice(0, 1000), plain: w.plain };
+};
 const tasksOf = (steps: Step[]) => steps.flatMap((s) => s.tasks);
 
 interface Step { from: string; sha: string; tasks: string[] }
