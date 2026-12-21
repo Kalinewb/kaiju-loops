@@ -3,6 +3,7 @@
 // screen) and a board that flows left to right (Jakob's Law), the figures and the team's moves.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NowAnswer } from '../../../../shared/now.ts';
+import { STOPPABLE } from '../../../../shared/flow.ts';
 import type { TaskDetail } from '../../../../shared/task-detail.ts';
 import type { OpenQuestion } from '../../../../shared/questions.ts';
 import { LinkButton } from '../../components/Button.tsx';
@@ -101,6 +102,13 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
       else toast(reply.note.plain);
     } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); }
   });
+  const stop = () => once(async () => {
+    try {
+      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/stop`, {});
+      if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
+      else toast(reply.note.plain);
+    } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); } // Refused: the task may have moved on, or it is being added to the project right now.
+  });
   const feedback = (verdict: 'good' | 'bad') => once(async () => {
     try {
       const { reply, changeId } = await api.sendFeedback({ verdict, about: { kind: 'task', id } }) as { reply: { text: string }; changeId: string | undefined };
@@ -108,12 +116,14 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
       else toast(reply.text);
     } catch (x) { toast((x as Error).message, { tone: 'bad' }); }
   });
-  // Nobody can be given a merged or dropped task, nor a hint (no attempt would read it), and "Move to top" only reorders the ready ones.
+  // Nobody can be given a merged or dropped task, nor a hint (no attempt would read it), "Move to top" only reorders the ready
+  // ones, and Stop is for a task that waits its turn or is being worked on: a held, shaping or ended one has nothing to stop.
   const ended = data.stage === 'merged' || data.stage === 'dropped';
   return (
     <Detail task={data} onClose={onClose} onFeedback={feedback}
       {...(ended ? {} : { onAssign: (to: string) => { void assign(to); }, onHint: (text: string) => { void hint(text); } })}
-      {...(data.stage === 'ready' ? { onTop: () => { void top(); } } : {})} />
+      {...(data.stage === 'ready' ? { onTop: () => { void top(); } } : {})}
+      {...(STOPPABLE.includes(data.stage) ? { onStop: () => { void stop(); } } : {})} />
   );
 }
 

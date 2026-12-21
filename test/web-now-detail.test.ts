@@ -106,16 +106,17 @@ test('a refused Move to top says why and offers no Undo', async (t) => {
   assert.equal(button(m, 'Undo'), undefined);
 });
 
-test('no Stop or log button while no action is given; a merged task offers Good and Bad, never Move to top', async (t) => {
+test('no log button while no action is given; a merged task offers Good and Bad, never Move to top', async (t) => {
   const m = await open(t);
   await press(card(m, 'Now playing')); await m.settle();
-  for (const label of ['Stop', 'Open the log', 'Good', 'Bad']) assert.equal(button(m, label), undefined, label);
+  for (const label of ['Open the log', 'Good', 'Bad']) assert.equal(button(m, label), undefined, label);
   const inPanel = (tag: string) => (panel(m)!.all() as Node_[]).filter((n) => n.nodeName === tag);
   assert.equal(inPanel('SELECT').length, 1, 'a ready task can be given to someone');
   assert.deepEqual(inPanel('OPTION').map((n) => n.textContent), ['Automatic (the lead decides)']);
   assert.match(panel(m)!.textContent, /Automatic \(the lead decides\)/);
   await press(button(m, 'Close')); await m.settle();
   await press(card(m, 'Keyboard cursor')); await m.settle();
+  assert.equal(button(m, 'Stop'), undefined, 'a merged task takes no Stop');
   assert.equal(button(m, 'Give a hint'), undefined, 'a merged task takes no hint');
   assert.equal(button(m, 'Move to top'), undefined);
   assert.ok(button(m, 'Good') && button(m, 'Bad'));
