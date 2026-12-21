@@ -13,6 +13,9 @@ const text = (v: unknown, fallback: string): string => {
   const s = v === undefined || v === null ? '' : String(v).trim();
   return s === '' ? fallback : s;
 };
+/** The preference key a refusal names, cut to 40 characters so a long one cannot fill the screen. */
+const prefKey = (p: WordParams): string => String(p.key ?? '').slice(0, 40);
+const PREFS_HELP = 'Send the preferences as an object with "mode" (simple or advanced), "setup" (guided or all), or both. Nothing was changed.';
 const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined);
 const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 /** "about 12 minutes", or nothing when it is not known. */
@@ -564,6 +567,10 @@ const T = {
   question_already_dismissed: { tech: () => "question refused: the question's state is dismissed, not open", plain: () => 'This question was already dismissed, so nothing was changed.' },
   question_no_choice: { tech: () => 'question refused: the answer body has no choice, or the choice is not a non-empty string', plain: () => 'No answer was sent, so nothing was changed. Use one of the buttons on the question.' },
   question_wrong_choice: { tech: () => "question refused: the choice matches no label in the question's choices", plain: () => 'That is not one of the answers to this question, so nothing was changed. Use one of the buttons on the question.' },
+  prefs_bad_body: { tech: () => 'prefs refused: the body is not a JSON object', plain: () => PREFS_HELP },
+  prefs_unknown_key: { tech: (p) => `prefs refused: unknown key "${prefKey(p)}"`, plain: (p) => `"${prefKey(p)}" is not a preference VibMngr keeps. ${PREFS_HELP}` },
+  prefs_bad_mode: { tech: () => 'prefs refused: mode is not one of simple, advanced', plain: () => 'The mode must be "simple" or "advanced". Nothing was changed.' },
+  prefs_bad_setup: { tech: () => 'prefs refused: setup is not one of guided, all', plain: () => 'The setup view must be "guided" or "all". Nothing was changed.' },
   question_holds_task: { tech: () => "question refused: dismiss on a question whose task is in stage held and whose choices include retry or drop", plain: () => 'A task is on hold until you answer this, so it cannot be dismissed. Nothing was changed. Choose one of the answers instead.' },
   // ---------- how a bisect of a red main line ends (runner/bisect.ts) ----------
   // tech: detail.  plain: none.
@@ -603,6 +610,9 @@ export const UNDO_CODES = ['undo_not_found', 'undo_already', 'undo_changed_since
 
 /** The eight reasons the Plan's routes refuse a change. */
 export const PLAN_REFUSAL_CODES = ['plan_no_goal', 'plan_no_idea', 'plan_idea_done', 'plan_not_queued', 'plan_needs_project', 'plan_no_projects', 'plan_goal_in_use', 'plan_work_started'] as const satisfies readonly WordCode[];
+
+/** The four reasons the preferences route refuses a change. */
+export const PREFS_REFUSAL_CODES = ['prefs_bad_body', 'prefs_unknown_key', 'prefs_bad_mode', 'prefs_bad_setup'] as const satisfies readonly WordCode[];
 
 /** The six reasons the Needs you routes refuse a change. */
 export const QUESTION_REFUSAL_CODES = ['question_not_there', 'question_already_answered', 'question_already_dismissed', 'question_no_choice', 'question_wrong_choice', 'question_holds_task'] as const satisfies readonly WordCode[];

@@ -5,6 +5,8 @@ import { OWNER_ID } from './auth.ts';
 import { readPrefs, record } from './changes.ts';
 import { transaction } from './db.ts';
 import { HttpError } from './http/errors.ts';
+import { words } from '../shared/words.ts';
+import type { PREFS_REFUSAL_CODES, WordParams } from '../shared/words.ts';
 
 /** A new install starts in Simple mode. */
 export const DEFAULT_MODE: Mode = 'simple';
@@ -21,16 +23,20 @@ export function getMe(db: DatabaseSync): Me {
   return { user, mode, setup };
 }
 
-const BAD_PREFS = 'Send the preferences as an object with "mode" (simple or advanced) and/or "setup" (guided or all). Nothing was changed.';
+/** Refuses with the words for `code`: the plain one is the error, the code and the technical one ride along. */
+function refuse(code: (typeof PREFS_REFUSAL_CODES)[number], params: WordParams = {}): HttpError {
+  const w = words(code, params);
+  return new HttpError(400, w.plain, { code, tech: w.tech });
+}
 
 /** Checks the body of PATCH /api/me/prefs and returns only the two known keys. Anything else is refused. */
 function parsePatch(body: unknown): { mode?: Mode; setup?: SetupView } {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, BAD_PREFS);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw refuse('prefs_bad_body');
   const b = body as Record<string, unknown>;
   const extra = Object.keys(b).filter((k) => k !== 'mode' && k !== 'setup');
-  if (extra.length) throw new HttpError(400, `"${extra[0].slice(0, 40)}" is not a preference VibMngr keeps. ${BAD_PREFS}`);
-  if (b.mode !== undefined && !(MODES as readonly unknown[]).includes(b.mode)) throw new HttpError(400, 'The mode must be "simple" or "advanced". Nothing was changed.');
-  if (b.setup !== undefined && !(SETUP_VIEWS as readonly unknown[]).includes(b.setup)) throw new HttpError(400, 'The setup view must be "guided" or "all". Nothing was changed.');
+  if (extra.length) throw refuse('prefs_unknown_key', { key: extra[0] });
+  if (b.mode !== undefined && !(MODES as readonly unknown[]).includes(b.mode)) throw refuse('prefs_bad_mode');
+  if (b.setup !== undefined && !(SETUP_VIEWS as readonly unknown[]).includes(b.setup)) throw refuse('prefs_bad_setup');
   return { mode: b.mode as Mode | undefined, setup: b.setup as SetupView | undefined };
 }
 
