@@ -2,7 +2,6 @@
 // coord.sh that applies "updates", its SETTABLE list and its dep_cycle refusal). The answer is model output: it is
 // read in full first, only the fields in the schema are read, the others are reported as ignored, and an answer that
 // cannot be read writes nothing. Each update is then checked on its own, so one bad update does not stop the others.
-import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Words } from '../../../shared/api.ts';
 import type { Priority } from '../../../shared/pick.ts';
@@ -11,6 +10,7 @@ import { record } from '../../changes.ts';
 import { getTask, inTransaction } from '../apply.ts';
 import type { TaskRow } from '../apply.ts';
 import type { EngineContext } from '../context.ts';
+import { insertEvent } from '../system-event.ts';
 
 type Effort = 'low' | 'medium' | 'high' | 'max';
 const PRIORITIES: readonly Priority[] = ['critical', 'high', 'medium', 'low'];
@@ -266,10 +266,10 @@ export function applyLead(ctx: EngineContext, projectId: string, raw: unknown, b
       const text = kind === 'priority'
         ? leadWords('lead_priority', { priority, detail: u.priority_reason ?? u.why })
         : leadWords('lead_moved', { fields: changed, detail: u.why });
-      db.prepare(`INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data)
-        VALUES (?,?,?,?,?,?,?,?,?,?,'template',?)`)
-        .run(randomUUID(), now, projectId, u.id, by.personId ? 'person' : 'system', by.personId ?? null, kind, text.code, text.tech, text.plain,
-          JSON.stringify({ fields: changed, why: u.why, ...(changed.includes('deps') ? { deps } : {}), ...(refusal ? { refused: refusal } : {}), ignored }));
+      insertEvent(db, {
+        at: now, projectId, taskId: u.id, actorKind: by.personId ? 'person' : 'system', actorId: by.personId ?? null, kind, text, plainBy: 'template',
+        data: { fields: changed, why: u.why, ...(changed.includes('deps') ? { deps } : {}), ...(refusal ? { refused: refusal } : {}), ignored },
+      });
       const changeId = record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: u.id, before: { ...before, deps: was }, after: snapshot(db, getTask(db, u.id)!) });
       applied.push({ id: u.id, changeId, kind, fields: changed, text, refused: refusal });
     }

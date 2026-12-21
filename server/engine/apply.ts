@@ -12,6 +12,7 @@ import { transaction } from '../db.ts';
 import type { EngineContext } from './context.ts';
 import { Outbox } from './context.ts';
 import { createJob } from './jobs.ts';
+import { insertEvent } from './system-event.ts';
 import { createFollowUpTasks } from './review-followups.ts';
 import { assessAttempt, buildPayload, jobPriority } from './payload.ts';
 import { canSplit } from './roles/split.ts';
@@ -90,9 +91,8 @@ export function ensureWaiting(db: DatabaseSync, task: TaskRow): void {
 
 /** Writes one line of a task's history, with its three texts. */
 export function eventRow(db: DatabaseSync, o: { at: number; projectId: string; taskId: string; actorKind: 'runner' | 'system' | 'owner'; actorId: string | null; kind: string; text: Cause; data: object }): void {
-  const [code, tech, plain, by] = tp(o.text);
-  db.prepare('INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-    .run(randomUUID(), o.at, o.projectId, o.taskId, o.actorKind, o.actorId, o.kind, code, tech, plain, by, JSON.stringify(o.data));
+  const w = cause(o.text);
+  insertEvent(db, { at: o.at, projectId: o.projectId, taskId: o.taskId, actorKind: o.actorKind, actorId: o.actorId, kind: o.kind, text: w, plainBy: 'template', data: o.data });
 }
 
 /** Writes a question to the owner about a task, with its body in all three texts. Returns its id. */

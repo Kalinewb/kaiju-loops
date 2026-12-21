@@ -13,6 +13,7 @@ import type { CheckSpec, ProjectStage } from '../../../shared/runner-api.ts';
 import { record } from '../../changes.ts';
 import { getTask, inTransaction, setPhase } from '../apply.ts';
 import type { EngineContext } from '../context.ts';
+import { insertEvent } from '../system-event.ts';
 import { storedChecks, storedList } from '../stored-list.ts';
 
 export type Decision = 'now' | 'later' | 'never';
@@ -311,10 +312,10 @@ export function applyTriage(ctx: EngineContext, taskId: string, raw: unknown, by
       ob.add('questions', (db.prepare('SELECT key FROM projects WHERE id=?').get(before.project_id) as { key: string }).key);
     }
     const report = ignored.length ? triageWords('triage_ignored', { detail: ignored.join(', ') }) : null;
-    db.prepare(`INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data)
-      VALUES (?,?,?,?,?,?,'moved',?,?,?,'template',?)`)
-      .run(randomUUID(), now, before.project_id, taskId, by.personId ? 'person' : 'system', by.personId ?? null, text.code, text.tech, text.plain,
-        JSON.stringify({ decision: a.decision, ...(limit ? { too_big: { size: a.size, limit } } : {}), ignored, ...(report ? { report } : {}) }));
+    insertEvent(db, {
+      at: now, projectId: before.project_id, taskId, actorKind: by.personId ? 'person' : 'system', actorId: by.personId ?? null, kind: 'moved', text, plainBy: 'template',
+      data: { decision: a.decision, ...(limit ? { too_big: { size: a.size, limit } } : {}), ignored, ...(report ? { report } : {}) },
+    });
 
     const changeId = record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before, after: getTask(db, taskId)! });
     const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(before.project_id) as { key: string };

@@ -13,6 +13,7 @@ import type { PhaseSpec } from '../../shared/flow.ts';
 import { registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { refusal } from '../http/refusal.ts';
+import { insertEvent } from './system-event.ts';
 import { WAITING_PM, readPin, writePin } from '../routes/plan.ts';
 import { setPhase } from './apply.ts';
 import { words } from '../../shared/words.ts';
@@ -130,8 +131,7 @@ function writeFull(db: DatabaseSync, id: string, row: Row): void {
   }
   // The task's story says what happened: one line, also for the Undo of an Undo.
   const text = words('task_undone', { from: current.stage, to: stage, change });
-  db.prepare("INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,?,'owner',NULL,'moved',?,?,?,'template',?)")
-    .run(randomUUID(), now, current.project_id, id, text.code, text.tech, text.plain, JSON.stringify({ from: current.stage, to: stage, change }));
+  insertEvent(db, { at: now, projectId: current.project_id, taskId: id, actorKind: 'owner', actorId: null, kind: 'moved', text, plainBy: 'template', data: { from: current.stage, to: stage, change } });
   // The question that asked the owner to choose for a task that was too big goes when the task is no longer held.
   if (stage !== 'held') {
     db.prepare("UPDATE questions SET state='dismissed', answered_at=? WHERE task_id=? AND kind='question' AND state='open' AND body_code='triage_too_big_question'")

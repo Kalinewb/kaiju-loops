@@ -13,9 +13,26 @@ export interface SystemEvent {
   data: object;
 }
 
+export interface InsertEvent {
+  at: number;
+  projectId: string;
+  taskId: string | null;
+  actorKind: 'runner' | 'system' | 'owner' | 'person';
+  actorId: string | null;
+  kind: string;
+  text: { code: string; tech: string; plain: string };
+  plainBy: string;
+  data: object;
+}
+
+/** The only statement that writes a row of `events`; it makes the id itself. */
+export function insertEvent(db: DatabaseSync, e: InsertEvent): void {
+  db.prepare('INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(randomUUID(), e.at, e.projectId, e.taskId, e.actorKind, e.actorId, e.kind, e.text.code, e.text.tech, e.text.plain, e.plainBy, JSON.stringify(e.data));
+}
+
 export function systemEvent(db: DatabaseSync, e: SystemEvent): void {
-  db.prepare("INSERT INTO events (id, at, project_id, task_id, actor_kind, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,?,'system',?,?,?,?,'template',?)")
-    .run(randomUUID(), e.at, e.projectId, e.taskId, e.kind, e.text.code, e.text.tech, e.text.plain, JSON.stringify(e.data));
+  insertEvent(db, { at: e.at, projectId: e.projectId, taskId: e.taskId, actorKind: 'system', actorId: null, kind: e.kind, text: e.text, plainBy: 'template', data: e.data });
 }
 
 /**
