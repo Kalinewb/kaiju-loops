@@ -42,7 +42,8 @@ export interface RunnerConfig {
 const DEFAULT_HOME = '/var/lib/vibmngr-runner';
 const int = (v: string | undefined, d: number) => { const n = Number(v); return Number.isInteger(n) && n >= 0 && v !== undefined && v !== '' ? n : d; };
 
-/** Settings from flags first, then the environment (VIBMNGR_SERVER, VIBMNGR_RUNNER_HOME, VIBMNGR_RUNNER_TOKEN_FILE, VIBMNGR_ADAPTER ...). */
+/** Settings from flags first, then the environment (VIBMNGR_SERVER, VIBMNGR_RUNNER_HOME, VIBMNGR_RUNNER_TOKEN_FILE, VIBMNGR_ADAPTER ...).
+ *  The installer hands the one-time join code over in VIBMNGR_JOIN_CODE, because the process list shows flags. */
 export function configFromArgs(argv: string[], env: Record<string, string | undefined> = process.env): { config: RunnerConfig; join?: string } {
   const { values } = parseArgs({
     args: argv, strict: true,
@@ -55,7 +56,7 @@ export function configFromArgs(argv: string[], env: Record<string, string | unde
   if (!server) throw new Error('Say where VibMngr is: --server https://... or the VIBMNGR_SERVER setting.');
   const home = resolve(values.home ?? env.VIBMNGR_RUNNER_HOME ?? DEFAULT_HOME);
   return {
-    join: values.join,
+    join: values.join ?? (env.VIBMNGR_JOIN_CODE || undefined),
     config: {
       server, home, tokenFile: resolve(values['token-file'] ?? env.VIBMNGR_RUNNER_TOKEN_FILE ?? join(home, 'token')),
       adapter: values.adapter ?? env.VIBMNGR_ADAPTER ?? null,

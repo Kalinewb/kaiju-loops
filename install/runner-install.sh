@@ -146,7 +146,8 @@ say "Installed the runner in $HOME_DIR."
 if [ "$JOINED" = 1 ]; then
   say "This machine has joined already. Keeping its token."
 else
-  OUT="$("$NODE" "$APP/runner/index.ts" --join "$JOIN" --server "$SERVER" --home "$HOME_DIR" --name "$NAME" 2>&1)"; STATUS=$?
+  # The code goes in the environment, not the arguments, so the process list never shows it.
+  OUT="$(VIBMNGR_JOIN_CODE="$JOIN" "$NODE" "$APP/runner/index.ts" --server "$SERVER" --home "$HOME_DIR" --name "$NAME" 2>&1)"; STATUS=$?
   if [ "$STATUS" -ne 0 ]; then
     SAFE="${OUT//"$JOIN"/[code]}"
     printf 'Could not finish: VibMngr did not accept this machine.\n' >&2

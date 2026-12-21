@@ -20,10 +20,11 @@ function rig(nodeVersion = 'v24.1.0'): Rig {
   const r: Rig = { root, home: join(root, 'home'), runnerHome: join(root, 'home', 'runner'), units: join(root, 'units'), source: join(root, 'src'), calls: join(root, 'calls.txt'), node: join(root, 'node'), git: join(root, 'git'), systemctl: join(root, 'systemctl') };
   mkdirSync(r.home); mkdirSync(join(r.source, 'runner'), { recursive: true }); mkdirSync(join(r.source, 'shared'));
   writeFileSync(join(r.source, 'runner', 'index.ts'), '// stand-in\n'); writeFileSync(join(r.source, 'package.json'), '{"type":"module"}\n');
-  // The stand-in node: --version, and --join writes a token with loose permissions (the installer must tighten them).
+  // The stand-in node: --version, and a set VIBMNGR_JOIN_CODE (noted in calls.txt.env) writes a token with loose permissions (the installer must tighten them).
   script(r.node, `echo "node $*" >> "${r.calls}"
 if [ "$1" = "--version" ]; then echo ${nodeVersion}; exit 0; fi
-home=""; join=0; while [ $# -gt 0 ]; do case "$1" in --home) home="$2"; shift;; --join) join=1; shift;; esac; shift; done
+home=""; join=0; [ -n "\${VIBMNGR_JOIN_CODE:-}" ] && { join=1; echo "env VIBMNGR_JOIN_CODE=$VIBMNGR_JOIN_CODE" >> "${r.calls}.env"; }
+while [ $# -gt 0 ]; do case "$1" in --home) home="$2"; shift;; esac; shift; done
 if [ "$join" = 1 ]; then [ -n "\${FAKE_JOIN_FAILS:-}" ] && { echo "The server said no for code ${CODE}" >&2; exit 1; }; mkdir -p "$home"; echo ${TOKEN} > "$home/token"; chmod 644 "$home/token"; fi`);
   script(r.git, 'exit 0');
   script(r.systemctl, `echo "systemctl $*" >> "${r.calls}"`);
@@ -106,6 +107,26 @@ test('a join the server refuses says what to do and never shows the code', () =>
   done(r);
 });
 
+test('the join code travels in the environment, never in the arguments the process list shows', () => {
+  const r = rig();
+  const res = run(r, good(r));
+  assert.equal(res.status, 0, res.all);
+  assert.ok(!calls(r).includes(CODE), 'the stand-in node was started with the code in its arguments');
+  assert.doesNotMatch(calls(r), /--join/);
+  assert.equal(readFileSync(r.calls + '.env', 'utf8'), `env VIBMNGR_JOIN_CODE=${CODE}\n`);
+  // Run again, and as a dry run: the code is not handed over a second time.
+  assert.equal(run(r, good(r)).status, 0);
+  assert.equal(run(r, good(r, ['--dry-run'])).status, 0);
+  assert.equal(readFileSync(r.calls + '.env', 'utf8'), `env VIBMNGR_JOIN_CODE=${CODE}\n`);
+  const failed = rig();
+  const bad = run(failed, good(failed), { FAKE_JOIN_FAILS: '1' });
+  assert.notEqual(bad.status, 0);
+  assert.ok(!bad.all.includes(CODE), bad.all);
+  assert.ok(!calls(failed).includes(CODE));
+  assert.equal(readFileSync(failed.calls + '.env', 'utf8'), `env VIBMNGR_JOIN_CODE=${CODE}\n`);
+  done(r); done(failed);
+});
+
 test('refuses plain http to a public address, allows it on a private one', () => {
   const r = rig();
   const bad = run(r, good(r, ['--server', 'http://vibmngr.example.com', '--dry-run']));
@@ -128,7 +149,7 @@ test('forgives input: a bare host gets https, spaces and a trailing slash are dr
     '--systemctl', r.systemctl, '--unit-dir', r.units, '--source', r.source, '--name', 'laptop']);
   assert.equal(res.status, 0, res.all);
   assert.match(readFileSync(join(r.units, 'vibmngr-runner.service'), 'utf8'), /--server "https:\/\/vibmngr\.example\.com" /);
-  assert.match(calls(r), /--join JC-SECRET-4821 /);
+  assert.match(readFileSync(r.calls + '.env', 'utf8'), /VIBMNGR_JOIN_CODE=JC-SECRET-4821\n/);
   done(r);
 });
 

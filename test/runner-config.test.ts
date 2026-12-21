@@ -16,6 +16,12 @@ test('the runner reads its settings from flags first, then the environment, with
   assert.equal(configFromArgs([], { VIBMNGR_SERVER: 's', VIBMNGR_ENGINEER_SLOTS: 'lots' }).config.engineerSlots, 1, 'nonsense falls back');
 });
 
+test('the join code is read from VIBMNGR_JOIN_CODE, and the --join flag wins over it', () => {
+  assert.equal(configFromArgs([], { VIBMNGR_SERVER: 's', VIBMNGR_JOIN_CODE: 'vmj_fromenv' }).join, 'vmj_fromenv');
+  assert.equal(configFromArgs(['--join', 'vmj_flag'], { VIBMNGR_SERVER: 's', VIBMNGR_JOIN_CODE: 'vmj_fromenv' }).join, 'vmj_flag');
+  assert.equal(configFromArgs([], { VIBMNGR_SERVER: 's' }).join, undefined);
+});
+
 test('without a server address it says what to do, and an unknown flag is refused', () => {
   assert.throws(() => configFromArgs([], {}), /--server|VIBMNGR_SERVER/);
   assert.throws(() => configFromArgs(['--bogus'], { VIBMNGR_SERVER: 's' }));

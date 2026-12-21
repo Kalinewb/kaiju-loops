@@ -21,7 +21,7 @@ function rig(loginctlBody?: string): Rig {
   mkdirSync(r.home); mkdirSync(join(r.source, 'runner'), { recursive: true }); mkdirSync(join(r.source, 'shared'));
   writeFileSync(join(r.source, 'runner', 'index.ts'), '// stand-in\n'); writeFileSync(join(r.source, 'package.json'), '{"type":"module"}\n');
   script(r.node, `if [ "$1" = "--version" ]; then echo v24.1.0; exit 0; fi
-home=""; join=0; while [ $# -gt 0 ]; do case "$1" in --home) home="$2"; shift;; --join) join=1; shift;; esac; shift; done
+home=""; join=0; [ -n "\${VIBMNGR_JOIN_CODE:-}" ] && join=1; while [ $# -gt 0 ]; do case "$1" in --home) home="$2"; shift;; esac; shift; done
 if [ "$join" = 1 ]; then mkdir -p "$home"; echo vmr_faketoken > "$home/token"; fi`);
   script(r.git, 'exit 0');
   script(r.systemctl, `echo "systemctl $*" >> "${r.calls}"`);
