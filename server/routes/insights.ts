@@ -9,12 +9,9 @@ import {
 } from '../insights.ts';
 import type { InsightsRange } from '../insights.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { HttpError } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
 
-export const BAD_SINCE = 'VibMngr could not tell where to start counting. Choose a start again. If a program asked, it must send the start as a whole number of milliseconds, not later than now.';
-export const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one.';
-export const BAD_ZONE = 'VibMngr does not know that time zone, so it cannot tell where each day starts. Choose a time zone from the list.';
 const WEEK = 7 * 86_400_000;
 
 /** Each job a person can have, with its plain label, from the person form's "Start from" choices. */
@@ -31,7 +28,7 @@ export function insightsRoutes(app: Hono<Env>, ctx: EngineContext) {
     let since = until - WEEK;
     if (rawSince !== undefined) {
       since = /^-?\d+$/.test(rawSince) ? Number(rawSince) : NaN;
-      if (!Number.isSafeInteger(since) || since > until) throw new HttpError(400, BAD_SINCE);
+      if (!Number.isSafeInteger(since) || since > until) throw refusal(400, 'insights_bad_since');
     }
 
     const rawProject = c.req.query('project');
@@ -39,12 +36,12 @@ export function insightsRoutes(app: Hono<Env>, ctx: EngineContext) {
     if (rawProject !== undefined && rawProject !== '' && rawProject !== 'all') {
       const row = (db.prepare('SELECT id FROM projects WHERE id = ?1').get(rawProject)
         ?? db.prepare('SELECT id FROM projects WHERE key = ?1').get(rawProject)) as { id: string } | undefined;
-      if (!row) throw new HttpError(404, NO_PROJECT);
+      if (!row) throw refusal(404, 'insights_project_gone');
       range.projectId = row.id;
     }
 
     const timeZone = c.req.query('tz') || 'UTC';
-    try { new Intl.DateTimeFormat('en-US', { timeZone }); } catch { throw new HttpError(400, BAD_ZONE); }
+    try { new Intl.DateTimeFormat('en-US', { timeZone }); } catch { throw refusal(400, 'insights_bad_zone'); }
     const asleep = c.req.query('asleep') === '1';
 
     const answer: InsightsAnswer = {

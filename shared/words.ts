@@ -602,6 +602,10 @@ const T = {
   loops_not_set_up: { tech: () => 'loop start refused: the project setup_state is not ready', plain: () => 'Finish setting up this project before you start its loop. Nothing was changed.' },
   loops_no_machine: { tech: () => 'loop start refused: the project has no machine_id', plain: () => 'Choose the machine this project runs on before you start its loop. Nothing was changed.' },
   loops_no_loop_row: { tech: () => 'loops undo refused: there is no loops row to restore, and a loops row cannot be deleted by undo', plain: () => 'A loop cannot be removed on its own, so nothing was changed.' },
+  insights_bad_since: { tech: () => 'insights refused: since is not a whole number of milliseconds, or is later than now', plain: () => 'VibMngr could not tell where to start counting. Choose a start again. If a program asked, it must send the start as a whole number of milliseconds, not later than now.' },
+  insights_project_gone: { tech: () => 'insights refused: the project query matches no project id or key', plain: () => 'This project is not in VibMngr any more. Choose another one.' },
+  insights_bad_zone: { tech: () => 'insights refused: tz is not a time zone name that Intl.DateTimeFormat accepts', plain: () => 'VibMngr does not know that time zone, so it cannot tell where each day starts. Choose a time zone from the list.' },
+  now_bad_since: { tech: () => 'now refused: since is not a whole number of milliseconds within the valid date range', plain: () => 'VibMngr could not tell when your day began, so it cannot say what was merged today. Reload the page. If a program asked, it must send the start of the day as a whole number of milliseconds.' },
   rule_no_wording: { tech: () => 'rule refused: labelTech or labelPlain is missing or empty', plain: () => 'Write the rule in both ways: a short technical line and a plain sentence. Nothing was changed.' },
   rule_person_elsewhere: { tech: () => 'rule refused: personId or thenPersonId names a person who is not in this project', plain: () => 'That person does not work on this project. Choose someone from this project. Nothing was changed.' },
   rule_bad_match: { tech: () => 'rule refused: match is not an object, or holds a key or value other than area, kind, failedMin, size or words', plain: () => 'The "match" must be an object that may hold area, kind, failedMin, size and words. Nothing was changed.' },
@@ -684,6 +688,9 @@ export const ASSIGN_REFUSAL_CODES = ['refusal_task_gone', 'assign_task_ended', '
 
 /** The three reasons the loops routes refuse a start or an Undo. */
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly WordCode[];
+
+/** The four reasons the Insights and Now routes refuse what was asked. */
+export const INSIGHTS_NOW_REFUSAL_CODES = ['insights_bad_since', 'insights_project_gone', 'insights_bad_zone', 'now_bad_since'] as const satisfies readonly WordCode[];
 
 /** The six reasons the "Who gets what" rule form refuses what was sent. */
 export const RULES_FORM_REFUSAL_CODES = ['rule_no_wording', 'rule_person_elsewhere', 'rule_bad_match', 'rule_no_person', 'rule_bad_tier', 'rule_bad_place'] as const satisfies readonly WordCode[];

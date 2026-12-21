@@ -13,12 +13,12 @@ import type { ProjectStage } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { HttpError } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
+import { refusal } from '../http/refusal.ts';
 import { reasonOf } from './loops.ts';
 import type { LoopRow } from './loops.ts';
 
-export const BAD_SINCE = 'VibMngr could not tell when your day began, so it cannot say what was merged today. Reload the page. If a program asked, it must send the start of the day as a whole number of milliseconds.';
+export const BAD_SINCE = words('now_bad_since').plain;
 export const MOVES_MAX = 50;
 /** The latest moment a date can hold. */
 const LAST_MOMENT = 8.64e15;
@@ -54,7 +54,7 @@ export function recorded(code: string | null, tech: string | null, plain: string
 
 export function startOfDay(sent: string | undefined): number {
   const ms = sent !== undefined && /^\d+$/.test(sent) ? Number(sent) : NaN;
-  if (!(ms <= LAST_MOMENT)) throw new HttpError(400, BAD_SINCE);
+  if (!(ms <= LAST_MOMENT)) throw refusal(400, 'now_bad_since');
   return ms;
 }
 
