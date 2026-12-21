@@ -1,4 +1,5 @@
 import type { Context } from 'hono';
+import { words } from '../../shared/words.ts';
 
 /** A failure the person can act on: the message is shown as it is, so it is written in plain words. */
 export class HttpError extends Error {
@@ -25,7 +26,7 @@ export function recheckCaller(c: Context<any>): void {
 export async function jsonObject(c: Context<any>): Promise<any> {
   const b: unknown = await c.req.json().catch(() => null);
   recheckCaller(c);
-  if (!b || typeof b !== 'object' || Array.isArray(b)) throw new HttpError(400, 'The request was not valid JSON. Send a JSON object.');
+  if (!b || typeof b !== 'object' || Array.isArray(b)) { const w = words('json_not_object'); throw new HttpError(400, w.plain, { code: 'json_not_object', tech: w.tech }); }
   return b;
 }
 

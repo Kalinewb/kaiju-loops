@@ -10,8 +10,16 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Auth, ApiTokens, LoginLimiter, isPrivateIp, MIN_PASSWORD, PERSON_SCOPES, tokenMay, scopeNeeded } from '../auth.ts';
 import { BUSY_WORDS, isBusy } from '../db.ts';
 import { HttpError, jsonObject, minutesLeft } from './errors.ts';
+import { words } from '../../shared/words.ts';
+import type { TOKEN_REFUSAL_CODES } from '../../shared/words.ts';
 
 /** What the guard tells every later route about the request. */
+/** A refusal of a token route: the plain wording is the message; the code and the technical wording travel with it. */
+function tokenRefusal(status: number, code: (typeof TOKEN_REFUSAL_CODES)[number], params?: Record<string, string>): HttpError {
+  const w = words(code, params);
+  return new HttpError(status, w.plain, { code, tech: w.tech });
+}
+
 export interface Env {
   Variables: {
     /** `owner` for a signed-in browser, otherwise the token's level. */
@@ -320,9 +328,9 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
     // The body may have taken a while: jsonObject has checked the caller again; check the locks as they are now, before anything is made.
     const gone = tokenMakingLocked(c);
     if (gone) return gone;
-    if ([b.name, b.scope].some((v) => v != null && typeof v !== 'string')) throw new HttpError(400, 'Write the token name and power level as text, then send them again.');
+    if ([b.name, b.scope].some((v) => v != null && typeof v !== 'string')) throw tokenRefusal(400, 'token_text_needed');
     const scope = b.scope ?? 'read';
-    if (!(PERSON_SCOPES as readonly string[]).includes(scope)) throw new HttpError(400, `Unknown token power level. Use one of: ${PERSON_SCOPES.join(', ')}. A machine's token is made by adding a machine.`);
+    if (!(PERSON_SCOPES as readonly string[]).includes(scope)) throw tokenRefusal(400, 'token_bad_scope', { levels: PERSON_SCOPES.join(', ') });
     // The new token belongs to this browser's sign-in, or to the sign-in that made the token asking for it.
     const signIn = c.get('agent') ? tokenSignIn.get(c.get('tokenId')) : sessionPwKey(getCookie(c, COOKIE) ?? '');
     let made: ReturnType<ApiTokens['create']>;
@@ -333,7 +341,7 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
   app.delete('/api/tokens/:id', (c) => {
     // A full token may revoke other tokens, but not the one it is using: that would cut the program off halfway through
     // its work. You revoke it in the app (or with another full token).
-    if (c.get('agent') && c.req.param('id') === c.get('tokenId')) throw new HttpError(409, 'This is the token making this request, so it cannot revoke itself. Revoke it in the app.');
+    if (c.get('agent') && c.req.param('id') === c.get('tokenId')) throw tokenRefusal(409, 'token_revoke_self');
     tokens.revoke(c.req.param('id')); tokenSignIn.delete(c.req.param('id')); return c.json({ ok: true });
   });
 

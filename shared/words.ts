@@ -617,6 +617,11 @@ const T = {
   prefs_bad_mode: { tech: () => 'prefs refused: mode is not one of simple, advanced', plain: () => 'The mode must be "simple" or "advanced". Nothing was changed.' },
   prefs_bad_setup: { tech: () => 'prefs refused: setup is not one of guided, all', plain: () => 'The setup view must be "guided" or "all". Nothing was changed.' },
   question_holds_task: { tech: () => "question refused: dismiss on a question whose task is in stage held and whose choices include retry or drop", plain: () => 'A task is on hold until you answer this, so it cannot be dismissed. Nothing was changed. Choose one of the answers instead.' },
+  // The token routes and a body that is not a JSON object.
+  token_text_needed: { tech: () => 'token refused: "name" or "scope" was present but not a string (400)', plain: () => 'Write the token name and power level as text, then send them again.' },
+  token_bad_scope: { tech: (p) => `token refused: "scope" was not one of ${text(p.levels, 'the person levels')} (400); a machine token is made by the join flow`, plain: (p) => `Unknown token power level. Use one of: ${text(p.levels, 'read, operate, full')}. A machine's token is made by adding a machine.` },
+  token_revoke_self: { tech: () => 'token revoke refused: a token cannot revoke the token making the request (409)', plain: () => 'This is the token making this request, so it cannot revoke itself. Revoke it in the app.' },
+  json_not_object: { tech: () => 'request refused: the body was not valid JSON, or was JSON but not an object (400)', plain: () => 'The request was not valid JSON. Send a JSON object.' },
   // ---------- task detail and "Assigned to" refusals (server/routes/tasks.ts, task-assign.ts) ----------
   // tech: none.  plain: none.
   refusal_task_gone: { tech: () => 'task refused: no task has that id', plain: () => 'That task is not there any more. Go back to Now and pick another one.' },
@@ -744,6 +749,9 @@ export const RUNNER_BODY_REFUSAL_CODES = ['runner_join_bad_body', 'runner_hello_
 
 /** The six reasons the Needs you routes refuse a change. */
 export const QUESTION_REFUSAL_CODES = ['question_not_there', 'question_already_answered', 'question_already_dismissed', 'question_no_choice', 'question_wrong_choice', 'question_holds_task'] as const satisfies readonly WordCode[];
+
+/** The refusals of the token routes and of a body that is not a JSON object. */
+export const TOKEN_REFUSAL_CODES = ['token_text_needed', 'token_bad_scope', 'token_revoke_self', 'json_not_object'] as const satisfies readonly WordCode[];
 
 /** The five reasons an Undo cannot put a row back. */
 export const RESTORE_CODES = ['restore_newer_work', 'restore_person_gone', 'restore_team_gone', 'restore_need_gone', 'restore_circle'] as const satisfies readonly WordCode[];
