@@ -3,8 +3,8 @@
 // verdict when asked, and can report cost and tokens or simulate a limit, an error or a timeout.
 //
 // The script is JSON, found (first match wins) in the run's environment (`VIBMNGR_FAKE_SCRIPT`), then in the prompt
-// as a line `FAKE-SCRIPT: {...}`. It is either one script, or `{ "build": {...}, "review": {...}, "triage": {...} }` to script the
-// roles. A triage run (recognised by the `decision` property of its schema) answers without writing anything. With no script a build writes one file and commits it, and a review passes.
+// as a line `FAKE-SCRIPT: {...}`. It is either one script, or `{ "build": {...}, "review": {...}, "triage": {...}, "split": {...} }` to script the
+// roles. A triage run (recognised by the `decision` property of its schema) and a split run (by `can_split`) answer without writing anything. With no script a build writes one file and commits it, and a review passes.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import type { ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Usage } from './types.ts';
@@ -18,6 +18,8 @@ export interface FakeScript {
   verdict?: { pass: boolean; summary?: string; findings?: { severity: 'blocking' | 'follow_up'; text: string; path?: string }[] };
   /** What a triage run (the product manager's answer) says. Without it, a triage answers "now" with one check. */
   triage?: Record<string, unknown>;
+  /** What a split run (the product manager cutting a task into parts) says. Without it, a split answers with two parts on different files. */
+  split?: Record<string, unknown>;
   /** A build that cannot go on without the owner. */
   needsYou?: string;
   /** End in this state instead of ok. `limit` uses `limit`. */
@@ -28,7 +30,7 @@ export interface FakeScript {
   /** Wait this long before answering. */
   delayMs?: number;
 }
-interface Scripts { build?: FakeScript; review?: FakeScript; triage?: FakeScript }
+interface Scripts { build?: FakeScript; review?: FakeScript; triage?: FakeScript; split?: FakeScript }
 
 const MARK = 'FAKE-SCRIPT:';
 const DEFAULT_USAGE: Usage = { tokensIn: 1200, tokensOut: 340, tokensCache: 80, costUsd: 0.0123, costEstimated: false };
@@ -38,6 +40,20 @@ function isTriage(schema: unknown): boolean {
   const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
   return !!props && typeof props === 'object' && 'decision' in props;
 }
+
+/** The split schema is the only one with a `can_split` property. */
+function isSplit(schema: unknown): boolean {
+  const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  return !!props && typeof props === 'object' && 'can_split' in props;
+}
+
+const DEFAULT_SPLIT = {
+  can_split: true, reason: 'The fake provider cuts every task into two parts on different files.',
+  children: [
+    { title: 'First part', body: 'The first part of the task, made by the fake provider.', checks: [{ cmd: 'true', expect: 'exit0' }], files: ['fake-split-a.txt'] },
+    { title: 'Second part', body: 'The second part of the task, made by the fake provider.', checks: [{ cmd: 'true', expect: 'exit0' }], files: ['fake-split-b.txt'] },
+  ],
+};
 
 const DEFAULT_TRIAGE = {
   decision: 'now', size: 'S', risk: 'low', priority: 'medium',
@@ -54,8 +70,12 @@ export function readScript(run: Pick<RoleRun, 'env' | 'prompt' | 'output'>): Fak
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { problem: 'The fake script must be a JSON object.' };
   const both = parsed as Scripts & FakeScript;
   const title = (run.output?.schema as { title?: string } | undefined)?.title;
-  const role: 'build' | 'review' | 'triage' = isTriage(run.output?.schema) ? 'triage' : title === 'review' ? 'review' : 'build';
+  const role: 'build' | 'review' | 'triage' | 'split' = isTriage(run.output?.schema) ? 'triage' : isSplit(run.output?.schema) ? 'split' : title === 'review' ? 'review' : 'build';
   if (!both.build && !both.review) return both; // one script; its `triage` field is the answer
+  if (role === 'split') { // the `split` key is a script of its own, or the answer itself
+    const sp = both.split as (FakeScript & { can_split?: unknown }) | undefined;
+    return (sp && typeof sp === 'object' ? ('can_split' in sp ? { split: sp as Record<string, unknown> } : sp) : {}) as FakeScript;
+  }
   if (role !== 'triage') return (both[role] ?? {}) as FakeScript;
   // In the {build, review} form the `triage` key is a script of its own, or the answer itself.
   const t = both.triage as (FakeScript & { decision?: unknown }) | undefined;
@@ -115,6 +135,12 @@ export const fakeAdapter: ProviderAdapter = {
       const structured = structuredClone(script.triage ?? DEFAULT_TRIAGE); // a fresh copy: a caller may change it
       r.log('fake triage: answered\n');
       return done('ok', { text: script.text ?? String(structured.priority_reason ?? ''), structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
+    }
+
+    if (isSplit(r.output?.schema)) {
+      const structured = structuredClone(script.split ?? DEFAULT_SPLIT); // a fresh copy: a caller may change it
+      r.log('fake split: answered\n');
+      return done('ok', { text: script.text ?? String(structured.reason ?? ''), structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
     }
 
     const title = (r.output?.schema as { title?: string } | undefined)?.title;
