@@ -8,6 +8,7 @@ import type { Words } from '../../shared/api.ts';
 import { parseExpect } from '../../shared/runner-api.ts';
 import type { CheckSpec, ProjectStage } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
+import type { WordCode } from '../../shared/words.ts';
 import { record } from '../changes.ts';
 import { transaction } from '../db.ts';
 import { getTask, setPhase } from './apply.ts';
@@ -35,32 +36,12 @@ export interface Applied {
   turnedGreen?: boolean;
 }
 
-interface Params { project?: string; since?: string }
+export const BATCH_CODES = ['green_main', 'repair_task', 'red_repair_merged', 'red_repair_open'] as const satisfies readonly WordCode[];
+export type BatchCode = (typeof BATCH_CODES)[number];
 
-const WORDS = {
-  green_main: {
-    tech: (p: Params) => `main line green again${p.since ? ` · was red since ${p.since}` : ''}`,
-    plain: (p: Params) => `${p.project}: the tests pass again on its main line. Work goes on as usual.`,
-  },
-  repair_task: {
-    tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',
-    plain: () => 'The tests fail on the main line. Find what broke them and make them pass again.',
-  },
-  red_repair_merged: {
-    tech: () => 'red, no repair task: a repair merged after this run began, so the next run decides (one defect, one task)',
-    plain: () => 'The tests still fail on the main line, but a repair was added while they ran, so the next run decides. Nothing needs you yet.',
-  },
-  red_repair_open: {
-    tech: () => 'red, no new repair task: one repair task is already open',
-    plain: () => 'The tests still fail on the main line. A repair is already being worked on, so no second one was added.',
-  },
-} satisfies Record<string, { tech(p: Params): string; plain(p: Params): string }>;
-
-export type BatchCode = keyof typeof WORDS;
-export const BATCH_CODES = Object.keys(WORDS) as BatchCode[];
-
-export function batchWords(code: BatchCode, params: Params = {}): Words & { code: BatchCode } {
-  return { code, tech: WORDS[code].tech(params), plain: WORDS[code].plain(params) };
+/** The words of a batch code: a thin wrapper, the texts live in shared/words.ts with every other recorded reason. */
+export function batchWords(code: BatchCode, params: { project?: string; since?: string } = {}): Words & { code: BatchCode } {
+  return { ...words(code, params), code };
 }
 
 /** The time of day on the server, as a person reads it. */

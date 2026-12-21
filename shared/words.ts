@@ -472,6 +472,24 @@ const T = {
     tech: () => 'repair task: runs before all others',
     plain: () => 'It repairs the main line, so it goes before everything else.',
   },
+  // ---------- what the whole-suite run on the main line recorded (events and the repair task's body) ----------
+  // tech: since (already formatted, optional).  plain: project (a name a person gave), nothing else.
+  green_main: {
+    tech: (p) => `main line green again · was red${since(p.since)}`,
+    plain: (p) => `${project(p.project)}: the tests pass again on its main line. Work goes on as usual.`,
+  },
+  repair_task: {
+    tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',
+    plain: () => 'The tests fail on the main line. Find what broke them and make them pass again.',
+  },
+  red_repair_merged: {
+    tech: () => 'red, no repair task: a repair merged after this run began, so the next run decides (one defect, one task)',
+    plain: () => 'The tests still fail on the main line, but a repair was added while they ran, so the next run decides. Nothing needs you yet.',
+  },
+  red_repair_open: {
+    tech: () => 'red, no new repair task: one repair task is already open',
+    plain: () => 'The tests still fail on the main line. A repair is already being worked on, so no second one was added.',
+  },
   // tech: goal.  plain: goalTitle.
   priority_goal: {
     tech: (p) => `serves goal ${text(p.goal, '?')}`,
