@@ -10,17 +10,24 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { inTransaction, setPhase } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { QUESTION_REFUSAL_CODES, words } from '../../shared/words.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 
 export type { OpenQuestion, QuestionChoice, QuestionKind };
 
-export const NOT_THERE = 'That question is not there any more, so nothing was changed. Reload the page to see what needs you.';
-export const ALREADY_ANSWERED = 'This question was already answered, so nothing was changed.';
-export const ALREADY_DISMISSED = 'This question was already dismissed, so nothing was changed.';
-export const NO_CHOICE = 'No answer was sent, so nothing was changed. Use one of the buttons on the question.';
-export const WRONG_CHOICE = 'That is not one of the answers to this question, so nothing was changed. Use one of the buttons on the question.';
-export const HOLDS_TASK = 'A task is on hold until you answer this, so it cannot be dismissed. Nothing was changed. Choose one of the answers instead.';
+export const NOT_THERE = words('question_not_there').plain;
+export const ALREADY_ANSWERED = words('question_already_answered').plain;
+export const ALREADY_DISMISSED = words('question_already_dismissed').plain;
+export const NO_CHOICE = words('question_no_choice').plain;
+export const WRONG_CHOICE = words('question_wrong_choice').plain;
+export const HOLDS_TASK = words('question_holds_task').plain;
+
+/** A refusal: the plain wording is the message, and the code and technical wording travel with it. */
+function refusal(status: number, code: (typeof QUESTION_REFUSAL_CODES)[number]): HttpError {
+  const w = words(code);
+  return new HttpError(status, w.plain, { code, tech: w.tech });
+}
 
 interface QuestionRow {
   id: string; kind: QuestionKind; task_id: string | null; blocks_text: string | null; choices: string; state: 'open' | 'answered' | 'dismissed';
@@ -91,8 +98,8 @@ registerUndoable('questions', {
 
 function openQuestion(db: DatabaseSync, id: string): QuestionRow {
   const q = db.prepare(`${SELECT} WHERE q.id=?`).get(id) as QuestionRow | undefined;
-  if (!q) throw new HttpError(404, NOT_THERE);
-  if (q.state !== 'open') throw new HttpError(409, q.state === 'answered' ? ALREADY_ANSWERED : ALREADY_DISMISSED);
+  if (!q) throw refusal(404, 'question_not_there');
+  if (q.state !== 'open') throw refusal(409, q.state === 'answered' ? 'question_already_answered' : 'question_already_dismissed');
   return q;
 }
 
@@ -103,7 +110,7 @@ function close(ctx: EngineContext, by: { actor: string; via: string }, id: strin
     const now = ctx.now();
     const q = openQuestion(db, id);
     const { action, answer } = pick(q);
-    if (action === 'dismiss' && holdsTask(q)) throw new HttpError(409, HOLDS_TASK);
+    if (action === 'dismiss' && holdsTask(q)) throw refusal(409, 'question_holds_task');
     // A task that has since moved on is left where it is.
     const stage = q.task_stage === 'held' ? action === 'retry' ? 'ready' : action === 'drop' ? 'dropped' : null : null;
     const rowId = stage ? `${q.id}/${q.task_id}` : q.id;
@@ -127,9 +134,9 @@ export function questionRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.post('/api/questions/:id/answer', async (c) => {
     const { choice } = await jsonObject(c) as { choice?: unknown };
     const changeId = close(ctx, { actor: c.get('actor'), via: c.get('via') }, c.req.param('id'), (q) => {
-      if (typeof choice !== 'string' || !choice) throw new HttpError(400, NO_CHOICE);
+      if (typeof choice !== 'string' || !choice) throw refusal(400, 'question_no_choice');
       const picked = choicesOf(q).find((o) => o.label === choice);
-      if (!picked) throw new HttpError(400, WRONG_CHOICE);
+      if (!picked) throw refusal(400, 'question_wrong_choice');
       return { action: picked.action, answer: picked.label };
     });
     c.header('X-Change-Id', changeId);

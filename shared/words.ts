@@ -549,6 +549,13 @@ const T = {
   plan_no_projects: { tech: () => 'plan refused: the idea has no project, none was sent, and no project exists', plain: () => 'Add a project first, then press "Shape it" again. Nothing was changed.' },
   plan_goal_in_use: { tech: () => 'plan refused: tasks reference the goal, so it cannot be deleted', plain: () => 'Tasks already serve this goal, so it was left on the plan. Nothing was changed.' },
   plan_work_started: { tech: () => 'plan refused: the task made from the idea has dependencies, jobs or history, so undoing the shaping would lose work', plain: () => 'Work has already started on this idea, so it was left as it is. Nothing was changed.' },
+  // The Needs you routes refused a change. Nothing was changed in any of these.
+  question_not_there: { tech: () => 'question refused: no question has this id', plain: () => 'That question is not there any more, so nothing was changed. Reload the page to see what needs you.' },
+  question_already_answered: { tech: () => "question refused: the question's state is answered, not open", plain: () => 'This question was already answered, so nothing was changed.' },
+  question_already_dismissed: { tech: () => "question refused: the question's state is dismissed, not open", plain: () => 'This question was already dismissed, so nothing was changed.' },
+  question_no_choice: { tech: () => 'question refused: the answer body has no choice, or the choice is not a non-empty string', plain: () => 'No answer was sent, so nothing was changed. Use one of the buttons on the question.' },
+  question_wrong_choice: { tech: () => "question refused: the choice matches no label in the question's choices", plain: () => 'That is not one of the answers to this question, so nothing was changed. Use one of the buttons on the question.' },
+  question_holds_task: { tech: () => "question refused: dismiss on a question whose task is in stage held and whose choices include retry or drop", plain: () => 'A task is on hold until you answer this, so it cannot be dismissed. Nothing was changed. Choose one of the answers instead.' },
   // ---------- how a bisect of a red main line ends (runner/bisect.ts) ----------
   // tech: detail.  plain: none.
   no_green: { tech: (p) => text(p.detail, 'no_green'), plain: () => 'There is no earlier point where all tests passed, so the change that broke them cannot be found automatically. Nothing was taken back out.' },
@@ -587,6 +594,9 @@ export const UNDO_CODES = ['undo_not_found', 'undo_already', 'undo_changed_since
 
 /** The eight reasons the Plan's routes refuse a change. */
 export const PLAN_REFUSAL_CODES = ['plan_no_goal', 'plan_no_idea', 'plan_idea_done', 'plan_not_queued', 'plan_needs_project', 'plan_no_projects', 'plan_goal_in_use', 'plan_work_started'] as const satisfies readonly WordCode[];
+
+/** The six reasons the Needs you routes refuse a change. */
+export const QUESTION_REFUSAL_CODES = ['question_not_there', 'question_already_answered', 'question_already_dismissed', 'question_no_choice', 'question_wrong_choice', 'question_holds_task'] as const satisfies readonly WordCode[];
 
 /** The five reasons an Undo cannot put a row back. */
 export const RESTORE_CODES = ['restore_newer_work', 'restore_person_gone', 'restore_team_gone', 'restore_need_gone', 'restore_circle'] as const satisfies readonly WordCode[];
