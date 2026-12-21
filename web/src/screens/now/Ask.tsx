@@ -46,7 +46,7 @@ function Group({ group: g, q }: { group: AskGroup; q: AskQuestion }) {
       </p>
       <p className="text-sm text-mut">{g.projectName ?? 'All projects'}</p>
       <Paged items={titles} pageSize={SHOWN} label={`Tasks: ${g.text.plain}`}>
-        {(x) => <span className="block">{!simple && <span className="mono">{x.id} · </span>}{x.title}{x.mergedSince && <span className="text-mut"> · {simple ? 'merged since' : 'merged_since'}</span>}</span>}
+        {(x) => <span className="block">{!simple && <span className="mono">{x.id} · </span>}{x.title}{x.mergedSince && <span className="text-mut"> · {simple ? 'merged since' : 'merged_since'}</span>}{g.projectName === null && <span className="text-mut"> · {x.projectName}</span>}</span>}
       </Paged>
       {more > 0 && <p className="text-sm text-mut">and {more} more</p>}
     </li>
