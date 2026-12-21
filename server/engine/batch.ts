@@ -46,6 +46,10 @@ const WORDS = {
     tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',
     plain: () => 'The tests fail on the main line. Find what broke them and make them pass again.',
   },
+  red_repair_merged: {
+    tech: () => 'red, no repair task: a repair merged after this run began, so the next run decides (one defect, one task)',
+    plain: () => 'The tests still fail on the main line, but a repair was added while they ran, so the next run decides. Nothing needs you yet.',
+  },
 } satisfies Record<string, { tech(p: Params): string; plain(p: Params): string }>;
 
 export type BatchCode = keyof typeof WORDS;
@@ -101,13 +105,16 @@ function event(db: DatabaseSync, at: number, projectId: string, taskId: string |
     .run(randomUUID(), at, projectId, taskId, kind, text.code, text.tech, text.plain, JSON.stringify(data));
 }
 
-/** The one repair task for a red main line, unless one is still open. Its checks are what failed, so it is ready. */
-function createRepair(db: DatabaseSync, project: ProjectRow, batch: BatchRow, failures: BatchFailure[], now: number): string | undefined {
-  if (db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND kind='repair' AND stage NOT IN ('merged','dropped')").get(project.id)) return undefined;
+/**
+ * The one repair task for a red main line, unless one is still open or one merged during the run. Its checks are what
+ * failed, so it is ready. When it makes none it says why.
+ */
+function createRepair(db: DatabaseSync, project: ProjectRow, batch: BatchRow, failures: BatchFailure[], now: number): { id: string } | { skipped: 'open' | 'merged_during_run' } {
+  if (db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND kind='repair' AND stage NOT IN ('merged','dropped')").get(project.id)) return { skipped: 'open' };
   // A repair merged while this run was going is not in the commit it tested: its red may already be fixed, and the
   // next run, which includes the repair, decides. One defect, one task.
   if (db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND kind='repair' AND stage='merged' AND merged_at >= ? AND merged_sha IS NOT ?")
-    .get(project.id, batch.started_at, batch.sha)) return undefined;
+    .get(project.id, batch.started_at, batch.sha)) return { skipped: 'merged_during_run' };
   const batchId = batch.id;
   const checks: CheckSpec[] = [...new Map(failures.map((f) => [f.cmd, { cmd: f.cmd, expect: f.expect && parseExpect(f.expect) ? f.expect : 'exit0' }])).values()];
   const { seq } = db.prepare('SELECT coalesce(max(seq), 0) + 1 AS seq FROM tasks WHERE project_id=?').get(project.id) as { seq: number };
@@ -120,7 +127,7 @@ function createRepair(db: DatabaseSync, project: ProjectRow, batch: BatchRow, fa
   const task = getTask(db, id)!;
   setPhase(db, task, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, now);
   record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: id, before: null, after: task });
-  return id;
+  return { id };
 }
 
 /**
@@ -153,8 +160,10 @@ export function applyBatchResult(db: DatabaseSync, batchId: string, outcome: Bat
     const text = words(`red_main_${project.stage}`, { project: project.name, since: clock(since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; ') });
     db.prepare("UPDATE projects SET red_since=?, red_code=?, red_tech=?, red_plain=?, red_plain_by='template' WHERE id=?")
       .run(since, text.code, text.tech, text.plain, project.id);
-    const repairTaskId = project.stage === 'development' ? createRepair(db, project, batch, failures, now) : undefined;
-    event(db, now, project.id, repairTaskId ?? null, 'red', text, { ...data, failing: failures.length });
+    const repair = project.stage === 'development' ? createRepair(db, project, batch, failures, now) : undefined;
+    const repairTaskId = repair && 'id' in repair ? repair.id : undefined;
+    const eventText = repair && 'skipped' in repair && repair.skipped === 'merged_during_run' ? batchWords('red_repair_merged') : text;
+    event(db, now, project.id, repairTaskId ?? null, 'red', eventText, { ...data, failing: failures.length });
     return { outcome: 'red', ...(repairTaskId ? { repairTaskId } : {}) };
   });
 }
