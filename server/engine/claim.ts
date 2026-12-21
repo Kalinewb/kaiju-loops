@@ -119,7 +119,7 @@ function readerHold(db: DatabaseSync, machineId: string, personId: string | null
 
 /** Does the task still show a hold, a pace wait or a reader wait included? Asked once the hold is over, so that a wait never names a time that has passed. */
 const showsHold = (db: DatabaseSync, taskId: string): boolean =>
-  showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_pace','waiting_reader')").get(taskId) !== undefined;
+  showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_pace','waiting_reader','waiting_red')").get(taskId) !== undefined;
 
 /** Of two holds, the one that lasts longer. */
 const longer = (a: Hold | undefined, b: Hold | undefined): Hold | undefined => (a && b ? (b.until > a.until ? b : a) : a ?? b);
@@ -219,9 +219,16 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
   for (const loop of loops) {
     const all = db.prepare(`SELECT t.*, g.rank AS goal_rank FROM tasks t LEFT JOIN goals g ON g.id = t.goal_id
       WHERE t.project_id=? AND t.stage='ready' AND t.assignee_owner=0`).all(loop.project_id) as ReadyRow[];
+    // While the main line is red, a project in development or maintained starts only Critical and repair tasks.
+    const proj = db.prepare('SELECT name, stage, red_since FROM projects WHERE id=?').get(loop.project_id) as { name: string; stage: string; red_since: number | null };
+    const redHeld = proj.red_since !== null && proj.stage !== 'prototype';
     // Held tasks are set aside first, so no other wait is written over theirs.
     const ready: ReadyRow[] = [];
     for (const t of all) {
+      if (redHeld && t.priority !== 'critical' && t.kind !== 'repair') {
+        setPhase(db, t, { phase: 'waiting_red', cause: { code: 'waiting_red', params: { project: proj.name, since: localTime(proj.red_since!, ctx.now()) } } }, ctx.now());
+        continue;
+      }
       // The hold is judged for the person who will really build it: the one the rules of "Who gets what" pick (a read only),
       // or the task's own person when they pick nobody. Else a task sent to a held provider would start a build that must fail.
       const personId = chooseAssignee(db, t)?.person.id ?? t.assignee_person_id;
