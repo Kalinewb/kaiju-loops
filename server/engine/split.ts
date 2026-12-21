@@ -25,6 +25,7 @@ import type { EngineContext, Outbox } from './context.ts';
 import { LIMIT_FALLBACK_MS, RETRY_AFTER_MS } from './hold.ts';
 import type { Hold } from './hold.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
+import { machineFailedInRow as sharedMachineFailedInRow } from './machine-failed.ts';
 import type { JobRow } from './jobs.ts';
 import { jobPriority } from './payload.ts';
 import { SPLIT_JOBS, SPLIT_SCHEMA, buildSplitPrompt, readSplit } from './roles/split.ts';
@@ -59,16 +60,7 @@ export function awaitingSplit(db: DatabaseSync, task: { id: string; stage: strin
  * add to it nor end it (the same rules as triage.ts `machineFailedInRow`).
  */
 export function splitMachineFailedInRow(db: DatabaseSync, taskId: string): number {
-  const rows = db.prepare(`SELECT state, result FROM jobs WHERE task_id=? AND ${SPLIT_JOBS} AND state IN ('done','failed')
-    AND created_at >= (SELECT updated_at FROM tasks WHERE id=?) ORDER BY created_at DESC, rowid DESC`).all(taskId, taskId) as { state: string; result: string | null }[];
-  let n = 0;
-  for (const r of rows) {
-    if (r.state === 'failed') { n++; continue; }
-    const outcome = r.result ? (JSON.parse(r.result) as { outcome?: string }).outcome : undefined;
-    if (outcome === 'env_failed') n++;
-    else if (outcome !== 'limit') break;
-  }
-  return n;
+  return sharedMachineFailedInRow(db, taskId, SPLIT_JOBS);
 }
 
 /**

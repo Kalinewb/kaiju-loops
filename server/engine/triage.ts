@@ -18,6 +18,7 @@ import type { EngineContext, Outbox } from './context.ts';
 import { RETRY_AFTER_MS } from './hold.ts';
 import type { Hold } from './hold.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
+import { machineFailedInRow as sharedMachineFailedInRow } from './machine-failed.ts';
 import type { JobRow } from './jobs.ts';
 import { jobPriority } from './payload.ts';
 import { PM_SCHEMA, buildTriagePrompt, applyTriage, triageWords } from './roles/pm.ts';
@@ -30,7 +31,7 @@ export const PM_MAX_SECONDS = 10 * 60;
 export const PM_MAX_USD = 2;
 
 /** The jobs of the product manager's triage. */
-const TRIAGE_JOBS = "kind='role' AND json_extract(payload,'$.role_name')='pm'";
+export const TRIAGE_JOBS = "kind='role' AND json_extract(payload,'$.role_name')='pm'";
 
 interface PmPerson { id: string | null; role: RoleInfo }
 
@@ -74,16 +75,7 @@ export function refusedInRow(db: DatabaseSync, taskId: string): number {
  * lease neither add to it nor end it.
  */
 export function machineFailedInRow(db: DatabaseSync, taskId: string): number {
-  const rows = db.prepare(`SELECT state, result FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS} AND state IN ('done','failed')
-    AND created_at >= (SELECT updated_at FROM tasks WHERE id=?) ORDER BY created_at DESC, rowid DESC`).all(taskId, taskId) as { state: string; result: string | null }[];
-  let n = 0;
-  for (const r of rows) {
-    if (r.state === 'failed') { n++; continue; }
-    const outcome = r.result ? (JSON.parse(r.result) as { outcome?: string }).outcome : undefined;
-    if (outcome === 'env_failed') n++;
-    else if (outcome !== 'limit') break;
-  }
-  return n;
+  return sharedMachineFailedInRow(db, taskId, TRIAGE_JOBS);
 }
 
 /** The time of day, written as hold.ts writes it, so the same wait is not recorded twice. */

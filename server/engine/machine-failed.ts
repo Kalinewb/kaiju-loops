@@ -1,0 +1,25 @@
+// One count of failures of the machine in a row, shared by triage (triage.ts) and the split (split.ts), so the two rules
+// cannot drift apart. docs/ARCHITECTURE.md "Retries and escalation": after ENV_FAILED_CAP of them no job is made for the task
+// until it is changed (its `updated_at` moves).
+import type { DatabaseSync } from 'node:sqlite';
+
+/**
+ * How many runs of one kind of role job for this task ended in a failure of the machine in a row, newest first, since the
+ * task was last changed: a job that failed, or ended with env_failed. A usable or refused answer ends the row; a usage limit
+ * neither adds to it nor ends it; a lost lease is not looked at.
+ *
+ * `jobFilter` is the SQL fragment that picks the jobs (TRIAGE_JOBS or SPLIT_JOBS). It is a constant of the engine, never text
+ * from a person.
+ */
+export function machineFailedInRow(db: DatabaseSync, taskId: string, jobFilter: string): number {
+  const rows = db.prepare(`SELECT state, result FROM jobs WHERE task_id=? AND ${jobFilter} AND state IN ('done','failed')
+    AND created_at >= (SELECT updated_at FROM tasks WHERE id=?) ORDER BY created_at DESC, rowid DESC`).all(taskId, taskId) as { state: string; result: string | null }[];
+  let n = 0;
+  for (const r of rows) {
+    if (r.state === 'failed') { n++; continue; }
+    const outcome = r.result ? (JSON.parse(r.result) as { outcome?: string }).outcome : undefined;
+    if (outcome === 'env_failed') n++;
+    else if (outcome !== 'limit') break;
+  }
+  return n;
+}
