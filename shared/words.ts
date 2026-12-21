@@ -562,6 +562,14 @@ const T = {
   plan_goal_in_use: { tech: () => 'plan refused: tasks reference the goal, so it cannot be deleted', plain: () => 'Tasks already serve this goal, so it was left on the plan. Nothing was changed.' },
   plan_work_started: { tech: () => 'plan refused: the task made from the idea has dependencies, jobs or history, so undoing the shaping would lose work', plain: () => 'Work has already started on this idea, so it was left as it is. Nothing was changed.' },
   // The Needs you routes refused a change. Nothing was changed in any of these.
+  runner_job_not_yours: { tech: () => 'runner request refused: no job with this id is leased to this machine', plain: () => "This job is not one of this machine's jobs. It may have been handed back." },
+  runner_job_not_handed: { tech: () => 'finish refused: the job is still queued and was never leased', plain: () => 'This job was never handed to the machine, so it cannot be finished.' },
+  runner_error_not_text: { tech: () => 'finish refused: the error field is not a string', plain: () => 'The error must be text.' },
+  runner_log_no_place: { tech: () => 'log refused: the server has no data directory for job logs', plain: () => 'VibMngr was started without a place for job logs, so this log was not kept.' },
+  runner_log_bad_offset: { tech: () => 'log refused: the offset is not a non-negative integer', plain: () => 'The offset must be a whole number of bytes, 0 or more.' },
+  runner_log_too_big: { tech: () => 'log refused: the body is over the 1 MB chunk limit', plain: () => 'This piece of log is too big. Send it in pieces of at most 1 MB.' },
+  runner_log_gap: { tech: () => 'log refused: the offset is past the end of the stored log (409 carries size)', plain: () => 'The log on the server is shorter than that. Send the missing part first.' },
+  runner_log_full: { tech: () => 'log refused: appending would pass the 20 MB per-job log limit (413 carries size)', plain: () => "This job's log is full, so nothing more was kept." },
   question_not_there: { tech: () => 'question refused: no question has this id', plain: () => 'That question is not there any more, so nothing was changed. Reload the page to see what needs you.' },
   question_already_answered: { tech: () => "question refused: the question's state is answered, not open", plain: () => 'This question was already answered, so nothing was changed.' },
   question_already_dismissed: { tech: () => "question refused: the question's state is dismissed, not open", plain: () => 'This question was already dismissed, so nothing was changed.' },
@@ -613,6 +621,9 @@ export const PLAN_REFUSAL_CODES = ['plan_no_goal', 'plan_no_idea', 'plan_idea_do
 
 /** The four reasons the preferences route refuses a change. */
 export const PREFS_REFUSAL_CODES = ['prefs_bad_body', 'prefs_unknown_key', 'prefs_bad_mode', 'prefs_bad_setup'] as const satisfies readonly WordCode[];
+
+/** The eight reasons the runner's job report routes refuse a request. */
+export const RUNNER_REFUSAL_CODES = ['runner_job_not_yours', 'runner_job_not_handed', 'runner_error_not_text', 'runner_log_no_place', 'runner_log_bad_offset', 'runner_log_too_big', 'runner_log_gap', 'runner_log_full'] as const satisfies readonly WordCode[];
 
 /** The six reasons the Needs you routes refuse a change. */
 export const QUESTION_REFUSAL_CODES = ['question_not_there', 'question_already_answered', 'question_already_dismissed', 'question_no_choice', 'question_wrong_choice', 'question_holds_task'] as const satisfies readonly WordCode[];

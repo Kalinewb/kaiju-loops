@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { FlowEvent } from '../../shared/flow.ts';
 import { MAX_LOG_CHUNK, SAFE_ID, parseEvent, parseResult } from '../../shared/runner-api.ts';
 import type { BatchResult, BisectJobResult, BuildResult, ChecksResult, FinishRequest, FinishResponse, JobKind, MergeResult, ReviewResult, RoleJobResult, RunnerEvent } from '../../shared/runner-api.ts';
+import { RUNNER_REFUSAL_CODES, words } from '../../shared/words.ts';
 import { HttpError } from '../http/errors.ts';
 import { applyEvent, inTransaction } from './apply.ts';
 import { finishBisect } from './bisect-finish.ts';
@@ -20,10 +21,16 @@ import { finishTriage } from './triage.ts';
 export const MAX_LOG_BYTES = 20 * 1024 * 1024;
 export { MAX_LOG_CHUNK };
 
+/** A refusal with its word code: the plain wording is the message, the code and the technical wording travel along. */
+function refusal(status: number, code: (typeof RUNNER_REFUSAL_CODES)[number], extra: Record<string, unknown> = {}): HttpError {
+  const w = words(code);
+  return new HttpError(status, w.plain, { ...extra, code, tech: w.tech });
+}
+
 /** The job, if it is this machine's. Any other machine gets the same answer as for a job that is not there. */
 export function ownJob(db: DatabaseSync, machineId: string, jobId: string): JobRow {
   const job = SAFE_ID.test(jobId) ? getJob(db, jobId) : undefined;
-  if (!job || job.machine_id !== machineId) throw new HttpError(404, 'This job is not one of this machine\'s jobs. It may have been handed back.');
+  if (!job || job.machine_id !== machineId) throw refusal(404, 'runner_job_not_yours');
   return job;
 }
 
@@ -43,12 +50,12 @@ function flowEvent(job: JobRow, result: unknown): FlowEvent {
 export function finishWork(ctx: EngineContext, machineId: string, jobId: string, req: FinishRequest): FinishResponse {
   return inTransaction(ctx, (ob) => {
     const job = ownJob(ctx.db, machineId, jobId);
-    if (job.state === 'queued') throw new HttpError(409, 'This job was never handed to the machine, so it cannot be finished.');
+    if (job.state === 'queued') throw refusal(409, 'runner_job_not_handed');
     let state: 'done' | 'failed' = 'done';
     let result: object;
     let event: FlowEvent;
     if ('error' in req) {
-      if (typeof req.error !== 'string') throw new HttpError(400, 'The error must be text.');
+      if (typeof req.error !== 'string') throw refusal(400, 'runner_error_not_text');
       state = 'failed'; result = { error: req.error.slice(0, 4000) }; event = { type: 'job_failed', error: req.error.slice(0, 500) };
     } else {
       const parsed = parseResult(job.kind as JobKind | 'role', req.result);
@@ -118,16 +125,16 @@ export function storeEvents(ctx: EngineContext, machineId: string, jobId: string
  */
 export function appendLog(ctx: EngineContext, machineId: string, jobId: string, offset: number, body: Buffer): number {
   const job = ownJob(ctx.db, machineId, jobId);
-  if (!ctx.dataDir) throw new HttpError(503, 'VibMngr was started without a place for job logs, so this log was not kept.');
-  if (!Number.isInteger(offset) || offset < 0) throw new HttpError(400, 'The offset must be a whole number of bytes, 0 or more.');
-  if (body.length > MAX_LOG_CHUNK) throw new HttpError(413, 'This piece of log is too big. Send it in pieces of at most 1 MB.');
+  if (!ctx.dataDir) throw refusal(503, 'runner_log_no_place');
+  if (!Number.isInteger(offset) || offset < 0) throw refusal(400, 'runner_log_bad_offset');
+  if (body.length > MAX_LOG_CHUNK) throw refusal(413, 'runner_log_too_big');
   const dir = join(ctx.dataDir, 'logs', job.id);
   const file = join(dir, 'job.log');
   const size = existsSync(file) ? statSync(file).size : 0;
-  if (offset > size) throw new HttpError(409, 'The log on the server is shorter than that. Send the missing part first.', { size });
+  if (offset > size) throw refusal(409, 'runner_log_gap', { size });
   const fresh = body.subarray(Math.min(size - offset, body.length));
   if (fresh.length === 0) return size;
-  if (size + fresh.length > MAX_LOG_BYTES) throw new HttpError(413, 'This job\'s log is full, so nothing more was kept.', { size });
+  if (size + fresh.length > MAX_LOG_BYTES) throw refusal(413, 'runner_log_full', { size });
   mkdirSync(dir, { recursive: true });
   appendFileSync(file, fresh);
   return size + fresh.length;
