@@ -33,11 +33,16 @@ export function takeBisect(ctx: EngineContext, _ob: Outbox, machine: { id: strin
     const moves = batch.from_sha === null ? null : bisectMoves(db, p.id, batch.from_sha, batch.sha);
     let failures: { cmd: string; expect?: string }[] = [];
     try { const parsed = JSON.parse(batch.failures) as unknown; if (Array.isArray(parsed)) failures = parsed as typeof failures; } catch { /* no usable list */ }
-    const checks: CheckSpec[] = [...new Map(failures.map((f) => [f.cmd, { cmd: f.cmd, expect: f.expect && parseExpect(f.expect) ? f.expect : 'exit0' }])).values()];
+    const config = readCheckConfig(p.check_config);
+    const named = failures.filter((f) => f && typeof f.cmd === 'string' && f.cmd.trim());
+    let checks: CheckSpec[] = [...new Map(named.map((f) => [f.cmd, { cmd: f.cmd, expect: f.expect && parseExpect(f.expect) ? f.expect : 'exit0' }])).values()];
+    // The red run named no command to run: fall back to the project's whole-suite commands; with none, no job can run, so make none.
+    if (checks.length === 0) checks = [...new Map(config.full.map((f) => [f.cmd, { cmd: f.cmd, expect: 'exit0' }])).values()];
+    if (checks.length === 0) continue;
     const payload: BisectPayload = {
       kind: 'bisect', project: { id: p.id, key: p.key, name: p.name, repo_url: p.repo_url, main_branch: p.main_branch },
       green: batch.from_sha, red: batch.sha, merged: (moves ?? []).map((m) => ({ task_id: m.taskId, from: m.from, sha: m.sha })),
-      checks, timeout_s: readCheckConfig(p.check_config).timeout_s,
+      checks, timeout_s: config.timeout_s,
     };
     const id = createJob(db, { kind: 'bisect', projectId: p.id, machineId: machine.id, payload }, now);
     leaseJob(db, id, now, ctx.leaseMs);
