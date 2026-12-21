@@ -3,6 +3,7 @@
 import type { Hono } from 'hono';
 import { HttpError, jsonObject, recheckCaller } from '../http/errors.ts';
 import type { Env, PublicTools } from '../http/guard.ts';
+import { refusal } from '../http/refusal.ts';
 import { isPrivateIp } from '../auth.ts';
 import { parseClaim, parseHeartbeat, parseHello, parseJoin } from '../../shared/runner-api.ts';
 import type { ClaimResponse, EventsResponse, FinishRequest, HeartbeatResponse, LogResponse } from '../../shared/runner-api.ts';
@@ -12,21 +13,20 @@ import { hello, heartbeat, machineOfToken, registerMachine, spendJoinCode } from
 import { appendLog, finishWork, storeEvents } from '../engine/report.ts';
 
 const joinKey = (ip: string) => `join:${ip}`;
-const WRONG_CODE = 'This join code is not valid. It may have been used already, or it is older than 10 minutes. Make a new one with "Add a machine".';
 
 /** The one runner route that needs no token. Registered before the login check (see GuardOptions.publicRoutes). */
 export function runnerJoinRoute(app: Hono<Env>, ctx: EngineContext, tools: PublicTools) {
   app.post('/api/runner/join', async (c) => {
     const ip = tools.clientIp(c);
     // The token it returns is a secret: never over plain http from outside the home network.
-    if (!tools.isHttps(c) && !isPrivateIp(ip)) return c.json({ error: 'A machine can only join over HTTPS when it is not on your home network. Use the https:// address of VibMngr.' }, 403);
+    if (!tools.isHttps(c) && !isPrivateIp(ip)) throw refusal(403, 'runner_join_needs_https');
     const wait = tools.limiter.retryAfter(joinKey(ip));
-    if (wait) return c.json({ error: `Too many wrong join codes came from this address. Try again in ${Math.ceil(wait / 60)} minute(s).` }, 429);
+    if (wait) throw refusal(429, 'runner_join_too_many', { minutes: Math.ceil(wait / 60) });
     const body = parseJoin(await jsonObject(c));
     if (!body.ok) throw new HttpError(400, body.problem);
     if (!spendJoinCode(ctx.db, body.value.code, ctx.now())) {
       tools.limiter.fail(joinKey(ip));
-      return c.json({ error: WRONG_CODE }, 401);
+      throw refusal(401, 'runner_join_wrong_code');
     }
     tools.limiter.ok(joinKey(ip));
     const made = registerMachine(ctx.db, body.value, ctx.now());
@@ -39,7 +39,7 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
   /** The machine this request's token belongs to. */
   const machine = (c: { get(k: 'tokenId'): string }): string => {
     const id = machineOfToken(ctx.db, c.get('tokenId'));
-    if (!id) throw new HttpError(403, 'This token does not belong to a machine.');
+    if (!id) throw refusal(403, 'runner_token_no_machine');
     return id;
   };
 
@@ -71,7 +71,7 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.post('/api/runner/jobs/:id/events', async (c) => {
     const id = machine(c);
     const body = await jsonObject(c);
-    if (!Array.isArray(body.events) || body.events.length > 500) throw new HttpError(400, 'Send "events" as a list of at most 500.');
+    if (!Array.isArray(body.events) || body.events.length > 500) throw refusal(400, 'runner_events_bad_list');
     return c.json({ ok: true, stored: storeEvents(ctx, id, c.req.param('id'), body.events) } satisfies EventsResponse);
   });
 

@@ -565,6 +565,12 @@ const T = {
   plan_goal_title_long: { tech: (p) => `goal refused: the title is longer than ${count(p.limit) ?? 200} characters`, plain: (p) => `A goal can be at most ${count(p.limit) ?? 200} characters. Make it shorter. Nothing was changed.` },
   plan_bad_direction: { tech: () => 'goal move refused: "dir" was neither up nor down', plain: () => 'Choose whether the goal goes up or down. Nothing was changed.' },
   undo_task_was_made: { tech: () => 'undo refused: the line has no earlier row because the change made the task, and undoing would delete it', plain: () => 'This task was made by that change, so taking the change back would remove the task and everything it holds. It was left as it is. Nothing was changed.' },
+  // The runner's join route and its token and events refusals.
+  runner_join_needs_https: { tech: () => 'join refused: plain http from outside the home network would send the machine token in the clear', plain: () => 'A machine can only join over HTTPS when it is not on your home network. Use the https:// address of VibMngr.' },
+  runner_join_too_many: { tech: (p) => `join refused: this address is locked out after too many wrong join codes${count(p.minutes) === undefined ? '' : `; retry in ${Math.ceil(count(p.minutes)!)} min`} (429)`, plain: (p) => `Too many wrong join codes came from this address. Try again in ${count(p.minutes) === undefined ? 'a few minutes' : `${Math.ceil(count(p.minutes)!)} minute(s)`}.` },
+  runner_join_wrong_code: { tech: () => 'join refused: the join code is unknown, already spent, or older than 10 minutes (401); the failure counts toward the lockout', plain: () => 'This join code is not valid. It may have been used already, or it is older than 10 minutes. Make a new one with "Add a machine".' },
+  runner_token_no_machine: { tech: () => 'runner request refused: the bearer token is not bound to a machine (403)', plain: () => 'This token does not belong to a machine.' },
+  runner_events_bad_list: { tech: () => 'events refused: "events" was not an array or held more than 500 entries (400)', plain: () => 'Send "events" as a list of at most 500.' },
   // The Needs you routes refused a change. Nothing was changed in any of these.
   runner_job_not_yours: { tech: () => 'runner request refused: no job with this id is leased to this machine', plain: () => "This job is not one of this machine's jobs. It may have been handed back." },
   runner_job_not_handed: { tech: () => 'finish refused: the job is still queued and was never leased', plain: () => 'This job was never handed to the machine, so it cannot be finished.' },
@@ -668,6 +674,9 @@ export const PREFS_REFUSAL_CODES = ['prefs_bad_body', 'prefs_unknown_key', 'pref
 
 /** The eight reasons the runner's job report routes refuse a request. */
 export const RUNNER_REFUSAL_CODES = ['runner_job_not_yours', 'runner_job_not_handed', 'runner_error_not_text', 'runner_log_no_place', 'runner_log_bad_offset', 'runner_log_too_big', 'runner_log_gap', 'runner_log_full'] as const satisfies readonly WordCode[];
+
+/** The five static refusals of the runner's join route, its token check and its events route. */
+export const RUNNER_ROUTE_REFUSAL_CODES = ['runner_join_needs_https', 'runner_join_too_many', 'runner_join_wrong_code', 'runner_token_no_machine', 'runner_events_bad_list'] as const satisfies readonly WordCode[];
 
 /** The six reasons the Needs you routes refuse a change. */
 export const QUESTION_REFUSAL_CODES = ['question_not_there', 'question_already_answered', 'question_already_dismissed', 'question_no_choice', 'question_wrong_choice', 'question_holds_task'] as const satisfies readonly WordCode[];
