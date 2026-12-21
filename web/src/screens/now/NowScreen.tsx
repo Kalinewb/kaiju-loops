@@ -14,6 +14,7 @@ import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
+import { Ask } from './Ask.tsx';
 import { Board } from './Board.tsx';
 import { NeedsYou } from './NeedsYou.tsx';
 import { Figures, RedLine, TeamMoves } from './Status.tsx';
@@ -78,7 +79,10 @@ export function NowScreen() {
         <>
           <RedLine red={data.red} />
           <div className="grid items-start gap-4 wide:grid-cols-[18.75rem_minmax(0,1fr)]">
-            <Questions />
+            <div className="min-w-0 space-y-4">
+              <Questions />
+              <Ask since={since} />
+            </div>
             <Board cards={data.cards} onOpen={openNothing} since={since} />
           </div>
           <Figures figures={data.figures} />

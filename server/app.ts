@@ -16,6 +16,7 @@ import type { ManualCopy } from './backup.ts';
 import { engineContext } from './engine/context.ts';
 import type { EngineContext } from './engine/context.ts';
 import { feedbackRoutes } from './routes/feedback.ts';
+import { askRoutes } from './routes/ask.ts';
 import { nowRoutes } from './routes/now.ts';
 import { planRoutes } from './routes/plan.ts';
 import { ruleRoutes } from './routes/rules.ts';
@@ -85,6 +86,7 @@ export function createApp(o: AppOptions) {
 
   // ---------- the Now screen ----------
   nowRoutes(app, engine);
+  askRoutes(app, engine); // its Ask box
   questionRoutes(app, engine); // "Needs you" on it
 
   // ---------- the Plan screen: goals in order, the queue, ideas ----------

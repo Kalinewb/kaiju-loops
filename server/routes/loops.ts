@@ -16,7 +16,7 @@ const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one.
 const NOT_SET_UP = 'Finish setting up this project before you start its loop. Nothing was changed.';
 const NO_MACHINE = 'Choose the machine this project runs on before you start its loop. Nothing was changed.';
 
-interface LoopRow {
+export interface LoopRow {
   id: string; name: string; stage: LoopEntry['stage']; setup_state: LoopEntry['setup_state']; machine_id: string | null;
   machine: string | null; state: LoopState | null; engineers_max: number | null;
   code: string | null; tech: string | null; plain: string | null;
@@ -26,7 +26,8 @@ const SELECT = `SELECT p.id, p.name, p.stage, p.setup_state, p.machine_id, m.nam
   l.state_reason_code AS code, l.state_reason_tech AS tech, l.state_reason_plain AS plain
   FROM projects p LEFT JOIN loops l ON l.project_id=p.id LEFT JOIN machines m ON m.id=p.machine_id`;
 
-function reasonOf(r: LoopRow, state: LoopState) {
+/** What a loop says about itself. Shared with Now and Ask, so a task's card and the answer give the same reason for a loop that is not running. */
+export function reasonOf(r: Pick<LoopRow, 'setup_state' | 'engineers_max' | 'code' | 'tech' | 'plain'>, state: LoopState) {
   // Setup finished, loop never started: it is ready, whatever the stored reason says.
   if (state === 'setting_up' && r.setup_state === 'ready') return words('loop_stopped_ready');
   if (r.code && r.tech && r.plain) return { code: r.code, tech: r.tech, plain: r.plain };
