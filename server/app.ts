@@ -28,6 +28,7 @@ import { projectRoutes } from './routes/projects.ts';
 import { questionRoutes } from './routes/questions.ts';
 import { machineRoutes } from './routes/machines.ts';
 import { runnerJoinRoute, runnerRoutes } from './routes/runner.ts';
+import { installScriptRoute } from './routes/install-script.ts';
 
 export interface AppOptions {
   db: DatabaseSync;
@@ -53,7 +54,7 @@ export function createApp(o: AppOptions) {
   const app = new Hono<Env>();
   // The engine's way into the data: decisions run in server/engine/, and every change tells the screens through the hub.
   const engine: EngineContext = engineContext({ db, dataDir: o.dataDir ?? '', publish: (m) => hub.publish(m), ...(o.now ? { now: o.now } : {}) });
-  createGuard(app, { ...o, publicRoutes: (a, tools) => runnerJoinRoute(a, engine, tools) });
+  createGuard(app, { ...o, publicRoutes: (a, tools) => { runnerJoinRoute(a, engine, tools); installScriptRoute(a); } });
   runnerRoutes(app, engine);
 
   // ---------- the shell ----------
