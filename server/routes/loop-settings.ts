@@ -21,6 +21,8 @@ export interface LoopSettingsView { values: LoopSettingsValues; choices: { prese
 
 const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one. Nothing was changed.';
 
+const CANNOT_RESTORE = 'This cannot be put back, because the team it names is not there any more. Nothing was changed.';
+
 const FIELDS = ['preset_id', 'goal', 'finish_by', 'week_share', 'engineers_max', 'max_attempts', 'batch_merges', 'batch_age_s'] as const;
 
 /** Its own undo table name: the loops table of server/routes/loops.ts undoes state, this one never does. */
@@ -37,8 +39,13 @@ function readSettings(db: DatabaseSync, project: string): Row | null {
 
 function writeSettings(db: DatabaseSync, project: string, row: Row | null): void {
   if (row === null) return; // the loop itself is not made or removed here
-  db.prepare(`UPDATE loops SET ${FIELDS.map((f) => `${f}=?`).join(', ')} WHERE project_id=?`)
-    .run(...FIELDS.map((f) => row[f] as SQLInputValue), project);
+  if (row.preset_id !== null && row.preset_id !== undefined && !db.prepare('SELECT 1 FROM presets WHERE id=?').get(row.preset_id as string)) {
+    throw new HttpError(409, CANNOT_RESTORE);
+  }
+  try {
+    db.prepare(`UPDATE loops SET ${FIELDS.map((f) => `${f}=?`).join(', ')} WHERE project_id=?`)
+      .run(...FIELDS.map((f) => row[f] as SQLInputValue), project);
+  } catch { throw new HttpError(409, CANNOT_RESTORE); }
 }
 registerUndoable(UNDO_TABLE, { topic: 'loops', read: readSettings, write: writeSettings });
 
