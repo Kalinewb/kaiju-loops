@@ -121,7 +121,9 @@ export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: s
             }
           }
         }
-        const pushed = await git(wt.dir, ['push', 'origin', `${sha}:refs/heads/${main}`], { allowFail: true });
+        // A successful push also rewrites the clone's refs/remotes/origin/<main>, which another job's fetch in the
+        // clone rewrites too: the push takes the repository's turn, so the two never collide on that ref's lock.
+        const pushed = await serial(repo, () => git(wt.dir, ['push', 'origin', `${sha}:refs/heads/${main}`], { allowFail: true }));
         if (pushed.code === 0) {
           await serial(repo, () => git(repo, ['update-ref', remoteMain, sha]));
           await drop();
