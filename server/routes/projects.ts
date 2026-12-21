@@ -11,6 +11,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { areasAreUntouched, giveAreasIfNone } from '../engine/areas-default.ts';
 import { giveTeamIfNone, teamIsUntouched } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
@@ -91,7 +92,7 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
     // Removing it would lose what was planned or done for it.
     // The team its preset gave, with nothing changed, is not work: finishing the setup makes it again.
     const used = ['tasks', 'goals', 'ideas', 'people', 'sensitive_areas', 'assign_rules', 'lessons']
-      .some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id) && !(t === 'people' && teamIsUntouched(db, id)));
+      .some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id) && !(t === 'people' && teamIsUntouched(db, id)) && !(t === 'sensitive_areas' && areasAreUntouched(db, id)));
     if (used) throw refusal(409, 'project_has_work');
     try {
       db.prepare('DELETE FROM loops WHERE project_id=?').run(id);
@@ -191,6 +192,7 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
       }
       // The loop's team: the people of its preset, only when it has none (Undo leaves them, so finishing again adds nobody).
       giveTeamIfNone(db, id);
+      giveAreasIfNone(db, id);
       const after = readProject(db, id)!;
       return { id, changeId: JSON.stringify(before) === JSON.stringify(after) ? null : log(c, id, before) };
     });
