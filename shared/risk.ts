@@ -130,7 +130,31 @@ function covers(glob: string, entry: string): boolean {
   return folder !== '' && fixedStart(area).startsWith(`${folder}/`);
 }
 
+/** A planned list longer than this, or whose entries add up to more characters, is not compared entry by entry. */
+export const MAX_PLANNED_FILES = 5000;
+export const MAX_PLANNED_CHARS = 1_000_000;
+/** How many entries the cautious answer for an oversized list names. */
+const CAUTIOUS_FILES = 20;
+
+function oversized(files: string[]): boolean {
+  if (files.length > MAX_PLANNED_FILES) return true;
+  // One entry alone is already answered quickly by the per-entry limits above (test/risk-long-path.test.ts keeps a
+  // million-character single entry judged exactly); the character total only matters once entries add up.
+  if (files.length < 2) return false;
+  let chars = 0;
+  for (const file of files) {
+    chars += file.length;
+    if (chars > MAX_PLANNED_CHARS) return true;
+  }
+  return false;
+}
+
 export function sensitiveHits(files: string[], areas: Area[]): Hit[] {
+  if (oversized(files)) {
+    // Too much to compare: every area that has a glob counts as touched, a doubt means more care, never less.
+    const first = files.slice(0, CAUTIOUS_FILES);
+    return areas.filter((area) => area.globs.length > 0).map((area) => ({ name: area.name, globs: area.globs, files: [...first] }));
+  }
   return areas.flatMap((area) => {
     const touched = files.filter((file) => area.globs.some((glob) => covers(glob, file)));
     return touched.length ? [{ name: area.name, globs: area.globs, files: touched }] : [];
