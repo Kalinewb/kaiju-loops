@@ -28,16 +28,32 @@ export function buildLeadPrompt(db: DatabaseSync, projectId: string, now = Date.
     if (!p || !p.cause_code) return null;
     return { code: p.cause_code, why: p.cause_plain || words(p.cause_code).plain, minutes: minutes(p.started_at) };
   };
+  // The latest attempt (highest n) that recorded a failure.
+  const lastFail = db.prepare("SELECT n, fail_code, fail_plain FROM attempts WHERE task_id=? AND fail_code IS NOT NULL AND fail_code<>'' ORDER BY n DESC LIMIT 1");
+  const lastFailureOf = (id: string) => {
+    const a = lastFail.get(id) as { n: number; fail_code: string; fail_plain: string | null } | undefined;
+    return a ? { code: a.fail_code, why: a.fail_plain || words(a.fail_code).plain, attempt: a.n } : null;
+  };
+  // Read from the database, not from the shown list: a dependency that was cut still counts.
+  const stateOf = db.prepare('SELECT stage FROM tasks WHERE id=?');
+  const blockedDeps = (ids: string[]) => ids.filter((d) => {
+    const st = stateOf.get(d) as { stage: string } | undefined;
+    return !!st && st.stage !== 'merged' && st.stage !== 'dropped' && waitingOf(d) !== null;
+  });
   let rows = all;
   if (all.length > SHOWN_TASKS) {
     const waits = all.filter((t) => waitingOf(t.id));
     const others = all.filter((t) => !waitingOf(t.id));
     rows = [...waits, ...others].slice(0, SHOWN_TASKS).sort((x, y) => y.seq - x.seq);
   }
-  const tasks = rows.map((t) => ({
+  const tasks = rows.map((t) => {
+    const waitsFor = (depsOf.all(t.id) as { dep_id: string }[]).map((d) => d.dep_id);
+    return {
     id: t.id, title: t.title, stage: t.stage, in_stage_minutes: minutes(t.stage_since), waiting: waitingOf(t.id), priority: t.priority, model_tier: t.model_tier, effort: t.effort,
-    allow_test_edits: t.allow_test_edits === 1, waits_for: (depsOf.all(t.id) as { dep_id: string }[]).map((d) => d.dep_id),
-  }));
+    allow_test_edits: t.allow_test_edits === 1, waits_for: waitsFor,
+    last_failure: lastFailureOf(t.id), blocked_deps: blockedDeps(waitsFor),
+    };
+  });
 
   return [
     'You are the lead. Reorder and tune the open work of this project by its goals, so the most important goals are served first.',
@@ -48,6 +64,7 @@ export function buildLeadPrompt(db: DatabaseSync, projectId: string, now = Date.
     '- Leave a field null to keep it as it is. Leave a task out of your answer if it needs no change.',
     '- deps is the full list of task ids the task waits for. A list that makes a circle is refused.',
     '- waiting is what a task is blocked on now, and for how many minutes. Do not put a blocked task above work that can run.',
+    '- last_failure is why the latest failed attempt of a task failed and which attempt it was, or null. blocked_deps are the tasks it waits for that are themselves blocked now. A task whose dependencies are blocked cannot run before them, so do not put it above work that can run.',
     '- Stage, checks, files, attempts, assignee and risk are not settable. Anything you send for them is ignored.',
     '',
     `Project: ${JSON.stringify(project.name)}`,
