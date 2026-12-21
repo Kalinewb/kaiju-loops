@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { claimWork } from '../server/engine/claim.ts';
+import { LIMIT_FALLBACK_MS } from '../server/engine/hold.ts';
 import { expireLeases } from '../server/engine/leases.ts';
 import { createJob } from '../server/engine/jobs.ts';
 import { createJoinCode } from '../server/engine/machines.ts';
@@ -268,7 +269,7 @@ test('an answer that is not usable at all counts as a refusal, with the reason i
   assert.equal(w.task().stage, 'triage');
 });
 
-test('a usage limit is not counted, and the next try waits for the reset time; with no reset time, for 5 minutes', (t) => {
+test('a usage limit is not counted, and the next try waits for the reset time; with no reset time, for 15 minutes', (t) => {
   const w = world(); t.after(w.s.close);
   const reset = w.c.now + 90 * MINUTE;
   round(w, limit(reset));
@@ -285,13 +286,13 @@ test('a usage limit is not counted, and the next try waits for the reset time; w
   w.c.tick(2 * MINUTE);
   must(w.claim());
 
-  // No reset time given: 5 minutes. Three limits in a row do not stop the jobs, because none of them counts.
+  // No reset time given: the provider's 15 minutes. Three limits in a row do not stop the jobs, because none of them counts.
   const n = world(); t.after(n.s.close);
   for (let i = 0; i < 4; i++) {
     round(n, limit());
     assert.equal(n.claim(), null, 'not at once');
-    n.c.tick(4 * MINUTE);
-    assert.equal(n.claim(), null, 'not after 4 minutes');
+    n.c.tick(LIMIT_FALLBACK_MS - MINUTE);
+    assert.equal(n.claim(), null, 'not after 14 minutes');
     n.c.tick(MINUTE);
   }
   assert.equal(n.roleJobs().length, 4);
@@ -327,7 +328,7 @@ test('limits and machine failures between refused answers neither add to the thr
   const w = world(); t.after(w.s.close);
   round(w, ok(REFUSED));
   round(w, limit());
-  w.c.tick(5 * MINUTE);
+  w.c.tick(LIMIT_FALLBACK_MS);
   round(w, ok(REFUSED));
   round(w, { error: 'The disk is full.' });
   w.c.tick(5 * MINUTE);

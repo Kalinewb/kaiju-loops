@@ -11,7 +11,7 @@ export const RETRY_AFTER_MS = 5 * 60_000;
 
 /** Work that may not start before `until` (epoch ms), and the wait to show meanwhile. */
 export interface Hold { until: number; phase: PhaseSpec }
-/** A hold on every build and review of one provider. null is the machine's default provider. */
+/** A hold on every build, review and triage run of one provider (the limit belongs to the provider, not the role). null is the machine's default provider. */
 export interface ProviderHold extends Hold { provider: string | null }
 
 /** The time of day, written as shared/flow.ts writes it, so the same wait is not recorded twice. */
@@ -29,7 +29,7 @@ const later = <T extends Hold>(a: T | undefined, b: T | undefined): T | undefine
 /** The providers this machine may not use at `now`: for each, the limit that lifts last. */
 export function providerHolds(db: DatabaseSync, machineId: string, now: number): ProviderHold[] {
   const rows = db.prepare(`SELECT json_extract(payload,'$.role.provider_kind') AS provider, ended_at, json_extract(result,'$.limit.resets_at') AS resets_at, json_extract(result,'$.limit.window') AS window
-    FROM jobs WHERE state='done' AND machine_id=? AND kind IN ('build','review') AND json_extract(result,'$.outcome')='limit' ORDER BY ended_at, id`)
+    FROM jobs WHERE state='done' AND machine_id=? AND kind IN ('build','review','role') AND json_extract(result,'$.outcome')='limit' ORDER BY ended_at, id`)
     .all(machineId) as { provider: string | null; ended_at: number; resets_at: number | null; window: string | null }[];
   const holds = new Map<string | null, ProviderHold>();
   for (const r of rows) {
