@@ -580,6 +580,19 @@ const T = {
   prefs_bad_mode: { tech: () => 'prefs refused: mode is not one of simple, advanced', plain: () => 'The mode must be "simple" or "advanced". Nothing was changed.' },
   prefs_bad_setup: { tech: () => 'prefs refused: setup is not one of guided, all', plain: () => 'The setup view must be "guided" or "all". Nothing was changed.' },
   question_holds_task: { tech: () => "question refused: dismiss on a question whose task is in stage held and whose choices include retry or drop", plain: () => 'A task is on hold until you answer this, so it cannot be dismissed. Nothing was changed. Choose one of the answers instead.' },
+  // ---------- feedback and idea refusals (server/routes/feedback.ts) ----------
+  // tech: none.  plain: max for the two limits.
+  feedback_no_idea: { tech: () => 'idea refused: text is missing or empty', plain: () => 'Write what should be built or fixed, then press "Add" again. Nothing was saved.' },
+  feedback_idea_too_long: { tech: (p) => `idea refused: text is longer than ${count(p.max) ?? 4000} characters`, plain: (p) => `This idea is too long. Keep it under ${count(p.max) ?? 4000} characters, or send it as several ideas. Nothing was saved.` },
+  feedback_project_gone: { tech: () => 'idea refused: the named project is not in the database', plain: () => 'This project is not in VibMngr any more. Choose another one. Nothing was saved.' },
+  feedback_no_verdict: { tech: () => 'feedback refused: verdict is not good or bad', plain: () => 'Choose Good or Bad, then press "Send" again. Nothing was saved.' },
+  feedback_no_about: { tech: () => 'feedback refused: about.kind is not last, task or screen', plain: () => 'Choose what your feedback is about, then press "Send" again. Nothing was saved.' },
+  feedback_no_task: { tech: () => 'feedback refused: about.id names no task', plain: () => 'That task is not there any more. Choose another one. Nothing was saved.' },
+  feedback_no_task_picked: { tech: () => 'feedback refused: about.kind is task and about.id is missing', plain: () => 'No task was picked. Pick one, or choose something else under "About", then press "Send" again. Nothing was saved.' },
+  feedback_no_pick: { tech: () => 'feedback refused: about.kind is screen and about.name is missing or empty', plain: () => 'Pick what you mean on the screen, then press "Send" again. Nothing was saved.' },
+  feedback_name_too_long: { tech: () => 'feedback refused: about.name is longer than 200 characters', plain: () => 'What you picked has too long a name to save. Pick something smaller on the screen. Nothing was saved.' },
+  feedback_note_not_text: { tech: () => 'feedback refused: note is not a string', plain: () => 'What you wrote under "Say more" could not be read. Type it again. Nothing was saved.' },
+  feedback_note_too_long: { tech: (p) => `feedback refused: note is longer than ${count(p.max) ?? 1000} characters`, plain: (p) => `What you wrote under "Say more" is too long. Keep it under ${count(p.max) ?? 1000} characters. Nothing was saved.` },
   // ---------- how a bisect of a red main line ends (runner/bisect.ts) ----------
   // tech: detail.  plain: none.
   no_green: { tech: (p) => text(p.detail, 'no_green'), plain: () => 'There is no earlier point where all tests passed, so the change that broke them cannot be found automatically. Nothing was taken back out.' },
@@ -647,3 +660,6 @@ export function words(code: string, params: WordParams = {}): Words & { code: st
   const t = isWordCode(code) ? TEMPLATES[code] : undefined;
   return t ? { code, tech: t.tech(params), plain: t.plain(params) } : { code, tech: code, plain: UNKNOWN_PLAIN };
 }
+
+/** The eleven reasons the idea and feedback routes refuse what was sent. */
+export const FEEDBACK_REFUSAL_CODES = ['feedback_no_idea', 'feedback_idea_too_long', 'feedback_project_gone', 'feedback_no_verdict', 'feedback_no_about', 'feedback_no_task', 'feedback_no_task_picked', 'feedback_no_pick', 'feedback_name_too_long', 'feedback_note_not_text', 'feedback_note_too_long'] as const satisfies readonly WordCode[];

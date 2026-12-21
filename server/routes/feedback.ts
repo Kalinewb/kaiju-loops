@@ -11,8 +11,10 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { HttpError, jsonObject } from '../http/errors.ts';
+import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
+import { refusal } from '../http/refusal.ts';
+import { words } from '../../shared/words.ts';
 
 export const IDEA_MAX = 4000;
 export const NOTE_MAX = 1000;
@@ -24,17 +26,17 @@ export const SAVED = {
   bad: 'Saved. The product manager turns it into a task or a rule, and tells you which.',
 } as const;
 
-export const NO_IDEA = 'Write what should be built or fixed, then press "Add" again. Nothing was saved.';
-export const IDEA_TOO_LONG = `This idea is too long. Keep it under ${IDEA_MAX} characters, or send it as several ideas. Nothing was saved.`;
-export const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one. Nothing was saved.';
-export const NO_VERDICT = 'Choose Good or Bad, then press "Send" again. Nothing was saved.';
-export const NO_ABOUT = 'Choose what your feedback is about, then press "Send" again. Nothing was saved.';
-export const NO_TASK = 'That task is not there any more. Choose another one. Nothing was saved.';
-export const NO_TASK_PICKED = 'No task was picked. Pick one, or choose something else under "About", then press "Send" again. Nothing was saved.';
-export const NO_PICK = 'Pick what you mean on the screen, then press "Send" again. Nothing was saved.';
-export const NAME_TOO_LONG = 'What you picked has too long a name to save. Pick something smaller on the screen. Nothing was saved.';
-export const NOTE_NOT_TEXT = 'What you wrote under "Say more" could not be read. Type it again. Nothing was saved.';
-export const NOTE_TOO_LONG = `What you wrote under "Say more" is too long. Keep it under ${NOTE_MAX} characters. Nothing was saved.`;
+export const NO_IDEA = words('feedback_no_idea').plain;
+export const IDEA_TOO_LONG = words('feedback_idea_too_long', { max: IDEA_MAX }).plain;
+export const NO_PROJECT = words('feedback_project_gone').plain;
+export const NO_VERDICT = words('feedback_no_verdict').plain;
+export const NO_ABOUT = words('feedback_no_about').plain;
+export const NO_TASK = words('feedback_no_task').plain;
+export const NO_TASK_PICKED = words('feedback_no_task_picked').plain;
+export const NO_PICK = words('feedback_no_pick').plain;
+export const NAME_TOO_LONG = words('feedback_name_too_long').plain;
+export const NOTE_NOT_TEXT = words('feedback_note_not_text').plain;
+export const NOTE_TOO_LONG = words('feedback_note_too_long', { max: NOTE_MAX }).plain;
 
 // ---------- Undo ----------
 // The keys are this module's own, not the table names: whoever else changes ideas registers its own way of undoing.
@@ -101,7 +103,7 @@ function projectNamed(db: DatabaseSync, named: unknown): Project | null {
   const row = typeof named === 'string'
     ? db.prepare('SELECT id, key FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as Project | undefined
     : undefined;
-  if (!row) throw new HttpError(400, NO_PROJECT);
+  if (!row) throw refusal(400, 'feedback_project_gone');
   return row;
 }
 
@@ -129,25 +131,25 @@ function subjectOf(db: DatabaseSync, sent: unknown): Subject {
     return { about: 'last_change', task: task ?? null, screen: null, praise: task ? praised(task) : 'Keep doing what the last change did.' };
   }
   if (kind === 'task') {
-    if (id === undefined || id === null || id === '') throw new HttpError(400, NO_TASK_PICKED);
+    if (id === undefined || id === null || id === '') throw refusal(400, 'feedback_no_task_picked');
     const task = typeof id === 'string' ? db.prepare(`${TASK} WHERE t.id=?`).get(id) as Task | undefined : undefined;
-    if (!task) throw new HttpError(400, NO_TASK);
+    if (!task) throw refusal(400, 'feedback_no_task');
     return { about: 'task', task, screen: null, praise: praised(task) };
   }
   if (kind === 'screen') {
     const screen = typeof name === 'string' ? name.trim() : '';
-    if (!screen) throw new HttpError(400, NO_PICK);
-    if (screen.length > NAME_MAX) throw new HttpError(400, NAME_TOO_LONG);
+    if (!screen) throw refusal(400, 'feedback_no_pick');
+    if (screen.length > NAME_MAX) throw refusal(400, 'feedback_name_too_long');
     return { about: 'screen', task: null, screen, praise: `Keep this as it is on the screen: ${screen}.` };
   }
-  throw new HttpError(400, NO_ABOUT);
+  throw refusal(400, 'feedback_no_about');
 }
 
 function noteOf(sent: unknown): string {
   if (sent === undefined || sent === null) return '';
-  if (typeof sent !== 'string') throw new HttpError(400, NOTE_NOT_TEXT);
+  if (typeof sent !== 'string') throw refusal(400, 'feedback_note_not_text');
   const note = sent.trim();
-  if (note.length > NOTE_MAX) throw new HttpError(400, NOTE_TOO_LONG);
+  if (note.length > NOTE_MAX) throw refusal(400, 'feedback_note_too_long', { max: NOTE_MAX });
   return note;
 }
 
@@ -174,8 +176,8 @@ export function feedbackRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.post('/api/ideas', async (c) => {
     const body = await jsonObject(c);
     const text = typeof body.text === 'string' ? body.text.trim() : '';
-    if (!text) throw new HttpError(400, NO_IDEA);
-    if (text.length > IDEA_MAX) throw new HttpError(400, IDEA_TOO_LONG);
+    if (!text) throw refusal(400, 'feedback_no_idea');
+    if (text.length > IDEA_MAX) throw refusal(400, 'feedback_idea_too_long', { max: IDEA_MAX });
     const id = randomUUID();
     const { changeId, project } = transaction(db, () => {
       const project = projectNamed(db, body.project);
@@ -190,7 +192,7 @@ export function feedbackRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.post('/api/feedback', async (c) => {
     const body = await jsonObject(c);
     const verdict: unknown = body.verdict;
-    if (verdict !== 'good' && verdict !== 'bad') throw new HttpError(400, NO_VERDICT);
+    if (verdict !== 'good' && verdict !== 'bad') throw refusal(400, 'feedback_no_verdict');
     const note = noteOf(body.note);
     const id = randomUUID();
     const { changeId, project } = transaction(db, () => {
