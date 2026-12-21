@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
-import { words } from '../../shared/words.ts';
+import { PEOPLE_RULES_REFUSAL_CODES, words } from '../../shared/words.ts';
 import { defaultsOf, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, Problem, SettingsChange } from '../../shared/setup-schema.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -21,9 +21,6 @@ export interface PersonView {
   count: number; working: boolean; sort: number;
 }
 
-const NO_PERSON = 'This person is not there any more. Nothing was changed.';
-const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one. Nothing was changed.';
-const IN_USE = 'This person already has tasks, rules or past work, so they cannot be taken away. Nothing was changed.';
 
 /** The keys of the schema and the columns they are stored in. */
 const COLUMN_OF: Record<string, string> = {
@@ -50,7 +47,7 @@ registerUndoable('people', {
   read: readPerson,
   write(db, id, row) {
     if (row === null) {
-      if (inUse(db, id)) throw new HttpError(409, IN_USE);
+      if (inUse(db, id)) throw refusal(409, 'refusal_person_in_use');
       db.prepare('DELETE FROM people WHERE id=?').run(id);
       return;
     }
@@ -62,9 +59,14 @@ registerUndoable('people', {
   },
 });
 
+function refusal(status: number, code: (typeof PEOPLE_RULES_REFUSAL_CODES)[number]): HttpError {
+  const w = words(code);
+  return new HttpError(status, w.plain, { code, tech: w.tech });
+}
+
 function projectOf(db: DatabaseSync, named: string): string {
   const row = db.prepare('SELECT id FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as { id: string } | undefined;
-  if (!row) throw new HttpError(404, NO_PROJECT);
+  if (!row) throw refusal(404, 'refusal_project_gone');
   return row.id;
 }
 
@@ -132,11 +134,11 @@ export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
   app.patch('/api/people/:id', async (c) => {
     const id = c.req.param('id');
     const body = await jsonObject(c);
-    if (!readPerson(db, id)) throw new HttpError(404, NO_PERSON);
+    if (!readPerson(db, id)) throw refusal(404, 'refusal_person_gone');
     const given = checked(db, body);
     return change(c, () => {
       const before = readPerson(db, id);
-      if (!before) throw new HttpError(404, NO_PERSON);
+      if (!before) throw refusal(404, 'refusal_person_gone');
       const next: Row = { ...before };
       for (const [k, v] of Object.entries(given)) next[COLUMN_OF[k]] = stored(k, v);
       // Sending what is already stored changes nothing, so it leaves no line to undo.

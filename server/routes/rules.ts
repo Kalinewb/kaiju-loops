@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
-import { words } from '../../shared/words.ts';
+import { PEOPLE_RULES_REFUSAL_CODES, words } from '../../shared/words.ts';
 import type { Words } from '../../shared/api.ts';
 import type { AssignMatch } from '../../shared/assign.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -23,8 +23,6 @@ export interface RuleView {
 }
 export interface RuleChanged { changeId: string | null; note: { code: string } & Words }
 
-const NO_RULE = 'This rule is not there any more. Nothing was changed.';
-const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one.';
 const WORDING = 'Write the rule in both ways: a short technical line and a plain sentence. Nothing was changed.';
 const OTHER_PROJECT = 'That person does not work on this project. Choose someone from this project. Nothing was changed.';
 const TIERS = ['small', 'standard', 'strong'];
@@ -70,9 +68,14 @@ registerUndoable('assign_rule_order', {
   },
 });
 
+function refusal(status: number, code: (typeof PEOPLE_RULES_REFUSAL_CODES)[number]): HttpError {
+  const w = words(code);
+  return new HttpError(status, w.plain, { code, tech: w.tech });
+}
+
 function projectOf(db: DatabaseSync, named: string): string {
   const row = db.prepare('SELECT id FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as { id: string } | undefined;
-  if (!row) throw new HttpError(404, NO_PROJECT);
+  if (!row) throw refusal(404, 'refusal_project_gone');
   return row.id;
 }
 
@@ -136,7 +139,7 @@ export function ruleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
 
   const existing = (id: string) => {
     const r = db.prepare('SELECT project_id FROM assign_rules WHERE id=?').get(id) as { project_id: string } | undefined;
-    if (!r) throw new HttpError(404, NO_RULE);
+    if (!r) throw refusal(404, 'refusal_rule_gone');
     return r.project_id;
   };
 
