@@ -1,0 +1,120 @@
+// Who takes a ready task, when a runner claims it (docs/design/screens.md, "Who gets what"). The project's rules are read
+// in order and shared/assign.ts says which one holds; this file finds the person and the setting that rule names and the
+// reason to record. Nothing is written here: claim.ts hands the result to the claim event, which stores it.
+import type { DatabaseSync } from 'node:sqlite';
+import { DEFAULT_RULES, assignTask } from '../../shared/assign.ts';
+import type { AssignMatch, AssignRule } from '../../shared/assign.ts';
+import type { Cause } from '../../shared/flow.ts';
+import { sensitiveHits } from '../../shared/risk.ts';
+import type { Area } from '../../shared/risk.ts';
+import type { Tier } from '../../shared/runner-api.ts';
+
+export interface Assignee { id: string; name: string; model_tier: Tier }
+
+/** What the claim goes by: who, the tier a rule asked for (the task's own still wins) and the reason to record. */
+export interface Chosen { person: Assignee; ruleTier?: Tier; reason: Cause }
+
+/** The columns of a task that the rules read. */
+export interface AssignableTask {
+  id: string; project_id: string; kind: string; title: string; body?: unknown; size?: unknown; files?: unknown;
+  attempts_count: number; assign_mode?: unknown; assignee_person_id: string | null;
+}
+
+const SIZES = ['S', 'M', 'L'];
+const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+
+/**
+ * A stored match as the rules read it, or null when it is not one: not an object, a key nobody knows, a value of the wrong
+ * kind. Such a rule is skipped by the caller, never treated as one that matches everything. The count of failures is stored
+ * as `failed_min` (`failedMin` is read too). Areas are compared in lower case.
+ */
+export function readMatch(stored: string): AssignMatch | null {
+  let raw: unknown;
+  try { raw = JSON.parse(stored); } catch { return null; }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const given = raw as Record<string, unknown>;
+  if ('failed_min' in given && 'failedMin' in given) return null;
+  const out: AssignMatch = {};
+  for (const [key, v] of Object.entries(given)) {
+    if (key === 'area' && nonEmpty(v)) out.area = v.trim().toLowerCase();
+    else if (key === 'kind' && nonEmpty(v)) out.kind = v.trim();
+    else if ((key === 'failed_min' || key === 'failedMin') && Number.isInteger(v) && (v as number) >= 0) out.failedMin = v as number;
+    else if (key === 'size' && typeof v === 'string' && SIZES.includes(v)) out.size = v as AssignMatch['size'];
+    else if (key === 'words' && Array.isArray(v) && v.every(nonEmpty)) out.words = v.map((w: string) => w.trim());
+    else return null;
+  }
+  return out;
+}
+
+interface StoredRule {
+  id: string; sort: number; match: string; person_id: string | null; tier: Tier | null; then_person_id: string | null; label_tech: string; label_plain: string;
+}
+
+/** The project's rules in their order, without those whose match cannot be read. */
+function storedRules(db: DatabaseSync, projectId: string): { rules: AssignRule[]; any: boolean } {
+  const rows = db.prepare('SELECT id, sort, match, person_id, tier, then_person_id, label_tech, label_plain FROM assign_rules WHERE project_id=? ORDER BY sort, rowid')
+    .all(projectId) as unknown as StoredRule[];
+  const rules: AssignRule[] = [];
+  for (const r of rows) {
+    const match = readMatch(r.match);
+    if (!match) continue;
+    rules.push({
+      id: r.id, sort: r.sort, match, personId: r.person_id ?? '', ...(r.tier ? { tier: r.tier } : {}),
+      ...(r.then_person_id ? { thenPersonId: r.then_person_id } : {}), labelTech: r.label_tech, labelPlain: r.label_plain,
+    });
+  }
+  return { rules, any: rows.length > 0 };
+}
+
+/** The names, in lower case, of the project's sensitive areas that the task's planned files hit. */
+function areasOf(db: DatabaseSync, task: AssignableTask): string[] {
+  const areas: Area[] = (db.prepare('SELECT name, globs FROM sensitive_areas WHERE project_id=? ORDER BY sort, rowid').all(task.project_id) as { name: string; globs: string }[])
+    .map((a) => ({ name: a.name, globs: JSON.parse(a.globs) as string[] }));
+  return sensitiveHits(JSON.parse(String(task.files ?? '[]')) as string[], areas).map((h) => h.name.toLowerCase());
+}
+
+const PERSON = 'SELECT id, name, model_tier FROM people WHERE project_id=? AND working=1';
+/** A working person of the project by id, or by template. The task's own person comes first when it fits. */
+const byId = (db: DatabaseSync, projectId: string, id: string | null): Assignee | undefined =>
+  id ? db.prepare(`${PERSON} AND id=?`).get(projectId, id) as Assignee | undefined : undefined;
+function byTemplate(db: DatabaseSync, task: AssignableTask, template: string): Assignee | undefined {
+  const own = task.assignee_person_id
+    ? db.prepare(`${PERSON} AND id=? AND template=?`).get(task.project_id, task.assignee_person_id, template) as Assignee | undefined : undefined;
+  return own ?? db.prepare(`${PERSON} AND template=? ORDER BY sort, rowid LIMIT 1`).get(task.project_id, template) as Assignee | undefined;
+}
+
+const dropStop = (text: string) => text.replace(/[.!?]+$/, '');
+
+/**
+ * Who takes this task and why, or null when the project has nobody to give it to (the claim then goes as it always did).
+ *
+ * A task the owner gave to a person keeps them (`assign_manual`). Otherwise the project's rules are tried in order and the
+ * first that holds decides (`assign_rule`); with no rules at all the default ones are used, each naming a template, and a
+ * rule whose person is missing or not working falls back to the first working engineer. When no rule holds, the task keeps
+ * its person, or goes to the first working engineer (`assign_free`). A rule's second reviewer is left to the review.
+ */
+export function chooseAssignee(db: DatabaseSync, task: AssignableTask): Chosen | null {
+  // The owner's choice stands, even for a person who is not working at the moment.
+  const chosen = task.assign_mode === 'manual' && task.assignee_person_id
+    ? db.prepare('SELECT id, name, model_tier FROM people WHERE id=?').get(task.assignee_person_id) as Assignee | undefined : undefined;
+  if (chosen) return { person: chosen, reason: { code: 'assign_manual', params: { person: chosen.name } } };
+
+  const stored = storedRules(db, task.project_id);
+  const fromDefaults = !stored.any;
+  const assignment = assignTask({
+    id: task.id, kind: task.kind, size: SIZES.includes(String(task.size)) ? task.size as 'S' | 'M' | 'L' : undefined, failedAttempts: task.attempts_count,
+    title: task.title, body: typeof task.body === 'string' ? task.body : undefined, areas: areasOf(db, task),
+  }, fromDefaults ? DEFAULT_RULES : stored.rules);
+
+  const engineer = () => byTemplate(db, task, 'engineer');
+  if (!assignment.rule) {
+    const person = byId(db, task.project_id, task.assignee_person_id) ?? engineer();
+    return person ? { person, reason: { code: 'assign_free', params: { person: person.name } } } : null;
+  }
+  const person = (fromDefaults ? byTemplate(db, task, assignment.personId!) : byId(db, task.project_id, assignment.personId)) ?? engineer();
+  if (!person) return null;
+  return {
+    person, ...(assignment.tier ? { ruleTier: assignment.tier } : {}),
+    reason: { code: assignment.reason.code, params: { person: person.name, rule: assignment.reason.tech, label: dropStop(assignment.reason.plain) } },
+  };
+}

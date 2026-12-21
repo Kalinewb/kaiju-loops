@@ -34,7 +34,9 @@ export interface Cause { code: string; params: WordParams }
 
 export type FlowEvent =
   /** A runner took the task: a free slot, no overlap. `attemptId` and `n` are made by the caller (n counts every attempt, counted or not). */
-  | { type: 'claim'; attemptId: string; n: number; machineId: string; personId: string | null; personName?: string; tier: Tier }
+  | { type: 'claim'; attemptId: string; n: number; machineId: string; personId: string | null; personName?: string; tier: Tier;
+      /** Why this person: the engine's own reason (a rule or the owner's choice). Without one, a free slot. A raised tier replaces it. */
+      reason?: Cause }
   /** The checks job was leased: the test run starts. */
   | { type: 'checks_started' }
   | { type: 'build_done'; result: BuildResult }
@@ -66,7 +68,7 @@ export interface Transition {
   attemptSet?: { headSha?: string; baseSha?: string; filesChanged?: string[]; reviewVerdict?: ReviewVerdict };
   /** The attempt ends: why, whether it counts against the task, and its failure text. */
   attemptEnd?: { outcome: Outcome; counted: boolean; fail?: Cause };
-  task: { attemptsCount?: number; solo?: boolean; mergedSha?: string; assignReason?: Cause };
+  task: { attemptsCount?: number; solo?: boolean; mergedSha?: string; assignReason?: Cause; assigneePersonId?: string };
   question?: QuestionSpec;
 }
 
@@ -152,13 +154,13 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
     const person = event.personName;
     const reason: Cause = escalated
       ? { code: 'assign_escalated', params: { person, from: event.tier, to: tier, after: task.attemptsCount } }
-      : { code: 'assign_free', params: { person } };
+      : event.reason ?? { code: 'assign_free', params: { person } };
     const events: EventSpec[] = [{ kind: 'assigned', text: reason, data: { attempt: event.n, machine: event.machineId, tier } }];
     if (escalated) events.push({ kind: 'escalated', text: reason, data: { attempt: event.n, from: event.tier, to: tier } });
     return {
       stage: 'building', jobs: [{ kind: 'build' }], phase: { phase: 'building' }, events,
       attemptCreate: { id: event.attemptId, n: event.n, machineId: event.machineId, personId: event.personId, tier, branch: branchName(task.id, event.n) },
-      task: { assignReason: reason },
+      task: { assignReason: reason, ...(event.personId ? { assigneePersonId: event.personId } : {}) },
     };
   }
   if (!attempt) return null;

@@ -11,6 +11,9 @@ import type { PickTask, Priority } from '../../shared/pick.ts';
 import type { ClaimRequest, ClaimedJob, JobPayload, ProviderConnection, ReviewPayload, Tier } from '../../shared/runner-api.ts';
 import { applyEvent, ensureWaiting, getTask, inTransaction, setPhase } from './apply.ts';
 import type { TaskRow } from './apply.ts';
+import { chooseAssignee } from './assign.ts';
+import type { Assignee } from './assign.ts';
+
 import type { EngineContext, Outbox } from './context.ts';
 import { providerHolds, showsHold as showsLimitHold, taskHold } from './hold.ts';
 import type { Hold, ProviderHold } from './hold.ts';
@@ -217,11 +220,15 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     }
     const row = open.find((t) => t.id === task.id)!;
     ensureWaiting(db, row);
-    const person = row.assignee_person_id ? db.prepare('SELECT id, name, model_tier FROM people WHERE id=?').get(row.assignee_person_id) as { id: string; name: string; model_tier: Tier } | undefined : undefined;
+    // The rules of "Who gets what" pick the person, the tier they ask for and the reason. With nobody to give the task to, it
+    // keeps whoever it has. The rule's tier is not written to the task, so the next attempt is judged again.
+    const chosen = chooseAssignee(db, row);
+    const person = chosen?.person ?? (row.assignee_person_id ? db.prepare('SELECT id, name, model_tier FROM people WHERE id=?').get(row.assignee_person_id) as Assignee | undefined : undefined);
     const n = ((db.prepare('SELECT max(n) AS n FROM attempts WHERE task_id=?').get(row.id) as { n: number | null }).n ?? 0) + 1;
     const attemptId = randomUUID();
     const t = applyEvent(ctx, ob, row.id, {
-      type: 'claim', attemptId, n, machineId: machine.id, personId: person?.id ?? null, personName: person?.name, tier: row.model_tier ?? person?.model_tier ?? 'standard',
+      type: 'claim', attemptId, n, machineId: machine.id, personId: person?.id ?? null, personName: person?.name, tier: row.model_tier ?? chosen?.ruleTier ?? person?.model_tier ?? 'standard',
+      ...(chosen ? { reason: chosen.reason } : {}),
     });
     if (!t) continue;
     const job = db.prepare("SELECT * FROM jobs WHERE attempt_id=? AND kind='build' AND state='queued'").get(attemptId) as unknown as JobRow;

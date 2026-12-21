@@ -46,8 +46,11 @@ export interface Assignment {
   personId: string | null;
   tier?: Tier;
   thenPersonId?: string;
-  reason: { tech: string; plain: string };
+  /** `assign_rule` when a rule decided, `assign_free` when none matched. The words are in shared/words.ts under the same code. */
+  reason: { code: AssignReasonCode; tech: string; plain: string };
 }
+
+export type AssignReasonCode = 'assign_rule' | 'assign_free';
 
 export const DEFAULT_RULES: AssignRule[] = [
   {
@@ -142,12 +145,13 @@ export function assignTask(task: AssignTask, rules: AssignRule[]): Assignment {
     const setting = tier ? ` It gets ${SETTING[tier]}.` : '';
     const plain = `${sentence(rule.labelPlain.trim() || plainLabel(rule))} ${why}.${setting}`;
 
-    return { rule, personId, tier, thenPersonId, reason: { tech, plain } };
+    return { rule, personId, tier, thenPersonId, reason: { code: 'assign_rule', tech, plain } };
   }
   return {
     rule: null,
     personId: null,
     reason: {
+      code: 'assign_free',
       tech: `Task ${task.id}: no assignment rule matched (${rules.length} tried); the next free engineer takes it.`,
       plain: 'No rule matched this task, so the next free engineer takes it.',
     },

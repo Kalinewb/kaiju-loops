@@ -133,11 +133,11 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   const riskReasons = assessed && t.jobs.length ? JSON.stringify([{ code: assessed.reason.code, tech: assessed.reason.tech, plain: assessed.reason.plain }]) : null;
   const [rc, rt, rp, rb] = t.task.assignReason ? tp(t.task.assignReason) : [null, null, null, null];
   db.prepare(`UPDATE tasks SET stage=?, stage_since=CASE WHEN stage=? THEN stage_since ELSE ? END, updated_at=?, attempts_count=COALESCE(?, attempts_count), solo=COALESCE(?, solo),
-      risk_reasons=COALESCE(?, risk_reasons),
+      risk_reasons=COALESCE(?, risk_reasons), assignee_person_id=COALESCE(?, assignee_person_id),
       merged_at=COALESCE(?, merged_at), merged_sha=COALESCE(?, merged_sha),
       assign_reason_code=COALESCE(?, assign_reason_code), assign_reason_tech=COALESCE(?, assign_reason_tech), assign_reason_plain=COALESCE(?, assign_reason_plain), assign_reason_plain_by=COALESCE(?, assign_reason_plain_by)
     WHERE id=?`)
-    .run(t.stage, t.stage, now, now, t.task.attemptsCount ?? null, t.task.solo === undefined ? null : t.task.solo ? 1 : 0, riskReasons,
+    .run(t.stage, t.stage, now, now, t.task.attemptsCount ?? null, t.task.solo === undefined ? null : t.task.solo ? 1 : 0, riskReasons, t.task.assigneePersonId ?? null,
       t.task.mergedSha ? now : null, t.task.mergedSha ?? null, rc, rt, rp, rb, taskId);
 
   for (const e of t.events) {
