@@ -8,12 +8,13 @@ import { req } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
 import { undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
-import { PlanLists } from './PlanLists.tsx';
+import { AddGoal, PlanLists } from './PlanLists.tsx';
 
 // A goal's place and a task's pin both change the queue, and Top and the engine's stage changes publish only `tasks`.
 const TOPICS = ['plan', 'tasks'] as const;
 
 const id = encodeURIComponent;
+const addGoal = (title: string) => req<Changed>('POST', '/goals', { title });
 const moveGoal = (goalId: string, dir: 'up' | 'down') => req<Changed>('POST', `/goals/${id(goalId)}/move`, { dir });
 const topTask = (taskId: string) => req<Changed>('POST', `/tasks/${id(taskId)}/top`, {});
 const shapeIdea = (ideaId: string, project?: string) => req<Changed>('POST', `/ideas/${id(ideaId)}/shape`, project ? { project } : {});
@@ -34,9 +35,10 @@ export function PlanScreen() {
       {nothing && (
         <EmptyState title="Nothing to plan yet.">Your goals in order, the queue of next tasks and the ideas you typed will appear here.</EmptyState>
       )}
+      {nothing && <div className="box p-4"><AddGoal onAddGoal={addGoal} onUndo={undoChange} /></div>}
       {data && !nothing && (
         <PlanLists goals={data.goals} queue={data.queue} ideas={data.ideas} projects={data.projects}
-          onMove={moveGoal} onTop={topTask} onShape={shapeIdea} onDrop={dropIdea} onUndo={undoChange} />
+          onAddGoal={addGoal} onMove={moveGoal} onTop={topTask} onShape={shapeIdea} onDrop={dropIdea} onUndo={undoChange} />
       )}
     </Page>
   );

@@ -4,7 +4,7 @@
 // (show progress towards an end) and only an idea's "Shape it" is filled (Von Restorff). E-ink has pages instead of
 // scrolling.
 import { useState } from 'react';
-import type { ReactNode } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import { PRIORITY_LETTER } from '../../../../shared/board.ts';
 import type { Priority } from '../../../../shared/pick.ts';
@@ -30,6 +30,8 @@ export interface PlanListsProps {
   ideas: PlanIdea[];
   /** To ask which project an idea is for, when it was typed for none. */
   projects: PlanProject[];
+  /** Adds a goal at the end. When not given, no way to add one is drawn. */
+  onAddGoal?: (title: string) => Promise<Changed>;
   onMove: (goalId: string, dir: 'up' | 'down') => Promise<Changed>;
   onTop: (taskId: string) => Promise<Changed>;
   onShape: (ideaId: string, projectId?: string) => Promise<Changed>;
@@ -40,16 +42,51 @@ export interface PlanListsProps {
 const QUEUE_SHOWN = 8;
 const TONE: Record<Priority, Tone> = { critical: 'bad', high: 'warn', medium: 'acc', low: 'neutral' };
 
-function Region({ title, empty, count, children }: { title: string; empty: string; count: number; children: ReactNode }) {
+function Region({ title, empty, count, children, after }: { title: string; empty: string; count: number; children: ReactNode; after?: ReactNode }) {
   return (
     <section aria-label={title} data-pick={`the ${title} list`} className="box space-y-3 p-4">
       <h2 className="text-lg">{title}</h2>
       {count === 0 ? <p className="text-mut">{empty}</p> : children}
+      {after}
     </section>
   );
 }
 
-export function PlanLists({ goals, queue, ideas, projects, onMove, onTop, onShape, onDrop, onUndo }: PlanListsProps) {
+/** One question: what the loops should work towards. A blank title does nothing; the input is emptied once the goal is
+ * added, so a refused one is not lost. The change is made at once and offers Undo (no confirmation). */
+export function AddGoal({ onAddGoal, onUndo }: { onAddGoal: (title: string) => Promise<Changed>; onUndo: (changeId: string) => Promise<unknown> }) {
+  const simple = useMode() === 'simple';
+  const [busy, once] = useOnce();
+  const [title, setTitle] = useState('');
+  const add = (e: FormEvent) => {
+    e.preventDefault();
+    const typed = title.trim();
+    if (!typed) return;
+    void once(async () => {
+      try {
+        const { changeId, note } = await onAddGoal(typed);
+        setTitle('');
+        const text = simple ? note.plain : note.tech;
+        if (changeId) offerUndo(text, () => onUndo(changeId));
+        else toast(text);
+      } catch (x) {
+        toast((x as Error).message, { tone: 'bad' });
+      }
+    });
+  };
+  return (
+    <form className="flex flex-wrap items-end gap-3 border-t border-line pt-3" onSubmit={add}>
+      <div className="min-w-0 flex-1 basis-60">
+        <Field label="What should the loops work towards?">
+          {(c) => <input {...c} type="text" value={title} onChange={(e) => setTitle(e.target.value)} />}
+        </Field>
+      </div>
+      <Button type="submit" disabled={busy}>Add a goal</Button>
+    </form>
+  );
+}
+
+export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onMove, onTop, onShape, onDrop, onUndo }: PlanListsProps) {
   const simple = useMode() === 'simple';
   const eink = useAppearance()[0] === 'eink';
   const [busy, once] = useOnce();
@@ -70,7 +107,8 @@ export function PlanLists({ goals, queue, ideas, projects, onMove, onTop, onShap
 
   return (
     <div className="space-y-4">
-      <Region title="Goals, in order" empty="No goals yet." count={goals.length}>
+      <Region title="Goals, in order" empty="No goals yet." count={goals.length}
+        after={onAddGoal && <AddGoal onAddGoal={onAddGoal} onUndo={onUndo} />}>
         <Paged items={goals.map((g, i) => ({ g, i }))} pageSize={5} label="Goals">
           {({ g, i }) => (
             <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
