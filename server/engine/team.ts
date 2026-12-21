@@ -2,7 +2,7 @@
 // finished. `addPersonFromTemplate` is the one function that adds a person from a ready-made job.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { BUILTIN_PRESETS, PERSON_TEMPLATES } from '../../shared/presets.ts';
+import { BUILTIN_PRESETS, PERSON_TEMPLATES, personFromTemplate } from '../../shared/presets.ts';
 import type { TeamMember } from '../../shared/setup-schema.ts';
 
 /** The preset a loop without a chosen team starts from. */
@@ -40,14 +40,17 @@ export function addPersonFromTemplate(db: DatabaseSync, projectId: string, templ
   return insertPerson(db, projectId, row);
 }
 
-/** What a person made from a template is stored as; the one place that says it. */
+/**
+ * What a person made from a template is stored as. Every value that comes from the template is read through
+ * `personFromTemplate` (the same one the "Add a person" form uses); only what a preset's person has on top is added here.
+ */
 function personValues(template: string, count: number, sort: number): PersonRow & { sort: number } {
-  const t = PERSON_TEMPLATES[template];
-  const needsNumber = t.runs === 'every_n_merges' || t.runs === 'every_minutes';
+  const t = personFromTemplate(template);
   return {
-    template, sort, name: t.name, job_line: t.job_line, instructions: t.instructions, count, may: t.may, runs: t.runs,
-    runs_arg: needsNumber ? (t.runs_arg ?? (t.runs === 'every_minutes' ? 10 : 5)) : null,
-    working: 1, model_tier: t.model_tier, provider_id: null, model_id: null, effort: t.effort, spend_share: t.spend_share,
+    template, sort, count, working: 1, provider_id: null, model_id: null,
+    name: t.name as string, job_line: t.job_line as string, instructions: t.instructions as string, may: t.may as string,
+    runs: t.runs as string, runs_arg: typeof t.runs_arg === 'number' ? t.runs_arg : null,
+    model_tier: t.model_tier as string, effort: t.effort as string, spend_share: t.spend_share as number,
   };
 }
 
