@@ -21,7 +21,7 @@ import type { SandboxOptions } from './sandbox.ts';
 import { checkGuard } from '../shared/guard.ts';
 import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
 import type {
-  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, RoleJobResult, RolePayload, RunnablePayload, RunnerEvent,
+  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, RoleJobResult, RolePayload, RunnerEvent,
 } from '../shared/runner-api.ts';
 
 /** What a job may use. The runner builds one per job. */
@@ -276,7 +276,7 @@ export async function runRoleJob(env: JobEnv, p: RolePayload): Promise<RoleJobRe
 }
 
 /** Does the job. Throws only when the runner itself failed (the caller reports that as the job failing, not as the change failing). */
-export function runJob(env: JobEnv, payload: RunnablePayload): Promise<JobResult> {
+export function runJob(env: JobEnv, payload: JobPayload): Promise<JobResult> {
   switch (payload.kind) {
     case 'build': return runBuild(env, payload);
     case 'checks': return runChecksJob(env, payload);

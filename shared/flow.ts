@@ -64,7 +64,7 @@ export interface QuestionSpec {
 export interface Transition {
   stage: Stage;
   /** Jobs to queue. The caller fills in each one's payload from the rows. */
-  jobs: { kind: JobKind }[];
+  jobs: { kind: Exclude<JobKind, 'batch'> }[];
   /** The phase that starts now; the one that was open ends now. null when the task is done. */
   phase: PhaseSpec | null;
   events: EventSpec[];

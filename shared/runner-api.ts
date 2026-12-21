@@ -6,8 +6,8 @@
 
 export type Tier = 'small' | 'standard' | 'strong';
 export type Effort = 'low' | 'medium' | 'high' | 'max';
-export type JobKind = 'build' | 'checks' | 'review' | 'merge';
-export const JOB_KINDS: readonly JobKind[] = ['build', 'checks', 'review', 'merge'];
+export type JobKind = 'build' | 'checks' | 'review' | 'merge' | 'batch';
+export const JOB_KINDS: readonly JobKind[] = ['build', 'checks', 'review', 'merge', 'batch'];
 export type RunState = 'ok' | 'error' | 'limit' | 'timeout' | 'budget' | 'aborted' | 'env_failed';
 export type ProjectStage = 'prototype' | 'development' | 'maintained';
 
@@ -54,7 +54,7 @@ export interface HeartbeatResponse { commands: Command[] }
 // ---------- claim ----------
 /** POST /api/runner/claim: how many engineers and test runs this runner has room for. */
 export interface ClaimRequest { free_engineer_slots: number; free_test_slots: number }
-export interface ClaimResponse { job: ClaimedJob | null }
+export interface ClaimResponse { job: ClaimedJob<JobPayload> | null }
 
 export interface CheckSpec { cmd: string; expect: string }
 export interface ProjectInfo { id: string; key: string; name: string; repo_url: string | null; main_branch: string }
@@ -93,12 +93,9 @@ export interface RolePayload {
   max_seconds: number;
   max_usd: number | null;
 }
-export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload;
-
 /**
- * The whole test suite on one commit of a project's main line. Not part of JobPayload, JobKind or JOB_KINDS yet: widening
- * those breaks the server's reading of a payload (server/engine/payload.ts, claim.ts). The server task that hands these
- * jobs out narrows those files first and then moves 'batch' in. Until then the runner takes a RunnablePayload.
+ * The whole test suite on one commit of a project's main line. It has no task, attempt or role, so it counts as a test run
+ * for the job slots and needs no provider.
  */
 export interface BatchPayload {
   kind: 'batch';
@@ -111,14 +108,18 @@ export interface BatchPayload {
   /** The longest one command may run. */
   timeout_s: number;
 }
-export type RunnablePayload = JobPayload | BatchPayload;
+export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | BatchPayload;
 
 /**
  * Where a provider is and how to get in, for a build, review or role job whose provider needs it. Added when the job is
  * handed out and never stored with the job: the key stays out of the database.
  */
 export interface ProviderConnection { base_url?: string; api_key?: string }
-export interface ClaimedJob { id: string; lease_until: number; payload: JobPayload; connection?: ProviderConnection }
+/**
+ * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the
+ * batch job. The runner reads it as ClaimedJob<JobPayload>, since it can be handed any kind.
+ */
+export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
 
 // ---------- results ----------
 export interface BuildResult {

@@ -89,7 +89,7 @@ function role(db: DatabaseSync, task: TaskRow, tier: Tier, strong = false): Role
 }
 
 /** The payload of a job of this kind for this attempt, from the rows as they are now. */
-export function buildPayload(db: DatabaseSync, kind: JobKind, taskId: string, attemptId: string): JobPayload {
+export function buildPayload(db: DatabaseSync, kind: Exclude<JobKind, 'batch'>, taskId: string, attemptId: string): JobPayload {
   const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId) as TaskRow | undefined;
   const attempt = db.prepare('SELECT * FROM attempts WHERE id=?').get(attemptId) as AttemptRow | undefined;
   if (!task || !attempt) throw new HttpError(404, 'That job belongs to a task or attempt that is not there any more.');

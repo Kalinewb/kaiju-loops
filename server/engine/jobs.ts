@@ -6,7 +6,7 @@ import { transaction } from '../db.ts';
 import type { JobKind } from '../../shared/runner-api.ts';
 
 export interface JobRow {
-  id: string; kind: JobKind | 'batch' | 'deploy' | 'role' | 'plain'; task_id: string | null; attempt_id: string | null; project_id: string;
+  id: string; kind: JobKind | 'deploy' | 'role' | 'plain'; task_id: string | null; attempt_id: string | null; project_id: string;
   machine_id: string | null; priority: number; payload: string; state: 'queued' | 'leased' | 'done' | 'failed' | 'lost';
   lease_until: number | null; created_at: number; started_at: number | null; ended_at: number | null; result: string | null;
 }

@@ -17,7 +17,7 @@ import { redact, redactDeep, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { words } from '../shared/words.ts';
 import { HEARTBEAT_SECONDS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
-import type { ClaimedJob, FinishRequest, HelloRequest, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
+import type { ClaimedJob, FinishRequest, HelloRequest, JobPayload, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
 
 export const RUNNER_VERSION = '0.1.0';
 
@@ -83,7 +83,7 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
   chmodSync(config.tokenFile, 0o600);
 }
 
-interface Active { kind: ClaimedJob['payload']['kind']; abort: AbortController; done: Promise<void> }
+interface Active { kind: ClaimedJob<JobPayload>['payload']['kind']; abort: AbortController; done: Promise<void> }
 
 /** What the log says where the server refused a piece for good. */
 const LOG_REFUSED_NOTE = words('log_part_refused').plain;
@@ -147,7 +147,7 @@ export class Runner {
 
   private free() {
     const used = (kinds: string[]) => [...this.active.values()].filter((a) => kinds.includes(a.kind)).length;
-    return { free_engineer_slots: Math.max(0, this.config.engineerSlots - used(['build', 'review', 'role'])), free_test_slots: Math.max(0, this.config.testSlots - used(['checks'])) };
+    return { free_engineer_slots: Math.max(0, this.config.engineerSlots - used(['build', 'review', 'role'])), free_test_slots: Math.max(0, this.config.testSlots - used(['checks', 'batch'])) };
   }
 
   /** Asks for one job and starts it. Returns the job's promise, or null when there was nothing (or no room). */
@@ -167,7 +167,7 @@ export class Runner {
     return true;
   }
 
-  private start(job: ClaimedJob): Active {
+  private start(job: ClaimedJob<JobPayload>): Active {
     const abort = new AbortController();
     const active: Active = { kind: job.payload.kind, abort, done: Promise.resolve() };
     this.active.set(job.id, active);
@@ -175,11 +175,11 @@ export class Runner {
     return active;
   }
 
-  private async execute(job: ClaimedJob, abort: AbortController): Promise<void> {
+  private async execute(job: ClaimedJob<JobPayload>, abort: AbortController): Promise<void> {
     const secrets = new Set<string>();
     // The key came with this job only. It goes to the provider through the environment and out of every text that is sent back.
     if (job.connection?.api_key) secrets.add(job.connection.api_key);
-    const kind = job.payload.kind === 'checks' || job.payload.kind === 'merge' ? null : job.payload.role.provider_kind;
+    const kind = job.payload.kind === 'checks' || job.payload.kind === 'merge' || job.payload.kind === 'batch' ? null : job.payload.role.provider_kind;
     const events: RunnerEvent[] = [];
     let logged = 0, buffer = '';
     const flushLog = async () => {

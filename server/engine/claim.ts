@@ -34,7 +34,7 @@ type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; f
  * a row. Nothing to send gives undefined.
  */
 function connectionOf(ctx: EngineContext, job: JobRow, payload: JobPayload): ProviderConnection | undefined {
-  if (payload.kind === 'checks' || payload.kind === 'merge' || !payload.role.provider_kind) return undefined;
+  if (payload.kind === 'checks' || payload.kind === 'merge' || payload.kind === 'batch' || !payload.role.provider_kind) return undefined;
   const sql = `SELECT v.id, v.kind, v.base_url FROM people p JOIN providers v ON v.id = p.provider_id`;
   const provider = (payload.kind === 'role'
     ? payload.person_id ? ctx.db.prepare(`${sql} WHERE p.id=?`).get(payload.person_id) : undefined
@@ -47,7 +47,7 @@ function connectionOf(ctx: EngineContext, job: JobRow, payload: JobPayload): Pro
 }
 
 function claimed(ctx: EngineContext, job: JobRow): ClaimedJob {
-  const payload = JSON.parse(job.payload) as JobPayload;
+  const payload = JSON.parse(job.payload) as ClaimedJob['payload'];
   const connection = connectionOf(ctx, job, payload);
   return { id: job.id, lease_until: job.lease_until!, payload, ...(connection ? { connection } : {}) };
 }
