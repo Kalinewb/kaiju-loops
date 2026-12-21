@@ -149,12 +149,12 @@ export function Ask({ since }: { since: number }) {
       {/* This button goes away once the idea is saved, so the keyboard moves to the input first. */}
       {asked && <Button onClick={() => { input.current?.focus(); void addIdea(text); }}>Add it as an idea</Button>}
       {saved && <p role="status">{IDEA_SAVED}</p>}
-      {back && (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="min-w-0 [overflow-wrap:anywhere]">Your idea: {back}</p>
-          <Button onClick={() => { write(typed.current.trim() ? `${typed.current} ${back}` : back); setBack(''); input.current?.focus(); }}>Put it back</Button>
-        </div>
-      )}
+      {/* The idea's line is a polite live region that is always in the page (empty and out of the layout until an idea is
+          taken back), so a screen reader says the words when they appear. The button sits beside it, not inside it. */}
+      <div className={back ? 'flex flex-wrap items-center gap-2' : 'sr-only'}>
+        <p aria-live="polite" aria-atomic="true" className="min-w-0 [overflow-wrap:anywhere]">{back && <>Your idea: {back}</>}</p>
+        {back && <Button onClick={() => { write(typed.current.trim() ? `${typed.current} ${back}` : back); setBack(''); input.current?.focus(); }}>Put it back</Button>}
+      </div>
       {shown && <Panel q={shown} since={since} onClose={close(shown)} />}
     </section>
   );
