@@ -218,12 +218,13 @@ function moves(db: DatabaseSync): TeamMove[] {
   });
 }
 
-/** Tasks the owner stopped: held with the cause 'held_stopped' (never a question, never a split), the one stopped first first. */
+/** Tasks the owner stopped: held with the cause 'held_stopped' (never a question, never a split) and with exactly one open wait, as Start needs, the one stopped first first. */
 function stoppedTasks(db: DatabaseSync): StoppedTask[] {
   const rows = db.prepare(`SELECT t.id, t.title, p.name AS project_name, ph.cause_code, ph.cause_tech, ph.cause_plain
     FROM tasks t JOIN projects p ON p.id=t.project_id
       JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
-    WHERE t.stage='held' AND ph.cause_code='held_stopped' ORDER BY t.stage_since, t.id`).all() as unknown as
+    WHERE t.stage='held' AND ph.cause_code='held_stopped'
+      AND (SELECT count(*) FROM phases WHERE task_id=t.id AND ended_at IS NULL)=1 ORDER BY t.stage_since, t.id`).all() as unknown as
     { id: string; title: string; project_name: string; cause_code: string; cause_tech: string | null; cause_plain: string | null }[];
   return rows.map((r) => ({ id: r.id, title: r.title, projectName: r.project_name, status: recorded(r.cause_code, r.cause_tech, r.cause_plain) ?? say('held_stopped') }));
 }
