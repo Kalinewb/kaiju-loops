@@ -561,6 +561,10 @@ const T = {
   plan_no_projects: { tech: () => 'plan refused: the idea has no project, none was sent, and no project exists', plain: () => 'Add a project first, then press "Shape it" again. Nothing was changed.' },
   plan_goal_in_use: { tech: () => 'plan refused: tasks reference the goal, so it cannot be deleted', plain: () => 'Tasks already serve this goal, so it was left on the plan. Nothing was changed.' },
   plan_work_started: { tech: () => 'plan refused: the task made from the idea has dependencies, jobs or history, so undoing the shaping would lose work', plain: () => 'Work has already started on this idea, so it was left as it is. Nothing was changed.' },
+  plan_goal_no_title: { tech: () => 'goal refused: the title is empty', plain: () => 'Write what the goal is. Nothing was changed.' },
+  plan_goal_title_long: { tech: (p) => `goal refused: the title is longer than ${count(p.limit) ?? 200} characters`, plain: (p) => `A goal can be at most ${count(p.limit) ?? 200} characters. Make it shorter. Nothing was changed.` },
+  plan_bad_direction: { tech: () => 'goal move refused: "dir" was neither up nor down', plain: () => 'Choose whether the goal goes up or down. Nothing was changed.' },
+  undo_task_was_made: { tech: () => 'undo refused: the line has no earlier row because the change made the task, and undoing would delete it', plain: () => 'This task was made by that change, so taking the change back would remove the task and everything it holds. It was left as it is. Nothing was changed.' },
   // The Needs you routes refused a change. Nothing was changed in any of these.
   runner_job_not_yours: { tech: () => 'runner request refused: no job with this id is leased to this machine', plain: () => "This job is not one of this machine's jobs. It may have been handed back." },
   runner_job_not_handed: { tech: () => 'finish refused: the job is still queued and was never leased', plain: () => 'This job was never handed to the machine, so it cannot be finished.' },
@@ -656,6 +660,8 @@ export const UNDO_CODES = ['undo_not_found', 'undo_already', 'undo_changed_since
 
 /** The eight reasons the Plan's routes refuse a change. */
 export const PLAN_REFUSAL_CODES = ['plan_no_goal', 'plan_no_idea', 'plan_idea_done', 'plan_not_queued', 'plan_needs_project', 'plan_no_projects', 'plan_goal_in_use', 'plan_work_started'] as const satisfies readonly WordCode[];
+/** The refusals of the goal form, the sort direction and the Undo of a made task. */
+export const PLAN_FORM_REFUSAL_CODES = ['plan_goal_no_title', 'plan_goal_title_long', 'plan_bad_direction'] as const satisfies readonly WordCode[];
 
 /** The four reasons the preferences route refuses a change. */
 export const PREFS_REFUSAL_CODES = ['prefs_bad_body', 'prefs_unknown_key', 'prefs_bad_mode', 'prefs_bad_setup'] as const satisfies readonly WordCode[];

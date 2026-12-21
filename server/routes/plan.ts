@@ -10,7 +10,6 @@ import type { Words } from '../../shared/api.ts';
 import type { Changed, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../shared/plan.ts';
 import { compareTasks } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
-import type { PLAN_REFUSAL_CODES } from '../../shared/words.ts';
 import { words } from '../../shared/words.ts';
 import { setPhase } from '../engine/apply.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -21,19 +20,14 @@ import type { EngineContext } from '../engine/context.ts';
 // file imports this one back; neither uses the other at load time, only when an Undo runs.
 import '../engine/task-undo.ts';
 import type { Env } from '../http/guard.ts';
-import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
+import { jsonObject, optionalBody } from '../http/errors.ts';
 
 // The shapes the routes answer live in shared/plan.ts, so the web app can use them; they are exported here too.
 export type { Changed, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../shared/plan.ts';
 
 const TITLE_MAX = 200;
 const TASK_TITLE_MAX = 120;
-
-/** A refusal of the Plan: the plain wording is the message, and the code and technical wording travel with it. */
-function refuse(status: number, code: (typeof PLAN_REFUSAL_CODES)[number]): HttpError {
-  const w = words(code);
-  return new HttpError(status, w.plain, { code, tech: w.tech });
-}
 
 /** A new task in triage waits for the product manager; the wait ends when the product manager takes it. */
 export const WAITING_PM: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_pm', params: {} } };
@@ -50,7 +44,7 @@ function projects(db: DatabaseSync): PlanProject[] {
 function projectId(db: DatabaseSync, named: unknown): string | null {
   if (named === undefined || named === null || named === '' || named === 'all') return null;
   const row = typeof named === 'string' ? db.prepare('SELECT id FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as { id: string } | undefined : undefined;
-  if (!row) throw new HttpError(404, 'This project is not in VibMngr any more. Choose another one.');
+  if (!row) throw refusal(404, 'refusal_project_gone');
   return row.id;
 }
 
@@ -136,7 +130,7 @@ registerUndoable('goals', {
   write(db, id, row) {
     if (row === null) {
       // Removing it would quietly cut its tasks loose.
-      if (db.prepare('SELECT 1 FROM tasks WHERE goal_id=?').get(id)) throw refuse(409, 'plan_goal_in_use');
+      if (db.prepare('SELECT 1 FROM tasks WHERE goal_id=?').get(id)) throw refusal(409, 'plan_goal_in_use');
       db.prepare('DELETE FROM goals WHERE id=?').run(id);
       return;
     }
@@ -184,20 +178,20 @@ function writeShape(db: DatabaseSync, ideaId: string, row: Row): void {
   const now = readShape(db, ideaId)!.task as Row | null;
   const then = row.task as Row | null;
   if (now && !then) {
-    if (db.prepare('SELECT 1 FROM task_deps WHERE dep_id=? OR task_id=?').get(String(now.id), String(now.id))) throw refuse(409, 'plan_work_started');
+    if (db.prepare('SELECT 1 FROM task_deps WHERE dep_id=? OR task_id=?').get(String(now.id), String(now.id))) throw refusal(409, 'plan_work_started');
     // Anything recorded about the task (a job, an attempt, an event) still points at it, and SQLite refuses.
     // The wait recorded when it was shaped goes with it; any other phase means work started, and the delete is refused.
     try {
       db.prepare("DELETE FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code='waiting_pm'").run(String(now.id));
       db.prepare('DELETE FROM tasks WHERE id=?').run(String(now.id));
     }
-    catch { throw refuse(409, 'plan_work_started'); }
+    catch { throw refusal(409, 'plan_work_started'); }
   } else if (then && !now) {
     const columns = Object.keys(then);
     try {
       db.prepare(`INSERT INTO tasks (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(',')})`).run(...columns.map((c) => then[c] as SQLInputValue));
       setPhase(db, { id: String(then.id), project_id: String(then.project_id) }, WAITING_PM, Date.now());
-    } catch { throw new HttpError(409, words('restore_newer_work').plain, { code: 'restore_newer_work', tech: words('restore_newer_work').tech }); }
+    } catch { throw refusal(409, 'restore_newer_work'); }
   }
   db.prepare('UPDATE ideas SET state=?, task_ids=? WHERE id=?').run(String(row.state), String(row.task_ids), ideaId);
 }
@@ -217,19 +211,19 @@ export const writePin = (db: DatabaseSync, id: string, row: Row): void => {
 
 function goalTitle(v: unknown): string {
   const title = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
-  if (!title) throw new HttpError(400, 'Write what the goal is. Nothing was changed.');
-  if (title.length > TITLE_MAX) throw new HttpError(400, `A goal can be at most ${TITLE_MAX} characters. Make it shorter. Nothing was changed.`);
+  if (!title) throw refusal(400, 'plan_goal_no_title');
+  if (title.length > TITLE_MAX) throw refusal(400, 'plan_goal_title_long', { limit: TITLE_MAX });
   return title;
 }
 
 function openGoal(db: DatabaseSync, id: string): void {
-  if (!db.prepare("SELECT 1 FROM goals WHERE id=? AND state='open'").get(id)) throw refuse(404, 'plan_no_goal');
+  if (!db.prepare("SELECT 1 FROM goals WHERE id=? AND state='open'").get(id)) throw refusal(404, 'plan_no_goal');
 }
 
 function newIdea(db: DatabaseSync, id: string): { project_id: string | null; text: string; task_ids: string } {
   const idea = db.prepare('SELECT project_id, text, state, task_ids FROM ideas WHERE id=?').get(id) as { project_id: string | null; text: string; state: string; task_ids: string } | undefined;
-  if (!idea) throw refuse(404, 'plan_no_idea');
-  if (idea.state !== 'new') throw refuse(409, 'plan_idea_done');
+  if (!idea) throw refusal(404, 'plan_no_idea');
+  if (idea.state !== 'new') throw refusal(409, 'plan_idea_done');
   return idea;
 }
 
@@ -292,13 +286,13 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
     const id = c.req.param('id');
     const body = await jsonObject(c);
     const dir = body.dir;
-    if (dir !== 'up' && dir !== 'down') throw new HttpError(400, 'Send "dir" as "up" or "down". Nothing was changed.');
+    if (dir !== 'up' && dir !== 'down') throw refusal(400, 'plan_bad_direction');
     return change(c, () => {
       openGoal(db, id);
       const all = openGoals(db);
       const seen = all.filter(inScope(projectId(db, body.project)));
       const at = seen.findIndex((g) => g.id === id);
-      if (at < 0) throw refuse(404, 'plan_no_goal');
+      if (at < 0) throw refusal(404, 'plan_no_goal');
       const other = seen[at + (dir === 'up' ? -1 : 1)];
       if (!other) {
         const end = dir === 'up' ? 'first' : 'last';
@@ -322,7 +316,7 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
     const body = await optionalBody(c);
     return change(c, () => {
       const scope = projectId(db, body.project);
-      if (!readyInOrder(db, scope).some((t) => t.id === id)) throw refuse(409, 'plan_not_queued');
+      if (!readyInOrder(db, scope).some((t) => t.id === id)) throw refusal(409, 'plan_not_queued');
       const before = readPin(db, id)!;
       const { top } = db.prepare("SELECT coalesce(max(queue_pin), 0) AS top FROM tasks WHERE stage='ready' AND id<>?").get(id) as { top: number };
       if (Number(before.queue_pin) > top) return { changeId: null, note: note('task_already_top', `${id} already has the highest queue_pin`, 'You already moved this one ahead. Repairs, Critical tasks, your goals and priority still come first.') };
@@ -348,7 +342,7 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       let target = idea.project_id ?? projectId(db, body.project);
       if (!target) {
         const all = projects(db);
-        if (all.length !== 1) throw refuse(409, all.length ? 'plan_needs_project' : 'plan_no_projects');
+        if (all.length !== 1) throw refusal(409, all.length ? 'plan_needs_project' : 'plan_no_projects');
         target = all[0].id;
       }
       const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(target) as { key: string };

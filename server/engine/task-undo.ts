@@ -12,13 +12,11 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
 import { registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
-import { HttpError } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
 import { WAITING_PM, readPin, writePin } from '../routes/plan.ts';
 import { setPhase } from './apply.ts';
 import { words } from '../../shared/words.ts';
 import { triageWords } from './roles/pm.ts';
-
-const WAS_MADE = 'This task was made by that change, so taking the change back would remove the task and everything it holds. It was left as it is. Nothing was changed.';
 
 /** A queued task waits for its turn; the same wait the engine opens when a task becomes ready. */
 const WAITING_START: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } };
@@ -106,11 +104,11 @@ function changeBeingUndone(db: DatabaseSync, id: string): string {
 function writeFull(db: DatabaseSync, id: string, row: Row): void {
   const now = Date.now();
   const current = db.prepare('SELECT project_id, stage FROM tasks WHERE id=?').get(id) as { project_id: string; stage: string } | undefined;
-  if (!current) throw new HttpError(409, words('restore_newer_work').plain, { code: 'restore_newer_work', tech: words('restore_newer_work').tech });
+  if (!current) throw refusal(409, 'restore_newer_work');
   const deps = row.deps;
-  if (deps !== undefined && (!Array.isArray(deps) || !deps.every((d) => typeof d === 'string'))) throw new HttpError(409, words('restore_newer_work').plain, { code: 'restore_newer_work', tech: words('restore_newer_work').tech });
+  if (deps !== undefined && (!Array.isArray(deps) || !deps.every((d) => typeof d === 'string'))) throw refusal(409, 'restore_newer_work');
   // Another task may have started to wait for this one since: putting the old deps back must not close a circle.
-  if (deps && deps.some((d) => waitsFor(db, d, id))) throw new HttpError(409, words('restore_circle').plain, { code: 'restore_circle', tech: words('restore_circle').tech });
+  if (deps && deps.some((d) => waitsFor(db, d, id))) throw refusal(409, 'restore_circle');
 
   const known = new Set((db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map((c) => c.name));
   const names = Object.keys(row).filter((k) => k !== 'id' && k !== 'deps' && known.has(k));
@@ -121,7 +119,7 @@ function writeFull(db: DatabaseSync, id: string, row: Row): void {
       db.prepare('DELETE FROM task_deps WHERE task_id=?').run(id);
       for (const d of deps) db.prepare('INSERT INTO task_deps (task_id, dep_id) VALUES (?,?)').run(id, d);
     }
-  } catch { throw new HttpError(409, words('restore_newer_work').plain, { code: 'restore_newer_work', tech: words('restore_newer_work').tech }); }
+  } catch { throw refusal(409, 'restore_newer_work'); }
 
   // When the stage did not change, its phase is already the right one (a held or running task keeps its own).
   const stage = String(row.stage ?? current.stage);
@@ -145,7 +143,7 @@ registerUndoable('tasks', {
   topic: 'tasks',
   read: (db, id, recorded) => (recorded && !isPin(recorded) ? readFull(db, id, 'deps' in recorded) : readPin(db, id)),
   write(db, id, row) {
-    if (row === null) throw new HttpError(409, WAS_MADE);
+    if (row === null) throw refusal(409, 'undo_task_was_made');
     if (isPin(row)) writePin(db, id, row);
     else writeFull(db, id, row);
   },
