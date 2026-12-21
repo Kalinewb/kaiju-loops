@@ -39,6 +39,11 @@ const since = (v: unknown) => { const s = text(v, ''); return s ? ` since ${s}` 
 const STAGE_NAMES: Record<string, string> = { prototype: 'Prototype', development: 'In development', maintained: 'Maintained' };
 /** "the Maintained stage", or "the project's stage" when it is not one of the three. */
 const theStage = (v: unknown) => { const s = text(v, ''); return Object.hasOwn(STAGE_NAMES, s) ? `the ${STAGE_NAMES[s]} stage` : 'the project\'s stage'; };
+/** Where a task is, by the names the Now board shows (Ready, Building, Tests, Review, Merged); the ones it does not show get plain names too. */
+const TASK_PLACE: Record<string, string> = {
+  triage: 'an idea being shaped', ready: 'in Ready', building: 'in Building', tests: 'in Tests', review: 'in Review', merging: 'in Review',
+  merged: 'in Merged', held: 'on hold', dropped: 'dropped',
+};
 /** "a sensitive area: login and tokens". `areas` is the names already listed, `count` how many there are. */
 const sensitive = (p: WordParams) => `${(count(p.count) ?? 1) === 1 ? 'a sensitive area' : 'sensitive areas'}${text(p.areas, '') ? `: ${text(p.areas, '')}` : ''}`;
 
@@ -492,6 +497,15 @@ const T = {
   undo_not_found: { tech: (p) => `undo refused: change ${text(p.table, 'unknown')} was not found in the change log`, plain: () => 'There is nothing to undo here. It may be older than VibMngr keeps, or it was never made.' },
   undo_already: { tech: (p) => `undo refused: change ${text(p.table, 'unknown')} was already undone`, plain: () => 'This was already undone, so nothing was changed.' },
   undo_changed_since: { tech: (p) => `undo refused: row of ${text(p.table, 'unknown')} was changed after the change, so undoing it would lose the newer change`, plain: () => 'This was changed again after that, so undoing it now would lose the newer change. Nothing was changed.' },
+  // A change to a task was taken back (or put back again). tech: from, to (stage keys), change (the change id).  plain: from, to (stage keys, shown by their plain names).
+  task_undone: {
+    tech: (p) => `undo: change ${text(p.change, 'unknown')} to the task taken back, stage ${text(p.from, 'unknown')} -> ${text(p.to, 'unknown')}`,
+    plain: (p) => {
+      const from = TASK_PLACE[text(p.from, '')], to = TASK_PLACE[text(p.to, '')];
+      return from && to && from !== to ? `A change to this task was taken back. It was ${from} and is now ${to}.`
+        : to ? `A change to this task was taken back. It is ${to}.` : 'A change to this task was taken back.';
+    },
+  },
   undo_unknown_table: { tech: (p) => `undo refused: ${text(p.table, 'unknown')} is not registered as undoable`, plain: () => 'This kind of change cannot be undone, so nothing was changed.' },
 } satisfies Record<string, Template>;
 

@@ -15,6 +15,7 @@ import type { Row } from '../changes.ts';
 import { HttpError } from '../http/errors.ts';
 import { WAITING_PM, readPin, writePin } from '../routes/plan.ts';
 import { setPhase } from './apply.ts';
+import { words } from '../../shared/words.ts';
 import { triageWords } from './roles/pm.ts';
 
 const WAS_MADE = 'This task was made by that change, so taking the change back would remove the task and everything it holds. It was left as it is. Nothing was changed.';
@@ -53,7 +54,7 @@ function waitsFor(db: DatabaseSync, from: string, target: string): boolean {
 
 /** What the product manager recorded when it set the task aside as too big: the limit it was held to, from its latest move. */
 function tooBigLimit(db: DatabaseSync, id: string): string | null {
-  const e = db.prepare("SELECT data FROM events WHERE task_id=? AND kind='moved' ORDER BY at DESC, rowid DESC LIMIT 1").get(id) as { data: string } | undefined;
+  const e = db.prepare("SELECT data FROM events WHERE task_id=? AND kind='moved' AND text_code IS NOT 'task_undone' ORDER BY at DESC, rowid DESC LIMIT 1").get(id) as { data: string } | undefined;
   try {
     const big = (JSON.parse(e?.data ?? 'null') as { too_big?: { limit?: unknown } } | null)?.too_big;
     return typeof big?.limit === 'string' && big.limit ? big.limit : null;
@@ -87,6 +88,23 @@ function holdAgain(db: DatabaseSync, id: string, projectId: string, row: Row, no
       JSON.stringify([{ label: 'Build it anyway', action: 'retry', primary: true }, { label: 'Drop this task', action: 'drop' }]), now);
 }
 
+const canonical = (v: unknown): string => (v === null || typeof v !== 'object' ? JSON.stringify(v) ?? 'null'
+  : Array.isArray(v) ? `[${v.map(canonical).join(',')}]`
+    : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Row)[k])}`).join(',')}}`);
+
+/** The change being undone: the open whole-row line of this task whose result is what the task is now. */
+function changeBeingUndone(db: DatabaseSync, id: string): string {
+  const lines = db.prepare("SELECT id, after FROM changes WHERE table_name='tasks' AND row_id=? AND undone_by IS NULL AND after IS NOT NULL ORDER BY at DESC, rowid DESC")
+    .all(id) as { id: string; after: string }[];
+  for (const l of lines) {
+    const after = JSON.parse(l.after) as Row;
+    if (isPin(after)) continue;
+    const now = readFull(db, id, 'deps' in after);
+    if (now && canonical(now) === canonical(after)) return l.id;
+  }
+  return 'unknown';
+}
+
 function writeFull(db: DatabaseSync, id: string, row: Row): void {
   const now = Date.now();
   const current = db.prepare('SELECT project_id, stage FROM tasks WHERE id=?').get(id) as { project_id: string; stage: string } | undefined;
@@ -98,6 +116,7 @@ function writeFull(db: DatabaseSync, id: string, row: Row): void {
 
   const known = new Set((db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map((c) => c.name));
   const names = Object.keys(row).filter((k) => k !== 'id' && k !== 'deps' && known.has(k));
+  const change = changeBeingUndone(db, id);
   try {
     db.prepare(`UPDATE tasks SET ${names.map((n) => `${n}=?`).join(', ')} WHERE id=?`).run(...names.map((n) => row[n] as SQLInputValue), id);
     if (deps) {
@@ -113,6 +132,10 @@ function writeFull(db: DatabaseSync, id: string, row: Row): void {
     if (stage === 'held') holdAgain(db, id, current.project_id, row, now);
     else setPhase(db, { id, project_id: current.project_id }, spec, now);
   }
+  // The task's story says what happened: one line, also for the Undo of an Undo.
+  const text = words('task_undone', { from: current.stage, to: stage, change });
+  db.prepare("INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,?,'owner',NULL,'moved',?,?,?,'template',?)")
+    .run(randomUUID(), now, current.project_id, id, text.code, text.tech, text.plain, JSON.stringify({ from: current.stage, to: stage, change }));
   // The question that asked the owner to choose for a task that was too big goes when the task is no longer held.
   if (stage !== 'held') {
     db.prepare("UPDATE questions SET state='dismissed', answered_at=? WHERE task_id=? AND kind='question' AND state='open' AND body_code='triage_too_big_question'")
