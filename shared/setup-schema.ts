@@ -73,6 +73,7 @@ const TEMPLATES = options([
   ['polish-auditor', 'Polish auditor'], ['security-auditor', 'Security auditor'], ['accessibility-auditor', 'Accessibility auditor'],
   ['performance-auditor', 'Performance auditor'], ['docs-writer', 'Docs writer'], ['dependency-updater', 'Dependency updater'],
   ['release-manager', 'Release manager'], ['translator', 'Translator'], ['database-reviewer', 'Database reviewer'],
+  ['architect', 'Architect'], ['compatibility-tester', 'Compatibility tester'], ['flaky-test-hunter', 'Flaky-test hunter'],
 ]);
 export const TEAM_MAX = 20;
 
