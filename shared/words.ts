@@ -478,6 +478,11 @@ const T = {
     tech: (p) => `main line green again · was red${since(p.since)}`,
     plain: (p) => `${project(p.project)}: the tests pass again on its main line. Work goes on as usual.`,
   },
+  // The line in a task's own history when the main line turned green and ended its red wait. plain: project.
+  red_wait_ended: {
+    tech: () => 'red-line wait ended: the full test run on the main line is green, waiting_red released to waiting_start',
+    plain: (p) => `${project(p.project)}: the tests pass again on its main line, so this task can start.`,
+  },
   repair_task: {
     tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',
     plain: () => 'The tests fail on the main line. Find what broke them and make them pass again.',

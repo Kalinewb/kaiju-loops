@@ -140,7 +140,11 @@ export function applyBatchResult(db: DatabaseSync, batchId: string, outcome: Bat
       // A task held for the red line no longer has that cause: it waits to start, as at any other time.
       const held = db.prepare(`SELECT DISTINCT t.id, t.project_id FROM tasks t JOIN phases ph ON ph.task_id = t.id
         WHERE t.project_id=? AND ph.phase='waiting_red' AND ph.ended_at IS NULL`).all(project.id) as { id: string; project_id: string }[];
-      for (const t of held) setPhase(db, t, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, now);
+      for (const t of held) {
+        setPhase(db, t, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, now);
+        // Kind 'green', not 'moved': task-undo reads a task's latest 'moved' event.
+        event(db, now, project.id, t.id, 'green', words('red_wait_ended', { project: project.name }), data);
+      }
       event(db, now, project.id, null, 'green', batchWords('green_main', { project: project.name, since: clock(project.red_since) }), data);
       return { outcome: 'green', turnedGreen: true };
     }
