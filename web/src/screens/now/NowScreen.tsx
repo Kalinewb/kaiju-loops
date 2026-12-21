@@ -1,19 +1,22 @@
 // Now: is it working, what is stuck, what needs me. Until a project exists it says so, and offers the one next step.
 // UX: what is broken comes first, then what needs the owner (Von Restorff: a column beside the board, above it on a narrow
 // screen) and a board that flows left to right (Jakob's Law), the figures and the team's moves.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NowAnswer } from '../../../../shared/now.ts';
+import type { TaskDetail } from '../../../../shared/task-detail.ts';
 import type { OpenQuestion } from '../../../../shared/questions.ts';
 import { LinkButton } from '../../components/Button.tsx';
 import { Button } from '../../components/Button.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
-import { req } from '../../lib/api.ts';
+import { api, req, recorded } from '../../lib/api.ts';
 import { clock, updateNow, useLive, useUpdated } from '../../lib/live.ts';
 import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
+import { Detail } from './Detail.tsx';
 import { Ask } from './Ask.tsx';
 import { Board } from './Board.tsx';
 import { NeedsYou } from './NeedsYou.tsx';
@@ -21,8 +24,7 @@ import { Figures, RedLine, TeamMoves } from './Status.tsx';
 
 const TOPICS = ['tasks', 'events', 'loops', 'machines', 'questions'] as const;
 const QUESTION_TOPICS = ['questions', 'tasks'] as const;
-// The card's detail panel is a later task; until then a press changes nothing.
-const openNothing = () => {};
+const DETAIL_TOPICS = ['tasks', 'events'] as const;
 
 /** E-ink only: nothing refreshes by itself, so the screen says when it last did and offers "Update now". */
 function UpdatedLine() {
@@ -65,11 +67,51 @@ function Questions() {
   );
 }
 
+/**
+ * The panel of the card pressed. It reads the task from the server, so what it shows is what the engine recorded. Only
+ * the actions the server can do are given to it; the others are not drawn. Every change offers Undo.
+ */
+function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
+  const { data, error, reload } = useResource<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, DETAIL_TOPICS);
+  const [, once] = useOnce();
+  useEffect(() => {
+    // Nothing to show and no way to get it: say why and go back to the board.
+    if (error && !data) { toast(error, { tone: 'bad' }); onClose(); }
+  }, [error, data, onClose]);
+  if (!data) return null;
+
+  const top = () => once(async () => {
+    try {
+      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/top`, {});
+      if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
+      else toast(reply.note.plain);
+    } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); }
+  });
+  const feedback = (verdict: 'good' | 'bad') => once(async () => {
+    try {
+      const { reply, changeId } = await api.sendFeedback({ verdict, about: { kind: 'task', id } }) as { reply: { text: string }; changeId: string | undefined };
+      if (changeId) offerUndo(reply.text, () => undoChange(changeId));
+      else toast(reply.text);
+    } catch (x) { toast((x as Error).message, { tone: 'bad' }); }
+  });
+  // "Move to top" only reorders the ready tasks.
+  return <Detail task={data} onClose={onClose} onFeedback={feedback} {...(data.stage === 'ready' ? { onTop: () => { void top(); } } : {})} />;
+}
+
 export function NowScreen() {
   const live = useLive();
   // Asked anew on each draw, so a screen left open overnight moves on to the new day.
   const since = new Date().setHours(0, 0, 0, 0);
   const { data, error, reload } = useResource<NowAnswer>(`/api/now?since=${since}`, TOPICS);
+  const [open, setOpen] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const show = useCallback((id: string) => { opener.current = document.activeElement as HTMLElement | null; setOpen(id); }, []);
+  // Close and Escape give the keyboard back to the card that was pressed.
+  const close = useCallback(() => {
+    setOpen(null);
+    const card = opener.current; opener.current = null;
+    if (card?.isConnected) queueMicrotask(() => card.focus());
+  }, []);
   return (
     <Page title="Now">
       {live === 'manual' && <UpdatedLine />}
@@ -83,12 +125,13 @@ export function NowScreen() {
               <Questions />
               <Ask since={since} />
             </div>
-            <Board cards={data.cards} onOpen={openNothing} since={since} />
+            <Board cards={data.cards} onOpen={show} since={since} />
           </div>
           <Figures figures={data.figures} />
           <TeamMoves moves={data.moves} since={since} />
         </>
       ))}
+      {open && <CardDetail key={open} id={open} onClose={close} />}
     </Page>
   );
 }

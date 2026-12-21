@@ -16,15 +16,16 @@ import { Words } from '../../components/Words.tsx';
 import { useMode } from '../../lib/mode.ts';
 import { cx } from '../../lib/ui.ts';
 
+/** Closing is always there. Every other action is given only when something answers it: a control that is not given is not drawn. */
 export interface DetailActions {
   onClose: () => void;
   /** The `value` of the chosen assignee. */
-  onAssign: (value: string) => void;
-  onHint: (text: string) => void;
-  onTop: () => void;
-  onStop: () => void;
-  onLog: () => void;
-  onFeedback: (verdict: 'good' | 'bad') => void;
+  onAssign?: (value: string) => void;
+  onHint?: (text: string) => void;
+  onTop?: () => void;
+  onStop?: () => void;
+  onLog?: () => void;
+  onFeedback?: (verdict: 'good' | 'bad') => void;
 }
 
 function Strip({ stage }: { stage: Stage }) {
@@ -71,7 +72,7 @@ function Body({ task, onAssign, onHint, onTop, onStop, onLog, onFeedback }: { ta
         </div>
       )}
       <Strip stage={task.stage} />
-      {task.stage === 'merged' && (
+      {task.stage === 'merged' && onFeedback && (
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => onFeedback('good')}>Good</Button>
           <Button onClick={() => onFeedback('bad')}>Bad</Button>
@@ -85,21 +86,31 @@ function Body({ task, onAssign, onHint, onTop, onStop, onLog, onFeedback }: { ta
           </Paged>
         </section>
       )}
-      <Field label="Assigned to" hint={say(task.reason)}>
-        {(c) => (
-          <select {...c} value={task.assigned} onChange={(e) => onAssign(e.target.value)}>
-            {task.assignees.map((a) => <option key={a.value} value={a.value}>{say(a.label)}</option>)}
-          </select>
-        )}
-      </Field>
-      <div className="flex flex-wrap gap-2">
-        <Button aria-expanded={hinting} onClick={() => setHinting(!hinting)}>Give a hint</Button>
-        <Button onClick={() => onTop()}>Move to top</Button>
-        <Button onClick={() => onLog()}>Open the log</Button>
-        <Button variant="danger" className="ml-auto" onClick={() => onStop()}>Stop</Button>
-      </div>
+      {onAssign ? (
+        <Field label="Assigned to" hint={say(task.reason)}>
+          {(c) => (
+            <select {...c} value={task.assigned} onChange={(e) => onAssign(e.target.value)}>
+              {task.assignees.map((a) => <option key={a.value} value={a.value}>{say(a.label)}</option>)}
+            </select>
+          )}
+        </Field>
+      ) : (
+        <div>
+          <p className="font-medium">Assigned to</p>
+          <p>{say(task.assignees.find((a) => a.value === task.assigned)?.label ?? task.reason)}</p>
+          <p className="text-mut">{say(task.reason)}</p>
+        </div>
+      )}
+      {(onHint || onTop || onLog || onStop) && (
+        <div className="flex flex-wrap gap-2">
+          {onHint && <Button aria-expanded={hinting} onClick={() => setHinting(!hinting)}>Give a hint</Button>}
+          {onTop && <Button onClick={() => onTop()}>Move to top</Button>}
+          {onLog && <Button onClick={() => onLog()}>Open the log</Button>}
+          {onStop && <Button variant="danger" className="ml-auto" onClick={() => onStop()}>Stop</Button>}
+        </div>
+      )}
       {/* Sending closes the input; whoever mounts this says whether it arrived. */}
-      {hinting && <Hint onHint={(text) => { setHinting(false); onHint(text); }} />}
+      {onHint && hinting && <Hint onHint={(text) => { setHinting(false); onHint(text); }} />}
     </div>
   );
 }

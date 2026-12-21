@@ -21,6 +21,7 @@ import { nowRoutes } from './routes/now.ts';
 import { planRoutes } from './routes/plan.ts';
 import { ruleRoutes } from './routes/rules.ts';
 import { loopRoutes } from './routes/loops.ts';
+import { taskRoutes } from './routes/tasks.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { questionRoutes } from './routes/questions.ts';
 import { runnerJoinRoute, runnerRoutes } from './routes/runner.ts';
@@ -88,6 +89,7 @@ export function createApp(o: AppOptions) {
   nowRoutes(app, engine);
   askRoutes(app, engine); // its Ask box
   questionRoutes(app, engine); // "Needs you" on it
+  taskRoutes(app, engine); // a card's detail
 
   // ---------- the Plan screen: goals in order, the queue, ideas ----------
   planRoutes(app, engine);
