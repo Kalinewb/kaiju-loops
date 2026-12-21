@@ -1,7 +1,7 @@
 // Loops, "Where the loops run.": the machines, what each runs, and "Add a machine", which makes the one line to paste on
 // the new computer. The line is shown on the page (no dialog) with Copy. Adding a machine is one command (loop.ceo);
 // the page shows only what the person needs and accepts what a browser can do (Jakob's Law, Postel's Law).
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { JoinCodeAnswer, MachinesAnswer } from '../../../../shared/machines.ts';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -15,7 +15,19 @@ export function Machines() {
   const [busy, setBusy] = useState(false);
   const [join, setJoin] = useState<JoinCodeAnswer | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [runOut, setRunOut] = useState(false);
   const list = machines.data?.machines ?? [];
+
+  // One timer for the time the code has left; a fresh code or leaving the screen clears it. A code already past its
+  // time shows the run-out sentence at once.
+  useEffect(() => {
+    if (!join) { setRunOut(false); return; }
+    const left = join.expiresAt - Date.now();
+    if (left <= 0) { setRunOut(true); return; }
+    setRunOut(false);
+    const timer = setTimeout(() => setRunOut(true), left);
+    return () => clearTimeout(timer);
+  }, [join]);
 
   async function add() {
     setBusy(true); setRefusal(null);
@@ -49,12 +61,14 @@ export function Machines() {
       {refusal && <p role="alert" className="text-bad">{refusal}</p>}
       {join && (
         <div className="space-y-2">
-          <p>{join.note}</p>
+          {!runOut && <p>{join.note}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <input readOnly aria-label="The line to run on the new computer" value={join.command} className="mono min-h-target min-w-0 flex-1" onFocus={(e) => e.currentTarget.select()} />
-            <Button onClick={() => void copy(join.command)}>Copy</Button>
+            {!runOut && <Button onClick={() => void copy(join.command)}>Copy</Button>}
           </div>
-          <p className="text-mut">The code works once and for 10 minutes. Press Add a machine again for a fresh one.</p>
+          {runOut
+            ? <p role="status" className="text-mut">This code has run out. Press Add a machine for a fresh one.</p>
+            : <p className="text-mut">The code works once and for 10 minutes. Press Add a machine again for a fresh one.</p>}
         </div>
       )}
     </section>

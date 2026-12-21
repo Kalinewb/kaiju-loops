@@ -27,7 +27,7 @@ async function screen(t: TestContext, o: { machines: MachineEntry[]; loops?: Loo
   m.net.on('GET /api/loops', () => ({ loops: o.loops ?? [loop()] }));
   m.net.on('GET /api/projects', () => ({ projects: [], choices: { machines: [] } }));
   m.net.on('GET /api/machines', () => ({ machines: o.machines }));
-  m.net.on('POST /api/machines/join-code', o.join ?? (() => json(201, { code: 'abc123', expiresAt: 1, command: COMMAND, note: NOTE })));
+  m.net.on('POST /api/machines/join-code', o.join ?? (() => json(201, { code: 'abc123', expiresAt: Date.now() + 600_000, command: COMMAND, note: NOTE })));
   await act(async () => { await router.navigate('/loops'); });
   await m.settle();
   return m;
@@ -69,7 +69,7 @@ test('Add a machine posts once, shows the note and the exact command on the page
 
 test('pressing Add a machine again makes a fresh code', async (t) => {
   let n = 0;
-  const m = await screen(t, { machines: [], join: () => json(201, { code: `c${++n}`, expiresAt: 1, command: `run ${n}`, note: NOTE }) });
+  const m = await screen(t, { machines: [], join: () => json(201, { code: `c${++n}`, expiresAt: Date.now() + 600_000, command: `run ${n}`, note: NOTE }) });
   await press(byText(m.box as Node_, 'button', 'Add a machine')); await m.settle();
   await press(byText(m.box as Node_, 'button', 'Add a machine')); await m.settle();
   assert.equal(posts(m), 2);
