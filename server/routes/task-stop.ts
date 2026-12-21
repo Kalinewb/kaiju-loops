@@ -34,6 +34,8 @@ export function taskStopRoutes(app: Hono<Env>, ctx: EngineContext): void {
       if (before.stage === 'merged' || before.stage === 'dropped') throw refusal(409, 'stop_task_ended');
       if (before.stage === 'held') throw refusal(409, 'stop_task_held');
       if (!STOPPABLE.includes(before.stage)) throw refusal(409, 'stop_task_shaping');
+      // A leased merge job may already have pushed to the main line: stopping now would drop its finish and lose the merge.
+      if (before.stage === 'merging' && db.prepare("SELECT 1 FROM jobs WHERE task_id=? AND kind='merge' AND state='leased'").get(id)) throw refusal(409, 'stop_task_merging');
       const now = ctx.now();
 
       endJobs(db, id, now);

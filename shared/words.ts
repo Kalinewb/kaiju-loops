@@ -621,6 +621,7 @@ const T = {
   stop_task_ended: { tech: () => 'stop refused: the task stage is merged or dropped', plain: () => 'This task is already finished or dropped, so there is nothing to stop. Nothing was changed.' },
   stop_task_held: { tech: () => 'stop refused: the task is already held', plain: () => 'This task is already on hold, so there is nothing to stop. Nothing was changed.' },
   stop_task_shaping: { tech: () => 'stop refused: the task is in triage, nothing runs on it', plain: () => 'This task is still being shaped, so nothing is running on it. Change it or drop it instead. Nothing was changed.' },
+  stop_task_merging: { tech: () => 'stop refused: the task stage is merging and its merge job is leased, so a push to the main line may be under way', plain: () => 'This task is being added to the project right now, so it cannot be stopped. It will be finished in a moment. Nothing was changed.' },
   // ---------- "Give a hint" (server/routes/task-hint.ts) ----------
   hint_no_text: { tech: () => 'hint refused: text is missing, not text, or empty after trimming', plain: () => 'Write the hint first. Nothing was changed.' },
   hint_too_long: { tech: () => 'hint refused: text is longer than 1000 characters', plain: () => 'That hint is too long. Keep it under 1000 characters. Nothing was changed.' },
@@ -754,6 +755,8 @@ export const ASSIGN_REFUSAL_CODES = ['refusal_task_gone', 'assign_task_ended', '
 
 /** The four reasons the owner's Stop on a task refuses. */
 export const STOP_REFUSAL_CODES = ['refusal_task_gone', 'stop_task_ended', 'stop_task_held', 'stop_task_shaping'] as const satisfies readonly WordCode[];
+/** The reason the owner's Stop refuses while the task's merge is being pushed (kept apart: the stop route test answers every code in STOP_REFUSAL_CODES). */
+export const STOP_MERGING_REFUSAL_CODES = ['stop_task_merging'] as const satisfies readonly WordCode[];
 /** The four reasons "Give a hint" refuses. */
 export const HINT_REFUSAL_CODES = ['hint_no_text', 'hint_too_long', 'refusal_task_gone', 'hint_task_ended'] as const satisfies readonly WordCode[];
 
