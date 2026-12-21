@@ -68,7 +68,13 @@ function useUpTheTries(w: W, id = 'N-1') {
 /** The task has used its tries and the split job is out: returns it. */
 function takeSplitJob(w: W) { useUpTheTries(w); return must(w.claim()); }
 
-const snapshot = (w: W) => JSON.stringify({ tasks: all(w.s.db, 'SELECT * FROM tasks ORDER BY id'), q: w.questions(), ev: all(w.s.db, 'SELECT kind, text_code FROM events ORDER BY rowid') });
+/** Every row a split may write. */
+const snapshot = (w: W) => JSON.stringify(['tasks', 'task_deps', 'phases', 'questions', 'events', 'changes', 'jobs'].map((table) => all(w.s.db, `SELECT * FROM ${table} ORDER BY 1, 2`)));
+/** Finishes a split job once more, past the check in finishWork that ignores a second report: finishSplit itself must do nothing. */
+function finishAgain(w: W, jobId: string, req: FinishRequest) {
+  const row = one<JobRow>(w.s.db, 'SELECT * FROM jobs WHERE id=?', jobId);
+  inTransaction(w.ctx, (ob) => finishSplit(w.ctx, ob, row, req as Parameters<typeof finishSplit>[3]));
+}
 
 test('a third counted failure with a product manager holds the task with split_waiting and writes no question', (t) => {
   const w = world(); t.after(w.s.close);
@@ -197,8 +203,10 @@ test('a valid two-child answer drops the parent and makes two ready children, al
   assert.ok(drop); assert.equal(JSON.parse(drop.before).stage, 'held');
   assert.ok(w.ctx.seen.some((m) => m.topic === 'tasks')); assert.ok(w.ctx.seen.some((m) => m.topic === 'events'));
 
-  // The job is read once: a second pass changes nothing.
+  // The job is read once: finishing it again, later, with the same answer changes nothing.
   const after = snapshot(w);
+  w.c.tick(MINUTE);
+  finishAgain(w, job.id, ok(answer(two())));
   assert.equal(snapshot(w), after);
   // And the children really are built, at the same time.
   const first = must(w.claim()); const second = must(w.claim());
@@ -320,6 +328,35 @@ test('a limit result changes no task and no question, and the split is asked for
   assert.equal(w.task().attempts_count, 3, 'a limit is not a try');
   w.finish(again, ok(answer(two())));
   assert.equal(all(w.s.db, 'SELECT 1 FROM tasks WHERE parent_id=\'N-1\'').length, 2);
+});
+
+test('a split job that is finished again changes nothing, also while a newer split of the same task is open', (t) => {
+  // A limit, then a new split job: the task waits for its split again, so only the mark on the first job keeps it from being read twice.
+  const w = world(); t.after(w.s.close);
+  const first = takeSplitJob(w);
+  const resets = w.c.now + HOUR;
+  const limit: FinishRequest = { result: { outcome: 'limit', limit: { window: 'five_hour', resets_at: resets, tech: 'five_hour limit' }, detail: 'limit' } };
+  w.finish(first, limit);
+  w.c.now = resets + MINUTE;
+  const second = must(w.claim());
+  assert.notEqual(second.id, first.id);
+  assert.equal(w.openPhase()[0].cause_code, 'split_waiting');
+  const under = snapshot(w);
+  w.c.tick(MINUTE);
+  finishAgain(w, first.id, limit);
+  assert.equal(w.openPhase()[0].cause_code, 'split_waiting', 'the old limit is not written over the split that is under way');
+  assert.equal(snapshot(w), under);
+  finishAgain(w, first.id, ok(answer(two())));
+  assert.equal(snapshot(w), under, 'nor is an answer taken from a job that has ended');
+
+  // The newer job still counts, once: a refusal asks one question, however often it is finished.
+  const no = ok({ can_split: false, reason: 'No.', children: [] });
+  w.finish(second, no);
+  assert.equal(w.questions().length, 1);
+  const asked = snapshot(w);
+  w.c.tick(MINUTE);
+  finishAgain(w, second.id, no);
+  assert.equal(snapshot(w), asked);
 });
 
 test('a failure of the machine writes a wait of five minutes, asks nothing and counts for nothing', (t) => {
