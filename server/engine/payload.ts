@@ -14,6 +14,25 @@ export const REVIEW_MAX_USD = 2;
 export const BUILD_MAX_SECONDS = 30 * 60;
 export const REVIEW_MAX_SECONDS = 10 * 60;
 export const DEFAULT_CHECK_TIMEOUT_S = 600;
+
+/**
+ * Reads a project's check_config. Text that is not JSON, or not an object, gives no whole-suite commands and the default
+ * timeout. A `full` item is plain text (which expects exit 0) or `{cmd, expect}`; anything else is left out. The timeout
+ * counts only as a number above 0.
+ */
+export function readCheckConfig(json: string): { full: CheckSpec[]; timeout_s: number } {
+  let config: { full?: unknown; timeout_s?: unknown } = {};
+  try { const parsed = JSON.parse(json) as unknown; if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) config = parsed as typeof config; } catch { /* no usable config */ }
+  const full: CheckSpec[] = [];
+  for (const item of Array.isArray(config.full) ? config.full as unknown[] : []) {
+    if (typeof item === 'string' && item.trim()) full.push({ cmd: item, expect: 'exit0' });
+    else if (item && typeof item === 'object' && typeof (item as CheckSpec).cmd === 'string' && (item as CheckSpec).cmd.trim()) {
+      const { cmd, expect } = item as { cmd: string; expect?: unknown };
+      full.push({ cmd, expect: typeof expect === 'string' && expect ? expect : 'exit0' });
+    }
+  }
+  return { full, timeout_s: typeof config.timeout_s === 'number' && config.timeout_s > 0 ? config.timeout_s : DEFAULT_CHECK_TIMEOUT_S };
+}
 /** Where a project's tests are, in the globs of shared/guard.ts (`*` crosses folders). */
 export const DEFAULT_TEST_GLOBS = ['test/*', 'tests/*', '*/test/*', '*/tests/*', 'dev/tests/*', '*.test.*', '*.spec.*', '*_test.*'];
 /** How much of the last failure the next engineer is told, and how much when broken change rules are part of it. */
@@ -108,11 +127,10 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
     return p;
   }
   if (kind === 'checks') {
-    const timeout = (JSON.parse(project.check_config) as { timeout_s?: number }).timeout_s;
     // The project's own test paths add to the usual ones and never replace them.
     const tests = storedPaths(project.test_paths);
     const p: ChecksPayload = {
-      kind, ...base, base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', timeout_s: timeout && timeout > 0 ? timeout : DEFAULT_CHECK_TIMEOUT_S,
+      kind, ...base, base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', timeout_s: readCheckConfig(project.check_config).timeout_s,
       ownerOnlyGlobs: storedPaths(project.owner_only_paths), protectedGlobs: storedPaths(project.protected_paths),
       testGlobs: Array.isArray(tests) ? [...DEFAULT_TEST_GLOBS, ...tests] : tests, appendOnlyGlobs: storedPaths(project.append_only_paths),
       allowPaths: storedPaths(task.allow_paths), ownerAllowPaths: storedPaths(task.owner_allow_paths),

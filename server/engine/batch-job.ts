@@ -1,29 +1,13 @@
 // Hands the whole-suite run of a project's main line to a machine, and records what it found. The decisions are in
 // batch.ts (when a run is due, what red and green do); this file is the job that carries a run to a machine and back.
-import type { BatchPayload, CheckSpec, ProjectInfo } from '../../shared/runner-api.ts';
+import type { BatchPayload, ProjectInfo } from '../../shared/runner-api.ts';
 import type { BatchResult } from '../../shared/runner-api.ts';
 import { applyBatchResult, isBatchDue, startBatch } from './batch.ts';
 import type { BatchOutcome } from './batch.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
-import { DEFAULT_CHECK_TIMEOUT_S } from './payload.ts';
-
-/** The `full` list of a project's check_config: `{cmd, expect}` or plain text (which expects exit 0). Anything else is left out. */
-export function fullChecks(checkConfig: string): { checks: CheckSpec[]; timeout_s: number } {
-  let config: { full?: unknown; timeout_s?: unknown } = {};
-  try { const parsed = JSON.parse(checkConfig) as unknown; if (parsed && typeof parsed === 'object') config = parsed as typeof config; } catch { /* no usable config: no full run */ }
-  const checks: CheckSpec[] = [];
-  for (const item of Array.isArray(config.full) ? config.full as unknown[] : []) {
-    if (typeof item === 'string' && item.trim()) checks.push({ cmd: item, expect: 'exit0' });
-    else if (item && typeof item === 'object' && typeof (item as CheckSpec).cmd === 'string' && (item as CheckSpec).cmd.trim()) {
-      const { cmd, expect } = item as { cmd: string; expect?: unknown };
-      checks.push({ cmd, expect: typeof expect === 'string' && expect ? expect : 'exit0' });
-    }
-  }
-  const timeout = typeof config.timeout_s === 'number' && config.timeout_s > 0 ? config.timeout_s : DEFAULT_CHECK_TIMEOUT_S;
-  return { checks, timeout_s: timeout };
-}
+import { readCheckConfig } from './payload.ts';
 
 /**
  * A run whose job is gone (the lease ran out: the machine stopped or crashed) has no one to report it. It is closed with
@@ -46,7 +30,7 @@ export function takeBatch(ctx: EngineContext, _ob: Outbox, machine: { id: string
   const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.check_config FROM projects p JOIN loops l ON l.project_id = p.id
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as unknown as (ProjectInfo & { check_config: string })[];
   for (const p of projects) {
-    const { checks, timeout_s } = fullChecks(p.check_config);
+    const { full: checks, timeout_s } = readCheckConfig(p.check_config);
     if (!checks.length || !isBatchDue(db, p.id, now)) continue;
     const latest = db.prepare("SELECT merged_sha FROM tasks WHERE project_id=? AND stage='merged' AND merged_at IS NOT NULL AND merged_sha IS NOT NULL ORDER BY merged_at DESC, seq DESC LIMIT 1")
       .get(p.id) as { merged_sha: string } | undefined;
