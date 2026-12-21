@@ -32,7 +32,6 @@ const TASK_TITLE_MAX = 120;
 /** A new task in triage waits for the product manager; the wait ends when the product manager takes it. */
 export const WAITING_PM: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_pm', params: {} } };
 
-const note = (code: string, tech: string, plain: string) => ({ code, tech, plain });
 
 // ---------- reading ----------
 
@@ -264,7 +263,7 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
     return change(c, () => {
       db.prepare('INSERT INTO goals (id, project_id, rank, title, created_at) VALUES (?,?,?,?,?)').run(id, projectId(db, body.project), nextRank(db), title, ctx.now());
       const changeId = record(db, { ...by(c), table: 'goals', rowId: id, before: null, after: readGoal(db, id) });
-      return { id, changeId, note: note('goal_added', `goal ${id} added`, 'Goal added.') };
+      return { id, changeId, note: words('goal_added', { id }) };
     }, 'plan', 201);
   });
 
@@ -274,10 +273,10 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
     return change(c, () => {
       openGoal(db, id);
       const before = readGoal(db, id)!;
-      if (before.title === title) return { changeId: null, note: note('goal_same_name', `goal ${id} already has that title`, 'The goal already has that name.') };
+      if (before.title === title) return { changeId: null, note: words('goal_same_name', { id }) };
       db.prepare('UPDATE goals SET title=? WHERE id=?').run(title, id);
       const changeId = record(db, { ...by(c), table: 'goals', rowId: id, before, after: readGoal(db, id) });
-      return { changeId, note: note('goal_renamed', `goal ${id} renamed`, 'Goal renamed.') };
+      return { changeId, note: words('goal_renamed', { id }) };
     });
   });
 
@@ -296,7 +295,7 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const other = seen[at + (dir === 'up' ? -1 : 1)];
       if (!other) {
         const end = dir === 'up' ? 'first' : 'last';
-        return { changeId: null, note: note('goal_at_end', `goal ${id} is already ${end}`, `This goal is already ${end}.`) };
+        return { changeId: null, note: words('goal_at_end', { id, end }) };
       }
       const order = all.map((g) => g.id);
       const a = order.indexOf(id), b = order.indexOf(other.id);
@@ -307,7 +306,7 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const before = readRanks(db, ids)!;
       writeRanks(db, Object.fromEntries(moved.map((m) => [m.goal, m.rank])));
       const changeId = record(db, { ...by(c), table: 'goal_order', rowId: ids, before, after: readRanks(db, ids) });
-      return { changeId, note: note('goal_moved', `goal ${id} moved ${dir}`, `Goal moved ${dir}.`) };
+      return { changeId, note: words('goal_moved', { id, dir }) };
     });
   });
 
@@ -319,7 +318,7 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       if (!readyInOrder(db, scope).some((t) => t.id === id)) throw refusal(409, 'plan_not_queued');
       const before = readPin(db, id)!;
       const { top } = db.prepare("SELECT coalesce(max(queue_pin), 0) AS top FROM tasks WHERE stage='ready' AND id<>?").get(id) as { top: number };
-      if (Number(before.queue_pin) > top) return { changeId: null, note: note('task_already_top', `${id} already has the highest queue_pin`, 'You already moved this one ahead. Repairs, Critical tasks, your goals and priority still come first.') };
+      if (Number(before.queue_pin) > top) return { changeId: null, note: words('task_already_top', { id }) };
       db.prepare('UPDATE tasks SET queue_pin=?, updated_at=? WHERE id=?').run(top + 1, ctx.now(), id);
       const changeId = record(db, { ...by(c), table: 'tasks', rowId: id, before, after: readPin(db, id) });
       // The pin only orders tasks of the same goal and priority, so say where it really landed.
@@ -327,8 +326,8 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       return {
         changeId,
         note: place === 1
-          ? note('task_top', `${id} queue_pin ${top + 1}: now first`, 'It is now first in the queue.')
-          : note('task_top_of_group', `${id} queue_pin ${top + 1}: place ${place}, behind repair, critical, goal rank or priority`, `It is now number ${place} in the queue. Repairs, Critical tasks, your goals and priority still come first.`),
+          ? words('task_top', { id, pin: top + 1 })
+          : words('task_top_of_group', { id, pin: top + 1, place }),
       };
     }, 'tasks');
   });
@@ -357,7 +356,7 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const changeId = record(db, { ...by(c), table: 'idea_shape', rowId: id, before, after: readShape(db, id) });
       return {
         changeId,
-        note: note('idea_shaping', `idea ${id} shaping as ${taskId} (triage)`, 'The product manager is shaping it: it gets a size, a risk level and its checks, then joins the queue.'),
+        note: words('idea_shaping', { id, taskId }),
       };
     }, 'tasks');
   });
@@ -369,7 +368,7 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const before = readIdeaState(db, id);
       db.prepare("UPDATE ideas SET state='dropped' WHERE id=?").run(id);
       const changeId = record(db, { ...by(c), table: 'ideas', rowId: id, before, after: readIdeaState(db, id) });
-      return { changeId, note: note('idea_dropped', `idea ${id} dropped`, 'Idea dropped.') };
+      return { changeId, note: words('idea_dropped', { id }) };
     });
   });
 }
