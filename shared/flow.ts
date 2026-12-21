@@ -8,7 +8,8 @@
 // one (`canSplit`, see server/engine/split.ts), else held with a question. Prototype projects skip the review.
 //
 // Left for later tasks, deliberately (nothing here pretends to do them):
-// - TODO any -> held / back on the owner's Stop, Undo and an answered question (KL-028 and the undo routes).
+// - TODO held -> ready on an answered question (KL-028). The owner's Stop is done (`owner_stop`: ready, building, tests,
+//   review or merging -> held, no question); its Undo is the tasks table's whole-row Undo (server/engine/task-undo.ts).
 // - TODO merged -> ready on a revert after a red batch (KL-018, KL-019).
 import type { WordParams } from './words.ts';
 import type { BuildResult, ChecksResult, JobKind, MergeResult, ProjectStage, ReviewResult, ReviewVerdict, Tier } from './runner-api.ts';
@@ -49,6 +50,8 @@ export type FlowEvent =
   | { type: 'merge_done'; result: MergeResult }
   /** The runner said it could not do the job at all (its own failure, not the change's). */
   | { type: 'job_failed'; error: string }
+  /** The owner pressed Stop (POST /api/tasks/:id/stop): the task is held with no question, and nothing starts it until the owner says so. */
+  | { type: 'owner_stop' }
   /** The lease ran out: the machine stopped answering. `since` and `machineName` are for the words. */
   | { type: 'lease_lost'; machine?: string; machineName?: string; since?: string; lease?: string };
 
@@ -99,6 +102,8 @@ export const branchName = (taskId: string, n: number) => `loop/${taskId}-a${n}`;
 
 const waitingStart: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } };
 const RUNNING: readonly Stage[] = ['building', 'tests', 'review', 'merging'];
+/** Where the owner's Stop applies: waiting for its turn, or started and not yet ended. */
+export const STOPPABLE: readonly Stage[] = ['ready', ...RUNNING];
 
 interface Ended {
   outcome: Outcome; code: string; params: WordParams;
@@ -177,6 +182,18 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
       attemptCreate: { id: event.attemptId, n: event.n, machineId: event.machineId, personId: event.personId, tier, branch: branchName(task.id, event.n) },
       task: { assignReason: reason, ...(event.personId ? { assigneePersonId: event.personId } : {}) },
     };
+  }
+  if (event.type === 'owner_stop') {
+    if (!STOPPABLE.includes(task.stage)) return null;
+    // The owner decided, so nobody is asked: no question, a held phase whose cause says who stopped it. The open attempt, if
+    // any, ends as stopped and is not counted (the same outcome as a build the owner aborted).
+    const t: Transition = {
+      stage: 'held', jobs: [], phase: { phase: 'held', cause: { code: 'held_stopped', params: {} } },
+      events: [{ kind: 'moved', text: { code: 'task_stopped', params: { from: task.stage, ...(attempt ? { n: attempt.n } : {}) } }, data: { from: task.stage, to: 'held', by: 'owner', ...(attempt ? { attempt: attempt.n } : {}) } }],
+      task: {},
+    };
+    if (attempt) t.attemptEnd = { outcome: 'stopped', counted: false, fail: { code: 'stopped', params: { n: attempt.n, by: 'the owner' } } };
+    return t;
   }
   if (!attempt) return null;
 

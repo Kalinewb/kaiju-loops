@@ -89,7 +89,7 @@ export function ensureWaiting(db: DatabaseSync, task: TaskRow): void {
 }
 
 /** Writes one line of a task's history, with its three texts. */
-export function eventRow(db: DatabaseSync, o: { at: number; projectId: string; taskId: string; actorKind: 'runner' | 'system'; actorId: string | null; kind: string; text: Cause; data: object }): void {
+export function eventRow(db: DatabaseSync, o: { at: number; projectId: string; taskId: string; actorKind: 'runner' | 'system' | 'owner'; actorId: string | null; kind: string; text: Cause; data: object }): void {
   const [code, tech, plain, by] = tp(o.text);
   db.prepare('INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(randomUUID(), o.at, o.projectId, o.taskId, o.actorKind, o.actorId, o.kind, code, tech, plain, by, JSON.stringify(o.data));
@@ -117,7 +117,10 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   const project = db.prepare('SELECT id, key, stage, machine_id FROM projects WHERE id=?').get(before.project_id) as { id: string; key: string; stage: ProjectStage; machine_id: string | null };
   const loop = db.prepare('SELECT max_attempts FROM loops WHERE project_id=?').get(project.id) as { max_attempts: number } | undefined;
   let attempt: AttemptRow | null = null;
-  if (event.type !== 'claim') {
+  if (event.type === 'owner_stop') {
+    // The owner's Stop fits a task with no attempt (ready) as well as one with an open attempt.
+    attempt = db.prepare('SELECT id, n, machine_id, ended_at, files_changed, review_verdict FROM attempts WHERE task_id=? AND ended_at IS NULL ORDER BY n DESC LIMIT 1').get(taskId) as AttemptRow | undefined ?? null;
+  } else if (event.type !== 'claim') {
     attempt = (attemptId
       ? db.prepare('SELECT id, n, machine_id, ended_at, files_changed, review_verdict FROM attempts WHERE id=?').get(attemptId)
       : db.prepare('SELECT id, n, machine_id, ended_at, files_changed, review_verdict FROM attempts WHERE task_id=? AND ended_at IS NULL ORDER BY n DESC LIMIT 1').get(taskId)) as AttemptRow | undefined ?? null;
@@ -172,7 +175,8 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
       t.task.mergedSha ? now : null, t.task.mergedSha ?? null, rc, rt, rp, rb, taskId);
 
   for (const e of t.events) {
-    eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: event.type === 'lease_lost' ? 'system' : 'runner', actorId: event.type === 'lease_lost' ? null : machineId, kind: e.kind, text: e.text, data: e.data });
+    const byOwner = event.type === 'owner_stop';
+    eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: byOwner ? 'owner' : event.type === 'lease_lost' ? 'system' : 'runner', actorId: byOwner || event.type === 'lease_lost' ? null : machineId, kind: e.kind, text: e.text, data: e.data });
   }
   if (t.question) writeQuestion(db, { projectId: before.project_id, taskId, question: t.question, now });
   for (const j of t.jobs) {
@@ -184,7 +188,8 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   }
 
   const after = getTask(db, taskId)!;
-  record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before: before as Record<string, unknown>, after: after as Record<string, unknown> });
+  // The owner's Stop writes its own Undo line (server/routes/task-stop.ts): the one that puts the task back to ready.
+  if (event.type !== 'owner_stop') record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before: before as Record<string, unknown>, after: after as Record<string, unknown> });
   // A review that passed hands its follow-up findings to the product manager, in the same transaction.
   if (event.type === 'review_done' && t.stage === 'merging' && event.result.verdict) createFollowUpTasks(db, before, event.result.verdict, now);
   ob.add('tasks', project.key);

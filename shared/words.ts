@@ -312,6 +312,20 @@ const T = {
     plain: () => 'On hold until you answer or decide. Nothing runs on it meanwhile.',
   },
 
+  // The owner stopped the task (POST /api/tasks/:id/stop): the wait it is in, and the line in its history. tech: none.  plain: none.
+  held_stopped: {
+    tech: () => 'held: stopped by the owner; nothing starts it again until the owner says so',
+    plain: () => 'You stopped this task. Nothing starts it again until you say so.',
+  },
+  // tech: from (stage key), n (attempt, when one was running).  plain: from (stage key, shown by its plain name).
+  task_stopped: {
+    tech: (p) => `stopped by the owner while in stage ${text(p.from, 'unknown')}${count(p.n) === undefined ? '' : `; attempt ${count(p.n)} ended as stopped, not counted`}; held`,
+    plain: (p) => {
+      const from = TASK_PLACE[text(p.from, '')];
+      return from ? `You stopped this task. It was ${from} and is now on hold.` : 'You stopped this task. It is now on hold.';
+    },
+  },
+
   // ---------- what is happening to a task on the board (GET /api/now) ----------
   // tech: n, minutes.  plain: minutes.
   status_building: {
@@ -603,6 +617,10 @@ const T = {
   assign_task_ended: { tech: () => 'assign refused: the task stage is merged or dropped', plain: () => 'This task is already finished or dropped, so nobody can be given it. Nothing was changed.' },
   assign_person_elsewhere: { tech: () => "assign refused: the person is not working on the task's project", plain: () => "That person does not work on this task's project. Choose someone from this project. Nothing was changed." },
   assign_no_choice: { tech: () => 'assign refused: to is missing, empty, or names no person', plain: () => 'Choose who has this task: the lead, you, or a person from its project. Nothing was changed.' },
+  // ---------- the owner's Stop on a task (server/routes/task-stop.ts); a task that is not there is refusal_task_gone ----------
+  stop_task_ended: { tech: () => 'stop refused: the task stage is merged or dropped', plain: () => 'This task is already finished or dropped, so there is nothing to stop. Nothing was changed.' },
+  stop_task_held: { tech: () => 'stop refused: the task is already held', plain: () => 'This task is already on hold, so there is nothing to stop. Nothing was changed.' },
+  stop_task_shaping: { tech: () => 'stop refused: the task is in triage, nothing runs on it', plain: () => 'This task is still being shaped, so nothing is running on it. Change it or drop it instead. Nothing was changed.' },
   // ---------- feedback and idea refusals (server/routes/feedback.ts) ----------
   // tech: none.  plain: max for the two limits.
   feedback_no_idea: { tech: () => 'idea refused: text is missing or empty', plain: () => 'Write what should be built or fixed, then press "Add" again. Nothing was saved.' },
@@ -670,7 +688,7 @@ export const WORD_CODES = Object.keys(T) as WordCode[];
 /** The codes that explain why an attempt did not merge: the same names as `attempts.outcome`, without `merged`. */
 export const ATTEMPT_FAILURE_CODES = ['checks_failed', 'review_blocked', 'guard_blocked', 'conflict', 'needs_you', 'stopped', 'lost', 'limit', 'env_failed', 'requeued_red'] as const satisfies readonly WordCode[];
 /** The codes that say why something waits: the same names as the waiting phases, plus asleep and held, plus the five that name their own reason. */
-export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'waiting_pace', 'waiting_machine', 'waiting_reader', 'waiting_retry', 'waiting_pm', 'waiting_triage', 'triage_stopped', 'triage_machine_stopped', 'split_waiting', 'split_machine_stopped'] as const satisfies readonly WordCode[];
+export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'held_stopped', 'waiting_pace', 'waiting_machine', 'waiting_reader', 'waiting_retry', 'waiting_pm', 'waiting_triage', 'triage_stopped', 'triage_machine_stopped', 'split_waiting', 'split_machine_stopped'] as const satisfies readonly WordCode[];
 /** The codes of the split step: the wait, the event, why an answer was refused, and the question when it cannot be split. */
 export const SPLIT_CODES = ['split_waiting', 'split_machine_stopped', 'split_done', 'split_unreadable', 'split_declined', 'split_count', 'split_part_title', 'split_part_checks', 'split_part_files', 'split_overlap', 'split_failed', 'question_cannot_split'] as const satisfies readonly WordCode[];
 export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished'] as const satisfies readonly WordCode[];
@@ -727,6 +745,9 @@ export const FEEDBACK_REFUSAL_CODES = ['feedback_no_idea', 'feedback_idea_too_lo
 
 /** The four reasons the task detail and "Assigned to" routes refuse. */
 export const ASSIGN_REFUSAL_CODES = ['refusal_task_gone', 'assign_task_ended', 'assign_person_elsewhere', 'assign_no_choice'] as const satisfies readonly WordCode[];
+
+/** The four reasons the owner's Stop on a task refuses. */
+export const STOP_REFUSAL_CODES = ['refusal_task_gone', 'stop_task_ended', 'stop_task_held', 'stop_task_shaping'] as const satisfies readonly WordCode[];
 
 /** The three reasons the loops routes refuse a start or an Undo. */
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly WordCode[];
