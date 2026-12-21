@@ -3,8 +3,8 @@
 // verdict when asked, and can report cost and tokens or simulate a limit, an error or a timeout.
 //
 // The script is JSON, found (first match wins) in the run's environment (`VIBMNGR_FAKE_SCRIPT`), then in the prompt
-// as a line `FAKE-SCRIPT: {...}`. It is either one script, or `{ "build": {...}, "review": {...} }` to script both
-// roles. With no script a build writes one file and commits it, and a review passes.
+// as a line `FAKE-SCRIPT: {...}`. It is either one script, or `{ "build": {...}, "review": {...}, "triage": {...} }` to script the
+// roles. A triage run (recognised by the `decision` property of its schema) answers without writing anything. With no script a build writes one file and commits it, and a review passes.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import type { ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Usage } from './types.ts';
@@ -16,6 +16,8 @@ export interface FakeScript {
   commit?: string | false;
   /** What a review says. */
   verdict?: { pass: boolean; summary?: string; findings?: { severity: 'blocking' | 'follow_up'; text: string; path?: string }[] };
+  /** What a triage run (the product manager's answer) says. Without it, a triage answers "now" with one check. */
+  triage?: Record<string, unknown>;
   /** A build that cannot go on without the owner. */
   needsYou?: string;
   /** End in this state instead of ok. `limit` uses `limit`. */
@@ -26,10 +28,22 @@ export interface FakeScript {
   /** Wait this long before answering. */
   delayMs?: number;
 }
-interface Scripts { build?: FakeScript; review?: FakeScript }
+interface Scripts { build?: FakeScript; review?: FakeScript; triage?: FakeScript }
 
 const MARK = 'FAKE-SCRIPT:';
 const DEFAULT_USAGE: Usage = { tokensIn: 1200, tokensOut: 340, tokensCache: 80, costUsd: 0.0123, costEstimated: false };
+
+/** The product manager's schema is the only one with a `decision` property. */
+function isTriage(schema: unknown): boolean {
+  const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  return !!props && typeof props === 'object' && 'decision' in props;
+}
+
+const DEFAULT_TRIAGE = {
+  decision: 'now', size: 'S', risk: 'low', priority: 'medium',
+  priority_reason: 'The fake provider puts every task in the queue.',
+  checks: [{ cmd: 'true', expect: 'exit0' }], files: [] as string[],
+};
 
 /** Reads the script for this run. A script that is not valid JSON is an error the run reports, not a crash. */
 export function readScript(run: Pick<RoleRun, 'env' | 'prompt' | 'output'>): FakeScript | { problem: string } {
@@ -40,8 +54,12 @@ export function readScript(run: Pick<RoleRun, 'env' | 'prompt' | 'output'>): Fak
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { problem: 'The fake script must be a JSON object.' };
   const both = parsed as Scripts & FakeScript;
   const title = (run.output?.schema as { title?: string } | undefined)?.title;
-  const role: 'build' | 'review' = title === 'review' ? 'review' : 'build';
-  return (both[role] ?? (both.build || both.review ? {} : both)) as FakeScript;
+  const role: 'build' | 'review' | 'triage' = isTriage(run.output?.schema) ? 'triage' : title === 'review' ? 'review' : 'build';
+  if (!both.build && !both.review) return both; // one script; its `triage` field is the answer
+  if (role !== 'triage') return (both[role] ?? {}) as FakeScript;
+  // In the {build, review} form the `triage` key is a script of its own, or the answer itself.
+  const t = both.triage as (FakeScript & { decision?: unknown }) | undefined;
+  return (t && typeof t === 'object' ? ('decision' in t ? { triage: t as Record<string, unknown> } : t) : {}) as FakeScript;
 }
 
 function run(command: string, args: string[], r: RoleRun): Promise<{ code: number | null; out: string }> {
@@ -91,6 +109,12 @@ export const fakeAdapter: ProviderAdapter = {
     if (script.state && script.state !== 'ok') {
       r.log(`fake provider: ending in state ${script.state}\n`);
       return done(script.state, { text: script.text ?? `fake ${script.state}`, exitCode: script.state === 'error' ? 1 : undefined }, usage);
+    }
+
+    if (isTriage(r.output?.schema)) {
+      const structured = script.triage ?? DEFAULT_TRIAGE;
+      r.log('fake triage: answered\n');
+      return done('ok', { text: script.text ?? String(structured.priority_reason ?? ''), structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
     }
 
     const title = (r.output?.schema as { title?: string } | undefined)?.title;
