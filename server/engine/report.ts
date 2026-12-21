@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FlowEvent } from '../../shared/flow.ts';
-import { SAFE_ID, parseEvent, parseResult } from '../../shared/runner-api.ts';
+import { MAX_LOG_CHUNK, SAFE_ID, parseEvent, parseResult } from '../../shared/runner-api.ts';
 import type { BuildResult, ChecksResult, FinishRequest, FinishResponse, JobKind, MergeResult, ReviewResult, RoleJobResult, RunnerEvent } from '../../shared/runner-api.ts';
 import { HttpError } from '../http/errors.ts';
 import { applyEvent, inTransaction } from './apply.ts';
@@ -15,7 +15,7 @@ import { finishTriage } from './triage.ts';
 
 /** The most one job's log may hold, and the most one request may add. */
 export const MAX_LOG_BYTES = 20 * 1024 * 1024;
-export const MAX_LOG_CHUNK = 1024 * 1024;
+export { MAX_LOG_CHUNK };
 
 /** The job, if it is this machine's. Any other machine gets the same answer as for a job that is not there. */
 export function ownJob(db: DatabaseSync, machineId: string, jobId: string): JobRow {

@@ -14,6 +14,8 @@ export type ProjectStage = 'prototype' | 'development' | 'maintained';
 /** How often the runner calls heartbeat, and how long a lease lasts without one. */
 export const HEARTBEAT_SECONDS = 15;
 export const LEASE_SECONDS = 120;
+/** The most bytes of job log one piece may hold. The runner cuts to it, the server refuses more (413). */
+export const MAX_LOG_CHUNK = 1024 * 1024;
 
 // ---------- join ----------
 /** POST /api/runner/join (no token): the one-time code from "Add a machine". */

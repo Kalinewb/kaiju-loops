@@ -3,6 +3,7 @@
 // The token is only ever sent as a header; it is never written to the spool or to a log.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { MAX_LOG_CHUNK } from '../shared/runner-api.ts';
 import type {
   ClaimRequest, ClaimResponse, EventsResponse, FinishRequest, FinishResponse, HeartbeatResponse, HelloRequest, HelloResponse, JoinRequest, JoinResponse, LogResponse, RunnerEvent,
 } from '../shared/runner-api.ts';
@@ -81,8 +82,18 @@ export class RunnerClient {
   events(job: string, events: RunnerEvent[]): Promise<void> {
     return events.length ? this.report({ op: 'events', job, events }) : Promise.resolve();
   }
-  log(job: string, offset: number, text: string): Promise<void> {
-    return text ? this.report({ op: 'log', job, offset, text }) : Promise.resolve();
+  /** Sends log text in pieces of at most MAX_LOG_CHUNK bytes, in order. A piece the server refuses for good stops the rest. */
+  async log(job: string, offset: number, text: string): Promise<void> {
+    if (!text) return;
+    const bytes = Buffer.from(text, 'utf8');
+    let start = 0;
+    while (start < bytes.length) {
+      let end = Math.min(start + MAX_LOG_CHUNK, bytes.length);
+      // Never cut inside a multi-byte character: back up to where it starts (continuation bytes are 10xxxxxx).
+      while (end < bytes.length && end > start + 1 && (bytes[end]! & 0xc0) === 0x80) end--;
+      await this.report({ op: 'log', job, offset: offset + start, text: bytes.toString('utf8', start, end) });
+      start = end;
+    }
   }
   finish(job: string, body: FinishRequest): Promise<void> {
     return this.report({ op: 'finish', job, body });
