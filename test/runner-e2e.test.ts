@@ -14,6 +14,9 @@ import type { StreamMessage } from '../shared/api.ts';
 import { makeRemote, remoteMain, sh, tempDir } from './helpers/git.ts';
 import { addTask, all, one, seedProject } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
+import { registryOf } from '../runner/adapters/index.ts';
+import { fakeAdapter } from '../runner/adapters/fake.ts';
+import { SPLIT_SCHEMA } from '../server/engine/roles/split.ts';
 
 const CHECKS = [{ cmd: 'test -f built.txt', expect: 'exit0' }, { cmd: 'cat built.txt', expect: 'contains:built by the fake provider' }];
 const GOOD = { files: [{ path: 'built.txt', content: 'built by the fake provider\n' }], commit: 'Add built.txt', usage: { tokensIn: 900, tokensOut: 120, tokensCache: 40, costUsd: 0.42 } };
@@ -230,4 +233,35 @@ test('two ready tasks that touch different files both get built; one that overla
   assert.equal(await r2.claimOne(), null, 'N-2 overlaps N-1, so it is not given out');
   assert.equal(one<any>(w.s.db, "SELECT phase FROM phases WHERE task_id='N-2' AND ended_at IS NULL").phase, 'waiting_overlap');
   await first.done; await r2.stop();
+});
+
+test('a task that fails three builds is split by the product manager through a real runner, and both parts merge', async (t) => {
+  const w = await world({ body: script(BAD) }); t.after(w.close);
+  w.s.db.prepare("INSERT INTO providers (id, kind, name, models, created_at) VALUES ('v1','claude-code','Practice provider',?,?)")
+    .run(JSON.stringify([{ id: 'fake-strong', tier: 'strong', label: 'S' }]), Date.now());
+  w.s.db.prepare("INSERT INTO people (id, project_id, template, name, provider_id, model_tier, effort, working) VALUES ('pm1','p1','pm','Product manager','v1','strong','high',1)").run();
+  const kids = () => all<any>(w.s.db, "SELECT * FROM tasks WHERE parent_id='N-1' ORDER BY seq");
+  // The person's provider is Claude Code on paper; on this machine the fake adapter answers for that kind.
+  const seen: any[] = [];
+  const spy = { ...fakeAdapter, kind: 'claude-code', run: async (r: any) => { const res = await fakeAdapter.run(r); if (r.output?.schema?.properties?.can_split) seen.push({ access: r.access, schema: r.output.schema, dirty: sh(r.cwd, 'status', '--porcelain'), head: sh(r.cwd, 'rev-parse', 'HEAD'), res }); return res; } };
+  const runner = new Runner({ ...w.config, adapters: registryOf([fakeAdapter, spy]) });
+  runner.begin();
+  for (let i = 0; i < 1500 && !(kids().length === 2 && kids().every((k) => k.stage === 'merged')); i++) await new Promise((r) => setTimeout(r, 20));
+  await runner.stop();
+  assert.equal(task(w).stage, 'dropped'); assert.equal(all(w.s.db, 'SELECT 1 FROM questions').length, 0, 'no question was asked');
+  assert.equal(all(w.s.db, "SELECT 1 FROM phases WHERE task_id='N-1' AND phase='held' AND cause_code='split_waiting'").length, 1, 'the task held in split_waiting');
+  const job = one<any>(w.s.db, "SELECT * FROM jobs WHERE kind='role'");
+  assert.equal(job.state, 'done'); assert.equal(JSON.parse(job.payload).role_name, 'split'); assert.equal(seen.length, 1, 'one split run');
+  assert.deepEqual(seen[0].schema, SPLIT_SCHEMA); assert.notEqual(seen[0].access.mode, 'write', 'the split run may not write');
+  assert.equal(seen[0].dirty, '', 'no file was made in its worktree'); assert.equal(seen[0].head, w.remote.seed, 'no commit was made in it');
+  assert.equal(seen[0].res.structured.children.length, 2, 'the fake provider\'s default answer: two parts');
+  assert.equal(all(w.s.db, "SELECT 1 FROM attempts WHERE task_id='N-1'").length, 3, 'the split run made no attempt');
+  assert.equal(all(w.s.db, "SELECT 1 FROM events WHERE kind='split' AND task_id='N-1'").length, 1);
+  assert.deepEqual(kids().map((k) => [k.id, k.source, k.stage]), [['N-2', 'pm', 'merged'], ['N-3', 'pm', 'merged']]);
+  // The fake provider's default build names its file after the run, not after the part's planned files, so the proof is one new file per part.
+  const added = sh(w.remote.remote, 'diff', '--name-only', w.remote.seed, 'refs/heads/main').split('\n').filter(Boolean);
+  assert.equal(added.length, 2, 'each part put one file on the main line'); assert.ok(added.every((f) => /^fake-.*\.txt$/.test(f)), added.join());
+  assert.equal(sh(w.remote.remote, 'rev-list', '--count', `${w.remote.seed}..refs/heads/main`), '2', 'two commits, one for each part');
+  assert.deepEqual(all<any>(w.s.db, "SELECT outcome FROM attempts WHERE task_id<>'N-1'").map((a) => a.outcome), ['merged', 'merged']);
+  for (const p of all<any>(w.s.db, "SELECT * FROM phases WHERE phase LIKE 'waiting\\_%' ESCAPE '\\' OR phase='held'")) assert.ok(p.cause_code && p.cause_tech && p.cause_plain, `${p.phase} has its cause`);
 });
