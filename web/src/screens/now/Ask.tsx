@@ -87,6 +87,8 @@ export function Ask({ since }: { since: number }) {
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState('');
   const [saved, setSaved] = useState(false);
+  // The words of an idea taken back by Undo while the input held other words: shown under the input until put back.
+  const [back, setBack] = useState('');
   const [sending, once] = useOnce();
   const input = useRef<HTMLInputElement>(null);
   const openers = useRef<Partial<Record<AskQuestion, HTMLButtonElement | null>>>({});
@@ -102,9 +104,14 @@ export function Ask({ since }: { since: number }) {
       const { changeId } = await api.sendIdea({ text: sent });
       // Only what was sent is cleared away: other words in the input were not sent, so they stay and nothing says "Saved".
       if (typed.current !== idea) return;
-      write(''); setAsked(false); setNote(''); setShown(null); setSaved(true);
-      // Undo takes the idea back and puts the words back in the input, unless something new is already there.
-      if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); write(typed.current || sent); setSaved(false); }, 'Idea taken back.');
+      write(''); setAsked(false); setNote(''); setShown(null); setSaved(true); setBack('');
+      // Undo takes the idea back and puts the words back in the input. If other words are there, they stay and the idea's
+      // words wait on a line under the input (replacing any earlier one), so neither is lost.
+      if (changeId) offerUndo('Idea added.', async () => {
+        await undoChange(changeId);
+        if (typed.current.trim()) setBack(sent); else { write(sent); setBack(''); }
+        setSaved(false);
+      }, 'Idea taken back.');
     } catch (x) { setProblem((x as Error).message); }
   });
 
@@ -114,6 +121,7 @@ export function Ask({ since }: { since: number }) {
     const t = classifyTyped(text);
     setSaved(false); setProblem('');
     if (t.kind === 'empty') return;
+    if (t.kind !== 'idea') setBack('');
     if (t.kind === 'idea') { void addIdea(text); return; }
     setAsked(true);
     if (t.kind === 'question') { open(t.q); return; }
@@ -141,6 +149,12 @@ export function Ask({ since }: { since: number }) {
       {/* This button goes away once the idea is saved, so the keyboard moves to the input first. */}
       {asked && <Button onClick={() => { input.current?.focus(); void addIdea(text); }}>Add it as an idea</Button>}
       {saved && <p role="status">{IDEA_SAVED}</p>}
+      {back && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 [overflow-wrap:anywhere]">Your idea: {back}</p>
+          <Button onClick={() => { write(typed.current.trim() ? `${typed.current} ${back}` : back); setBack(''); input.current?.focus(); }}>Put it back</Button>
+        </div>
+      )}
       {shown && <Panel q={shown} since={since} onClose={close(shown)} />}
     </section>
   );
