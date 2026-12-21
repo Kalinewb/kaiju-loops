@@ -41,6 +41,16 @@ export async function runBatchJob(env: JobEnv, p: BatchPayload): Promise<BatchRe
   }
   if (!full) return notRun(missing);
   const commit = full;
+  // Only a commit of the remote main line says something about it: one that exists only in this clone (a merge a failed push
+  // left behind, an attempt branch) must not be tested as if it were. ensureClone has just fetched the main branch.
+  try {
+    const anc = await git(repo, ['merge-base', '--is-ancestor', commit, `refs/remotes/origin/${ref.main_branch}`], { allowFail: true });
+    if (anc.code === 1) return notRun(missing);
+    if (anc.code !== 0) throw new Error(anc.err.trim() || `git merge-base exit ${anc.code}`);
+  } catch (e) {
+    env.log(`${(e as Error).message}\n`);
+    return notRun('The project\'s repository could not be reached, so the tests were not run.');
+  }
 
   const dir = join(env.home.root, 'worktrees', safeName(ref.key), `batch-${randomUUID()}`);
   try {
