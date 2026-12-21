@@ -20,6 +20,7 @@ import { askRoutes } from './routes/ask.ts';
 import { insightsRoutes } from './routes/insights.ts';
 import { nowRoutes } from './routes/now.ts';
 import { planRoutes } from './routes/plan.ts';
+import { peopleRoutes } from './routes/people.ts';
 import { ruleRoutes } from './routes/rules.ts';
 import { loopRoutes } from './routes/loops.ts';
 import { taskRoutes } from './routes/tasks.ts';
@@ -101,6 +102,7 @@ export function createApp(o: AppOptions) {
   // ---------- the Plan screen: goals in order, the queue, ideas ----------
   planRoutes(app, engine);
   ruleRoutes(app, engine);
+  peopleRoutes(app, engine);
   projectRoutes(app, engine);
   loopRoutes(app, engine);
   machineRoutes(app, engine); // "Where the loops run": the machines, and the one-time line that adds one
