@@ -237,6 +237,11 @@ const T = {
     tech: (p) => `merged${p.sha ? ` ${text(p.sha, '').slice(0, 12)}` : ''}`,
     plain: () => 'Now part of the project.',
   },
+  // A task nobody will build any more. tech: none.  plain: none.
+  status_dropped: {
+    tech: () => 'dropped',
+    plain: () => 'This task was dropped. Nothing will be built for it.',
+  },
   // Put after a wait's cause. tech: minutes.  plain: minutes.
   status_lasted: {
     tech: (p) => `for ${lastedTech(p.minutes) || 'an unknown time'}`,

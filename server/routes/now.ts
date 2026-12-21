@@ -126,7 +126,7 @@ function statusOf(t: TaskRow, now: number, ahead = 0): Words {
   // These are not on the board, but the task's detail says them.
   if (t.stage === 'held') return say('held');
   if (t.stage === 'triage') return say('waiting_triage');
-  if (t.stage === 'dropped') return { tech: 'dropped', plain: 'This task was dropped. Nothing will be built for it.' };
+  if (t.stage === 'dropped') return say('status_dropped');
   if (t.stage === 'merged') return say('status_merged', { sha: t.merged_sha ?? undefined });
   if (t.stage === 'ready' && t.assignee_owner) return say('assign_owner');
   const minutes = minutesSince(t.phase_since ?? t.stage_since, now);
