@@ -14,7 +14,7 @@ import { applyEvent, ensureWaiting, getTask, inTransaction, setPhase } from './a
 import type { TaskRow } from './apply.ts';
 import { chooseAssignee } from './assign.ts';
 import type { Assignee } from './assign.ts';
-
+import { takeBatch } from './batch-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { providerHolds, showsHold as showsLimitHold, taskHold } from './hold.ts';
 import type { Hold, ProviderHold } from './hold.ts';
@@ -287,6 +287,9 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
   return null;
 }
 
+const queuedChecks = (db: DatabaseSync, machineId: string): boolean =>
+  db.prepare("SELECT 1 FROM jobs WHERE state='queued' AND machine_id=? AND kind='checks'").get(machineId) !== undefined;
+
 /** What a runner gets when it asks. One job at a time, already leased to it. */
 export function claimWork(ctx: EngineContext, machineId: string, req: ClaimRequest): ClaimedJob | null {
   return inTransaction(ctx, (ob) => {
@@ -294,9 +297,13 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     const machine = db.prepare('SELECT id, engineer_slots, test_slots FROM machines WHERE id=?').get(machineId) as MachineRow | undefined;
     if (!machine) return null;
     const engineerFree = req.free_engineer_slots > 0 && leasedCount(db, machineId, ['build', 'review', 'role']) < machine.engineer_slots;
-    const testFree = req.free_test_slots > 0 && leasedCount(db, machineId, ['checks']) < machine.test_slots;
+    const testFree = req.free_test_slots > 0 && leasedCount(db, machineId, ['checks', 'batch']) < machine.test_slots;
     let job: JobRow | null = takeQueued(ctx, ob, machineId, ['merge']);
-    if (!job && testFree) job = takeQueued(ctx, ob, machineId, ['checks']);
+    if (!job && testFree) {
+      job = takeQueued(ctx, ob, machineId, ['checks']);
+      // The whole suite on the main line waits for the tests of tasks: it is offered only when no checks job is queued.
+      if (!job && !queuedChecks(ctx.db, machineId)) job = takeBatch(ctx, ob, machine);
+    }
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
