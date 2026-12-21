@@ -50,6 +50,10 @@ const WORDS = {
     tech: () => 'red, no repair task: a repair merged after this run began, so the next run decides (one defect, one task)',
     plain: () => 'The tests still fail on the main line, but a repair was added while they ran, so the next run decides. Nothing needs you yet.',
   },
+  red_repair_open: {
+    tech: () => 'red, no new repair task: one repair task is already open',
+    plain: () => 'The tests still fail on the main line. A repair is already being worked on, so no second one was added.',
+  },
 } satisfies Record<string, { tech(p: Params): string; plain(p: Params): string }>;
 
 export type BatchCode = keyof typeof WORDS;
@@ -162,7 +166,8 @@ export function applyBatchResult(db: DatabaseSync, batchId: string, outcome: Bat
       .run(since, text.code, text.tech, text.plain, project.id);
     const repair = project.stage === 'development' ? createRepair(db, project, batch, failures, now) : undefined;
     const repairTaskId = repair && 'id' in repair ? repair.id : undefined;
-    const eventText = repair && 'skipped' in repair && repair.skipped === 'merged_during_run' ? batchWords('red_repair_merged') : text;
+    const skipped = repair && 'skipped' in repair ? repair.skipped : undefined;
+    const eventText = skipped === 'merged_during_run' ? batchWords('red_repair_merged') : skipped === 'open' ? batchWords('red_repair_open') : text;
     event(db, now, project.id, repairTaskId ?? null, 'red', eventText, { ...data, failing: failures.length });
     return { outcome: 'red', ...(repairTaskId ? { repairTaskId } : {}) };
   });

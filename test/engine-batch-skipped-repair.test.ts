@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyBatchResult, startBatch } from '../server/engine/batch.ts';
+import { applyBatchResult, batchWords, startBatch } from '../server/engine/batch.ts';
 import type { BatchFailure } from '../server/engine/batch.ts';
 import { setup } from './helpers/server.ts';
 import { T0, joinMachine, one, seedProject } from './helpers/engine.ts';
@@ -39,7 +39,7 @@ test('a red run with a repair merged during it says so, in both wordings', (t) =
   assert.ok(p.red_plain && p.red_plain !== ev.text_plain);
 });
 
-test('a red run with a repair task still open keeps the ordinary red text', (t) => {
+test('a red run with a repair task still open names the open repair in the event', (t) => {
   const w = world(); t.after(w.s.close);
   const id = startBatch(w.s.db, 'p1', 'sha-old', T0 + 10_000)!;
   const r = w.red(id, T0 + 30_000);
@@ -47,8 +47,13 @@ test('a red run with a repair task still open keeps the ordinary red text', (t) 
   const ev = w.lastEvent();
   const p = w.project();
   assert.equal(ev.task_id, null);
+  assert.equal(ev.text_code, 'red_repair_open');
   assert.notEqual(ev.text_code, 'red_repair_merged');
-  assert.equal(ev.text_code, p.red_code);
-  assert.equal(ev.text_plain, p.red_plain);
-  assert.equal(ev.text_tech, p.red_tech);
+  assert.notEqual(ev.text_code, p.red_code);
+  assert.equal(ev.text_tech, batchWords('red_repair_open').tech);
+  assert.equal(ev.text_plain, batchWords('red_repair_open').plain);
+  assert.notEqual(ev.text_tech, p.red_tech);
+  assert.notEqual(ev.text_plain, p.red_plain);
+  assert.ok(p.red_code && p.red_tech && p.red_plain);
+  assert.equal(w.s.db.prepare("SELECT count(*) c FROM tasks WHERE kind='repair'").get()!.c, 1);
 });
