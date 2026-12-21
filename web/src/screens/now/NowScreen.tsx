@@ -87,6 +87,13 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
       else toast(reply.note.plain);
     } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); }
   });
+  const assign = (value: string) => once(async () => {
+    try {
+      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/assign`, { to: value });
+      if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
+      else toast(reply.note.plain);
+    } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); } // Refused: the choice goes back to what the server holds.
+  });
   const feedback = (verdict: 'good' | 'bad') => once(async () => {
     try {
       const { reply, changeId } = await api.sendFeedback({ verdict, about: { kind: 'task', id } }) as { reply: { text: string }; changeId: string | undefined };
@@ -94,8 +101,13 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
       else toast(reply.text);
     } catch (x) { toast((x as Error).message, { tone: 'bad' }); }
   });
-  // "Move to top" only reorders the ready tasks.
-  return <Detail task={data} onClose={onClose} onFeedback={feedback} {...(data.stage === 'ready' ? { onTop: () => { void top(); } } : {})} />;
+  // Nobody can be given a merged or dropped task, and "Move to top" only reorders the ready ones.
+  const ended = data.stage === 'merged' || data.stage === 'dropped';
+  return (
+    <Detail task={data} onClose={onClose} onFeedback={feedback}
+      {...(ended ? {} : { onAssign: (to: string) => { void assign(to); } })}
+      {...(data.stage === 'ready' ? { onTop: () => { void top(); } } : {})} />
+  );
 }
 
 export function NowScreen() {
