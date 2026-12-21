@@ -14,6 +14,8 @@ export class Unreachable extends Error {}
 export class ApiError extends Error {
   status: number;
   extra: Record<string, unknown>;
+  /** Set by `log`: how many bytes of the text were taken before this refusal. */
+  taken?: number;
   constructor(status: number, message: string, extra: Record<string, unknown> = {}) { super(message); this.status = status; this.extra = extra; }
 }
 
@@ -82,18 +84,27 @@ export class RunnerClient {
   events(job: string, events: RunnerEvent[]): Promise<void> {
     return events.length ? this.report({ op: 'events', job, events }) : Promise.resolve();
   }
-  /** Sends log text in pieces of at most MAX_LOG_CHUNK bytes, in order. A piece the server refuses for good stops the rest. */
-  async log(job: string, offset: number, text: string): Promise<void> {
-    if (!text) return;
+  /**
+   * Sends log text in pieces of at most MAX_LOG_CHUNK bytes, in order, and returns how many bytes were taken: sent, or kept in the spool.
+   * A piece the server refuses for good stops the rest and is thrown, with the bytes taken before it in `taken` on the error.
+   */
+  async log(job: string, offset: number, text: string): Promise<number> {
+    if (!text) return 0;
     const bytes = Buffer.from(text, 'utf8');
     let start = 0;
     while (start < bytes.length) {
       let end = Math.min(start + MAX_LOG_CHUNK, bytes.length);
       // Never cut inside a multi-byte character: back up to where it starts (continuation bytes are 10xxxxxx).
       while (end < bytes.length && end > start + 1 && (bytes[end]! & 0xc0) === 0x80) end--;
-      await this.report({ op: 'log', job, offset: offset + start, text: bytes.toString('utf8', start, end) });
+      try {
+        await this.report({ op: 'log', job, offset: offset + start, text: bytes.toString('utf8', start, end) });
+      } catch (e) {
+        if (e instanceof Error) (e as ApiError).taken = start;
+        throw e;
+      }
       start = end;
     }
+    return bytes.length;
   }
   finish(job: string, body: FinishRequest): Promise<void> {
     return this.report({ op: 'finish', job, body });

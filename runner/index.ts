@@ -14,7 +14,7 @@ import { runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
 import { redact, redactDeep, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
-import { HEARTBEAT_SECONDS } from '../shared/runner-api.ts';
+import { HEARTBEAT_SECONDS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
 import type { ClaimedJob, FinishRequest, HelloRequest, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
 
 export const RUNNER_VERSION = '0.1.0';
@@ -172,12 +172,21 @@ export class Runner {
     const flushLog = async () => {
       if (!buffer) return;
       const text = buffer; const offset = logged;
-      buffer = ''; logged += Buffer.byteLength(text);
-      await this.client.log(job.id, offset, text).catch((e) => console.error(`log: ${(e as Error).message}`));
+      buffer = '';
+      // Only what the server took (or the spool kept) moves the offset, so a refused piece leaves no gap for the next text.
+      try { logged += await this.client.log(job.id, offset, text); } catch (e) {
+        logged += (e as { taken?: number }).taken ?? 0;
+        console.error(`log: ${(e as Error).message}`);
+      }
     };
+    // A long job sends its log as it grows, one flush after another, so each flush starts at what the server holds.
+    let flushing: Promise<void> = Promise.resolve();
     const env: JobEnv = {
       home: this.home, adapters: this.adapters, defaultAdapter: this.config.adapter, secrets: kind ? connectionEnvFor(kind, job.connection) : {},
-      emit: (e) => { events.push(e); }, log: (t) => { buffer += redact(t, secrets); }, signal: abort.signal, now: this.now,
+      emit: (e) => { events.push(e); }, log: (t) => {
+        buffer += redact(t, secrets);
+        if (buffer.length >= MAX_LOG_CHUNK) flushing = flushing.then(flushLog);
+      }, signal: abort.signal, now: this.now,
       sandbox: this.config.sandbox, secretFiles: [this.config.tokenFile],
     };
     let body: FinishRequest;
@@ -191,6 +200,7 @@ export class Runner {
     }
     // Everything the job saw is reported before it is finished, so the server never has a finished job with a gap.
     try {
+      await flushing;
       await flushLog();
       await this.client.events(job.id, redactDeep(events, secrets));
       await this.client.finish(job.id, body);
