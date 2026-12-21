@@ -1,6 +1,6 @@
 // One project's loop: the Guided / All settings switch and "Who gets what", the rules the lead follows when it assigns
 // work. Move and Remove act at once and offer Undo (UX: Flow); a failed call says why and leaves the list as it was.
-// Edit and Add a rule wait for their form, so no button for them is drawn here yet.
+// Add a person has its form; Edit and Add a rule wait for their form, so no button for them is drawn here yet.
 import type { SettingsChange, Choices } from '../../../../shared/setup-schema.ts';
 import { Link, useParams } from 'react-router-dom';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -10,6 +10,7 @@ import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
+import { AddPerson } from './AddPerson.tsx';
 import { People } from './People.tsx';
 import type { PersonRow } from './People.tsx';
 import { Rules } from './Rules.tsx';
@@ -43,6 +44,20 @@ export function LoopScreen() {
     }
   };
 
+  // Adding records one change, so Undo removes the person again; a refusal keeps the form and says why.
+  const add = async (values: SettingsChange): Promise<boolean> => {
+    try {
+      const { reply, changeId } = await recorded<{ name?: string }>('POST', `/projects/${encodeURIComponent(project)}/people`, values);
+      const text = `Added ${reply?.name ?? String(values.name ?? 'the person')}.`;
+      if (changeId) offerUndo(text, () => undoChange(changeId));
+      else toast(text);
+      return true;
+    } catch (x) {
+      toast((x as Error).message, { tone: 'bad' });
+      return false;
+    }
+  };
+
   // The server's answer is what is told; Undo is offered only when something changed.
   const changed = async (call: Promise<Changed>) => {
     try {
@@ -65,6 +80,7 @@ export function LoopScreen() {
       {rows && <Rules rows={rows} onMove={move} onRemove={remove} />}
       {(people.error || !people.data) && <LoadState error={people.error} onRetry={people.reload} />}
       {people.data && <People rows={people.data.people} choices={people.data.choices} onChange={change} />}
+      {people.data && <AddPerson choices={people.data.choices} onAdd={add} />}
     </Page>
   );
 }
