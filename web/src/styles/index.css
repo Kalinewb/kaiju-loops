@@ -38,10 +38,11 @@
 }
 
 /* Outside every @layer on purpose: Tailwind's border utilities live in a later layer and would make every line solid.
-   E-ink tells state by line style: solid = moving, dashed = waiting, double = failed (design, Four appearances). */
+   E-ink tells state by line style: solid = moving, dashed = waiting, double = failed, dotted = needs you (design, Four appearances). */
 .t-eink [data-state="moving"] { border-style: solid; }
 .t-eink [data-state="waiting"] { border-style: dashed; }
 .t-eink [data-state="failed"] { border-style: double; border-width: 4px; }
+.t-eink [data-state="needs"] { border-style: dotted; border-width: 4px; }
 
 @keyframes enter-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes enter-panel { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }

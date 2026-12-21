@@ -5,25 +5,11 @@ import { readFileSync } from 'node:fs';
 import { createElement, mount } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';
 import { contrast } from './helpers/colour-contrast.ts';
+import { outsideLayers } from './helpers/css.ts';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const css = read('web/src/styles/index.css');
 const tokens = read('web/src/styles/tokens.css');
-
-/** The CSS with every `@layer name { ... }` block cut out, so what is left is outside every layer. */
-function outsideLayers(src: string): string {
-  let out = '', i = 0;
-  while (i < src.length) {
-    const at = src.slice(i).search(/@layer\s+\w+\s*\{/) < 0 ? -1 : i + src.slice(i).search(/@layer\s+\w+\s*\{/);
-    if (at < 0) { out += src.slice(i); break; }
-    out += src.slice(i, at);
-    const open = src.indexOf('{', at);
-    let depth = 1, j = open + 1;
-    while (depth > 0 && j < src.length) { if (src[j] === '{') depth++; else if (src[j] === '}') depth--; j++; }
-    i = j;
-  }
-  return out;
-}
 
 test('E-ink: moving is solid, waiting is dashed, failed is a double line of at least 3 px, all outside every layer', () => {
   const free = outsideLayers(css);
