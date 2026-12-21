@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
+import { words } from '../../shared/words.ts';
 import type { Words } from '../../shared/api.ts';
 import type { AssignMatch } from '../../shared/assign.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -26,7 +27,6 @@ const NO_RULE = 'This rule is not there any more. Nothing was changed.';
 const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one.';
 const WORDING = 'Write the rule in both ways: a short technical line and a plain sentence. Nothing was changed.';
 const OTHER_PROJECT = 'That person does not work on this project. Choose someone from this project. Nothing was changed.';
-const CANNOT_RESTORE = 'This cannot be put back, because the person it names is not there any more. Nothing was changed.';
 const TIERS = ['small', 'standard', 'strong'];
 const SIZES = ['S', 'M', 'L'];
 
@@ -47,7 +47,7 @@ registerUndoable('assign_rules', {
     try {
       if (readRule(db, id)) db.prepare(`UPDATE assign_rules SET ${COLUMNS.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
       else db.prepare(`INSERT INTO assign_rules (id, ${COLUMNS.join(', ')}) VALUES (?,${COLUMNS.map(() => '?').join(',')})`).run(id, ...values);
-    } catch { throw new HttpError(409, CANNOT_RESTORE); }
+    } catch { throw new HttpError(409, words('restore_person_gone').plain, { code: 'restore_person_gone', tech: words('restore_person_gone').tech }); }
   },
 });
 

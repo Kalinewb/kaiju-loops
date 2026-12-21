@@ -36,7 +36,6 @@ const NEEDS_PROJECT = 'Choose which project this idea is for, then press "Shape 
 const NO_PROJECTS = 'Add a project first, then press "Shape it" again. Nothing was changed.';
 const GOAL_IN_USE = 'Tasks already serve this goal, so it was left on the plan. Nothing was changed.';
 const WORK_STARTED = 'Work has already started on this idea, so it was left as it is. Nothing was changed.';
-const CANNOT_RESTORE = 'This cannot be put back, because newer work has taken its place. Nothing was changed.';
 
 /** A new task in triage waits for the product manager; the wait ends when the product manager takes it. */
 export const WAITING_PM: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_pm', params: {} } };
@@ -200,7 +199,7 @@ function writeShape(db: DatabaseSync, ideaId: string, row: Row): void {
     try {
       db.prepare(`INSERT INTO tasks (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(',')})`).run(...columns.map((c) => then[c] as SQLInputValue));
       setPhase(db, { id: String(then.id), project_id: String(then.project_id) }, WAITING_PM, Date.now());
-    } catch { throw new HttpError(409, CANNOT_RESTORE); }
+    } catch { throw new HttpError(409, words('restore_newer_work').plain, { code: 'restore_newer_work', tech: words('restore_newer_work').tech }); }
   }
   db.prepare('UPDATE ideas SET state=?, task_ids=? WHERE id=?').run(String(row.state), String(row.task_ids), ideaId);
 }

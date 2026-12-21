@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
+import { words } from '../../shared/words.ts';
 import { defaultsOf, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, Problem, SettingsChange } from '../../shared/setup-schema.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -23,7 +24,6 @@ export interface PersonView {
 const NO_PERSON = 'This person is not there any more. Nothing was changed.';
 const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one. Nothing was changed.';
 const IN_USE = 'This person already has tasks, rules or past work, so they cannot be taken away. Nothing was changed.';
-const CANNOT_RESTORE = 'This cannot be put back, because something it needs is not there any more. Nothing was changed.';
 
 /** The keys of the schema and the columns they are stored in. */
 const COLUMN_OF: Record<string, string> = {
@@ -58,7 +58,7 @@ registerUndoable('people', {
     try {
       if (readPerson(db, id)) db.prepare(`UPDATE people SET ${COLUMNS.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
       else db.prepare(`INSERT INTO people (id, ${COLUMNS.join(', ')}) VALUES (?,${COLUMNS.map(() => '?').join(',')})`).run(id, ...values);
-    } catch { throw new HttpError(409, CANNOT_RESTORE); }
+    } catch { throw new HttpError(409, words('restore_need_gone').plain, { code: 'restore_need_gone', tech: words('restore_need_gone').tech }); }
   },
 });
 

@@ -4,6 +4,7 @@
 // these eight columns only, never the loop's state or its reason, so undoing after a Stop does not start the loop again.
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
+import { words } from '../../shared/words.ts';
 import { SETUP, isShown, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, SettingsChange } from '../../shared/setup-schema.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -21,7 +22,6 @@ export interface LoopSettingsView { values: LoopSettingsValues; choices: { prese
 
 const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one. Nothing was changed.';
 
-const CANNOT_RESTORE = 'This cannot be put back, because the team it names is not there any more. Nothing was changed.';
 
 /** What is said when the chosen goal hides the value that was sent. */
 const HIDDEN: Record<string, string> = {
@@ -46,12 +46,12 @@ function readSettings(db: DatabaseSync, project: string): Row | null {
 function writeSettings(db: DatabaseSync, project: string, row: Row | null): void {
   if (row === null) return; // the loop itself is not made or removed here
   if (row.preset_id !== null && row.preset_id !== undefined && !db.prepare('SELECT 1 FROM presets WHERE id=?').get(row.preset_id as string)) {
-    throw new HttpError(409, CANNOT_RESTORE);
+    throw new HttpError(409, words('restore_team_gone').plain, { code: 'restore_team_gone', tech: words('restore_team_gone').tech });
   }
   try {
     db.prepare(`UPDATE loops SET ${FIELDS.map((f) => `${f}=?`).join(', ')} WHERE project_id=?`)
       .run(...FIELDS.map((f) => row[f] as SQLInputValue), project);
-  } catch { throw new HttpError(409, CANNOT_RESTORE); }
+  } catch { throw new HttpError(409, words('restore_team_gone').plain, { code: 'restore_team_gone', tech: words('restore_team_gone').tech }); }
 }
 registerUndoable(UNDO_TABLE, { topic: 'loops', read: readSettings, write: writeSettings });
 

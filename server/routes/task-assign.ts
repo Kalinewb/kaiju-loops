@@ -3,6 +3,7 @@
 // task's project. Every change is one line in the undo log, and the open screens are told.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
+import { words } from '../../shared/words.ts';
 import type { Words } from '../../shared/api.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
@@ -18,7 +19,6 @@ export interface TaskAssigned { changeId: string | null; note: { code: string } 
 export const TASK_ENDED = 'This task is already finished or dropped, so nobody can be given it. Nothing was changed.';
 export const NOT_ON_PROJECT = 'That person does not work on this task\'s project. Choose someone from this project. Nothing was changed.';
 export const CHOOSE_WHO = 'Choose who has this task: the lead, you, or a person from its project. Nothing was changed.';
-const CANNOT_RESTORE = 'This cannot be put back, because the person it names is not there any more. Nothing was changed.';
 
 const COLUMNS = ['assign_mode', 'assignee_person_id', 'assignee_owner', 'assign_reason_code', 'assign_reason_tech', 'assign_reason_plain'] as const;
 
@@ -34,7 +34,7 @@ registerUndoable('task_assignee', {
     try {
       db.prepare(`UPDATE tasks SET ${COLUMNS.map((c) => `${c}=?`).join(', ')}, updated_at=? WHERE id=?`)
         .run(...COLUMNS.map((c) => row![c] as string | number | null), Date.now(), id);
-    } catch { throw new HttpError(409, CANNOT_RESTORE); }
+    } catch { throw new HttpError(409, words('restore_person_gone').plain, { code: 'restore_person_gone', tech: words('restore_person_gone').tech }); }
   },
 });
 

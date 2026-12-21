@@ -511,6 +511,11 @@ const T = {
         : to ? `A change to this task was taken back. It is ${to}.` : 'A change to this task was taken back.';
     },
   },
+  restore_newer_work: { tech: () => 'undo refused: the row could not be written back, a newer row has taken its place', plain: () => 'This cannot be put back, because newer work has taken its place. Nothing was changed.' },
+  restore_person_gone: { tech: () => 'undo refused: the row could not be written back, the person it names no longer exists', plain: () => 'This cannot be put back, because the person it names is not there any more. Nothing was changed.' },
+  restore_team_gone: { tech: () => 'undo refused: the loop setting could not be written back, the preset it names no longer exists', plain: () => 'This cannot be put back, because the team it names is not there any more. Nothing was changed.' },
+  restore_need_gone: { tech: () => 'undo refused: the row could not be written back, a row it references no longer exists', plain: () => 'This cannot be put back, because something it needs is not there any more. Nothing was changed.' },
+  restore_circle: { tech: () => 'undo refused: the old dependencies would close a dependency cycle between tasks', plain: () => 'Putting back what this task waited for would make tasks wait for each other in a circle, so it was left as it is. Nothing was changed.' },
   undo_unknown_table: { tech: (p) => `undo refused: ${text(p.table, 'unknown')} is not registered as undoable`, plain: () => 'This kind of change cannot be undone, so nothing was changed.' },
 } satisfies Record<string, Template>;
 
@@ -530,6 +535,9 @@ export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting
 export const RED_MAIN_CODES = ['red_main_prototype', 'red_main_development', 'red_main_maintained'] as const satisfies readonly WordCode[];
 /** The four reasons Undo is refused. */
 export const UNDO_CODES = ['undo_not_found', 'undo_already', 'undo_changed_since', 'undo_unknown_table'] as const satisfies readonly WordCode[];
+
+/** The five reasons an Undo cannot put a row back. */
+export const RESTORE_CODES = ['restore_newer_work', 'restore_person_gone', 'restore_team_gone', 'restore_need_gone', 'restore_circle'] as const satisfies readonly WordCode[];
 
 export function isWordCode(code: string): code is WordCode { return Object.hasOwn(T, code); }
 
