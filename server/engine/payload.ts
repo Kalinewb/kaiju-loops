@@ -4,6 +4,7 @@ import { assessChange } from '../../shared/risk.ts';
 import type { Area, Assessment, Risk } from '../../shared/risk.ts';
 import type { BuildPayload, CheckSpec, ChecksPayload, ChecksResult, Effort, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
 import { HttpError } from '../http/errors.ts';
+import { storedList } from './stored-list.ts';
 
 /** A run that costs more than this is stopped, whatever the provider. */
 /** The kinds of job that belong to an attempt. */
@@ -95,7 +96,7 @@ export function assessAttempt(db: DatabaseSync, taskId: string, files: string[])
   const t = db.prepare('SELECT t.risk, t.project_id, p.stage FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id=?').get(taskId) as
     { risk: Risk | null; project_id: string; stage: ProjectStage };
   const areas: Area[] = (db.prepare('SELECT name, globs FROM sensitive_areas WHERE project_id=? ORDER BY sort, rowid').all(t.project_id) as { name: string; globs: string }[])
-    .map((a) => ({ name: a.name, globs: JSON.parse(a.globs) as string[] }));
+    .map((a) => ({ name: a.name, globs: storedList(a.globs) }));
   return assessChange({ stage: t.stage, risk: t.risk ?? 'medium', files, areas });
 }
 
@@ -118,7 +119,7 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
   const project = db.prepare('SELECT * FROM projects WHERE id=?').get(task.project_id) as unknown as ProjectRow;
   const base = {
     project: { id: project.id, key: project.key, name: project.name, repo_url: project.repo_url, main_branch: project.main_branch },
-    task: { id: task.id, title: task.title, body: task.body, hint: task.hint, checks: JSON.parse(task.checks) as CheckSpec[], files: JSON.parse(task.files) as string[], allow_test_edits: task.allow_test_edits === 1 },
+    task: { id: task.id, title: task.title, body: task.body, hint: task.hint, checks: JSON.parse(task.checks) as CheckSpec[], files: storedList(task.files), allow_test_edits: task.allow_test_edits === 1 },
     attempt: { id: attempt.id, n: attempt.n, branch: attempt.branch ?? `loop/${task.id}-a${attempt.n}` },
   };
   const tier = attempt.tier ?? task.model_tier ?? 'standard';
@@ -138,7 +139,7 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
     return p;
   }
   // The review and the merge go by the files the attempt really changed.
-  const rules = () => assessAttempt(db, task.id, JSON.parse(attempt.files_changed) as string[]);
+  const rules = () => assessAttempt(db, task.id, storedList(attempt.files_changed));
   if (kind === 'review') {
     const p: ReviewPayload = { kind, ...base, role: role(db, task, tier, rules().rules.reviewTier === 'strong'), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD };
     return p;

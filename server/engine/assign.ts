@@ -8,6 +8,7 @@ import type { Cause } from '../../shared/flow.ts';
 import { sensitiveHits } from '../../shared/risk.ts';
 import type { Area } from '../../shared/risk.ts';
 import type { Tier } from '../../shared/runner-api.ts';
+import { storedList } from './stored-list.ts';
 
 export interface Assignee { id: string; name: string; model_tier: Tier }
 
@@ -69,8 +70,8 @@ function storedRules(db: DatabaseSync, projectId: string): { rules: AssignRule[]
 /** The names, in lower case, of the project's sensitive areas that the task's planned files hit. */
 function areasOf(db: DatabaseSync, task: AssignableTask): string[] {
   const areas: Area[] = (db.prepare('SELECT name, globs FROM sensitive_areas WHERE project_id=? ORDER BY sort, rowid').all(task.project_id) as { name: string; globs: string }[])
-    .map((a) => ({ name: a.name, globs: JSON.parse(a.globs) as string[] }));
-  return sensitiveHits(JSON.parse(String(task.files ?? '[]')) as string[], areas).map((h) => h.name.toLowerCase());
+    .map((a) => ({ name: a.name, globs: storedList(a.globs) }));
+  return sensitiveHits(storedList(typeof task.files === 'string' ? task.files : undefined), areas).map((h) => h.name.toLowerCase());
 }
 
 const PERSON = 'SELECT id, name, model_tier FROM people WHERE project_id=? AND working=1';

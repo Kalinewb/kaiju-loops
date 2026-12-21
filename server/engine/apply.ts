@@ -6,6 +6,7 @@ import { next } from '../../shared/flow.ts';
 import type { Cause, FlowEvent, PhaseSpec, QuestionSpec, Stage, Transition } from '../../shared/flow.ts';
 import type { ProjectStage, Tier } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
+import { storedList } from './stored-list.ts';
 import { record } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from './context.ts';
@@ -125,7 +126,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   // From the build on, a change is judged by the files it changes: in a sensitive area it is held to the next stage's
   // rules. The build's own report has the files first; after that they are the ones stored for the attempt.
   const assessed = attempt
-    ? assessAttempt(db, taskId, event.type === 'build_done' ? event.result.files_changed : JSON.parse(attempt.files_changed) as string[])
+    ? assessAttempt(db, taskId, event.type === 'build_done' ? event.result.files_changed : storedList(attempt.files_changed))
     : null;
   let stage: ProjectStage = assessed?.effective ?? project.stage;
   // After the merge the stage only decides whether the text says "reviewed", so it follows what happened, also when the

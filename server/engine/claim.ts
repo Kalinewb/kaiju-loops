@@ -25,6 +25,7 @@ import { providerKey } from './keys.ts';
 import { editsKey } from './machines.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
 import { nextTriageTask, openTriageJobs, pmPerson, startTriageJob } from './triage.ts';
+import { storedList } from './stored-list.ts';
 
 interface MachineRow { id: string; engineer_slots: number; test_slots: number }
 type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; files: string };
@@ -55,8 +56,8 @@ function claimed(ctx: EngineContext, job: JobRow): ClaimedJob {
 
 /** The globs a task will touch, plus what its earlier attempts changed. */
 function filesOf(db: DatabaseSync, t: { id: string; files: string }): string[] {
-  const out = new Set<string>(JSON.parse(t.files) as string[]);
-  for (const a of db.prepare('SELECT files_changed FROM attempts WHERE task_id=?').all(t.id) as { files_changed: string }[]) for (const f of JSON.parse(a.files_changed) as string[]) out.add(f);
+  const out = new Set<string>(storedList(t.files));
+  for (const a of db.prepare('SELECT files_changed FROM attempts WHERE task_id=?').all(t.id) as { files_changed: string }[]) for (const f of storedList(a.files_changed)) out.add(f);
   return [...out];
 }
 
