@@ -108,6 +108,8 @@ fi
 
 APP="$HOME_DIR/app"; TOKEN="$HOME_DIR/token"; UNIT="$UNIT_DIR/vibmngr-runner.service"
 JOINED=0; [ -s "$TOKEN" ] && JOINED=1
+# The paths that go into the service file (and the folder the runner is copied from) get the same check, before anything is written.
+case "$NODE_PATH_FULL$APP$SOURCE" in *$'\n'*|*'"'*|*'%'*) fail "The path to Node or to the runner folder has a character I cannot put in a service file (a quote, a percent sign or a line break)." "Use a Node and a folder whose paths have only plain letters, numbers, dots and dashes." ;; esac
 
 if [ "$DRY" = 1 ]; then
   say "Dry run: nothing will be changed and nothing will be downloaded."
@@ -117,6 +119,7 @@ if [ "$DRY" = 1 ]; then
   if [ "$JOINED" = 1 ]; then say "  This machine has joined already: the join code is kept unused."; else say "  Join $SERVER once as \"$NAME\" with the code you gave (it is not shown)."; fi
   say "  Keep the token file private (owner only)."
   say "  Write the service: $UNIT, then start it."
+  say "  Keep the runner running after you log out (turn on staying up after logout for your user, if it is off)."
   exit 0
 fi
 
