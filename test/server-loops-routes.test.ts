@@ -97,6 +97,9 @@ test('stop sets stopped with the owner words, leaves started tasks alone, and Un
   const key = one<{ key: string }>(s.db, 'SELECT key FROM projects WHERE id=?', id).key;
   s.db.prepare(`INSERT INTO tasks (id, project_id, seq, title, body, stage, stage_since, priority, kind, checks, files, created_at, updated_at)
     VALUES (?,?,1,'T','','building',1,'medium','feature','[{"cmd":"true","expect":"exit0"}]','[]',1,1)`).run(`${key}-1`, id);
+  // With a task being built the first Stop only starts the stopping (test/engine-loop-stopping.test.ts); the second one ends it.
+  const stopping = await s.call('POST', `/api/loops/${id}/stop`);
+  assert.equal(stopping.json.state, 'stopping');
   const before = s.lines(); s.seen.length = 0;
   const r = await s.call('POST', `/api/loops/${id}/stop`);
   assert.equal(r.status, 200);
@@ -107,9 +110,12 @@ test('stop sets stopped with the owner words, leaves started tasks alone, and Un
   assert.deepEqual(s.seen, [{ topic: 'loops' }]);
   assert.equal(one<{ stage: string }>(s.db, 'SELECT stage FROM tasks WHERE project_id=?', id).stage, 'building');
   await s.call('POST', `/api/undo/${r.headers.get('x-change-id')}`);
+  assert.equal(s.state(id).state, 'stopping');
+  await s.call('POST', `/api/undo/${stopping.headers.get('x-change-id')}`);
   assert.equal(s.state(id).state, 'running');
   assert.equal(s.state(id).state_reason_code, 'loop_running');
   // From stopped, Start works again.
+  assert.equal((await s.call('POST', `/api/loops/${id}/stop`)).json.state, 'stopping');
   assert.equal((await s.call('POST', `/api/loops/${id}/stop`)).status, 200);
   assert.equal((await s.call('POST', `/api/loops/${id}/start`)).json.state, 'running');
 });

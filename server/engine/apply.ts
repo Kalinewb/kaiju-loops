@@ -44,6 +44,24 @@ export function envFailedInRow(db: DatabaseSync, taskId: string): number {
   return n;
 }
 
+/** Has the project a task that was started and has not ended yet? A loop that is stopping waits for these. */
+export function hasStartedTask(db: DatabaseSync, projectId: string): boolean {
+  return db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND stage IN ('building','tests','review','merging') LIMIT 1").get(projectId) !== undefined;
+}
+
+/**
+ * A loop that is stopping becomes stopped once its project has no started task left. This is the engine's own move, so
+ * it leaves no Undo line. Returns true when it wrote 'stopped'. Call inside the caller's transaction.
+ */
+export function settleStoppingLoop(db: DatabaseSync, projectId: string): boolean {
+  const loop = db.prepare('SELECT state FROM loops WHERE project_id=?').get(projectId) as { state: string } | undefined;
+  if (loop?.state !== 'stopping' || hasStartedTask(db, projectId)) return false;
+  const w = words('loop_stopped_owner');
+  db.prepare("UPDATE loops SET state='stopped', state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE project_id=?")
+    .run(w.code, w.tech, w.plain, projectId);
+  return true;
+}
+
 export function getTask(db: DatabaseSync, id: string): TaskRow | undefined {
   return db.prepare('SELECT * FROM tasks WHERE id=?').get(id) as TaskRow | undefined;
 }
@@ -161,6 +179,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   ob.add('tasks', project.key);
   if (t.events.length) ob.add('events', project.key);
   if (t.question) ob.add('questions', project.key);
+  if (!running && settleStoppingLoop(db, project.id)) ob.add('loops');
   return t;
 }
 

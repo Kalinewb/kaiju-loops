@@ -1,6 +1,9 @@
 // The loops routes: one entry per project with the loop's state and why, and start and stop. A change stores its reason
 // (code, tech, plain), writes one undo line, and tells the open screens. Starting a running loop or stopping a stopped
-// one changes nothing and leaves no line. Stop does not touch started tasks: nothing here moves a loop on from 'stopping'.
+// one changes nothing and leaves no line. Stop does not touch started tasks: while the project has any task building, in
+// tests, in review or merging, Stop writes 'stopping' (the loop finishes them and starts nothing new) and the engine
+// writes 'stopped' when the last one has left those stages (server/engine/apply.ts, settleStoppingLoop). Stop on a
+// 'stopping' loop writes 'stopped' at once, the owner's way out; Start on a 'stopping' loop moves it back to running.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import type { LoopEntry, LoopState, LoopsAnswer } from '../../shared/loops.ts';
@@ -8,6 +11,7 @@ import { words } from '../../shared/words.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
+import { hasStartedTask, settleStoppingLoop } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError } from '../http/errors.ts';
@@ -57,6 +61,8 @@ function writeLoop(db: DatabaseSync, id: string, row: Row | null): void {
   if (row === null) throw new HttpError(409, 'A loop cannot be removed on its own, so nothing was changed.');
   db.prepare(`UPDATE loops SET ${REASON.map((c) => `${c}=?`).join(', ')} WHERE project_id=?`)
     .run(...REASON.map((c) => row[c] as string | null), id);
+  // Put back to 'stopping' after its last started task ended: no task is left to move it on, so it is stopped now.
+  settleStoppingLoop(db, id);
 }
 registerUndoable('loops', { topic: 'loops', read: readLoop, write: writeLoop });
 
@@ -73,20 +79,23 @@ export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
     return c.json({ loops: rows.map(entry) } satisfies LoopsAnswer);
   });
 
-  /** Moves the loop to `to` with its reason, unless it is there already. */
-  function move(c: Context<Env>, to: 'running' | 'stopped') {
+  /** Moves the loop to where the owner asks, with its reason, unless it is there already. */
+  function move(c: Context<Env>, ask: 'running' | 'stopped') {
     const id = c.req.param('project')!;
     const done = transaction(db, () => {
       const p = find(id);
-      if (to === 'running') {
+      if (ask === 'running') {
         if (p.setup_state !== 'ready') throw new HttpError(400, NOT_SET_UP);
         if (!p.machine_id) throw new HttpError(400, NO_MACHINE);
       }
       db.prepare('INSERT OR IGNORE INTO loops (project_id) VALUES (?)').run(id);
       const before = readLoop(db, id)!;
       // A loop still being set up is not running, so there is nothing to stop.
-      if (before.state === to || (to === 'stopped' && before.state === 'setting_up')) return null;
-      const w = to === 'running' ? words('loop_running', { engineers: p.engineers_max ?? undefined }) : words('loop_stopped_owner');
+      if (before.state === ask || (ask === 'stopped' && before.state === 'setting_up')) return null;
+      // Stopping a running loop that still has started tasks only stops it taking more; stopping a stopping one ends it now.
+      const to = ask === 'stopped' && before.state === 'running' && hasStartedTask(db, id) ? 'stopping' : ask;
+      const w = to === 'running' ? words('loop_running', { engineers: p.engineers_max ?? undefined })
+        : to === 'stopping' ? words('loop_stopping') : words('loop_stopped_owner');
       db.prepare("UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE project_id=?")
         .run(to, w.code, w.tech, w.plain, id);
       return record(db, { actor: c.get('actor'), via: c.get('via'), table: 'loops', rowId: id, before, after: readLoop(db, id) });

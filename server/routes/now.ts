@@ -150,9 +150,12 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[]): Words {
   return next ? waitOf(next) : say('idle_nothing_ready');
 }
 
-/** How many engineers are at work. One builds or reviews, as the engine counts it; one whose work waits for something is not at work. */
+/**
+ * How many engineers are at work. One builds or reviews, as the engine counts it; one whose work waits for something is
+ * not at work. A loop that is stopping still has its engineers at work on what they started.
+ */
 export const atWorkOf = (tasks: TaskRow[]) =>
-  tasks.filter((t) => t.loop_state === 'running' && (t.stage === 'building' || t.stage === 'review') && !causeOf(t)).length;
+  tasks.filter((t) => (t.loop_state === 'running' || t.loop_state === 'stopping') && (t.stage === 'building' || t.stage === 'review') && !causeOf(t)).length;
 
 function figures(db: DatabaseSync, tasks: TaskRow[]): NowFigures {
   const atWork = atWorkOf(tasks);
@@ -161,7 +164,8 @@ function figures(db: DatabaseSync, tasks: TaskRow[]): NowFigures {
     FROM loops l JOIN projects p ON p.id=l.project_id JOIN machines m ON m.id=p.machine_id WHERE l.state='running' GROUP BY m.id)`).get() as { engineers: number };
   return {
     atWork, engineers,
-    idle: atWork ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks),
+    // With engineers at work only in loops that are stopping, idleWhy says they are stopping.
+    idle: atWork && db.prepare("SELECT 1 FROM loops WHERE state='running'").get() ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks),
     tests: waiting(tasks, 'tests', 'waiting_tests'),
     // A ready task whose loop is not running waits for its loop, which its card says; it is not waiting for an engineer.
     slot: waiting(tasks, 'ready', 'waiting_slot', (t) => loopWhy(t) === null),
