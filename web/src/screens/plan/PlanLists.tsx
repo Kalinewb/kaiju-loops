@@ -20,6 +20,7 @@ import { useMode } from '../../lib/mode.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo } from '../../lib/undo.ts';
+import { RenameGoal } from './RenameGoal.tsx';
 
 export interface PlanListsProps {
   /** The most important first, as the server gives them. */
@@ -32,6 +33,8 @@ export interface PlanListsProps {
   projects: PlanProject[];
   /** Adds a goal at the end. When not given, no way to add one is drawn. */
   onAddGoal?: (title: string) => Promise<Changed>;
+  /** Renames a goal. When not given, no way to rename one is drawn. */
+  onRename?: (goalId: string, title: string) => Promise<Changed>;
   onMove: (goalId: string, dir: 'up' | 'down') => Promise<Changed>;
   onTop: (taskId: string) => Promise<Changed>;
   onShape: (ideaId: string, projectId?: string) => Promise<Changed>;
@@ -86,11 +89,12 @@ export function AddGoal({ onAddGoal, onUndo }: { onAddGoal: (title: string) => P
   );
 }
 
-export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onMove, onTop, onShape, onDrop, onUndo }: PlanListsProps) {
+export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, onMove, onTop, onShape, onDrop, onUndo }: PlanListsProps) {
   const simple = useMode() === 'simple';
   const eink = useAppearance()[0] === 'eink';
   const [busy, once] = useOnce();
   const [all, setAll] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const say = (w: Words) => (simple ? w.plain : <span className="mono">{w.tech}</span>);
 
@@ -120,6 +124,10 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onMove, on
               </div>
               <Button disabled={busy || i === 0} aria-label={`Move up: ${g.title}`} onClick={() => change(() => onMove(g.id, 'up'))}>Move up</Button>
               <Button disabled={busy || i === goals.length - 1} aria-label={`Move down: ${g.title}`} onClick={() => change(() => onMove(g.id, 'down'))}>Move down</Button>
+              {onRename && <Button aria-label={`Rename: ${g.title}`} aria-expanded={renaming === g.id} onClick={() => setRenaming(g.id)}>Rename</Button>}
+              {onRename && renaming === g.id && (
+                <RenameGoal key={g.id} goalId={g.id} title={g.title} onRename={onRename} onUndo={onUndo} onClose={() => setRenaming((r) => (r === g.id ? null : r))} />
+              )}
             </div>
           )}
         </Paged>
