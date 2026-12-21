@@ -12,6 +12,8 @@ export interface BoardCard {
   projectName: string;
   /** What is happening and for how long. */
   status: Words;
+  /** Who has the task; left out once merged. */
+  assignee?: Words;
   /** Why the last attempt failed, when it did. */
   problem?: Words;
   /** Epoch ms, set once merged. */

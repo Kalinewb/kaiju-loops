@@ -353,6 +353,11 @@ const T = {
     tech: (p) => `assigned by the owner to ${text(p.person, 'a person')}`,
     plain: () => 'You chose who does this.',
   },
+  // Nobody has the task yet (the Now card's assignee line).
+  assign_none: {
+    tech: () => 'not assigned: no person chosen yet',
+    plain: () => 'Not assigned yet.',
+  },
   assign_owner: {
     tech: () => 'assigned to the owner: the loop leaves it alone',
     plain: () => 'You said you will do this yourself, so the loop leaves it alone.',

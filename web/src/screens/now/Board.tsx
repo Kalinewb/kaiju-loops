@@ -33,6 +33,7 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (id: string) => void 
         {card.projectName} · {say(card.status)}
         {card.stage === 'merged' && card.mergedAt !== undefined && <span className="figures"> · {clock(card.mergedAt)}</span>}
       </span>
+      {card.assignee && <span className="mt-1 block text-sm text-mut" data-pick="who has it">{say(card.assignee)}</span>}
       {card.problem && <span className="mt-1 block text-sm text-bad">Problem: {say(card.problem)}</span>}
     </button>
   );

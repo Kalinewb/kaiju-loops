@@ -39,6 +39,7 @@ export interface TaskRow extends LoopFields {
   queue_pin: number; assignee_owner: number; merged_at: number | null; merged_sha: string | null; goal_rank: number | null;
   project_id: string; project_name: string;
   phase: string | null; phase_since: number | null; cause_code: string | null; cause_tech: string | null; cause_plain: string | null;
+  person_name: string | null; person_template: string | null; person_tier: string | null;
   attempt_n: number | null; fail_code: string | null; fail_tech: string | null; fail_plain: string | null;
 }
 
@@ -60,8 +61,9 @@ export function startOfDay(sent: string | undefined): number {
 const TASK_COLUMNS = `SELECT t.id, t.title, t.kind, t.stage, t.stage_since, t.priority, t.severity, t.queue_pin, t.assignee_owner, t.merged_at, t.merged_sha,
       g.rank AS goal_rank, t.project_id, p.name AS project_name, ${LOOP_FIELDS},
       ph.phase, ph.started_at AS phase_since, ph.cause_code, ph.cause_tech, ph.cause_plain,
+      pe.name AS person_name, pe.template AS person_template, pe.model_tier AS person_tier,
       (SELECT max(n) FROM attempts WHERE task_id=t.id) AS attempt_n, a.fail_code, a.fail_tech, a.fail_plain
-    FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.project_id=t.project_id LEFT JOIN goals g ON g.id=t.goal_id
+    FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.project_id=t.project_id LEFT JOIN goals g ON g.id=t.goal_id LEFT JOIN people pe ON pe.id=t.assignee_person_id
       LEFT JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
       LEFT JOIN attempts a ON a.id=(SELECT id FROM attempts WHERE task_id=t.id AND ended_at IS NOT NULL ORDER BY n DESC LIMIT 1)`;
 
@@ -137,11 +139,20 @@ function statusOf(t: TaskRow, now: number, ahead = 0): Words {
   return { tech: `${wait.tech} · ${lasted.tech}`, plain: `${wait.plain} ${lasted.plain}` };
 }
 
+/** Who has the task. Nothing once merged; the owner's own wording when kept; the person's name, and for the technical view their template and tier. */
+function assigneeOf(t: TaskRow): Words | null {
+  if (t.stage === 'merged') return null;
+  if (t.assignee_owner) return say('assign_owner');
+  if (t.person_name) return { tech: `${t.person_template} · ${t.person_name} · ${t.person_tier}`, plain: t.person_name };
+  return t.stage === 'ready' ? say('assign_none') : null;
+}
+
 function card(t: TaskRow, now: number, ahead = 0): BoardCard {
   const problem = t.stage === 'merged' ? null : recorded(t.fail_code, t.fail_tech, t.fail_plain);
+  const assignee = assigneeOf(t);
   return {
     id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, now, ahead),
-    ...(problem && { problem }), ...(t.stage === 'merged' && { mergedAt: t.merged_at! }),
+    ...(assignee && { assignee }), ...(problem && { problem }), ...(t.stage === 'merged' && { mergedAt: t.merged_at! }),
   };
 }
 
