@@ -9,7 +9,7 @@
 //
 // Left for later tasks, deliberately (nothing here pretends to do them):
 // - TODO held -> ready on an answered question (KL-028). The owner's Stop is done (`owner_stop`: ready, building, tests,
-//   review or merging -> held, no question); its Undo is the tasks table's whole-row Undo (server/engine/task-undo.ts).
+//   review or merging -> held, no question), and so is the owner's Start (`owner_start`: held -> ready); their Undo is the tasks table's whole-row Undo (server/engine/task-undo.ts).
 // - TODO merged -> ready on a revert after a red batch (KL-018, KL-019).
 import type { WordParams } from './words.ts';
 import type { BuildResult, ChecksResult, JobKind, MergeResult, ProjectStage, ReviewResult, ReviewVerdict, Tier } from './runner-api.ts';
@@ -52,6 +52,8 @@ export type FlowEvent =
   | { type: 'job_failed'; error: string }
   /** The owner pressed Stop (POST /api/tasks/:id/stop): the task is held with no question, and nothing starts it until the owner says so. */
   | { type: 'owner_stop' }
+  /** The owner pressed Start on a stopped task (POST /api/tasks/:id/start): a held task goes back to ready, waiting for its turn. */
+  | { type: 'owner_start' }
   /** The lease ran out: the machine stopped answering. `since` and `machineName` are for the words. */
   | { type: 'lease_lost'; machine?: string; machineName?: string; since?: string; lease?: string };
 
@@ -194,6 +196,15 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
     };
     if (attempt) t.attemptEnd = { outcome: 'stopped', counted: false, fail: { code: 'stopped', params: { n: attempt.n, by: 'the owner' } } };
     return t;
+  }
+  if (event.type === 'owner_start') {
+    // Only a held task: the route checks that it was the owner's stop that holds it. No jobs, no attempt, no count changes.
+    if (task.stage !== 'held') return null;
+    return {
+      stage: 'ready', jobs: [], phase: { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } },
+      events: [{ kind: 'moved', text: { code: 'task_started', params: {} }, data: { from: 'held', to: 'ready', by: 'owner' } }],
+      task: {},
+    };
   }
   if (!attempt) return null;
 

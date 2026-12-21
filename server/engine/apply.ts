@@ -117,7 +117,10 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   const project = db.prepare('SELECT id, key, stage, machine_id FROM projects WHERE id=?').get(before.project_id) as { id: string; key: string; stage: ProjectStage; machine_id: string | null };
   const loop = db.prepare('SELECT max_attempts FROM loops WHERE project_id=?').get(project.id) as { max_attempts: number } | undefined;
   let attempt: AttemptRow | null = null;
-  if (event.type === 'owner_stop') {
+  if (event.type === 'owner_start') {
+    // The owner's Start looks up no attempt: a held task has none open, and the fresh one is made by the next claim.
+    attempt = null;
+  } else if (event.type === 'owner_stop') {
     // The owner's Stop fits a task with no attempt (ready) as well as one with an open attempt.
     attempt = db.prepare('SELECT id, n, machine_id, ended_at, files_changed, review_verdict FROM attempts WHERE task_id=? AND ended_at IS NULL ORDER BY n DESC LIMIT 1').get(taskId) as AttemptRow | undefined ?? null;
   } else if (event.type !== 'claim') {
@@ -175,7 +178,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
       t.task.mergedSha ? now : null, t.task.mergedSha ?? null, rc, rt, rp, rb, taskId);
 
   for (const e of t.events) {
-    const byOwner = event.type === 'owner_stop';
+    const byOwner = event.type === 'owner_stop' || event.type === 'owner_start';
     eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: byOwner ? 'owner' : event.type === 'lease_lost' ? 'system' : 'runner', actorId: byOwner || event.type === 'lease_lost' ? null : machineId, kind: e.kind, text: e.text, data: e.data });
   }
   if (t.question) writeQuestion(db, { projectId: before.project_id, taskId, question: t.question, now });
@@ -188,8 +191,8 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   }
 
   const after = getTask(db, taskId)!;
-  // The owner's Stop writes its own Undo line (server/routes/task-stop.ts): the one that puts the task back to ready.
-  if (event.type !== 'owner_stop') record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before: before as Record<string, unknown>, after: after as Record<string, unknown> });
+  // The owner's Stop and Start write their own Undo lines (server/routes/task-stop.ts, task-start.ts).
+  if (event.type !== 'owner_stop' && event.type !== 'owner_start') record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before: before as Record<string, unknown>, after: after as Record<string, unknown> });
   // A review that passed hands its follow-up findings to the product manager, in the same transaction.
   if (event.type === 'review_done' && t.stage === 'merging' && event.result.verdict) createFollowUpTasks(db, before, event.result.verdict, now);
   ob.add('tasks', project.key);
