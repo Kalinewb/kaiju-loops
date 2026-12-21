@@ -6,6 +6,7 @@ import { createJob, leaseJob } from '../server/engine/jobs.ts';
 import { HINT_MAX_CHARS } from '../server/engine/bisect-finish.ts';
 import { finishWork } from '../server/engine/report.ts';
 import { BISECT_CODES, words } from '../shared/words.ts';
+import { HttpError } from '../server/http/errors.ts';
 import { setup } from './helpers/server.ts';
 import { T0, addTask, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 
@@ -164,16 +165,16 @@ test('the ending is the last step: an earlier "reverted" followed by another ste
   assert.equal(w.batch().culprit_task_id, 'N-2'); assert.equal(w.batch().revert_sha, REVERT_SHA);
 });
 
-test('a step code with no words is written as an error', (t) => {
+test('a step code that is not a way a bisect ends is refused, and nothing is written', (t) => {
   const w = world(); t.after(w.s.close);
   const before = w.tasks();
-  w.finish(w.job(), done([{ code: 'something_new', tech: 'a newer runner said this' }], { culprit: 'N-2', revert_sha: REVERT_SHA, suspects: ['N-2'] }));
+  const id = w.job();
+  assert.throws(() => w.finish(id, done([{ code: 'something_new', tech: 'a newer runner said this' }], { culprit: 'N-2', revert_sha: REVERT_SHA, suspects: ['N-2'] })),
+    (e: unknown) => e instanceof HttpError && e.status === 400 && /unknown way of ending/.test(e.message) && e.message.endsWith('Nothing was changed.'));
   assert.deepEqual(w.tasks(), before);
-  const ev = w.events();
-  assert.equal(ev[0].kind, 'red'); assert.equal(ev[0].text_code, 'error');
-  assert.equal(ev[0].text_plain, words('error').plain);
-  assert.equal(ev[0].text_tech, 'a newer runner said this');
-  assert.doesNotMatch(ev[0].text_plain, /something_new/);
+  assert.equal(w.events().length, 0);
+  const state = one<any>(w.s.db, 'SELECT state FROM jobs WHERE id=?', id).state;
+  assert.notEqual(state, 'done'); assert.notEqual(state, 'failed');
 });
 
 test('a bisect that was not run says could_not_run, with the runner\'s detail only as the technical text', (t) => {

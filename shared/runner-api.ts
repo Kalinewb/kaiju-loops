@@ -4,6 +4,8 @@
 // Every call is `/api/runner/...`, made by the runner with its machine token (`vmr_...`). The one exception is `join`,
 // which trades a one-time join code for that token. The server never calls the runner.
 
+import { BISECT_CODES } from './words.ts';
+
 export type Tier = 'small' | 'standard' | 'strong';
 export type Effort = 'low' | 'medium' | 'high' | 'max';
 export type JobKind = 'build' | 'checks' | 'review' | 'merge' | 'batch' | 'bisect';
@@ -309,6 +311,7 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
     const outcomes: { code: string; tech: string }[] = [];
     for (const o of list) {
       if (!isObj(o) || !str(o.code, 100) || !o.code || !str(o.tech, 4000)) return bad('Each step must have a code and a technical wording, as text.');
+      if (!(BISECT_CODES as readonly string[]).includes(o.code)) return bad('A step of the bisect has an unknown way of ending.');
       outcomes.push({ code: o.code, tech: o.tech });
     }
     const value: BisectJobResult = { outcome: 'done', culprit: raw.culprit as string | null, revert_sha: raw.revert_sha as string | null, suspects: raw.suspects as string[], outcomes };
