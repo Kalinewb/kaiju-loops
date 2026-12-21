@@ -7,12 +7,9 @@
 // the held-with-a-question step after `maxAttempts` counted failures. Prototype projects skip the review.
 //
 // Left for later tasks, deliberately (nothing here pretends to do them):
-// - TODO triage -> ready / dropped / held (the PM role job, KL-021).
 // - TODO any -> held / back on the owner's Stop, Undo and an answered question (KL-028 and the undo routes).
 // - TODO the split step after `maxAttempts` (a PM `split` job, KL-017): for now the cap goes straight to a question.
 // - TODO merged -> ready on a revert after a red batch (KL-018, KL-019).
-// - TODO "checks run again when the main line moved over nearby files" in the merge step (KL-016).
-// - TODO review follow-ups becoming new triage tasks (KL-023): they are kept in the verdict only.
 import type { WordParams } from './words.ts';
 import type { BuildResult, ChecksResult, JobKind, MergeResult, ProjectStage, ReviewResult, ReviewVerdict, Tier } from './runner-api.ts';
 

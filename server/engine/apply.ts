@@ -11,6 +11,7 @@ import { transaction } from '../db.ts';
 import type { EngineContext } from './context.ts';
 import { Outbox } from './context.ts';
 import { createJob } from './jobs.ts';
+import { createFollowUpTasks } from './review-followups.ts';
 import { assessAttempt, buildPayload, jobPriority } from './payload.ts';
 
 export interface TaskRow {
@@ -176,6 +177,8 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
 
   const after = getTask(db, taskId)!;
   record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before: before as Record<string, unknown>, after: after as Record<string, unknown> });
+  // A review that passed hands its follow-up findings to the product manager, in the same transaction.
+  if (event.type === 'review_done' && t.stage === 'merging' && event.result.verdict) createFollowUpTasks(db, before, event.result.verdict, now);
   ob.add('tasks', project.key);
   if (t.events.length) ob.add('events', project.key);
   if (t.question) ob.add('questions', project.key);

@@ -36,7 +36,7 @@ const WORK_STARTED = 'Work has already started on this idea, so it was left as i
 const CANNOT_RESTORE = 'This cannot be put back, because newer work has taken its place. Nothing was changed.';
 
 /** A new task in triage waits for the product manager; the wait ends when the product manager takes it. */
-const WAITING_PM: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_pm', params: {} } };
+export const WAITING_PM: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_pm', params: {} } };
 
 const note = (code: string, tech: string, plain: string) => ({ code, tech, plain });
 
