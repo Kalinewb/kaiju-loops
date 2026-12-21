@@ -10,7 +10,7 @@ import { decidePace } from '../../shared/pace.ts';
 import { pickNext } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import type { ClaimRequest, ClaimedJob, JobPayload, ProviderConnection, ReviewPayload, Tier } from '../../shared/runner-api.ts';
-import { applyEvent, ensureWaiting, getTask, inTransaction, setPhase } from './apply.ts';
+import { applyEvent, ensureWaiting, eventRow, getTask, inTransaction, setPhase } from './apply.ts';
 import type { TaskRow } from './apply.ts';
 import { chooseAssignee } from './assign.ts';
 import type { Assignee } from './assign.ts';
@@ -228,7 +228,9 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     const ready: ReadyRow[] = [];
     for (const t of all) {
       if (redHeld && t.priority !== 'critical' && t.kind !== 'repair') {
-        setPhase(db, t, { phase: 'waiting_red', cause: { code: 'waiting_red', params: { project: proj.name, since: localTime(proj.red_since!, ctx.now()) } } }, ctx.now());
+        const started = setPhase(db, t, { phase: 'waiting_red', cause: { code: 'waiting_red', params: { project: proj.name, since: localTime(proj.red_since!, ctx.now()) } } }, ctx.now());
+        // The wait really began now (not a repeat claim): its own history shows it, as it shows its end.
+        if (started) eventRow(db, { at: ctx.now(), projectId: t.project_id, taskId: t.id, actorKind: 'system', actorId: null, kind: 'red', text: { code: 'red_wait_started', params: { project: proj.name } }, data: { red_since: proj.red_since } });
         continue;
       }
       // The hold is judged for the person who will really build it: the one the rules of "Who gets what" pick (a read only),

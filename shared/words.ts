@@ -483,6 +483,11 @@ const T = {
     tech: () => 'red-line wait ended: the full test run on the main line is green, waiting_red released to waiting_start',
     plain: (p) => `${project(p.project)}: the tests pass again on its main line, so this task can start.`,
   },
+  // The line in a task's own history when it starts waiting for the red main line. plain: project.
+  red_wait_started: {
+    tech: () => 'red-line wait started: the full test run on the main line is red, the task is held in waiting_red (only Critical and repair tasks start)',
+    plain: (p) => `${project(p.project)}: the tests fail on its main line, so only Critical and repair tasks start until they pass again. This task waits.`,
+  },
   repair_task: {
     tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',
     plain: () => 'The tests fail on the main line. Find what broke them and make them pass again.',
