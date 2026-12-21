@@ -111,6 +111,12 @@ JOINED=0; [ -s "$TOKEN" ] && JOINED=1
 # The paths that go into the service file (and the folder the runner is copied from) get the same check, before anything is written.
 case "$NODE_PATH_FULL$APP$SOURCE" in *$'\n'*|*'"'*|*'%'*) fail "The path to Node or to the runner folder has a character I cannot put in a service file (a quote, a percent sign or a line break)." "Use a Node and a folder whose paths have only plain letters, numbers, dots and dashes." ;; esac
 
+# Sentences the plan and the real run both say, so the preview cannot drift from what happens.
+LINGER_ON_SAID="The runner keeps running after you log out."
+NO_MANAGER_SAID="This machine has no service manager I know, so the runner is not started."
+by_hand_line() { printf 'Start it by hand with: "%s" "%s/runner/index.ts" --server "%s" --home "%s"' "$NODE_PATH_FULL" "$APP" "$SERVER" "$HOME_DIR"; }
+linger_manual_line() { printf 'The runner will stop when you log out. To keep it running, run this once: loginctl enable-linger %s' "$1"; }
+
 if [ "$DRY" = 1 ]; then
   say "Dry run: nothing will be changed and nothing will be downloaded."
   say "  Node $NODEV and git are here."
@@ -118,8 +124,19 @@ if [ "$DRY" = 1 ]; then
   if [ -n "$SOURCE" ]; then say "  Install the runner from: $SOURCE"; else say "  Download the runner from: $SERVER/runner-package.tgz"; fi
   if [ "$JOINED" = 1 ]; then say "  This machine has joined already: the join code is kept unused."; else say "  Join $SERVER once as \"$NAME\" with the code you gave (it is not shown)."; fi
   say "  Keep the token file private (owner only)."
-  say "  Write the service: $UNIT, then start it."
-  say "  Keep the runner running after you log out (turn on staying up after logout for your user, if it is off)."
+  if have "$SYSTEMCTL"; then
+    say "  Write the service: $UNIT, then start it."
+    DRY_WHO="${USER:-$(id -un 2>/dev/null)}"; DRY_LINGER=""
+    if have "$LOGINCTL"; then DRY_LINGER="$("$LOGINCTL" show-user "$DRY_WHO" -p Linger 2>/dev/null)"; fi # Reading only: nothing is changed here.
+    case "$DRY_LINGER" in
+      Linger=yes) say "  $LINGER_ON_SAID" ;;
+      Linger=no) say "  Turn on keeping the runner running after you log out (it is off now)." ;;
+      *) say "  $(linger_manual_line "$DRY_WHO")" ;;
+    esac
+  else
+    say "  Write the service: $UNIT, but do not start it. $NO_MANAGER_SAID"
+    say "  $(by_hand_line)"
+  fi
   exit 0
 fi
 
@@ -189,10 +206,10 @@ keep_after_logout() {
   local who="${USER:-$(id -un 2>/dev/null)}" state=""
   if have "$LOGINCTL"; then
     state="$("$LOGINCTL" show-user "$who" -p Linger 2>/dev/null)"
-    if [ "$state" = "Linger=yes" ]; then say "The runner keeps running after you log out."; return 0; fi
+    if [ "$state" = "Linger=yes" ]; then say "$LINGER_ON_SAID"; return 0; fi
     if "$LOGINCTL" enable-linger "$who" >/dev/null 2>&1; then say "I turned on keeping the runner running after you log out."; return 0; fi
   fi
-  say "The runner will stop when you log out. To keep it running, run this once: loginctl enable-linger $who"
+  say "$(linger_manual_line "$who")"
 }
 if have "$SYSTEMCTL"; then
   if "$SYSTEMCTL" --user daemon-reload && "$SYSTEMCTL" --user enable vibmngr-runner.service && "$SYSTEMCTL" --user restart vibmngr-runner.service; then
@@ -202,7 +219,7 @@ if have "$SYSTEMCTL"; then
     fail "The service is written but would not start." "Run: systemctl --user status vibmngr-runner.service  (it says why). Then run the same line again."
   fi
 else
-  say "This machine has no service manager I know, so the runner is not started."
-  say "Start it by hand with: \"$NODE_PATH_FULL\" \"$APP/runner/index.ts\" --server \"$SERVER\" --home \"$HOME_DIR\""
+  say "$NO_MANAGER_SAID"
+  say "$(by_hand_line)"
 fi
 say "Done. The machine shows up under \"Where the loops run\"."
