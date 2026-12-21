@@ -9,7 +9,7 @@ import { posix } from 'node:path';
 import { promisify } from 'node:util';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { runChecks } from './checks.ts';
-import { RunnerHome, branchFor, ensureClone, ensureWorktree, git, gitEnv, removeAttempt } from './git.ts';
+import { RunnerHome, branchFor, ensureClone, mergeMarkRef, ensureWorktree, git, gitEnv, removeAttempt } from './git.ts';
 import { serial } from './process.ts';
 
 const PUSH_TRIES = 3;
@@ -57,7 +57,7 @@ export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: s
   if (wt instanceof Error) return { outcome: 'error', detail: wt.message };
   // Set once the files were seen at the built commit, before the merge moves them itself, and kept until it is merged:
   // a merge that was interrupted finds them elsewhere (rebased) and may carry on.
-  const mark = `refs/merging/${branchFor(p.task.id, p.attempt.n)}`;
+  const mark = mergeMarkRef(p.task.id, p.attempt.n);
   const drop = async () => {
     await removeAttempt(home, p.project, p.task.id, p.attempt.n);
     await serial(repo, () => git(repo, ['update-ref', '-d', mark]));

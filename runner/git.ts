@@ -40,6 +40,9 @@ export class RunnerHome {
 
 export const branchFor = (taskId: string, n: number) => `loop/${taskId}-a${n}`;
 
+/** The marker a merge sets in the clone while it works on an attempt (see mergeAttempt); it must not outlive the attempt. */
+export const mergeMarkRef = (taskId: string, n: number) => `refs/merging/${branchFor(taskId, n)}`;
+
 /** The clone of the project, made on first use and brought up to date. Serialised per repository. */
 export function ensureClone(home: RunnerHome, p: ProjectRef): Promise<string> {
   const dir = home.repoDir(p);
@@ -93,7 +96,7 @@ async function removeWorktree(repo: string, dir: string, branch: string) {
 
 /**
  * An attempt is over without a merge: its commits are kept under refs/attempts/<task>/<time> (when it made any), then
- * its worktree and branch are removed.
+ * its merge marker, worktree and branch are removed.
  */
 export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number): Promise<string | null> {
   const repo = home.repoDir(p);
@@ -111,6 +114,8 @@ export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, 
         await git(repo, ['update-ref', kept, head.out]);
       }
     }
+    // A marker that outlives its attempt would let a later, different commit of the same name skip the changed-files check.
+    await git(repo, ['update-ref', '-d', mergeMarkRef(taskId, n)], { allowFail: true });
     await removeWorktree(repo, dir, branch);
     return kept;
   });
