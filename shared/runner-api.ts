@@ -6,8 +6,8 @@
 
 export type Tier = 'small' | 'standard' | 'strong';
 export type Effort = 'low' | 'medium' | 'high' | 'max';
-export type JobKind = 'build' | 'checks' | 'review' | 'merge' | 'batch';
-export const JOB_KINDS: readonly JobKind[] = ['build', 'checks', 'review', 'merge', 'batch'];
+export type JobKind = 'build' | 'checks' | 'review' | 'merge' | 'batch' | 'bisect';
+export const JOB_KINDS: readonly JobKind[] = ['build', 'checks', 'review', 'merge', 'batch', 'bisect'];
 export type RunState = 'ok' | 'error' | 'limit' | 'timeout' | 'budget' | 'aborted' | 'env_failed';
 export type ProjectStage = 'prototype' | 'development' | 'maintained';
 
@@ -109,8 +109,8 @@ export interface BatchPayload {
   timeout_s: number;
 }
 /**
- * Find the task that broke a project's main line and take its change out (KL-019). Not part of JobPayload, JobKind or
- * JOB_KINDS yet: a later task carries the kind through the server.
+ * Find the task that broke a project's main line and take its change out (KL-019). It has no task, attempt or role, so it
+ * counts as a test run for the job slots and needs no provider.
  */
 export interface BisectPayload {
   kind: 'bisect';
@@ -126,7 +126,7 @@ export interface BisectPayload {
   /** The longest one command may run. */
   timeout_s: number;
 }
-export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | BatchPayload;
+export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | BatchPayload | BisectPayload;
 
 /**
  * Where a provider is and how to get in, for a build, review or role job whose provider needs it. Added when the job is
@@ -135,9 +135,9 @@ export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePay
 export interface ProviderConnection { base_url?: string; api_key?: string }
 /**
  * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the
- * batch job. The runner reads it as ClaimedJob<JobPayload>, since it can be handed any kind.
+ * batch and bisect jobs. The runner reads it as ClaimedJob<JobPayload>, since it can be handed any kind.
  */
-export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
+export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
 
 // ---------- results ----------
 export interface BuildResult {
@@ -277,7 +277,7 @@ function parseLimit(v: unknown): { window: string; resets_at?: number; tech: str
 const isProblem = (v: unknown): v is Problem => isObj(v) && v.ok === false && typeof v.problem === 'string';
 
 /** Checks the result a runner sends for a job of this kind, and returns only the fields the server knows. */
-export function parseResult(kind: JobKind | 'role' | 'batch' | 'bisect', raw: unknown): Parsed<JobResult> {
+export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobResult> {
   if (!isObj(raw)) return bad('The result must be an object.');
   if (kind === 'role') {
     if (!oneOf(raw.outcome, ['ok', 'limit', 'error', 'env_failed'] as const)) return bad('The result of this role has an unknown outcome.');
