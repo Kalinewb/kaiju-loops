@@ -42,6 +42,22 @@ const theStage = (v: unknown) => { const s = text(v, ''); return Object.hasOwn(S
 /** "a sensitive area: login and tokens". `areas` is the names already listed, `count` how many there are. */
 const sensitive = (p: WordParams) => `${(count(p.count) ?? 1) === 1 ? 'a sensitive area' : 'sensitive areas'}${text(p.areas, '') ? `: ${text(p.areas, '')}` : ''}`;
 
+/** "The product manager's part 2", or the same without a number. */
+const partOf = (v: unknown) => (count(v) === undefined ? 'One of the product manager\'s parts' : `The product manager's part ${count(v)}`);
+/** What can be wrong with a part of a split answer: [technical, plain after the part's name]. */
+const PART_TITLE: Record<string, [string, string]> = {
+  unreadable: ['it is not an object', 'could not be read'], missing: ['no title', 'has no title'],
+  long: ['the title is too long', 'has a title that is too long'], body: ['no description', 'has no description'],
+};
+const PART_CHECKS: Record<string, [string, string]> = {
+  none: ['no checks', 'has no checks'], command: ['a check has no command', 'has a check with no command'],
+  expect: ['a check has no valid expect', 'has a check that does not say what a pass looks like'],
+};
+const PART_FILES: Record<string, [string, string]> = {
+  none: ['no files', 'names no files'], unreadable: ['a file is not text', 'has a file that could not be read'],
+  outside: ['a file is outside the repository or covers all of it', 'has a file that is not inside the project, or that covers the whole project'],
+};
+
 const T = {
   // ---------- why an attempt ended without a merge: the attempt's failure (attempts.outcome) ----------
   // tech: cmd, exit, n.  plain: n.
@@ -145,6 +161,60 @@ const T = {
   triage_stopped: {
     tech: (p) => `triage stopped after ${count(p.n) ?? 'several'} refused answers in a row, until the task is changed${p.why ? `; last: ${text(p.why, '')}` : ''}`,
     plain: (p) => `${text(p.reason, 'The answer from the product manager could not be used, so nothing was changed.')} That has now happened ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it has stopped asking. Change the task, for example by describing it more clearly, and it will ask again.`,
+  },
+  // ---------- the product manager's split of a task that used up its tries (docs/ARCHITECTURE.md "Retries and escalation") ----------
+  // The task waits for the split. tech: n.  plain: none.
+  split_waiting: {
+    tech: (p) => `waiting for the product manager to split the task${count(p.n) === undefined ? '' : ` after ${plural(count(p.n)!, 'counted attempt', 'counted attempts')}`}`,
+    plain: () => 'The engineers used up their tries, so the product manager is cutting this task into smaller parts. Nothing else runs on it meanwhile.',
+  },
+  // The task was cut up: it is dropped and its parts are ready. One line of the task's history. tech: keys, n.  plain: parts, titles (the names of the new tasks).
+  split_done: {
+    tech: (p) => `split into ${text(p.keys, 'smaller tasks')}${count(p.n) === undefined ? '' : ` after ${plural(count(p.n)!, 'counted attempt', 'counted attempts')}`}; the task is dropped`,
+    plain: (p) => `The product manager split this task into ${count(p.parts) === undefined ? 'smaller tasks' : plural(count(p.parts)!, 'smaller task', 'smaller tasks')}${text(p.titles, '') ? `: ${text(p.titles, '')}` : ''}. They are ready to be built, and this task is dropped.`,
+  },
+  // Why a split answer was refused. Each plain text is one sentence that names the part and never repeats what the model wrote.
+  // The answer is not an object with a yes or no in it.
+  split_unreadable: {
+    tech: () => 'split answer refused: it is not an object with a can_split flag',
+    plain: () => 'The answer about splitting the task could not be read, so nothing was changed.',
+  },
+  // The product manager said it cannot be split.
+  split_declined: {
+    tech: () => 'split answer: can_split is false',
+    plain: () => 'The product manager says the task cannot be split into separate parts.',
+  },
+  // Too few or too many parts. tech: n, min, max.  plain: n, min, max.
+  split_count: {
+    tech: (p) => `split answer refused: ${count(p.n) ?? '?'} part(s), a split has ${count(p.min) ?? 2} to ${count(p.max) ?? 5}`,
+    plain: (p) => (count(p.n) ?? 0) > (count(p.max) ?? 5) ? `A split may have at most ${count(p.max) ?? 5} parts.` : `A split needs at least ${count(p.min) ?? 2} parts.`,
+  },
+  // A part has no usable title or description. tech: part, problem (unreadable, missing, long, body).  plain: part, problem.
+  split_part_title: {
+    tech: (p) => `split answer refused: part ${count(p.part) ?? '?'}: ${PART_TITLE[text(p.problem, '')]?.[0] ?? 'title or description not usable'}`,
+    plain: (p) => `${partOf(p.part)} ${PART_TITLE[text(p.problem, '')]?.[1] ?? 'has no usable title or description'}.`,
+  },
+  // A part has no usable checks. tech: part, problem (none, command, expect).  plain: part, problem.
+  split_part_checks: {
+    tech: (p) => `split answer refused: part ${count(p.part) ?? '?'}: ${PART_CHECKS[text(p.problem, '')]?.[0] ?? 'checks not usable'}`,
+    plain: (p) => `${partOf(p.part)} ${PART_CHECKS[text(p.problem, '')]?.[1] ?? 'has no usable checks'}.`,
+  },
+  // A part has no usable files. tech: part, problem (none, unreadable, outside).  plain: part, problem.
+  split_part_files: {
+    tech: (p) => `split answer refused: part ${count(p.part) ?? '?'}: ${PART_FILES[text(p.problem, '')]?.[0] ?? 'files not usable'}`,
+    plain: (p) => `${partOf(p.part)} ${PART_FILES[text(p.problem, '')]?.[1] ?? 'has no usable files'}.`,
+  },
+  // Two parts would touch the same files, so they could not be built side by side. tech: a, b.  plain: a, b.
+  split_overlap: {
+    tech: (p) => `split answer refused: parts ${count(p.a) ?? '?'} and ${count(p.b) ?? '?'} have files that overlap`,
+    plain: (p) => count(p.a) === undefined || count(p.b) === undefined
+      ? 'Two of the product manager\'s parts would touch the same files, so they could not be built side by side.'
+      : `The product manager's part ${count(p.a)} and part ${count(p.b)} would touch the same files, so they could not be built side by side.`,
+  },
+  // The question asked when a task used up its tries and could not be split. tech: n, last, detail.  plain: n, reason (the refusal's own plain text).
+  question_cannot_split: {
+    tech: (p) => `attempt cap reached after ${count(p.n) ?? '?'} counted attempts${p.last ? `; last: ${text(p.last, '')}` : ''}; split not possible${p.detail ? `: ${text(p.detail, '')}` : ''}`,
+    plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working, and the product manager could not cut it into smaller parts either.${text(p.reason, '') ? ` ${text(p.reason, '')}` : ''} Tell them what to try next, or drop the task.`,
   },
   waiting_tests: {
     tech: (p) => `waiting for the tests${count(p.ahead) === undefined ? '' : ` · ${count(p.ahead)} ahead`}${count(p.minutes) === undefined ? '' : ` · ${Math.round(count(p.minutes)!)} min`}`,
@@ -408,7 +478,9 @@ export const WORD_CODES = Object.keys(T) as WordCode[];
 /** The codes that explain why an attempt did not merge: the same names as `attempts.outcome`, without `merged`. */
 export const ATTEMPT_FAILURE_CODES = ['checks_failed', 'review_blocked', 'guard_blocked', 'conflict', 'needs_you', 'stopped', 'lost', 'limit', 'env_failed', 'requeued_red'] as const satisfies readonly WordCode[];
 /** The codes that say why something waits: the same names as the waiting phases, plus asleep and held, plus the five that name their own reason. */
-export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'waiting_pace', 'waiting_machine', 'waiting_reader', 'waiting_retry', 'waiting_pm', 'waiting_triage', 'triage_stopped'] as const satisfies readonly WordCode[];
+export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'waiting_pace', 'waiting_machine', 'waiting_reader', 'waiting_retry', 'waiting_pm', 'waiting_triage', 'triage_stopped', 'split_waiting'] as const satisfies readonly WordCode[];
+/** The codes of the split step: the wait, the event, why an answer was refused, and the question when it cannot be split. */
+export const SPLIT_CODES = ['split_waiting', 'split_done', 'split_unreadable', 'split_declined', 'split_count', 'split_part_title', 'split_part_checks', 'split_part_files', 'split_overlap', 'question_cannot_split'] as const satisfies readonly WordCode[];
 export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished'] as const satisfies readonly WordCode[];
 export const RED_MAIN_CODES = ['red_main_prototype', 'red_main_development', 'red_main_maintained'] as const satisfies readonly WordCode[];
 

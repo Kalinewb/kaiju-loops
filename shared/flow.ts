@@ -4,11 +4,11 @@
 //
 // Covered: ready -> building -> tests -> review -> merging -> merged, every way back to ready (failed checks, broken
 // change rules, blocked review, conflict, lost lease, limit, environment failure), building -> held on a question, and
-// the held-with-a-question step after `maxAttempts` counted failures. Prototype projects skip the review.
+// the step after `maxAttempts` counted failures: held with the product manager's split under way when the policy allows
+// one (`canSplit`, see server/engine/split.ts), else held with a question. Prototype projects skip the review.
 //
 // Left for later tasks, deliberately (nothing here pretends to do them):
 // - TODO any -> held / back on the owner's Stop, Undo and an answered question (KL-028 and the undo routes).
-// - TODO the split step after `maxAttempts` (a PM `split` job, KL-017): for now the cap goes straight to a question.
 // - TODO merged -> ready on a revert after a red batch (KL-018, KL-019).
 import type { WordParams } from './words.ts';
 import type { BuildResult, ChecksResult, JobKind, MergeResult, ProjectStage, ReviewResult, ReviewVerdict, Tier } from './runner-api.ts';
@@ -24,7 +24,14 @@ export interface FlowTask {
 }
 export interface FlowAttempt { id: string; n: number }
 /** The rules of the project the task belongs to. */
-export interface FlowPolicy { projectStage: ProjectStage; maxAttempts: number }
+export interface FlowPolicy {
+  projectStage: ProjectStage; maxAttempts: number;
+  /**
+   * May the product manager split the task when its tries are used up? Absent means no. The engine sets it for a task with no
+   * parent that was never split, in a project with a working product manager; every other task asks the owner at once.
+   */
+  canSplit?: boolean;
+}
 
 /** A recorded text before it is written: the code and what its two wordings read (shared/words.ts). */
 export interface Cause { code: string; params: WordParams }
@@ -69,6 +76,14 @@ export interface Transition {
   question?: QuestionSpec;
 }
 
+/** The question to the owner when a task cannot go on by itself: try again, or drop it. The same one for the cap and for a failed split. */
+export function attemptsQuestion(body: Cause): QuestionSpec {
+  return {
+    kind: 'question', blocksText: 'This task waits for your answer. Nothing else on it runs until then.', body,
+    choices: [{ label: 'Try again', action: 'retry', primary: true }, { label: 'Drop this task', action: 'drop' }],
+  };
+}
+
 const TIERS: Tier[] = ['small', 'standard', 'strong'];
 /** After two counted failures, the next attempt uses the next tier up (the lead's escalation). */
 export const ESCALATE_AFTER = 2;
@@ -105,15 +120,18 @@ function ended(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, o: Ended): Tr
   const ask = (body: Cause, why: string, data: Record<string, unknown>) => {
     t.stage = 'held';
     t.phase = { phase: 'held', cause: { code: 'held', params: { why } } };
-    t.question = {
-      kind: 'question', blocksText: 'This task waits for your answer. Nothing else on it runs until then.', body,
-      choices: [{ label: 'Try again', action: 'retry', primary: true }, { label: 'Drop this task', action: 'drop' }],
-    };
+    t.question = attemptsQuestion(body);
     t.events.push({ kind: 'question', text: body, data });
   };
   if (o.counted && attemptsCount >= policy.maxAttempts) {
-    const last = typeof o.params.cmd === 'string' ? o.params.cmd : typeof o.params.why === 'string' ? o.params.why : undefined;
-    ask({ code: 'question_attempts_cap', params: { n: attemptsCount, last } }, 'attempts used up', { attempts: attemptsCount });
+    if (policy.canSplit) {
+      // The product manager is asked to cut the task up (server/engine/split.ts). No question: the owner hears only if it cannot be split.
+      t.stage = 'held';
+      t.phase = { phase: 'held', cause: { code: 'split_waiting', params: { n: attemptsCount } } };
+    } else {
+      const last = typeof o.params.cmd === 'string' ? o.params.cmd : typeof o.params.why === 'string' ? o.params.why : undefined;
+      ask({ code: 'question_attempts_cap', params: { n: attemptsCount, last } }, 'attempts used up', { attempts: attemptsCount });
+    }
   } else if (o.outcome === 'env_failed') {
     // Not counted, so the attempt cap never sees it: a broken setting or machine would start a paid build for good.
     const inRow = (task.envFailedInRow ?? 0) + 1;

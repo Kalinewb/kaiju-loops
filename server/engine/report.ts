@@ -11,6 +11,7 @@ import type { EngineContext } from './context.ts';
 import { finishJob, getJob } from './jobs.ts';
 import { machineState } from './machines.ts';
 import type { JobRow } from './jobs.ts';
+import { finishSplit } from './split.ts';
 import { finishTriage } from './triage.ts';
 
 /** The most one job's log may hold, and the most one request may add. */
@@ -55,7 +56,12 @@ export function finishWork(ctx: EngineContext, machineId: string, jobId: string,
     const { first } = finishJob(ctx.db, jobId, machineId, state, result, ctx.now());
     if (!first) return { ok: true, ignored: true };
     // A role job has no attempt: its own finish decides what its answer means, and it never reaches the flow's merge.
-    if (job.kind === 'role') finishTriage(ctx, ob, job, 'error' in req ? { error: req.error } : { result: result as RoleJobResult });
+    // Triage and a split are both the product manager's; the payload says which one this was.
+    if (job.kind === 'role') {
+      const done = 'error' in req ? { error: req.error } : { result: result as RoleJobResult };
+      if ((JSON.parse(job.payload) as { role_name?: string }).role_name === 'split') finishSplit(ctx, ob, job, done);
+      else finishTriage(ctx, ob, job, done);
+    }
     else if (job.task_id) applyEvent(ctx, ob, job.task_id, event, job.attempt_id);
     // The machine is `ready` again once its last job is done.
     const now = machineState(ctx.db, machineId);

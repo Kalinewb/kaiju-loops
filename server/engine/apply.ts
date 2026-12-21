@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { next } from '../../shared/flow.ts';
-import type { Cause, FlowEvent, PhaseSpec, Stage, Transition } from '../../shared/flow.ts';
+import type { Cause, FlowEvent, PhaseSpec, QuestionSpec, Stage, Transition } from '../../shared/flow.ts';
 import type { ProjectStage, Tier } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
 import { record } from '../changes.ts';
@@ -13,6 +13,7 @@ import { Outbox } from './context.ts';
 import { createJob } from './jobs.ts';
 import { createFollowUpTasks } from './review-followups.ts';
 import { assessAttempt, buildPayload, jobPriority } from './payload.ts';
+import { canSplit } from './roles/split.ts';
 
 export interface TaskRow {
   id: string; project_id: string; seq: number; title: string; kind: string; stage: Stage; stage_since: number; attempts_count: number; solo: number;
@@ -86,10 +87,20 @@ export function ensureWaiting(db: DatabaseSync, task: TaskRow): void {
   if (!open) setPhase(db, task, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, task.stage_since, null, task.stage_since);
 }
 
-function eventRow(db: DatabaseSync, o: { at: number; projectId: string; taskId: string; actorKind: 'runner' | 'system'; actorId: string | null; kind: string; text: Cause; data: object }) {
+/** Writes one line of a task's history, with its three texts. */
+export function eventRow(db: DatabaseSync, o: { at: number; projectId: string; taskId: string; actorKind: 'runner' | 'system'; actorId: string | null; kind: string; text: Cause; data: object }): void {
   const [code, tech, plain, by] = tp(o.text);
   db.prepare('INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(randomUUID(), o.at, o.projectId, o.taskId, o.actorKind, o.actorId, o.kind, code, tech, plain, by, JSON.stringify(o.data));
+}
+
+/** Writes a question to the owner about a task, with its body in all three texts. Returns its id. */
+export function writeQuestion(db: DatabaseSync, o: { projectId: string; taskId: string; question: QuestionSpec; now: number }): string {
+  const id = randomUUID();
+  const q = o.question; const [bc, bt, bp, bb] = tp(q.body);
+  db.prepare('INSERT INTO questions (id, project_id, task_id, kind, blocks_text, body_code, body_tech, body_plain, body_plain_by, choices, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run(id, o.projectId, o.taskId, q.kind, q.blocksText, bc, bt, bp, bb, JSON.stringify(q.choices), o.now);
+  return id;
 }
 
 /**
@@ -122,7 +133,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   if (event.type === 'merge_done') stage = !attempt?.review_verdict ? 'prototype' : stage === 'prototype' ? 'development' : stage;
   const t = next(
     { id: before.id, stage: before.stage, attemptsCount: before.attempts_count, solo: before.solo === 1, envFailedInRow: attempt ? envFailedInRow(db, taskId) : 0 },
-    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3 },
+    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3, canSplit: canSplit(db, before) },
   );
   if (!t) return null;
 
@@ -162,11 +173,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   for (const e of t.events) {
     eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: event.type === 'lease_lost' ? 'system' : 'runner', actorId: event.type === 'lease_lost' ? null : machineId, kind: e.kind, text: e.text, data: e.data });
   }
-  if (t.question) {
-    const q = t.question; const [bc, bt, bp, bb] = tp(q.body);
-    db.prepare('INSERT INTO questions (id, project_id, task_id, kind, blocks_text, body_code, body_tech, body_plain, body_plain_by, choices, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-      .run(randomUUID(), before.project_id, taskId, q.kind, q.blocksText, bc, bt, bp, bb, JSON.stringify(q.choices), now);
-  }
+  if (t.question) writeQuestion(db, { projectId: before.project_id, taskId, question: t.question, now });
   for (const j of t.jobs) {
     if (!attemptRef) continue;
     createJob(db, {

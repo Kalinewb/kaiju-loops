@@ -82,7 +82,7 @@ export interface MergePayload extends PayloadBase { kind: 'merge'; head_sha: str
  */
 export interface RolePayload {
   kind: 'role';
-  role_name: 'pm';
+  role_name: 'pm' | 'split';
   /** The person the work is for, so that its cost is theirs. null when the project has none. */
   person_id: string | null;
   project: ProjectInfo;

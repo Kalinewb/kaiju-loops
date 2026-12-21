@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SPLIT_SCHEMA, readSplit } from '../server/engine/roles/split.ts';
+import { isWordCode, words } from '../shared/words.ts';
 
 const child = (over: Record<string, unknown> = {}) => ({
   title: 'Add the battery reading', body: 'Read the level.', checks: [{ cmd: 'node --test test/a.test.ts', expect: 'exit0' }], files: ['server/a/*'], ...over,
@@ -98,4 +99,36 @@ test('the returned children share no objects with the input', () => {
   });
   r.children[0].files.push('changed');
   assert.deepEqual(kids[0].files, ['server/a/*']);
+});
+
+test('each refusal has its own code, with the parameters the words need, and `why` is the plain wording of that code', () => {
+  const code = (raw: unknown) => {
+    const r = readSplit(raw);
+    assert.equal(r.ok, false);
+    const { code, params, why } = r as { code: string; params: Record<string, string | number>; why: string };
+    assert.ok(isWordCode(code), code);
+    assert.equal(why, words(code, params).plain, `${code}: why is the plain wording`);
+    assert.match(why, /^[A-Z].*\.$/, `${code}: one sentence`);
+    return { code, params };
+  };
+  assert.equal(code(null).code, 'split_unreadable');
+  assert.equal(code({ can_split: 'yes' }).code, 'split_unreadable');
+  assert.equal(code(answer([], { can_split: false })).code, 'split_declined');
+  assert.equal(code(answer([child()])).code, 'split_count');
+  assert.deepEqual(code(answer(Array.from({ length: 6 }, (_, i) => child({ files: [`d${i}/*`] })))).params, { n: 6, min: 2, max: 5 });
+  assert.match(words('split_count', { n: 6, min: 2, max: 5 }).plain, /at most 5/);
+  assert.match(words('split_count', { n: 1, min: 2, max: 5 }).plain, /at least 2/);
+  for (const bad of [{ title: ' ' }, { title: 'x'.repeat(121) }, { body: '' }]) {
+    const r = code(answer([child(), child({ files: ['web/*'], ...bad })]));
+    assert.equal(r.code, 'split_part_title'); assert.equal(r.params.part, 2);
+  }
+  assert.equal(code(answer([child({ title: 'x' }), 'text'])).code, 'split_part_title');
+  assert.deepEqual(code(answer([child(), child({ checks: [], files: ['web/*'] })])), { code: 'split_part_checks', params: { part: 2, problem: 'none' } });
+  assert.equal(code(answer([child({ checks: [{ cmd: 'x', expect: 'passes' }] }), child({ files: ['web/*'] })])).code, 'split_part_checks');
+  assert.deepEqual(code(answer([child(), child({ files: [] })])), { code: 'split_part_files', params: { part: 2, problem: 'none' } });
+  assert.equal(code(answer([child({ files: ['../x'] }), child({ files: ['web/*'] })])).code, 'split_part_files');
+  assert.deepEqual(code(answer([child({ files: ['server/*'] }), child({ files: ['server/db.ts'] })])), { code: 'split_overlap', params: { a: 1, b: 2 } });
+  // The plain words name the part, and never repeat what the model wrote.
+  const r = readSplit(answer([child(), child({ title: 'SECRET-TITLE', files: [] })]));
+  assert.ok(!r.ok && /part 2/.test(r.why) && !r.why.includes('SECRET'));
 });

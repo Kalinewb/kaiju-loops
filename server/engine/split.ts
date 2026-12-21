@@ -1,0 +1,223 @@
+// The product manager's split (docs/ARCHITECTURE.md "Retries and escalation"): a task that used up its tries is held with the
+// wait `split_waiting` (shared/flow.ts decides that), and this file makes the product manager's split job for it and finishes
+// that job. A usable answer cuts the task into smaller ones in one transaction; anything else asks the owner, with the
+// same question the cap asks. Built like triage.ts: nothing is stored beyond the jobs, phases and tasks that exist.
+//
+//  - a task waits for a split while it is held, has no parent and its open wait is `split_waiting`, or the limit or retry
+//    wait that follows a split job that could not run;
+//  - at most one split job is open for a project, and a task is split at most once (roles/split.ts `canSplit`);
+//  - a usage limit or a failure of the machine is not a try: it writes a wait, and the split is asked for again later.
+//
+// A finished split job is routed here by server/engine/report.ts (`finishWork`), inside the transaction that ends the job.
+//
+// A task the owner took for themselves ("Me: the loop leaves it alone") is never given to the product manager, and an answer
+// that arrives after the owner took it is not applied: it keeps its wait, which the owner sees as "you do this yourself".
+import type { DatabaseSync } from 'node:sqlite';
+import { attemptsQuestion } from '../../shared/flow.ts';
+import type { Cause, PhaseSpec } from '../../shared/flow.ts';
+import type { RoleJobResult, RolePayload } from '../../shared/runner-api.ts';
+import { words } from '../../shared/words.ts';
+import type { WordParams } from '../../shared/words.ts';
+import { record } from '../changes.ts';
+import { eventRow, getTask, setPhase, writeQuestion } from './apply.ts';
+import type { TaskRow } from './apply.ts';
+import type { EngineContext, Outbox } from './context.ts';
+import { LIMIT_FALLBACK_MS, RETRY_AFTER_MS } from './hold.ts';
+import type { Hold } from './hold.ts';
+import { createJob, getJob, leaseJob } from './jobs.ts';
+import type { JobRow } from './jobs.ts';
+import { jobPriority } from './payload.ts';
+import { SPLIT_JOBS, SPLIT_SCHEMA, buildSplitPrompt, readSplit } from './roles/split.ts';
+import type { SplitChild, SplitRefusalCode } from './roles/split.ts';
+import { PM_MAX_SECONDS, PM_MAX_USD, pmPerson } from './triage.ts';
+
+/** The waits a task shows while it waits for its split: the split itself, a limit, a retry after a failure of the machine. */
+const WAITS = "'split_waiting','waiting_limit','waiting_retry'";
+/** The most characters of a part's title that the history line shows. */
+const SHOWN_TITLE = 60;
+
+type Done = { result: RoleJobResult } | { error: string };
+
+/** The time of day, written as hold.ts writes it, so the same wait is not recorded twice. */
+const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+const splitWaiting = (n: number): PhaseSpec => ({ phase: 'held', cause: { code: 'split_waiting', params: { n } } });
+
+/** How many split jobs of the project are open (queued, or leased to a machine). */
+export function openSplitJobs(db: DatabaseSync, projectId: string): number {
+  return (db.prepare(`SELECT count(*) AS n FROM jobs WHERE project_id=? AND ${SPLIT_JOBS} AND state IN ('queued','leased')`).get(projectId) as { n: number }).n;
+}
+
+/** Is the task waiting for the product manager's split? Held, no parent, and the open wait is one of the split's own. */
+export function awaitingSplit(db: DatabaseSync, task: { id: string; stage: string; parent_id?: unknown }): boolean {
+  if (task.stage !== 'held' || (task.parent_id !== null && task.parent_id !== undefined)) return false;
+  return db.prepare(`SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN (${WAITS})`).get(task.id) !== undefined;
+}
+
+/**
+ * Until when the task's split waits after a failure of the machine (5 minutes), and what to show meanwhile. A usage limit holds
+ * the product manager's provider as a whole, which claim.ts reads from hold.ts; this is only the task's own retry.
+ */
+export function splitHold(db: DatabaseSync, task: { id: string }, now: number): Hold | undefined {
+  const last = db.prepare(`SELECT state, ended_at, json_extract(result,'$.outcome') AS outcome FROM jobs WHERE task_id=? AND ${SPLIT_JOBS}
+    AND state IN ('done','failed','lost') ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(task.id) as { state: string; ended_at: number | null; outcome: string | null } | undefined;
+  if (!last || last.ended_at === null || !(last.state === 'failed' || (last.state === 'done' && last.outcome === 'env_failed'))) return undefined;
+  const until = last.ended_at + RETRY_AFTER_MS;
+  return until > now ? { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: clock(until) } } } } : undefined;
+}
+
+/** The oldest task of the project that waits for a split and may be given to the product manager now. */
+export function nextSplitTask(db: DatabaseSync, projectId: string, now: number): TaskRow | undefined {
+  const tasks = db.prepare(`SELECT t.* FROM tasks t WHERE t.project_id=? AND t.stage='held' AND t.parent_id IS NULL AND t.assignee_owner=0
+    AND EXISTS (SELECT 1 FROM phases p WHERE p.task_id=t.id AND p.ended_at IS NULL AND p.cause_code IN (${WAITS})) ORDER BY t.stage_since, t.seq, t.id`).all(projectId) as TaskRow[];
+  return tasks.find((t) => !splitHold(db, t, now));
+}
+
+/**
+ * Makes the split job of a task and leases it to the machine at once. The wait the task showed (a limit, a retry) ends with
+ * it: the split is under way. Returns null when the task has no such wait any more.
+ */
+export function startSplitJob(ctx: EngineContext, ob: Outbox, task: TaskRow, machineId: string): JobRow | null {
+  const { db } = ctx;
+  if (!awaitingSplit(db, task) || task.assignee_owner === 1) return null;
+  const prompt = buildSplitPrompt(db, task.id);
+  if (prompt === null) return null;
+  const project = db.prepare('SELECT id, key, name, repo_url, main_branch FROM projects WHERE id=?').get(task.project_id) as unknown as RolePayload['project'];
+  const pm = pmPerson(db, task.project_id);
+  const payload: RolePayload = {
+    kind: 'role', role_name: 'split', person_id: pm.id, project, task: { id: task.id, title: task.title },
+    prompt, schema: SPLIT_SCHEMA, role: pm.role, max_seconds: PM_MAX_SECONDS, max_usd: PM_MAX_USD,
+  };
+  const now = ctx.now();
+  const id = createJob(db, { kind: 'role', projectId: task.project_id, taskId: task.id, machineId, priority: jobPriority(task), payload }, now);
+  leaseJob(db, id, now, ctx.leaseMs);
+  if (setPhase(db, task, splitWaiting(task.attempts_count), now)) ob.add('tasks', project.key);
+  return getJob(db, id)!;
+}
+
+/** Marks the job as finished for good, with what was refused, so that it is never read again. */
+function settle(db: DatabaseSync, jobId: string, refused?: { code: string; tech: string }): void {
+  const row = getJob(db, jobId);
+  const result = row?.result ? JSON.parse(row.result) as Record<string, unknown> : {};
+  db.prepare('UPDATE jobs SET result=? WHERE id=?').run(JSON.stringify({ ...result, settled: true, ...(refused ? { refused } : {}) }), jobId);
+}
+
+/**
+ * A split job ended. A usable answer cuts the task up; a refused or unusable answer, or a "cannot be split", asks the owner;
+ * a limit or a failure of the machine only writes a wait, and counts for nothing. Call inside the transaction that ended the job.
+ */
+export function finishSplit(ctx: EngineContext, ob: Outbox, job: JobRow, done: Done): void {
+  const { db } = ctx;
+  const fresh = getJob(db, job.id);
+  if (fresh?.result && (JSON.parse(fresh.result) as { settled?: boolean }).settled) return;
+  const task = job.task_id ? getTask(db, job.task_id) : undefined;
+  // Sorted by hand while the product manager worked (dropped, answered, moved): nothing to write.
+  // Taken by the owner meanwhile: the answer is not used, and the task stays theirs.
+  if (!task || !awaitingSplit(db, task) || task.assignee_owner === 1) { settle(db, job.id); return; }
+  const now = ctx.now();
+  const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(task.project_id) as { key: string };
+  const result = 'result' in done ? done.result : undefined;
+
+  if (!result || result.outcome === 'limit' || result.outcome === 'env_failed') {
+    const wait = waitAfter(result, fresh?.ended_at ?? now);
+    if (setPhase(db, task, wait, now)) ob.add('tasks', key);
+    settle(db, job.id);
+    return;
+  }
+
+  // Any other end is an answer that cannot be used: the provider gave no data, or the data is not a split.
+  const read = result.outcome === 'ok' ? readSplit(result.answer) : { ok: false as const, code: 'split_unreadable' as SplitRefusalCode, params: {} as WordParams, why: words('split_unreadable').plain };
+  if (read.ok) {
+    // Written all or nothing. A part that cannot be written undoes the whole split, and the owner is asked what the cap asks.
+    db.exec('SAVEPOINT apply_split');
+    try {
+      applySplit(ctx, ob, task, key, read.children);
+      db.exec('RELEASE apply_split');
+      settle(db, job.id);
+    } catch (e) {
+      db.exec('ROLLBACK TO apply_split');
+      db.exec('RELEASE apply_split');
+      askOwner(ctx, ob, task, key, { code: 'question_attempts_cap', params: { n: task.attempts_count, last: lastFailure(db, task.id) } }, 'the split could not be written');
+      settle(db, job.id, { code: 'split_failed', tech: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
+    }
+    return;
+  }
+  const refusal = words(read.code, read.params);
+  askOwner(ctx, ob, task, key, { code: 'question_cannot_split', params: { n: task.attempts_count, last: lastFailure(db, task.id), reason: read.why, detail: refusal.tech } }, read.code);
+  settle(db, job.id, { code: read.code, tech: refusal.tech });
+}
+
+/** The wait after a split job that could not run: the limit's own (until its reset, or a quarter of an hour), or a short rest. */
+function waitAfter(result: RoleJobResult | undefined, ended: number): PhaseSpec {
+  if (result?.outcome === 'limit') {
+    const given = result.limit?.resets_at !== undefined && result.limit.resets_at > ended;
+    const until = given ? result.limit!.resets_at! : ended + LIMIT_FALLBACK_MS;
+    return { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: result.limit?.window, until: given ? clock(until) : undefined } } };
+  }
+  return { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: clock(ended + RETRY_AFTER_MS) } } };
+}
+
+/** The failure of the task's latest counted attempt, in the engine's own technical words. */
+function lastFailure(db: DatabaseSync, taskId: string): string | undefined {
+  const a = db.prepare('SELECT fail_tech FROM attempts WHERE task_id=? AND counted=1 AND fail_tech IS NOT NULL ORDER BY n DESC LIMIT 1').get(taskId) as { fail_tech: string } | undefined;
+  return a?.fail_tech.slice(0, 500);
+}
+
+/** The task cannot be split: the owner is asked what the cap asks, and `body` says why the split did not happen. */
+function askOwner(ctx: EngineContext, ob: Outbox, task: TaskRow, key: string, body: Cause, why: string): void {
+  const { db } = ctx;
+  const now = ctx.now();
+  setPhase(db, task, { phase: 'held', cause: { code: 'held', params: { why: 'attempts used up' } } }, now);
+  writeQuestion(db, { projectId: task.project_id, taskId: task.id, question: attemptsQuestion(body), now });
+  eventRow(db, { at: now, projectId: task.project_id, taskId: task.id, actorKind: 'system', actorId: null, kind: 'question', text: body, data: { attempts: task.attempts_count, split: why } });
+  ob.add('tasks', key);
+  ob.add('events', key);
+  ob.add('questions', key);
+}
+
+/**
+ * Cuts the task up: each part becomes a ready task of the same project with the parent's priority, the next key, its own checks
+ * and files; the parent is dropped; one line of history says so. Everything is written or nothing is: the caller's transaction
+ * rolls back on any failure.
+ *
+ * The parts are made by the product manager, so their source is 'pm' and their source_ref names the parent (the table's
+ * list of sources has no 'split'). The parent's dependencies pass to every part, and tasks that waited for the parent wait
+ * for its parts, so that none of them waits for a task that will never be merged.
+ */
+function applySplit(ctx: EngineContext, ob: Outbox, parent: TaskRow, key: string, children: SplitChild[]): void {
+  const { db } = ctx;
+  const now = ctx.now();
+  const insert = db.prepare(`INSERT INTO tasks (id, project_id, seq, title, body, kind, source, source_ref, goal_id, parent_id, stage, stage_since, severity, priority, risk,
+      allow_test_edits, checks, files, created_at, updated_at) VALUES (?,?,?,?,?,?,'pm',?,?,?,'ready',?,?,?,?,?,?,?,?,?)`);
+  let { seq } = db.prepare('SELECT coalesce(max(seq), 0) + 1 AS seq FROM tasks WHERE project_id=?').get(parent.project_id) as { seq: number };
+  const ids: string[] = [];
+  for (const c of children) {
+    const id = `${key}-${seq}`;
+    insert.run(id, parent.project_id, seq, c.title, c.body, parent.kind, parent.id, String(parent.goal_id ?? '') || null, parent.id, now, String(parent.severity ?? '') || null, parent.priority, String(parent.risk ?? '') || null,
+      Number(parent.allow_test_edits ?? 0), JSON.stringify(c.checks), JSON.stringify(c.files), now, now);
+    setPhase(db, { id, project_id: parent.project_id }, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, now);
+    record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: id, before: null, after: getTask(db, id) as Record<string, unknown> });
+    ids.push(id);
+    seq++;
+  }
+
+  const deps = (db.prepare('SELECT dep_id FROM task_deps WHERE task_id=?').all(parent.id) as { dep_id: string }[]).map((d) => d.dep_id);
+  const dependents = (db.prepare('SELECT task_id FROM task_deps WHERE dep_id=?').all(parent.id) as { task_id: string }[]).map((d) => d.task_id);
+  const link = db.prepare('INSERT OR IGNORE INTO task_deps (task_id, dep_id) VALUES (?,?)');
+  for (const id of ids) {
+    for (const dep of deps) link.run(id, dep);
+    for (const t of dependents) link.run(t, id);
+  }
+  db.prepare('DELETE FROM task_deps WHERE dep_id=?').run(parent.id);
+
+  db.prepare("UPDATE tasks SET stage='dropped', stage_since=?, updated_at=? WHERE id=?").run(now, now, parent.id);
+  setPhase(db, parent, null, now);
+  const titles = children.map((c) => `"${c.title.replaceAll('"', "'").slice(0, SHOWN_TITLE)}"`).join(', ');
+  eventRow(db, {
+    at: now, projectId: parent.project_id, taskId: parent.id, actorKind: 'system', actorId: null, kind: 'split',
+    text: { code: 'split_done', params: { keys: ids.join(', '), n: parent.attempts_count, parts: ids.length, titles } },
+    data: { children: ids, attempts: parent.attempts_count },
+  });
+  record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: parent.id, before: parent as Record<string, unknown>, after: getTask(db, parent.id) as Record<string, unknown> });
+  ob.add('tasks', key);
+  ob.add('events', key);
+}
