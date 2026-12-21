@@ -141,7 +141,16 @@ export function finishSplit(ctx: EngineContext, ob: Outbox, job: JobRow, done: D
     const wait: PhaseSpec = result?.outcome !== 'limit' && failed >= ENV_FAILED_CAP
       ? { phase: 'held', cause: { code: 'split_machine_stopped', params: { n: failed } } }
       : waitAfter(result, fresh?.ended_at ?? now);
-    if (setPhase(db, task, wait, now)) ob.add('tasks', key);
+    const changed = setPhase(db, task, wait, now);
+    if (changed) ob.add('tasks', key);
+    if (changed && wait.cause?.code === 'split_machine_stopped') {
+      // Held tasks are not on the board: the owner is asked, once, when the stop is first made, so that they can try again or drop it.
+      const body: Cause = wait.cause;
+      writeQuestion(db, { projectId: task.project_id, taskId: task.id, question: attemptsQuestion(body), now });
+      eventRow(db, { at: now, projectId: task.project_id, taskId: task.id, actorKind: 'system', actorId: null, kind: 'question', text: body, data: { env_failures: failed, split: 'the machine failed repeatedly' } });
+      ob.add('events', key);
+      ob.add('questions', key);
+    }
     settle(db, job.id);
     return;
   }

@@ -85,7 +85,7 @@ test('two failures of the machine each show waiting_retry, and the split is offe
   assert.equal(w.roleJobs().length, 3);
 });
 
-test('the third failure stops the split: never offered again, a recorded cause, and no question', (t) => {
+test('the third failure stops the split: never offered again, a recorded cause, and one question', (t) => {
   const w = world(); t.after(w.s.close);
   failTwice(w);
   w.round(ENV);
@@ -100,8 +100,8 @@ test('the third failure stops the split: never offered again, a recorded cause, 
   assert.match(open[0].cause_plain, /change it/);
   assert.ok(open[0].cause_tech.length > 0 && open[0].cause_tech !== open[0].cause_plain);
   assert.equal(w.task().stage, 'held');
-  assert.equal(w.questions().length, 0, 'the owner is not asked a question');
-  assert.equal(all(w.s.db, "SELECT 1 FROM events WHERE kind='question'").length, 0);
+  assert.equal(w.questions().filter((q: any) => q.state === 'open').length, 1, 'the owner is asked exactly one question');
+  assert.equal(all(w.s.db, "SELECT 1 FROM events WHERE kind='question'").length, 1);
 
   assert.equal(w.claim(), null, 'not at once');
   w.c.tick(REST);
