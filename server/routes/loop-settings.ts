@@ -13,6 +13,7 @@ import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
 
 export interface LoopSettingsValues {
   preset_id: string | null; goal: string; finish_by: number | null; week_share: number;
@@ -20,7 +21,6 @@ export interface LoopSettingsValues {
 }
 export interface LoopSettingsView { values: LoopSettingsValues; choices: { presets: Option[] } }
 
-const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one. Nothing was changed.';
 
 
 /** What is said when the chosen goal hides the value that was sent. */
@@ -57,7 +57,7 @@ registerUndoable(UNDO_TABLE, { topic: 'loops', read: readSettings, write: writeS
 
 function find(db: DatabaseSync, project: string): Row {
   const row = readSettings(db, project);
-  if (!row) throw new HttpError(404, NO_PROJECT);
+  if (!row) throw refusal(404, 'refusal_project_gone');
   return row;
 }
 

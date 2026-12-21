@@ -15,8 +15,8 @@ import { hasStartedTask, settleStoppingLoop } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
 
-const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one. Nothing was changed.';
 const NOT_SET_UP = 'Finish setting up this project before you start its loop. Nothing was changed.';
 const NO_MACHINE = 'Choose the machine this project runs on before you start its loop. Nothing was changed.';
 
@@ -70,7 +70,7 @@ export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
   const { db } = ctx;
   const find = (id: string): LoopRow => {
     const row = db.prepare(`${SELECT} WHERE p.id=?`).get(id) as LoopRow | undefined;
-    if (!row) throw new HttpError(404, NO_PROJECT);
+    if (!row) throw refusal(404, 'refusal_project_gone');
     return row;
   };
 

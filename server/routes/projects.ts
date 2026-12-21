@@ -13,6 +13,7 @@ import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
 
 /** The project fields of the settings schema, as stored. */
 export interface ProjectValues {
@@ -25,7 +26,6 @@ export interface ProjectList { projects: ProjectView[]; choices: { machines: Opt
 /** What a project without a name is called until the owner names it. */
 export const DRAFT_NAME = 'New project';
 
-const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one. Nothing was changed.';
 const NEEDS_REPO = 'Say where the code is before you finish: add the web address of the repository, or the folder on the machine. Nothing was changed.';
 const NEEDS_NAME = 'Give the project a name before you finish. Nothing was changed.';
 const HAS_WORK = 'This project already has goals, ideas or tasks, so it was kept. Nothing was changed.';
@@ -52,7 +52,7 @@ function view(p: ProjectRow): ProjectView {
 
 function find(db: DatabaseSync, id: string): ProjectRow {
   const row = db.prepare(`${SELECT} WHERE id=?`).get(id) as ProjectRow | undefined;
-  if (!row) throw new HttpError(404, NO_PROJECT);
+  if (!row) throw refusal(404, 'refusal_project_gone');
   return row;
 }
 

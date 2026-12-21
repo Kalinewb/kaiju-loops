@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
-import { PEOPLE_RULES_REFUSAL_CODES, words } from '../../shared/words.ts';
+import { words } from '../../shared/words.ts';
 import { defaultsOf, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, Problem, SettingsChange } from '../../shared/setup-schema.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -12,6 +12,7 @@ import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
 
 /** One person as the screen shows it. */
 export interface PersonView {
@@ -58,11 +59,6 @@ registerUndoable('people', {
     } catch { throw new HttpError(409, words('restore_need_gone').plain, { code: 'restore_need_gone', tech: words('restore_need_gone').tech }); }
   },
 });
-
-function refusal(status: number, code: (typeof PEOPLE_RULES_REFUSAL_CODES)[number]): HttpError {
-  const w = words(code);
-  return new HttpError(status, w.plain, { code, tech: w.tech });
-}
 
 function projectOf(db: DatabaseSync, named: string): string {
   const row = db.prepare('SELECT id FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as { id: string } | undefined;
