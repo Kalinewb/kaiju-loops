@@ -80,6 +80,16 @@ export interface InsightsData {
   spend: SpendFigures;
 }
 
+/** The body of GET /api/insights: the range the figures cover, whether sleeping time is counted, the figures, and job labels. */
+export interface InsightsAnswer {
+  since: number;
+  until: number;
+  asleep: boolean;
+  data: InsightsData;
+  /** Each person template value, with its plain label ('engineer' is 'Engineer'). */
+  jobNames: Record<string, string>;
+}
+
 /** The first thing a chart says when there is no project at all. */
 export const NO_PROJECTS: Note = {
   code: 'no_projects',

@@ -17,6 +17,7 @@ import { engineContext } from './engine/context.ts';
 import type { EngineContext } from './engine/context.ts';
 import { feedbackRoutes } from './routes/feedback.ts';
 import { askRoutes } from './routes/ask.ts';
+import { insightsRoutes } from './routes/insights.ts';
 import { nowRoutes } from './routes/now.ts';
 import { planRoutes } from './routes/plan.ts';
 import { ruleRoutes } from './routes/rules.ts';
@@ -87,6 +88,7 @@ export function createApp(o: AppOptions) {
 
   // ---------- the Now screen ----------
   nowRoutes(app, engine);
+  insightsRoutes(app, engine); // the figures of the Insights charts
   askRoutes(app, engine); // its Ask box
   questionRoutes(app, engine); // "Needs you" on it
   taskRoutes(app, engine); // a card's detail
