@@ -22,7 +22,7 @@ export interface PersonView {
 
 const NO_PERSON = 'This person is not there any more. Nothing was changed.';
 const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one. Nothing was changed.';
-const IN_USE = 'This person already has tasks or rules, so they cannot be taken away. Nothing was changed.';
+const IN_USE = 'This person already has tasks, rules or past work, so they cannot be taken away. Nothing was changed.';
 const CANNOT_RESTORE = 'This cannot be put back, because something it needs is not there any more. Nothing was changed.';
 
 /** The keys of the schema and the columns they are stored in. */
@@ -40,7 +40,10 @@ const readPerson = (db: DatabaseSync, id: string): Row | null => {
 
 const inUse = (db: DatabaseSync, id: string): boolean =>
   !!db.prepare('SELECT 1 FROM tasks WHERE assignee_person_id=?').get(id)
-  || !!db.prepare('SELECT 1 FROM assign_rules WHERE person_id=? OR then_person_id=?').get(id, id);
+  || !!db.prepare('SELECT 1 FROM assign_rules WHERE person_id=? OR then_person_id=?').get(id, id)
+  // attempts and model runs keep who did them only while the person exists (ON DELETE SET NULL would blank it)
+  || !!db.prepare('SELECT 1 FROM attempts WHERE person_id=?').get(id)
+  || !!db.prepare('SELECT 1 FROM model_runs WHERE person_id=?').get(id);
 
 registerUndoable('people', {
   topic: 'loops',
