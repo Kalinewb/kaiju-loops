@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FlowEvent } from '../../shared/flow.ts';
 import { MAX_LOG_CHUNK, SAFE_ID, parseEvent, parseResult } from '../../shared/runner-api.ts';
-import type { BatchResult, BuildResult, ChecksResult, FinishRequest, FinishResponse, JobKind, MergeResult, ReviewResult, RoleJobResult, RunnerEvent } from '../../shared/runner-api.ts';
+import type { BatchResult, BisectJobResult, BuildResult, ChecksResult, FinishRequest, FinishResponse, JobKind, MergeResult, ReviewResult, RoleJobResult, RunnerEvent } from '../../shared/runner-api.ts';
 import { HttpError } from '../http/errors.ts';
 import { applyEvent, inTransaction } from './apply.ts';
+import { finishBisect } from './bisect-finish.ts';
 import { finishBatch } from './batch-job.ts';
 import type { EngineContext } from './context.ts';
 import { finishJob, getJob } from './jobs.ts';
@@ -64,6 +65,7 @@ export function finishWork(ctx: EngineContext, machineId: string, jobId: string,
       else finishTriage(ctx, ob, job, done);
     }
     else if (job.kind === 'batch') finishBatch(ctx, ob, job, 'error' in req ? { error: req.error } : { result: result as BatchResult });
+    else if (job.kind === 'bisect') finishBisect(ctx, ob, job, 'error' in req ? { error: req.error } : { result: result as BisectJobResult });
     else if (job.task_id) applyEvent(ctx, ob, job.task_id, event, job.attempt_id);
     // The machine is `ready` again once its last job is done.
     const now = machineState(ctx.db, machineId);
