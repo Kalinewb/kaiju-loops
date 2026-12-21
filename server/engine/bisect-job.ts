@@ -1,6 +1,5 @@
 // Hands the bisect of a red Maintained main line to a machine: the job that finds the task that broke it. What the runner
 // does with it is in runner/bisect.ts; this file only decides when one is made and what it carries.
-import { randomUUID } from 'node:crypto';
 import { parseExpect } from '../../shared/runner-api.ts';
 import type { BisectPayload, CheckSpec, ProjectInfo } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
@@ -9,6 +8,7 @@ import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { readCheckConfig } from './payload.ts';
+import { systemEventOnce } from './system-event.ts';
 
 /** The most bisect jobs one red commit gets, in any state: a job that was lost is offered again, up to here. */
 const MAX_BISECT_JOBS = 3;
@@ -34,12 +34,7 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
     if (jobs.some((j) => j.state === 'queued' || j.state === 'leased' || j.state === 'done')) continue;
     if (jobs.length >= MAX_BISECT_JOBS) {
       // Every job of this red commit was lost or failed and no more are made: say so once (takeBisect runs on every claim).
-      if (!db.prepare("SELECT 1 FROM events WHERE project_id=? AND task_id IS NULL AND text_code='bisect_given_up' AND json_extract(data, '$.red') = ?").get(p.id, batch.sha)) {
-        const text = words('bisect_given_up');
-        db.prepare("INSERT INTO events (id, at, project_id, task_id, actor_kind, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,NULL,'system','red',?,?,?,'template',?)")
-          .run(randomUUID(), now, p.id, text.code, text.tech, text.plain, JSON.stringify({ red: batch.sha }));
-        ob.add('events', p.key);
-      }
+      if (systemEventOnce(db, { at: now, projectId: p.id, kind: 'red', text: words('bisect_given_up'), data: {}, oncePerRed: batch.sha })) ob.add('events', p.key);
       continue;
     }
     const moves = batch.from_sha === null ? null : bisectMoves(db, p.id, batch.from_sha, batch.sha);
@@ -52,12 +47,7 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
     if (checks.length === 0) checks = [...new Map(config.full.map((f) => [f.cmd, { cmd: f.cmd, expect: 'exit0' }])).values()];
     if (checks.length === 0) {
       // Nobody can look for the culprit: say so once for this red commit (takeBisect runs on every claim).
-      if (!db.prepare("SELECT 1 FROM events WHERE project_id=? AND task_id IS NULL AND text_code='bisect_no_command' AND json_extract(data, '$.red') = ?").get(p.id, batch.sha)) {
-        const text = words('bisect_no_command');
-        db.prepare("INSERT INTO events (id, at, project_id, task_id, actor_kind, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,NULL,'system','red',?,?,?,'template',?)")
-          .run(randomUUID(), now, p.id, text.code, text.tech, text.plain, JSON.stringify({ red: batch.sha }));
-        ob.add('events', p.key);
-      }
+      if (systemEventOnce(db, { at: now, projectId: p.id, kind: 'red', text: words('bisect_no_command'), data: {}, oncePerRed: batch.sha })) ob.add('events', p.key);
       continue;
     }
     const payload: BisectPayload = {

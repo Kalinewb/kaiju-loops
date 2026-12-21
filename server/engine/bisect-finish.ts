@@ -3,13 +3,13 @@
 // revert, the project's story gets one line saying how it ended, and a reverted task goes back to ready and its event keeps what failed,
 // so its next attempt can do better. Every ending, good or bad, says so in words. Written in the style of finishBatch:
 // direct writes inside finishWork's transaction.
-import { randomUUID } from 'node:crypto';
 import type { BisectJobResult } from '../../shared/runner-api.ts';
 import { BISECT_CODES, words } from '../../shared/words.ts';
 import { record } from '../changes.ts';
 import { eventRow, getTask, setPhase } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import type { JobRow } from './jobs.ts';
+import { systemEvent } from './system-event.ts';
 
 /** The most of the failing command and its output that a reverted task's event carries. */
 export const HINT_MAX_CHARS = 4000;
@@ -84,9 +84,8 @@ export function finishBisect(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
     taskChanged = true;
   }
 
-  db.prepare("INSERT INTO events (id, at, project_id, task_id, actor_kind, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,NULL,'system',?,?,?,?,'template',?)")
-    .run(randomUUID(), now, job.project_id, end.code === 'reverted' ? 'reverted' : 'red', text.code, text.tech, text.plain,
-      JSON.stringify({ job_id: job.id, batch_id: batch?.id ?? null, culprit: end.culprit, revert_sha: end.revertSha, suspects: end.suspects }));
+  systemEvent(db, { at: now, projectId: job.project_id, taskId: null, kind: end.code === 'reverted' ? 'reverted' : 'red', text,
+    data: { job_id: job.id, batch_id: batch?.id ?? null, culprit: end.culprit, revert_sha: end.revertSha, suspects: end.suspects } });
   if (taskChanged) ob.add('tasks', key);
   ob.add('events', key);
 }

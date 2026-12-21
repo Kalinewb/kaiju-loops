@@ -12,6 +12,7 @@ import type { WordCode } from '../../shared/words.ts';
 import { record } from '../changes.ts';
 import { transaction } from '../db.ts';
 import { getTask, setPhase } from './apply.ts';
+import { systemEvent } from './system-event.ts';
 
 /** The loop's BATCH_MERGES and BATCH_AGE, for a project with no loop row (the table's own defaults). */
 const DEFAULT_MERGES = 5;
@@ -100,11 +101,6 @@ export function startBatch(db: DatabaseSync, projectId: string, sha: string, now
   });
 }
 
-function event(db: DatabaseSync, at: number, projectId: string, taskId: string | null, kind: 'red' | 'green', text: Words & { code: string }, data: object) {
-  db.prepare("INSERT INTO events (id, at, project_id, task_id, actor_kind, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,?,'system',?,?,?,?,'template',?)")
-    .run(randomUUID(), at, projectId, taskId, kind, text.code, text.tech, text.plain, JSON.stringify(data));
-}
-
 /**
  * The one repair task for a red main line, unless one is still open or one merged during the run. Its checks are what
  * failed, so it is ready. When it makes none it says why.
@@ -158,9 +154,9 @@ export function applyBatchResult(db: DatabaseSync, batchId: string, outcome: Bat
       for (const t of held) {
         setPhase(db, t, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, now);
         // Kind 'green', not 'moved': task-undo reads a task's latest 'moved' event.
-        event(db, now, project.id, t.id, 'green', words('red_wait_ended', { project: project.name }), data);
+        systemEvent(db, { at: now, projectId: project.id, taskId: t.id, kind: 'green', text: words('red_wait_ended', { project: project.name }), data });
       }
-      event(db, now, project.id, null, 'green', batchWords('green_main', { project: project.name, since: clock(project.red_since) }), data);
+      systemEvent(db, { at: now, projectId: project.id, taskId: null, kind: 'green', text: batchWords('green_main', { project: project.name, since: clock(project.red_since) }), data });
       return { outcome: 'green', turnedGreen: true };
     }
 
@@ -172,7 +168,7 @@ export function applyBatchResult(db: DatabaseSync, batchId: string, outcome: Bat
     const repairTaskId = repair && 'id' in repair ? repair.id : undefined;
     const skipped = repair && 'skipped' in repair ? repair.skipped : undefined;
     const eventText = skipped === 'merged_during_run' ? batchWords('red_repair_merged') : skipped === 'open' ? batchWords('red_repair_open') : text;
-    event(db, now, project.id, repairTaskId ?? null, 'red', eventText, { ...data, failing: failures.length });
+    systemEvent(db, { at: now, projectId: project.id, taskId: repairTaskId ?? null, kind: 'red', text: eventText, data: { ...data, failing: failures.length } });
     return { outcome: 'red', ...(repairTaskId ? { repairTaskId } : {}) };
   });
 }
