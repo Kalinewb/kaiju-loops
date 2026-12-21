@@ -1,7 +1,9 @@
 // Hands the bisect of a red Maintained main line to a machine: the job that finds the task that broke it. What the runner
 // does with it is in runner/bisect.ts; this file only decides when one is made and what it carries.
+import { randomUUID } from 'node:crypto';
 import { parseExpect } from '../../shared/runner-api.ts';
 import type { BisectPayload, CheckSpec, ProjectInfo } from '../../shared/runner-api.ts';
+import { words } from '../../shared/words.ts';
 import { bisectMoves } from './bisect-moves.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
@@ -18,7 +20,7 @@ interface RedBatch { sha: string; from_sha: string | null; failures: string }
  * going: makes the bisect job of its latest red run for this machine, leases it and returns it. One red commit gets one
  * job that is queued, leased or done, and at most 3 jobs in all.
  */
-export function takeBisect(ctx: EngineContext, _ob: Outbox, machine: { id: string }): JobRow | null {
+export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string }): JobRow | null {
   const { db } = ctx;
   const now = ctx.now();
   const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.check_config FROM projects p JOIN loops l ON l.project_id = p.id
@@ -38,7 +40,16 @@ export function takeBisect(ctx: EngineContext, _ob: Outbox, machine: { id: strin
     let checks: CheckSpec[] = [...new Map(named.map((f) => [f.cmd, { cmd: f.cmd, expect: f.expect && parseExpect(f.expect) ? f.expect : 'exit0' }])).values()];
     // The red run named no command to run: fall back to the project's whole-suite commands; with none, no job can run, so make none.
     if (checks.length === 0) checks = [...new Map(config.full.map((f) => [f.cmd, { cmd: f.cmd, expect: 'exit0' }])).values()];
-    if (checks.length === 0) continue;
+    if (checks.length === 0) {
+      // Nobody can look for the culprit: say so once for this red commit (takeBisect runs on every claim).
+      if (!db.prepare("SELECT 1 FROM events WHERE project_id=? AND task_id IS NULL AND text_code='bisect_no_command' AND json_extract(data, '$.red') = ?").get(p.id, batch.sha)) {
+        const text = words('bisect_no_command');
+        db.prepare("INSERT INTO events (id, at, project_id, task_id, actor_kind, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,NULL,'system','red',?,?,?,'template',?)")
+          .run(randomUUID(), now, p.id, text.code, text.tech, text.plain, JSON.stringify({ red: batch.sha }));
+        ob.add('events', p.key);
+      }
+      continue;
+    }
     const payload: BisectPayload = {
       kind: 'bisect', project: { id: p.id, key: p.key, name: p.name, repo_url: p.repo_url, main_branch: p.main_branch },
       green: batch.from_sha, red: batch.sha, merged: (moves ?? []).map((m) => ({ task_id: m.taskId, from: m.from, sha: m.sha })),
