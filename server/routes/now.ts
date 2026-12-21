@@ -23,7 +23,7 @@ export const MOVES_MAX = 50;
 /** The latest moment a date can hold. */
 const LAST_MOMENT = 8.64e15;
 
-type BoardStage = 'ready' | 'building' | 'tests' | 'review' | 'merging' | 'merged';
+type BoardStage = 'triage' | 'held' | 'dropped' | 'ready' | 'building' | 'tests' | 'review' | 'merging' | 'merged';
 
 /** The columns that say how a task's loop is doing; `p` is the project and `l` its loop. */
 export const LOOP_FIELDS = `p.setup_state, l.state AS loop_state, l.engineers_max,
@@ -57,23 +57,41 @@ export function startOfDay(sent: string | undefined): number {
   return ms;
 }
 
-export function boardTasks(db: DatabaseSync, since: number): TaskRow[] {
-  const rows = db.prepare(`SELECT t.id, t.title, t.kind, t.stage, t.stage_since, t.priority, t.severity, t.queue_pin, t.assignee_owner, t.merged_at, t.merged_sha,
+const TASK_COLUMNS = `SELECT t.id, t.title, t.kind, t.stage, t.stage_since, t.priority, t.severity, t.queue_pin, t.assignee_owner, t.merged_at, t.merged_sha,
       g.rank AS goal_rank, t.project_id, p.name AS project_name, ${LOOP_FIELDS},
       ph.phase, ph.started_at AS phase_since, ph.cause_code, ph.cause_tech, ph.cause_plain,
       (SELECT max(n) FROM attempts WHERE task_id=t.id) AS attempt_n, a.fail_code, a.fail_tech, a.fail_plain
     FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.project_id=t.project_id LEFT JOIN goals g ON g.id=t.goal_id
       LEFT JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
-      LEFT JOIN attempts a ON a.id=(SELECT id FROM attempts WHERE task_id=t.id AND ended_at IS NOT NULL ORDER BY n DESC LIMIT 1)
-    WHERE t.stage IN ('ready','building','tests','review','merging') OR (t.stage='merged' AND t.merged_at >= ?)
-    ORDER BY t.stage_since, t.id`).all(since) as unknown as TaskRow[];
+      LEFT JOIN attempts a ON a.id=(SELECT id FROM attempts WHERE task_id=t.id AND ended_at IS NOT NULL ORDER BY n DESC LIMIT 1)`;
+
+/** The ready tasks in the order the loop takes them: the ones the owner keeps come last. */
+function readyInOrder(rows: TaskRow[]): TaskRow[] {
   const pick = (t: TaskRow): PickTask => ({
     id: t.id, title: t.title, kind: t.kind, priority: t.priority, severity: t.severity, queuePin: t.queue_pin, goalRank: t.goal_rank, files: [], solo: false, since: t.stage_since,
   });
   // The loop never takes a task the owner keeps, so those come after the ones it will take.
-  const ready = rows.filter((t) => t.stage === 'ready').sort((a, b) => a.assignee_owner - b.assignee_owner || compareTasks(pick(a), pick(b)));
+  return rows.filter((t) => t.stage === 'ready').sort((a, b) => a.assignee_owner - b.assignee_owner || compareTasks(pick(a), pick(b)));
+}
+
+export function boardTasks(db: DatabaseSync, since: number): TaskRow[] {
+  const rows = db.prepare(`${TASK_COLUMNS}
+    WHERE t.stage IN ('ready','building','tests','review','merging') OR (t.stage='merged' AND t.merged_at >= ?)
+    ORDER BY t.stage_since, t.id`).all(since) as unknown as TaskRow[];
   const merged = rows.filter((t) => t.stage === 'merged').sort((a, b) => b.merged_at! - a.merged_at!);
-  return [...ready, ...rows.filter((t) => t.stage !== 'ready' && t.stage !== 'merged'), ...merged];
+  return [...readyInOrder(rows), ...rows.filter((t) => t.stage !== 'ready' && t.stage !== 'merged'), ...merged];
+}
+
+/**
+ * What a task's status says, for any task by id: the one rule behind Now's cards and the task's own detail, so one task
+ * never says two things. Null when there is no such task.
+ */
+export function taskStatus(db: DatabaseSync, id: string, now: number): Words | null {
+  const t = db.prepare(`${TASK_COLUMNS} WHERE t.id=?`).get(id) as unknown as TaskRow | undefined;
+  if (!t) return null;
+  if (t.stage !== 'ready') return statusOf(t, now);
+  const queue = db.prepare(`${TASK_COLUMNS} WHERE t.stage='ready' AND t.project_id=? ORDER BY t.stage_since, t.id`).all(t.project_id) as unknown as TaskRow[];
+  return statusOf(t, now, placesAhead(readyInOrder(queue)).get(t.id));
 }
 
 /**
@@ -103,6 +121,10 @@ const minutesSince = (at: number, now: number) => Math.max(0, Math.floor((now - 
 
 /** What is happening to a task and for how long. The board adds the project's name and, once merged, the time. */
 function statusOf(t: TaskRow, now: number, ahead = 0): Words {
+  // These are not on the board, but the task's detail says them.
+  if (t.stage === 'held') return say('held');
+  if (t.stage === 'triage') return say('waiting_triage');
+  if (t.stage === 'dropped') return { tech: 'dropped', plain: 'This task was dropped. Nothing will be built for it.' };
   if (t.stage === 'merged') return say('status_merged', { sha: t.merged_sha ?? undefined });
   if (t.stage === 'ready' && t.assignee_owner) return say('assign_owner');
   const minutes = minutesSince(t.phase_since ?? t.stage_since, now);

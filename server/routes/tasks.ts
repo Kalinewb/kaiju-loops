@@ -2,7 +2,6 @@
 // ways: what the engine recorded, or the text for its code in shared/words.ts.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
-import type { Words } from '../../shared/api.ts';
 import type { Stage } from '../../shared/flow.ts';
 import type { Priority } from '../../shared/pick.ts';
 import type { AssigneeChoice, AttemptLine, TaskDetail } from '../../shared/task-detail.ts';
@@ -10,7 +9,7 @@ import { isWordCode, words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { HttpError } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
-import { recorded, say } from './now.ts';
+import { recorded, say, taskStatus } from './now.ts';
 
 export const NO_SUCH_TASK = 'That task is not there any more. Go back to Now and pick another one.';
 
@@ -26,23 +25,6 @@ interface AttemptRow {
   fail_code: string | null; fail_tech: string | null; fail_plain: string | null;
 }
 interface PersonRow { id: string; name: string; template: string; model_tier: string }
-
-const minutesSince = (at: number, now: number) => Math.max(0, Math.floor((now - at) / 60_000));
-
-function statusOf(t: Row, now: number): Words {
-  if (t.stage === 'merged') return say('status_merged', { sha: t.merged_sha ?? undefined });
-  if (t.stage === 'held') return say('held');
-  if (t.stage === 'triage') return say('waiting_triage');
-  if (t.stage === 'dropped') return { tech: 'dropped', plain: 'This task was dropped. Nothing will be built for it.' };
-  if (t.stage === 'ready' && t.assignee_owner) return say('assign_owner');
-  const minutes = minutesSince(t.phase_since ?? t.stage_since, now);
-  const cause = recorded(t.cause_code, t.cause_tech, t.cause_plain);
-  if (cause) {
-    const lasted = say('status_lasted', { minutes });
-    return { tech: `${cause.tech} · ${lasted.tech}`, plain: `${cause.plain} ${lasted.plain}` };
-  }
-  return t.stage === 'ready' ? say('waiting_start') : say(`status_${t.stage}`, { n: t.attempt_n ?? undefined, minutes });
-}
 
 /** "Attempt 2 · ..." in both wordings: what the attempt recorded, else the words for its outcome, else that it is still going. */
 function attemptLine(a: AttemptRow): AttemptLine {
@@ -79,7 +61,7 @@ export function readTaskDetail(ctx: EngineContext, id: string): TaskDetail | nul
     : recorded(t.assign_code, t.assign_tech, t.assign_plain)
       ?? { tech: 'not assigned yet', plain: 'Nobody has this task yet. The lead picks someone when it is its turn.' };
   return {
-    id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, ctx.now()),
+    id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: taskStatus(db, id, ctx.now())!,
     ...(problem && { problem }), attempts, assignees: assigneesOf(db, t),
     assigned: t.assignee_owner ? 'owner' : t.assign_mode === 'manual' && t.assignee_person_id ? t.assignee_person_id : 'auto',
     reason,
