@@ -86,7 +86,7 @@ test('a second task on the same provider waits too, while one on another provide
   const first = w.claim()!;
   addTask(w.s.db, 'N-2', 2, { files: ['two'], priority: 'critical' }); w.assign('N-2', 'claude-code');
   addTask(w.s.db, 'N-3', 3, { files: ['three'] }); w.assign('N-3', 'openai-compat');
-  addTask(w.s.db, 'N-4', 4, { files: ['four'], priority: 'low' }); // the machine's default provider is one of its own
+  addTask(w.s.db, 'N-4', 4, { files: ['four'], priority: 'low' }); w.assign('N-4', 'openai-compat'); // a person on the other provider, so the default rules do not give it to the held first engineer
   w.finish(first, limit(RESET));
   assert.equal(taskOf(w.claim()), 'N-3');
   assert.equal(taskOf(w.claim()), 'N-4');

@@ -186,8 +186,11 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     // Held tasks are set aside first, so no other wait is written over theirs.
     const ready: ReadyRow[] = [];
     for (const t of all) {
-      const person = t.assignee_person_id ? db.prepare('SELECT v.kind FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(t.assignee_person_id) as { kind: string } | undefined : undefined;
-      const hold = longer(taskHold(db, t, holds, ctx.now()), paceHold(ctx, t.project_id, person?.kind ?? null));
+      // The hold is judged for the person who will really build it: the one the rules of "Who gets what" pick (a read only),
+      // or the task's own person when they pick nobody. Else a task sent to a held provider would start a build that must fail.
+      const personId = chooseAssignee(db, t)?.person.id ?? t.assignee_person_id;
+      const person = personId ? db.prepare('SELECT v.kind FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(personId) as { kind: string } | undefined : undefined;
+      const hold = longer(taskHold(db, { id: t.id, assignee_person_id: personId }, holds, ctx.now()), paceHold(ctx, t.project_id, person?.kind ?? null));
       if (hold) setPhase(db, t, hold.phase, ctx.now());
       else ready.push(t);
     }
