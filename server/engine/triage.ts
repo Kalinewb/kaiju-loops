@@ -35,20 +35,24 @@ export const PM_MAX_USD = 2;
 /** The jobs of the product manager's triage. */
 export const TRIAGE_JOBS = "kind='role' AND json_extract(payload,'$.role_name')='pm'";
 
-interface PmPerson { id: string | null; role: RoleInfo }
+interface RolePerson { id: string | null; role: RoleInfo }
 
 /**
- * Who does the triage of a project and with what: its person made from the "pm" template, a working one first. A project
- * without one has no provider named, so the machine's own default is used.
+ * Who does a role of a project and with what: its person made from the template of that name, a working one first. A project
+ * without one has no provider named, so the machine's own default is used. The product manager's triage and the lead's
+ * runs both find their person here.
  */
-export function pmPerson(db: DatabaseSync, projectId: string): PmPerson {
+export function personOfTemplate(db: DatabaseSync, projectId: string, template: string): RolePerson {
   const p = db.prepare(`SELECT p.id, p.model_id, p.model_tier, p.effort, v.kind, v.models FROM people p LEFT JOIN providers v ON v.id = p.provider_id
-    WHERE p.project_id=? AND p.template='pm' ORDER BY p.working DESC, p.sort, p.id LIMIT 1`).get(projectId) as
+    WHERE p.project_id=? AND p.template=? ORDER BY p.working DESC, p.sort, p.id LIMIT 1`).get(projectId, template) as
     { id: string; model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null } | undefined;
   if (!p) return { id: null, role: { provider_kind: null, model: null, tier: 'standard', effort: 'medium' } };
   const listed = p.models ? (JSON.parse(p.models) as { id: string; tier: Tier }[]).find((m) => m.tier === p.model_tier)?.id : undefined;
   return { id: p.id, role: { provider_kind: p.kind, model: p.model_id ?? listed ?? null, tier: p.model_tier, effort: p.effort } };
 }
+
+/** Who does the triage of a project and with what: its person made from the "pm" template. */
+export const pmPerson = (db: DatabaseSync, projectId: string): RolePerson => personOfTemplate(db, projectId, 'pm');
 
 /** How many triage jobs of the project are open (queued, or leased to a machine). */
 export function openTriageJobs(db: DatabaseSync, projectId: string): number {
