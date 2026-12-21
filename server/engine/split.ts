@@ -95,7 +95,7 @@ export function startSplitJob(ctx: EngineContext, ob: Outbox, task: TaskRow, mac
 }
 
 /** Marks the job as finished for good, with what was refused, so that it is never read again. */
-function settle(db: DatabaseSync, jobId: string, refused?: { code: string; tech: string }): void {
+function settle(db: DatabaseSync, jobId: string, refused?: { code: string; tech: string; plain?: string }): void {
   const row = getJob(db, jobId);
   const result = row?.result ? JSON.parse(row.result) as Record<string, unknown> : {};
   db.prepare('UPDATE jobs SET result=? WHERE id=?').run(JSON.stringify({ ...result, settled: true, ...(refused ? { refused } : {}) }), jobId);
@@ -127,7 +127,7 @@ export function finishSplit(ctx: EngineContext, ob: Outbox, job: JobRow, done: D
   // Any other end is an answer that cannot be used: the provider gave no data, or the data is not a split.
   const read = result.outcome === 'ok' ? readSplit(result.answer) : { ok: false as const, code: 'split_unreadable' as SplitRefusalCode, params: {} as WordParams, why: words('split_unreadable').plain };
   if (read.ok) {
-    // Written all or nothing. A part that cannot be written undoes the whole split, and the owner is asked what the cap asks.
+    // Written all or nothing. A part that cannot be written undoes the whole split, and the owner is asked, with the reason said.
     db.exec('SAVEPOINT apply_split');
     try {
       applySplit(ctx, ob, task, key, read.children);
@@ -136,8 +136,10 @@ export function finishSplit(ctx: EngineContext, ob: Outbox, job: JobRow, done: D
     } catch (e) {
       db.exec('ROLLBACK TO apply_split');
       db.exec('RELEASE apply_split');
-      askOwner(ctx, ob, task, key, { code: 'question_attempts_cap', params: { n: task.attempts_count, last: lastFailure(db, task.id) } }, 'the split could not be written');
-      settle(db, job.id, { code: 'split_failed', tech: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
+      const detail = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+      const failed = words('split_failed', { detail });
+      askOwner(ctx, ob, task, key, { code: 'question_cannot_split', params: { n: task.attempts_count, last: lastFailure(db, task.id), reason: words('split_failed').plain, detail: failed.tech } }, 'the split could not be written');
+      settle(db, job.id, { code: failed.code, tech: failed.tech, plain: failed.plain });
     }
     return;
   }

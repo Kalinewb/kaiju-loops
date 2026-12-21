@@ -224,7 +224,7 @@ test('the parts take the parent\'s dependencies, and tasks that waited for the p
   assert.deepEqual(deps, ['N-1>N-2', 'N-3>N-4', 'N-3>N-5', 'N-4>N-2', 'N-5>N-2'], 'the dropped parent keeps its own, the parts and the dependent link to the parts');
 });
 
-test('a split that cannot be written changes nothing at all, and asks the owner what the cap asks', (t) => {
+test('a split that cannot be written changes nothing at all, and asks the owner that a split could not be written', (t) => {
   const w = world(); t.after(w.s.close);
   takeSplitJob(w);
   const row = { ...all<JobRow>(w.s.db, "SELECT * FROM jobs WHERE kind='role'")[0] };
@@ -238,7 +238,11 @@ test('a split that cannot be written changes nothing at all, and asks the owner 
   assert.equal(w.events('split').length, 0);
   assert.equal(w.task().stage, 'held');
   const q = w.questions();
-  assert.equal(q.length, 1); assert.equal(q[0].body_code, 'question_attempts_cap');
+  assert.equal(q.length, 1); assert.equal(q[0].body_code, 'question_cannot_split', 'the question says a split was tried');
+  assert.ok(q[0].body_plain.includes(words('split_failed').plain), q[0].body_plain);
+  const stored = JSON.parse(w.roleJobs()[0].result).refused;
+  assert.equal(stored.code, 'split_failed'); assert.equal(stored.plain, words('split_failed').plain);
+  assert.ok(stored.tech.includes('disk is full'), 'the cut error text stays as technical detail');
   assert.equal(w.openPhase()[0].cause_code, 'held');
 });
 

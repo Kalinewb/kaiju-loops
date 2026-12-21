@@ -114,7 +114,7 @@ export class Runner {
   async connect(): Promise<void> {
     const providers: ProviderReport[] = [];
     for (const a of this.adapters.all()) {
-      const c = await a.check({}).catch((e: Error) => ({ ok: false, tech: e.message, plain: 'This provider could not be checked.' }));
+      const c = await a.check({}).catch((e: Error) => ({ ok: false, tech: e.message, plain: words('provider_check_failed').plain }));
       providers.push({ kind: a.kind, ...c, edits: a.capabilities.edits });
     }
     const req: HelloRequest = {
