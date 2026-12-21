@@ -1,6 +1,6 @@
 // What a finished bisect job leaves behind (KL-019 / KL-018). The runner looked for the task that broke the main line
 // and, when it was sure, took its change back out. Here that becomes records: the red run learns its culprit and its
-// revert, the project's story gets one line saying how it ended, and a reverted task goes back to ready with what failed,
+// revert, the project's story gets one line saying how it ended, and a reverted task goes back to ready and its event keeps what failed,
 // so its next attempt can do better. Every ending, good or bad, says so in words. Written in the style of finishBatch:
 // direct writes inside finishWork's transaction.
 import { randomUUID } from 'node:crypto';
@@ -11,7 +11,7 @@ import { eventRow, getTask, setPhase } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import type { JobRow } from './jobs.ts';
 
-/** The most of the failing command and its output that a reverted task's hint carries. */
+/** The most of the failing command and its output that a reverted task's event carries. */
 export const HINT_MAX_CHARS = 4000;
 
 interface Ended { code: string; detail: string | undefined; culprit: string | null; revertSha: string | null; suspects: string[]; failed?: { cmd: string; output_tail: string } }
@@ -70,14 +70,15 @@ export function finishBisect(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
 
   let taskChanged = false;
   if (end.code === 'reverted' && known && known.stage === 'merged' && end.revertSha) {
-    const hint = end.failed ? failureHint(end.failed) : (known.hint as string | null);
-    db.prepare("UPDATE tasks SET stage='ready', stage_since=?, merged_at=NULL, merged_sha=NULL, hint=?, updated_at=? WHERE id=?").run(now, hint, now, known.id);
+    // The owner's hint stays the owner's. What the machine learned goes on the 'reverted' event, and shows as what happened.
+    db.prepare("UPDATE tasks SET stage='ready', stage_since=?, merged_at=NULL, merged_sha=NULL, updated_at=? WHERE id=?").run(now, now, known.id);
     setPhase(db, known, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, now);
     eventRow(db, {
       at: now, projectId: known.project_id, taskId: known.id, actorKind: 'system', actorId: null, kind: 'reverted',
       text: { code: 'reverted', params: {} }, data: { job_id: job.id, batch_id: batch?.id ?? null, revert_sha: end.revertSha, merged_sha: known.merged_sha ?? null,
         // Kept so a later bisect can still place the original move in the main line's list of moves (see bisect-moves.ts).
-        merged_at: known.merged_at ?? null },
+        merged_at: known.merged_at ?? null,
+        ...(end.failed ? { failure: failureHint(end.failed) } : {}) },
     });
     record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: known.id, before: known as Record<string, unknown>, after: getTask(db, known.id) as Record<string, unknown> });
     taskChanged = true;

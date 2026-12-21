@@ -63,8 +63,7 @@ test('a reverted culprit goes back to ready with what failed, and the red run, t
   assert.equal(n2.stage, 'ready'); assert.equal(n2.stage_since, w.c.now);
   assert.equal(n2.merged_at, null); assert.equal(n2.merged_sha, null);
   assert.equal(n2.attempts_count, 2, 'its attempts are kept');
-  assert.match(n2.hint, /npm test/); assert.match(n2.hint, /expected 1, got 2/);
-  assert.ok(n2.hint.length <= HINT_MAX_CHARS);
+  assert.equal(n2.hint, 'an older hint', "the owner's hint is not touched");
   assert.equal(phase(w, 'N-2').phase, 'waiting_start');
   assert.equal(phase(w, 'N-2').cause_code, 'waiting_start');
   assert.equal(all(w.s.db, "SELECT 1 FROM phases WHERE task_id='N-2' AND ended_at IS NULL").length, 1);
@@ -98,20 +97,23 @@ test('a reverted culprit goes back to ready with what failed, and the red run, t
   assert.equal(one<any>(w.s.db, "SELECT count(*) AS n FROM changes WHERE table_name='batches' AND row_id='b-red'").n, 1);
 });
 
-test('the hint is the failing command and the end of its output, cut to 4000 characters in all', (t) => {
+test('the failure on the reverted event is the failing command and the end of its output, cut to 4000 characters in all; the hint stays', (t) => {
   const w = world(); t.after(w.s.close);
   const tail = 'x'.repeat(10000) + 'THE-END';
   w.finish(w.job(), done([{ code: 'reverted', tech: 'ok' }], { culprit: 'N-2', revert_sha: REVERT_SHA, suspects: ['N-2'], failed: { cmd: 'npm test', exit: 1, output_tail: tail } }));
-  const hint = one<any>(w.s.db, "SELECT hint FROM tasks WHERE id='N-2'").hint as string;
-  assert.equal(hint.length, HINT_MAX_CHARS);
-  assert.ok(hint.endsWith('THE-END'), 'the end of the output is kept');
-  assert.ok(hint.includes('npm test'));
+  assert.equal(one<any>(w.s.db, "SELECT hint FROM tasks WHERE id='N-2'").hint, 'an older hint');
+  const failure = JSON.parse(one<any>(w.s.db, "SELECT data FROM events WHERE task_id='N-2' AND kind='reverted'").data).failure as string;
+  assert.equal(failure.length, HINT_MAX_CHARS);
+  assert.ok(failure.endsWith('THE-END'), 'the end of the output is kept');
+  assert.ok(failure.includes('npm test'));
 });
 
-test('a very long command still gives a hint of at most 4000 characters', (t) => {
+test('a very long command still gives a failure of at most 4000 characters, and the hint stays', (t) => {
   const w = world(); t.after(w.s.close);
   w.finish(w.job(), done([{ code: 'reverted', tech: 'ok' }], { culprit: 'N-2', revert_sha: REVERT_SHA, suspects: ['N-2'], failed: { cmd: 'c'.repeat(3990), exit: null, output_tail: 'tail' } }));
-  assert.equal(one<any>(w.s.db, "SELECT hint FROM tasks WHERE id='N-2'").hint.length, HINT_MAX_CHARS);
+  assert.equal(one<any>(w.s.db, "SELECT hint FROM tasks WHERE id='N-2'").hint, 'an older hint');
+  const failure = JSON.parse(one<any>(w.s.db, "SELECT data FROM events WHERE task_id='N-2' AND kind='reverted'").data).failure as string;
+  assert.equal(failure.length, HINT_MAX_CHARS);
 });
 
 test('a reverted culprit with no failed command goes back to ready and keeps the hint it had', (t) => {

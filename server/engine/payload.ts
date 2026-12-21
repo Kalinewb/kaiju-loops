@@ -63,6 +63,10 @@ export function jobPriority(t: { kind: string; priority: string }): number {
 export function lastFailure(db: DatabaseSync, taskId: string): string | null {
   const a = db.prepare("SELECT id, n, fail_tech, review_verdict FROM attempts WHERE task_id=? AND ended_at IS NOT NULL AND outcome <> 'merged' AND fail_tech IS NOT NULL ORDER BY n DESC LIMIT 1").get(taskId) as
     { id: string; n: number; fail_tech: string; review_verdict: string | null } | undefined;
+  // A taken-back change keeps what failed on its 'reverted' event; the later of that and a failed attempt tells the story.
+  const rv = db.prepare("SELECT at, json_extract(data, '$.failure') AS failure FROM events WHERE task_id=? AND kind='reverted' ORDER BY at DESC, rowid DESC LIMIT 1").get(taskId) as { at: number; failure: string | null } | undefined;
+  const endedAt = a ? (db.prepare('SELECT ended_at FROM attempts WHERE id=?').get(a.id) as { ended_at: number }).ended_at : null;
+  if (rv?.failure && (endedAt === null || rv.at > endedAt)) return rv.failure;
   if (!a) return null;
   const parts = [a.fail_tech];
   const checks = db.prepare("SELECT result FROM jobs WHERE attempt_id=? AND kind='checks' AND result IS NOT NULL ORDER BY created_at DESC LIMIT 1").get(a.id) as { result: string } | undefined;
