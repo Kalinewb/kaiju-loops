@@ -5,6 +5,7 @@ import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
 import { api } from '../lib/api.ts';
 import { useTabTitle } from '../lib/ui.ts';
+import * as help from '../../../shared/passwordHelp.ts';
 
 /** What the login screen says when the login ran out during use. */
 export const RAN_OUT = 'Your login has run out, so the app is hidden until you log in again. Then you are back where you were.';
@@ -25,9 +26,13 @@ export function Login({ onDone, ranOut }: { onDone: () => void; ranOut?: boolean
         <details>
           <summary className="flex min-h-target cursor-pointer select-none items-center text-mut">Forgot your password?</summary>
           <div className="space-y-2 pt-1 text-sm">
-            <p>You can choose a new one on the machine that runs VibMngr. In its folder, run:</p>
-            <code className="block font-semibold">npm run set-password</code>
-            <p>Then log in with the new password. Not sure how? Ask whoever set it up.</p>
+            {help.PASSWORD_STEPS.map((step) => (
+              <div key={step.command} className="space-y-1">
+                <p>{step.when}</p>
+                <code className="block font-semibold">{step.command}</code>
+              </div>
+            ))}
+            <p>{help.PASSWORD_ASK}</p>
           </div>
         </details>
       </form>
