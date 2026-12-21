@@ -48,7 +48,7 @@ test('a review returns a structured verdict', async (t) => {
   assert.equal(pass.state, 'ok'); assert.equal((pass.structured as any).pass, true); assert.deepEqual((pass.structured as any).findings, []);
   const block = await fakeAdapter.run(withScript(dir, { review: { verdict: { pass: false, summary: 'Unsafe', findings: [{ severity: 'blocking', text: 'Drops a table' }] } }, build: {} }, { output: { schema: REVIEW_SCHEMA } }));
   assert.equal((block.structured as any).pass, false); assert.equal((block.structured as any).findings[0].text, 'Drops a table');
-  assert.equal(pass.usage.costEstimated, false); assert.ok(pass.limitsSeen.length >= 0);
+  assert.equal(pass.usage.costEstimated, false); assert.deepEqual(pass.limitsSeen, [{ window: 'five_hour', usedPct: 12 }]);
 });
 
 test('one script can steer both roles: the review reads its own part and the build its own', async (t) => {

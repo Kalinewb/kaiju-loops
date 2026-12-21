@@ -67,7 +67,7 @@ test('setup and loop pages have the Guided / All settings switch, wired to the p
 
 test('View panel: appearance sets the class on <html>, is kept on the device and is the label', async (t) => {
   const m = await app(t);
-  assert.ok(html().has('t-dark') === false || true);
+  assert.ok(html().has('t-dark'), 'opens in Dark');
   await press(viewButton(m));
   assert.equal(dialogs(m.box).length, 1);
   assert.match(m.view(), /Plain words\. Technical detail stays hidden until you ask\./);
