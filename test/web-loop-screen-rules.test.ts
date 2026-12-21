@@ -100,3 +100,33 @@ test('with no rules only the fallback line shows', async (t) => {
   assert.ok(m.view().includes(FALLBACK));
   assert.equal(m.view().split(FALLBACK).length, 2);
 });
+
+test('a move that changes nothing says so and offers no Undo', async (t) => {
+  const m = await loop(t);
+  const note = 'That rule is already in that place.';
+  m.net.on('POST /api/rules/r1/move', () => recorded(note, null));
+  const before = m.view().slice(m.view().indexOf(RULES[0].labelPlain), m.view().indexOf(FALLBACK));
+  await press(m.button(`Move down: ${RULES[0].labelPlain}`));
+  await m.settle();
+  assert.ok(posts(m).some((s) => s.path === '/api/rules/r1/move'));
+  assert.ok(m.view().includes(note));
+  assert.equal(byText(m.box, 'button', 'Undo'), undefined);
+  assert.equal(m.net.sent.some((s) => s.path.startsWith('/api/undo/')), false);
+  const v = m.view();
+  assert.equal(v.slice(v.indexOf(RULES[0].labelPlain), v.indexOf(FALLBACK)), before);
+});
+
+test('Remove that records nothing offers no Undo', async (t) => {
+  const m = await loop(t);
+  const note = 'That rule is already gone.';
+  m.net.on('DELETE /api/rules/r2', () => recorded(note, null));
+  const before = m.view().slice(m.view().indexOf(RULES[0].labelPlain), m.view().indexOf(FALLBACK));
+  await press(m.button(`Remove: ${RULES[1].labelPlain}`));
+  await m.settle();
+  assert.ok(m.net.sent.some((s) => s.method === 'DELETE' && s.path === '/api/rules/r2'));
+  assert.ok(m.view().includes(note));
+  assert.equal(byText(m.box, 'button', 'Undo'), undefined);
+  assert.equal(m.net.sent.some((s) => s.path.startsWith('/api/undo/')), false);
+  const v = m.view();
+  assert.equal(v.slice(v.indexOf(RULES[0].labelPlain), v.indexOf(FALLBACK)), before);
+});
