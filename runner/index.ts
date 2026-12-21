@@ -15,6 +15,7 @@ import { runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
 import { redact, redactDeep, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
+import { words } from '../shared/words.ts';
 import { HEARTBEAT_SECONDS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
 import type { ClaimedJob, FinishRequest, HelloRequest, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
 
@@ -85,7 +86,7 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
 interface Active { kind: ClaimedJob['payload']['kind']; abort: AbortController; done: Promise<void> }
 
 /** What the log says where the server refused a piece for good. */
-const LOG_REFUSED_NOTE = 'Part of this log could not be saved: the server refused it.';
+const LOG_REFUSED_NOTE = words('log_part_refused').plain;
 
 export class Runner {
   readonly config: RunnerConfig;

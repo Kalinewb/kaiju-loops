@@ -393,6 +393,8 @@ const T = {
   machine_offline: { tech: () => 'offline', plain: () => 'Not connected right now.' },
   // Shown with the one-time line for adding a machine.
   // Refused before any join code is made: the address in the request could not be pasted safely into a shell.
+  // A piece of the job log was refused by the server for good; the runner leaves this note in its place. No params.
+  log_part_refused: { tech: () => 'a piece of the job log was refused by the server for good and was not saved', plain: () => 'Part of this log could not be saved: the server refused it.' },
   machine_join_address_refused: { tech: () => 'join code refused: host is not a host name or IP address with an optional port', plain: () => 'This address could not be used to make the line for adding a machine, so nothing was changed. Open VibMngr by its usual address and try again.' },
   machine_join_note: { tech: () => 'join code: single use, expires after 10 minutes', plain: () => 'Run this on the computer you want to add. It works once, for 10 minutes.' },
 } satisfies Record<string, Template>;

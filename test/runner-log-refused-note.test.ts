@@ -5,6 +5,7 @@ import { readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import type { AddressInfo } from 'node:net';
+import { words, WORD_CODES } from '../shared/words.ts';
 import { MAX_LOG_CHUNK } from '../shared/runner-api.ts';
 import { createJoinCode } from '../server/engine/machines.ts';
 import { Runner, configFromArgs, joinServer } from '../runner/index.ts';
@@ -16,7 +17,7 @@ import { makeRemote, tempDir } from './helpers/git.ts';
 import { one, seedProject } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
 
-const NOTE = 'Part of this log could not be saved: the server refused it.';
+const NOTE = words('log_part_refused').plain;
 
 async function runWith(t: test.TestContext, refuse: number[]) {
   const first = 'a'.repeat(MAX_LOG_CHUNK * 2 + 10); // three pieces; the second is refused
@@ -73,4 +74,12 @@ test('when the note is refused too, the job finishes and the note is not sent ag
   assert.ok(!r.log.includes(NOTE));
   assert.deepEqual(r.offsets, [0, MAX_LOG_CHUNK, MAX_LOG_CHUNK], 'the note was tried once');
   assert.notEqual(r.state, 'leased', 'the job finished');
+});
+
+test('the refused-log note has both wordings in the words table', () => {
+  assert.ok(WORD_CODES.includes('log_part_refused'));
+  const w = words('log_part_refused');
+  assert.ok(w.tech.trim().length > 0);
+  assert.ok(w.plain.trim().length > 0);
+  assert.equal(NOTE, w.plain);
 });
