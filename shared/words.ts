@@ -603,6 +603,7 @@ const T = {
   runner_job_task_gone: { tech: () => 'claim refused: the job names a task or attempt row that no longer exists (404)', plain: () => 'That job belongs to a task or attempt that is not there any more.' },
   runner_error_not_text: { tech: () => 'finish refused: the error field is not a string', plain: () => 'The error must be text.' },
   runner_log_no_place: { tech: () => 'log refused: the server has no data directory for job logs', plain: () => 'VibMngr was started without a place for job logs, so this log was not kept.' },
+  job_log_no_job: { tech: () => 'job log refused: no job has this id, so no log can be read (404)', plain: () => 'That log is not there any more. Go back to the card and open it again to see the latest.' },
   runner_log_bad_offset: { tech: () => 'log refused: the offset is not a non-negative integer', plain: () => 'The offset must be a whole number of bytes, 0 or more.' },
   runner_log_too_big: { tech: () => 'log refused: the body is over the 1 MB chunk limit', plain: () => 'This piece of log is too big. Send it in pieces of at most 1 MB.' },
   runner_log_gap: { tech: () => 'log refused: the offset is past the end of the stored log (409 carries size)', plain: () => 'The log on the server is shorter than that. Send the missing part first.' },
@@ -741,6 +742,9 @@ export const PREFS_REFUSAL_CODES = ['prefs_bad_body', 'prefs_unknown_key', 'pref
 
 /** The eight reasons the runner's job report routes refuse a request. */
 export const RUNNER_REFUSAL_CODES = ['runner_job_not_yours', 'runner_job_not_handed', 'runner_error_not_text', 'runner_log_no_place', 'runner_log_bad_offset', 'runner_log_too_big', 'runner_log_gap', 'runner_log_full'] as const satisfies readonly WordCode[];
+
+/** The one reason the read of a job's log refuses for the job (the missing place for logs is `runner_log_no_place`, listed in RUNNER_REFUSAL_CODES). */
+export const JOB_LOG_REFUSAL_CODES = ['job_log_no_job'] as const satisfies readonly WordCode[];
 
 /** The refusals of a result or an event the machine sent that cannot be read, and of a job whose task is gone. */
 export const RUNNER_PARSE_REFUSAL_CODES = ['runner_result_bad', 'runner_event_bad', 'runner_job_task_gone'] as const satisfies readonly WordCode[];

@@ -27,6 +27,7 @@ import { ruleRoutes } from './routes/rules.ts';
 import { loopRoutes } from './routes/loops.ts';
 import { loopSettingsRoutes } from './routes/loop-settings.ts';
 import { taskRoutes } from './routes/tasks.ts';
+import { jobLogRoutes } from './routes/job-log.ts';
 import { taskAssignRoutes } from './routes/task-assign.ts';
 import { taskStopRoutes } from './routes/task-stop.ts';
 import { taskStartRoutes } from './routes/task-start.ts';
@@ -103,6 +104,7 @@ export function createApp(o: AppOptions) {
   askRoutes(app, engine); // its Ask box
   questionRoutes(app, engine); // "Needs you" on it
   taskRoutes(app, engine); // a card's detail
+  jobLogRoutes(app, engine); // its "Open the log"
   taskAssignRoutes(app, engine); // its "Assigned to"
   taskStopRoutes(app, engine); // its "Stop"
   taskStartRoutes(app, engine); // its "Start", after a Stop
