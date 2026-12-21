@@ -1,7 +1,7 @@
 // The runner protocol (docs/ARCHITECTURE.md section 2): `/api/runner/*`. A machine's own token reaches these and
 // nothing else; the guard refuses every other login and token. Only `join` is open, because it is how the token is made.
 import type { Hono } from 'hono';
-import { HttpError, jsonObject } from '../http/errors.ts';
+import { HttpError, jsonObject, recheckCaller } from '../http/errors.ts';
 import type { Env, PublicTools } from '../http/guard.ts';
 import { isPrivateIp } from '../auth.ts';
 import { parseClaim, parseHeartbeat, parseHello, parseJoin } from '../../shared/runner-api.ts';
@@ -78,7 +78,9 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.put('/api/runner/jobs/:id/log', async (c) => {
     const id = machine(c);
     const offset = Number(c.req.query('offset') ?? '0');
-    const size = appendLog(ctx, id, c.req.param('id'), offset, Buffer.from(await c.req.arrayBuffer()));
+    const piece = Buffer.from(await c.req.arrayBuffer());
+    recheckCaller(c); // the machine's token may have been revoked while the piece was arriving
+    const size = appendLog(ctx, id, c.req.param('id'), offset, piece);
     return c.json({ ok: true, size } satisfies LogResponse);
   });
 

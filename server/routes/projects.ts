@@ -12,7 +12,7 @@ import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
-import { HttpError, jsonObject } from '../http/errors.ts';
+import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
 
 /** The project fields of the settings schema, as stored. */
 export interface ProjectValues {
@@ -111,11 +111,6 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
 registerUndoable('projects', { topic: 'loops', read: readProject, write: writeProject });
 
 // ---------- the routes ----------
-
-/** A body that may be left out, which means no changes. */
-async function optionalBody(c: Context<Env>): Promise<Record<string, unknown>> {
-  return (await c.req.text()) === '' ? {} : jsonObject(c);
-}
 
 /** Checks a change with the schema; a refusal answers with the plain text of its first problem. */
 function checked(db: DatabaseSync, body: unknown): SettingsChange {

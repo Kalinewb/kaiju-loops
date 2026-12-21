@@ -17,7 +17,7 @@ import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
-import { HttpError, jsonObject } from '../http/errors.ts';
+import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
 
 // The shapes the routes answer live in shared/plan.ts, so the web app can use them; they are exported here too.
 export type { Changed, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../shared/plan.ts';
@@ -214,11 +214,6 @@ registerUndoable('tasks', {
 });
 
 // ---------- the routes ----------
-
-/** A body that may be left out. */
-async function optionalBody(c: Context<Env>): Promise<Record<string, unknown>> {
-  return (await c.req.text()) === '' ? {} : jsonObject(c);
-}
 
 function goalTitle(v: unknown): string {
   const title = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
