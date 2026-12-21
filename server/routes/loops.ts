@@ -1,0 +1,99 @@
+// The loops routes: one entry per project with the loop's state and why, and start and stop. A change stores its reason
+// (code, tech, plain), writes one undo line, and tells the open screens. Starting a running loop or stopping a stopped
+// one changes nothing and leaves no line. Stop does not touch started tasks: nothing here moves a loop on from 'stopping'.
+import type { DatabaseSync } from 'node:sqlite';
+import type { Context, Hono } from 'hono';
+import type { LoopEntry, LoopState, LoopsAnswer } from '../../shared/loops.ts';
+import { words } from '../../shared/words.ts';
+import { record, registerUndoable } from '../changes.ts';
+import type { Row } from '../changes.ts';
+import { transaction } from '../db.ts';
+import type { EngineContext } from '../engine/context.ts';
+import type { Env } from '../http/guard.ts';
+import { HttpError } from '../http/errors.ts';
+
+const NO_PROJECT = 'This project is not in VibMngr any more. Choose another one. Nothing was changed.';
+const NOT_SET_UP = 'Finish setting up this project before you start its loop. Nothing was changed.';
+const NO_MACHINE = 'Choose the machine this project runs on before you start its loop. Nothing was changed.';
+
+interface LoopRow {
+  id: string; name: string; stage: LoopEntry['stage']; setup_state: LoopEntry['setup_state']; machine_id: string | null;
+  machine: string | null; state: LoopState | null; engineers_max: number | null;
+  code: string | null; tech: string | null; plain: string | null;
+}
+
+const SELECT = `SELECT p.id, p.name, p.stage, p.setup_state, p.machine_id, m.name AS machine, l.state, l.engineers_max,
+  l.state_reason_code AS code, l.state_reason_tech AS tech, l.state_reason_plain AS plain
+  FROM projects p LEFT JOIN loops l ON l.project_id=p.id LEFT JOIN machines m ON m.id=p.machine_id`;
+
+function reasonOf(r: LoopRow, state: LoopState) {
+  // Setup finished, loop never started: it is ready, whatever the stored reason says.
+  if (state === 'setting_up' && r.setup_state === 'ready') return words('loop_stopped_ready');
+  if (r.code && r.tech && r.plain) return { code: r.code, tech: r.tech, plain: r.plain };
+  if (r.code) return words(r.code, { engineers: r.engineers_max ?? undefined });
+  if (state === 'running') return words('loop_running', { engineers: r.engineers_max ?? undefined });
+  if (state === 'stopping') return words('loop_stopping');
+  if (state === 'stopped') return words('loop_stopped_ready');
+  return words('loop_setting_up');
+}
+
+function entry(r: LoopRow): LoopEntry {
+  const state = r.state ?? 'setting_up';
+  return {
+    project_id: r.id, name: r.name, stage: r.stage, setup_state: r.setup_state, state,
+    engineers_max: r.engineers_max ?? 0, machine: r.machine, reason: reasonOf(r, state),
+  };
+}
+
+// ---------- Undo: the state and its reason only ----------
+
+const REASON = ['state', 'state_reason_code', 'state_reason_tech', 'state_reason_plain', 'state_reason_plain_by'] as const;
+
+function readLoop(db: DatabaseSync, id: string): Row | null {
+  return (db.prepare(`SELECT ${REASON.join(', ')} FROM loops WHERE project_id=?`).get(id) as Row | undefined) ?? null;
+}
+function writeLoop(db: DatabaseSync, id: string, row: Row | null): void {
+  if (row === null) throw new HttpError(409, 'A loop cannot be removed on its own, so nothing was changed.');
+  db.prepare(`UPDATE loops SET ${REASON.map((c) => `${c}=?`).join(', ')} WHERE project_id=?`)
+    .run(...REASON.map((c) => row[c] as string | null), id);
+}
+registerUndoable('loops', { topic: 'loops', read: readLoop, write: writeLoop });
+
+export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publish' | 'now'>): void {
+  const { db } = ctx;
+  const find = (id: string): LoopRow => {
+    const row = db.prepare(`${SELECT} WHERE p.id=?`).get(id) as LoopRow | undefined;
+    if (!row) throw new HttpError(404, NO_PROJECT);
+    return row;
+  };
+
+  app.get('/api/loops', (c) => {
+    const rows = db.prepare(`${SELECT} ORDER BY p.created_at, p.rowid`).all() as unknown as LoopRow[];
+    return c.json({ loops: rows.map(entry) } satisfies LoopsAnswer);
+  });
+
+  /** Moves the loop to `to` with its reason, unless it is there already. */
+  function move(c: Context<Env>, to: 'running' | 'stopped') {
+    const id = c.req.param('project')!;
+    const done = transaction(db, () => {
+      const p = find(id);
+      if (to === 'running') {
+        if (p.setup_state !== 'ready') throw new HttpError(400, NOT_SET_UP);
+        if (!p.machine_id) throw new HttpError(400, NO_MACHINE);
+      }
+      db.prepare('INSERT OR IGNORE INTO loops (project_id) VALUES (?)').run(id);
+      const before = readLoop(db, id)!;
+      // A loop still being set up is not running, so there is nothing to stop.
+      if (before.state === to || (to === 'stopped' && before.state === 'setting_up')) return null;
+      const w = to === 'running' ? words('loop_running', { engineers: p.engineers_max ?? undefined }) : words('loop_stopped_owner');
+      db.prepare("UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE project_id=?")
+        .run(to, w.code, w.tech, w.plain, id);
+      return record(db, { actor: c.get('actor'), via: c.get('via'), table: 'loops', rowId: id, before, after: readLoop(db, id) });
+    });
+    if (done) { ctx.publish({ topic: 'loops' }); c.header('X-Change-Id', done); }
+    return c.json(entry(find(id)));
+  }
+
+  app.post('/api/loops/:project/start', (c) => move(c, 'running'));
+  app.post('/api/loops/:project/stop', (c) => move(c, 'stopped'));
+}

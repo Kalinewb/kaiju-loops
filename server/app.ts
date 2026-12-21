@@ -19,6 +19,7 @@ import { feedbackRoutes } from './routes/feedback.ts';
 import { nowRoutes } from './routes/now.ts';
 import { planRoutes } from './routes/plan.ts';
 import { ruleRoutes } from './routes/rules.ts';
+import { loopRoutes } from './routes/loops.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { questionRoutes } from './routes/questions.ts';
 import { runnerJoinRoute, runnerRoutes } from './routes/runner.ts';
@@ -90,6 +91,7 @@ export function createApp(o: AppOptions) {
   planRoutes(app, engine);
   ruleRoutes(app, engine);
   projectRoutes(app, engine);
+  loopRoutes(app, engine);
 
   app.all('/api/*', (c) => c.json({ error: 'This address is not part of VibMngr. If a program sent it, update that program or check the address it uses.' }, 404));
 

@@ -1,0 +1,18 @@
+// What GET /api/loops answers: one entry per project, with the loop's state and why, in both wordings. Pure types.
+import type { Words } from './api.ts';
+
+export type LoopState = 'running' | 'stopping' | 'stopped' | 'setting_up';
+
+export interface LoopEntry {
+  project_id: string;
+  name: string;
+  stage: 'prototype' | 'development' | 'maintained';
+  setup_state: 'setting_up' | 'ready';
+  /** As stored. A project whose setup is finished and whose loop is still 'setting_up' is ready to start. */
+  state: LoopState;
+  engineers_max: number;
+  /** The name of the machine the project runs on; null when none is chosen. */
+  machine: string | null;
+  reason: Words & { code: string };
+}
+export interface LoopsAnswer { loops: LoopEntry[] }

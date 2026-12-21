@@ -53,10 +53,10 @@ export const req = <T>(method: string, path: string, body?: unknown) => send(met
 /** A read by its whole address (what resource.ts keys its cache by), for example "/api/now". */
 export const getUrl = <T>(url: string) => send('GET', url) as Promise<T>;
 
-/** A send that also returns the id of the change it recorded (the X-Change-Id header), which is what Undo needs. */
-async function recorded<T>(path: string, body: unknown): Promise<{ reply: T; changeId: string | undefined }> {
+/** A send with any method that also returns the id of the change it recorded (the X-Change-Id header), which is what Undo needs. */
+export async function recorded<T>(method: string, path: string, body?: unknown): Promise<{ reply: T; changeId: string | undefined }> {
   let changeId: string | undefined;
-  const reply = await send('POST', '/api' + path, body, (h) => { changeId = h?.get('x-change-id') ?? undefined; }) as T;
+  const reply = await send(method, '/api' + path, body, (h) => { changeId = h?.get('x-change-id') ?? undefined; }) as T;
   return { reply, changeId };
 }
 
@@ -67,6 +67,6 @@ export const api = {
   logout: () => req('POST', '/auth/logout', {}),
   changePassword: (current: string, next: string) => req('POST', '/auth/change-password', { current, next }),
   authStatus: () => req<{ passwordSet: boolean; loggedIn: boolean; minPassword: number }>('GET', '/auth/status'),
-  sendIdea: (b: { text: string; project?: string }) => recorded<unknown>('/ideas', b),
-  sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }) => recorded<unknown>('/feedback', b),
+  sendIdea: (b: { text: string; project?: string }) => recorded<unknown>('POST', '/ideas', b),
+  sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }) => recorded<unknown>('POST', '/feedback', b),
 };
