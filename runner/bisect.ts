@@ -41,6 +41,8 @@ export interface BisectInput {
   /** Where the temporary copy of the project is made. */
   workDir?: string;
   log?: (text: string) => void;
+  /** A stop: once aborted no suite run starts and nothing is pushed. */
+  signal?: AbortSignal;
 }
 
 export type BisectCode =
@@ -68,6 +70,7 @@ const outcome = (code: BisectCode, detail: string): BisectOutcome => {
   const w = words(code, { detail });
   return { code, tech: w.tech.slice(0, 1000), plain: w.plain };
 };
+const STOPPED = 'the job was stopped and nothing was taken out';
 const tasksOf = (steps: Step[]) => steps.flatMap((s) => s.tasks);
 
 interface Step { from: string; sha: string; tasks: string[] }
@@ -103,6 +106,7 @@ async function checkout(dir: string, sha: string) {
 async function judge(dir: string, sha: string, input: BisectInput): Promise<Verdict> {
   let failed: ChecksResult['failed'];
   for (let n = 0; n < 2; n++) {
+    if (input.signal?.aborted) return { is: 'could_not_run', detail: STOPPED };
     await checkout(dir, sha);
     const r = await input.suite(dir).catch((e: Error): ChecksResult => ({ outcome: 'could_not_run', detail: e.message }));
     input.log?.(`${short(sha)}: ${r.outcome}\n`);
@@ -187,12 +191,18 @@ export async function bisectAndRevert(input: BisectInput): Promise<BisectResult>
 async function revert(dir: string, step: Step, task: string, input: BisectInput, result: BisectResult, end: (code: BisectCode, tech: string) => BisectResult): Promise<BisectResult> {
   const { repo, mainBranch, red } = input;
   const remoteMain = `refs/remotes/origin/${mainBranch}`;
+  const stopped = () => input.signal?.aborted
+    ? end('could_not_run', `${STOPPED}: ${task} was found to have broken the suite and its change is still in ${mainBranch}`) : null;
+  const early = stopped();
+  if (early) return early;
   // The step's whole change as one commit, so a task of several commits (or with a merge inside) comes out in one.
   const whole = (await git(repo, ['commit-tree', `${step.sha}^{tree}`, '-p', step.from, '-m', `the change of ${task}`])).out;
   const broke = result.failed ? `\`${result.failed.cmd}\` fails with it.\n` : '';
   const message = `Revert ${task}: it broke the tests on ${mainBranch}\n\n${broke}Found by bisecting the merges since ${short(input.green!)}.\n\nTask: ${task}`;
   let refused = '';
   for (let tries = 0; tries < PUSH_TRIES; tries++) {
+    const halt = stopped();
+    if (halt) return halt;
     await git(repo, ['fetch', 'origin', `+refs/heads/${mainBranch}:${remoteMain}`]);
     const tip = (await git(repo, ['rev-parse', remoteMain])).out;
     if (!(await contains(repo, tip, red))) return end('main_rewritten', `${mainBranch} (${short(tip)}) no longer contains ${short(red)}: not reverting`);
@@ -205,6 +215,8 @@ async function revert(dir: string, step: Step, task: string, input: BisectInput,
     if ((await git(dir, ['diff', '--cached', '--quiet'], { allowFail: true })).code === 0) return end('already_gone', `${short(tip)} no longer holds the change of ${task}: nothing to revert`);
     await git(dir, ['commit', '-q', '-m', message]);
     const sha = (await git(dir, ['rev-parse', 'HEAD'])).out;
+    const last = stopped();
+    if (last) return last;
     const pushed = await git(dir, ['push', 'origin', `HEAD:refs/heads/${mainBranch}`], { allowFail: true });
     if (pushed.code === 0) {
       await git(repo, ['update-ref', remoteMain, sha]);

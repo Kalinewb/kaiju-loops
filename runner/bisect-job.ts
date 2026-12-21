@@ -40,7 +40,9 @@ export async function runBisectJob(env: JobEnv, p: BisectPayload): Promise<Bisec
     suite: async (dir) => (await runChecks(p.checks, { cwd: dir, timeoutS: p.timeout_s, layer: 'full', signal: env.signal, log: env.log })).result,
     workDir,
     log: env.log,
+    signal: env.signal,
   });
+  if (env.signal.aborted && r.culprit && !r.revertSha) return notRun('The job was stopped before the change was taken out, so nothing was changed.');
   const out: BisectJobResult = {
     outcome: 'done',
     culprit: r.culprit,
