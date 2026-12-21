@@ -72,8 +72,7 @@ test('another program holds the data: exit 1, the busy sentence, no Details, not
   assert.equal(stopped.lines.filter((line) => line === sentence).length, 1, `the busy sentence is printed exactly once, got:\n${stopped.lines.join('\n')}`);
   assert.equal(stopped.lines.at(-1), sentence, 'the busy sentence is the last thing said');
   assert.deepEqual(stopped.lines.filter((line) => line.startsWith('Details: ')), [], 'busy has no Details line');
-  // Besides the sentence only the safety copy notice may be printed (older data gets a copy before it is opened).
-  for (const line of stopped.lines.slice(0, -1)) assert.match(line, /^VibMngr saved a safety copy of your data in /);
+  assert.deepEqual(stopped.lines, [sentence], 'the busy sentence is the only thing printed');
   assert.ok(waited >= BUSY_MS - 500, `it waited for the other program before giving up (${waited} ms)`);
   assert.equal(userVersion(other), OLDER, 'the data stays at the version it had');
 

@@ -123,8 +123,8 @@ export function openData(dataDir: string, say: (text: string) => void = console.
   const file = join(dataDir, 'vibmngr.db');
   const isNew = !existsSync(file);
   const copy = keepCopyBeforeUpdate(dataDir, fingerprint);
-  if (copy) say(copyMade(copy));
   const db = openDb(file);
+  if (copy) say(copyMade(copy)); // only once the data has opened: a start that stops as busy prints one message
   if (isNew) saveFingerprint(dataDir, fingerprint);
   return db;
 }
