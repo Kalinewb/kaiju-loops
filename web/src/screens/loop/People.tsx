@@ -1,0 +1,98 @@
+// "Who is in this loop" on the Loop page: one card per person (Law of Common Region), with a "Working" box and a "Change"
+// button that opens that person's settings. It is given its rows and reports what was pressed; it fetches nothing.
+// Resting keeps the person: nothing is deleted, so there is no Remove and no dialog; the caller offers Undo.
+import { useEffect, useId, useState } from 'react';
+import { SETUP } from '../../../../shared/setup-schema.ts';
+import type { Choices, Option, SettingsChange } from '../../../../shared/setup-schema.ts';
+import { Button } from '../../components/Button.tsx';
+import { useMode } from '../../lib/mode.ts';
+import { SettingsForm } from '../../setup/SettingsForm.tsx';
+
+/** One person as GET /api/projects/:project/people gives them. */
+export interface PersonRow {
+  id: string; template: string; name: string; jobLine: string; instructions: string;
+  may: string; runs: string; runsArg: number | null;
+  providerId: string | null; modelTier: string; modelId: string | null; effort: string; spendShare: number;
+  count: number; working: boolean; sort: number;
+}
+
+export const NOBODY = 'Nobody is in this loop yet.';
+export const RESTING_NOTE = 'Resting. Nothing is lost; turn Working on to bring them back.';
+
+const FIELDS = SETUP.person.fields;
+/** The words of one choice come from the schema, so they live in one place. */
+function wordOf(key: string, value: unknown, arg?: number | null): string {
+  const options: readonly Option[] = FIELDS.find((f) => f.key === key)?.options ?? [];
+  const label = options.find((o) => o.value === value)?.label;
+  if (label === undefined) return key === 'spend_share' ? `${value}%` : String(value);
+  return label.replace('{runs_arg}', String(arg ?? ''));
+}
+
+/** The stored person under the keys of the settings model. */
+export const valuesOf = (p: PersonRow): Record<string, unknown> => ({
+  template: p.template, job_line: p.jobLine, instructions: p.instructions, name: p.name, count: p.count, may: p.may,
+  runs: p.runs, runs_arg: p.runsArg, working: p.working, model_tier: p.modelTier, provider_id: p.providerId,
+  model_id: p.modelId, effort: p.effort, spend_share: p.spendShare,
+});
+
+export function People({ rows, choices, onChange }: {
+  rows: PersonRow[];
+  choices?: Choices;
+  /** Only what changed. Resolves to false when it was not saved, and the stored value comes back. */
+  onChange: (id: string, change: SettingsChange) => unknown;
+}) {
+  const heading = useId();
+  const advanced = useMode() === 'advanced';
+  const [open, setOpen] = useState<string | null>(null);
+  // What the box was set to, until the stored value catches up (or the save was refused).
+  const [sent, setSent] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    setSent((s) => {
+      const left = Object.entries(s).filter(([id, v]) => rows.find((r) => r.id === id)?.working !== v);
+      return left.length === Object.keys(s).length ? s : Object.fromEntries(left);
+    });
+  }, [rows]);
+
+  async function setWorking(id: string, working: boolean) {
+    setSent((s) => ({ ...s, [id]: working }));
+    let ok: unknown = false;
+    try { ok = await onChange(id, { working }); } catch { ok = false; }
+    if (ok === false) setSent((s) => { const { [id]: _gone, ...rest } = s; return rest; });
+  }
+
+  return (
+    <section aria-labelledby={heading} className="space-y-3">
+      <h2 id={heading} className="text-lg">Who is in this loop</h2>
+      {rows.length === 0
+        ? <p>{NOBODY}</p>
+        : (
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {rows.map((p) => {
+              const working = sent[p.id] ?? p.working;
+              const isOpen = open === p.id;
+              return (
+                <li key={p.id} className="box space-y-2 p-3">
+                  <h3 className="font-medium [overflow-wrap:anywhere]">{p.name}{p.count > 1 && <span className="ml-2 text-mut">x{p.count}</span>}</h3>
+                  <p className="[overflow-wrap:anywhere]">{p.jobLine}</p>
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm text-mut">
+                    <dt>Model</dt>
+                    <dd>{wordOf('model_tier', p.modelTier)}{advanced && p.modelId && <span className="mono ml-2">{p.modelId}</span>}</dd>
+                    <dt>Runs</dt><dd>{wordOf('runs', p.runs, p.runsArg)}</dd>
+                    <dt>Share of the spend</dt><dd>{wordOf('spend_share', p.spendShare)}</dd>
+                  </dl>
+                  {!working && <p><span className="box px-2 py-1 text-sm font-medium">Resting</span></p>}
+                  <label className="flex min-h-target cursor-pointer items-center gap-2 font-medium">
+                    <input type="checkbox" aria-label={`Working: ${p.name}`} checked={working} onChange={(e) => { void setWorking(p.id, e.target.checked); }} />
+                    Working
+                  </label>
+                  {!working && <p className="text-sm text-mut">{RESTING_NOTE}</p>}
+                  <Button aria-expanded={isOpen} aria-label={`${isOpen ? 'Close' : 'Change'}: ${p.name}`} onClick={() => setOpen(isOpen ? null : p.id)}>{isOpen ? 'Close' : 'Change'}</Button>
+                  {isOpen && <SettingsForm kind="person" key={p.id} values={valuesOf({ ...p, working })} choices={choices} onChange={(change) => onChange(p.id, change)} />}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+    </section>
+  );
+}

@@ -1,14 +1,17 @@
 // One project's loop: the Guided / All settings switch and "Who gets what", the rules the lead follows when it assigns
 // work. Move and Remove act at once and offer Undo (UX: Flow); a failed call says why and leaves the list as it was.
 // Edit and Add a rule wait for their form, so no button for them is drawn here yet.
+import type { SettingsChange, Choices } from '../../../../shared/setup-schema.ts';
 import { Link, useParams } from 'react-router-dom';
 import { LoadState } from '../../components/LoadState.tsx';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
-import { req } from '../../lib/api.ts';
+import { recorded, req } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
+import { People } from './People.tsx';
+import type { PersonRow } from './People.tsx';
 import { Rules } from './Rules.tsx';
 import type { RuleRow } from './Rules.tsx';
 
@@ -22,6 +25,23 @@ export function LoopScreen() {
   const url = `/api/projects/${encodeURIComponent(project)}/rules`;
   const rules = useResource<{ rules: RuleRow[] }>(url, TOPICS);
   const rows = rules.data?.rules.map(({ id, labelPlain, labelTech }) => ({ id, labelPlain, labelTech }));
+
+  const people = useResource<{ people: PersonRow[]; choices?: Choices }>(`/api/projects/${encodeURIComponent(project)}/people`, TOPICS);
+
+  // A person's change: the server's text is shown when it refuses, and Undo is offered only when something was recorded.
+  const change = async (id: string, what: SettingsChange): Promise<boolean> => {
+    const name = people.data?.people.find((p) => p.id === id)?.name ?? 'This person';
+    try {
+      const { changeId } = await recorded('PATCH', `/people/${encodeURIComponent(id)}`, what);
+      const text = 'working' in what ? (what.working ? `${name} is working.` : `${name} is resting. Nothing is lost.`) : `Changed ${name}.`;
+      if (changeId) offerUndo(text, () => undoChange(changeId));
+      else toast('Nothing was changed.');
+      return true;
+    } catch (x) {
+      toast((x as Error).message, { tone: 'bad' });
+      return false;
+    }
+  };
 
   // The server's answer is what is told; Undo is offered only when something changed.
   const changed = async (call: Promise<Changed>) => {
@@ -43,6 +63,8 @@ export function LoopScreen() {
       <SetupViewSwitch />
       {(rules.error || !rows) && <LoadState error={rules.error} onRetry={rules.reload} />}
       {rows && <Rules rows={rows} onMove={move} onRemove={remove} />}
+      {(people.error || !people.data) && <LoadState error={people.error} onRetry={people.reload} />}
+      {people.data && <People rows={people.data.people} choices={people.data.choices} onChange={change} />}
     </Page>
   );
 }
