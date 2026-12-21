@@ -51,7 +51,21 @@ interface AttemptRow { id: string; task_id: string; n: number; branch: string | 
  * A stored path list, sent as it is. It may hold something else than a list of text: the runner then fails the job
  * (runner/guard-facts.ts), so a bad value is never taken for "no paths".
  */
-const storedPaths = (json: string) => JSON.parse(json) as string[];
+const storedPaths = (json: string) => {
+  try { return JSON.parse(json) as string[]; } catch { return json as unknown as string[]; }
+};
+
+/** The id of the first listed model of this tier in a stored provider model list; damaged text or entries give none. */
+function listedModel(models: string | null | undefined, tier: Tier): string | undefined {
+  if (!models) return undefined;
+  let list: unknown;
+  try { list = JSON.parse(models); } catch { return undefined; }
+  if (!Array.isArray(list)) return undefined;
+  for (const m of list) {
+    if (m && typeof m === 'object' && (m as { tier?: unknown }).tier === tier && typeof (m as { id?: unknown }).id === 'string') return (m as { id: string }).id;
+  }
+  return undefined;
+}
 
 /** Higher goes first in the queues of jobs: repair, then Critical, then the rest by priority. */
 export function jobPriority(t: { kind: string; priority: string }): number {
@@ -73,8 +87,8 @@ export function lastFailure(db: DatabaseSync, taskId: string): string | null {
   let result: Partial<ChecksResult> | undefined;
   try { const parsed = checks ? JSON.parse(checks.result) as unknown : undefined; if (parsed && typeof parsed === 'object') result = parsed as Partial<ChecksResult>; } catch { /* an unreadable result counts as none */ }
   const tail = result?.failed?.output_tail;
-  if (tail) parts.push(`Output of the failing command (end):\n${tail.slice(-2000)}`);
-  const blocks = Array.isArray(result?.blocks) ? result.blocks : [];
+  if (typeof tail === 'string' && tail) parts.push(`Output of the failing command (end):\n${tail.slice(-2000)}`);
+  const blocks = (Array.isArray(result?.blocks) ? result.blocks as unknown[] : []).filter((b): b is { tech: string } => !!b && typeof b === 'object' && typeof (b as { tech?: unknown }).tech === 'string');
   if (blocks.length) {
     parts.push('The change broke these rules, so no check was run. Put back every line that is listed as lost, and undo the rest:');
     // Every block is named. When they do not all fit, the later ones go without their lost lines.
@@ -84,7 +98,7 @@ export function lastFailure(db: DatabaseSync, taskId: string): string | null {
       room -= text.length;
       parts.push(`- ${text}`);
     }
-    if (result?.detail) parts.push(result.detail);
+    if (typeof result?.detail === 'string' && result.detail) parts.push(result.detail);
   }
   if (a.review_verdict) {
     let found: { severity: string; text: string }[] = [];
@@ -115,7 +129,7 @@ function role(db: DatabaseSync, task: TaskRow, tier: Tier, strong = false): Role
     ? db.prepare('SELECT p.model_id, p.model_tier, p.effort, v.kind, v.models FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(task.assignee_person_id) as { model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null } | undefined
     : undefined;
   const used: Tier = strong ? 'strong' : tier;
-  const listed = person?.models ? (JSON.parse(person.models) as { id: string; tier: Tier }[]).find((m) => m.tier === used)?.id : undefined;
+  const listed = listedModel(person?.models, used);
   const fixed = !strong || person?.model_tier === 'strong' ? person?.model_id : null;
   return { provider_kind: person?.kind ?? null, model: fixed ?? listed ?? null, tier: used, effort: task.effort ?? person?.effort ?? 'medium' };
 }
