@@ -14,11 +14,7 @@ import { transaction } from '../db.ts';
 import { hasStartedTask, settleStoppingLoop } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
-import { HttpError } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
-
-const NOT_SET_UP = 'Finish setting up this project before you start its loop. Nothing was changed.';
-const NO_MACHINE = 'Choose the machine this project runs on before you start its loop. Nothing was changed.';
 
 export interface LoopRow {
   id: string; name: string; stage: LoopEntry['stage']; setup_state: LoopEntry['setup_state']; machine_id: string | null;
@@ -58,7 +54,7 @@ function readLoop(db: DatabaseSync, id: string): Row | null {
   return (db.prepare(`SELECT ${REASON.join(', ')} FROM loops WHERE project_id=?`).get(id) as Row | undefined) ?? null;
 }
 function writeLoop(db: DatabaseSync, id: string, row: Row | null): void {
-  if (row === null) throw new HttpError(409, 'A loop cannot be removed on its own, so nothing was changed.');
+  if (row === null) throw refusal(409, 'loops_no_loop_row');
   db.prepare(`UPDATE loops SET ${REASON.map((c) => `${c}=?`).join(', ')} WHERE project_id=?`)
     .run(...REASON.map((c) => row[c] as string | null), id);
   // Put back to 'stopping' after its last started task ended: no task is left to move it on, so it is stopped now.
@@ -85,8 +81,8 @@ export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
     const done = transaction(db, () => {
       const p = find(id);
       if (ask === 'running') {
-        if (p.setup_state !== 'ready') throw new HttpError(400, NOT_SET_UP);
-        if (!p.machine_id) throw new HttpError(400, NO_MACHINE);
+        if (p.setup_state !== 'ready') throw refusal(400, 'loops_not_set_up');
+        if (!p.machine_id) throw refusal(400, 'loops_no_machine');
       }
       db.prepare('INSERT OR IGNORE INTO loops (project_id) VALUES (?)').run(id);
       const before = readLoop(db, id)!;

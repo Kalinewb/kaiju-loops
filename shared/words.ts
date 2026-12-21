@@ -593,6 +593,9 @@ const T = {
   feedback_name_too_long: { tech: () => 'feedback refused: about.name is longer than 200 characters', plain: () => 'What you picked has too long a name to save. Pick something smaller on the screen. Nothing was saved.' },
   feedback_note_not_text: { tech: () => 'feedback refused: note is not a string', plain: () => 'What you wrote under "Say more" could not be read. Type it again. Nothing was saved.' },
   feedback_note_too_long: { tech: (p) => `feedback refused: note is longer than ${count(p.max) ?? 1000} characters`, plain: (p) => `What you wrote under "Say more" is too long. Keep it under ${count(p.max) ?? 1000} characters. Nothing was saved.` },
+  loops_not_set_up: { tech: () => 'loop start refused: the project setup_state is not ready', plain: () => 'Finish setting up this project before you start its loop. Nothing was changed.' },
+  loops_no_machine: { tech: () => 'loop start refused: the project has no machine_id', plain: () => 'Choose the machine this project runs on before you start its loop. Nothing was changed.' },
+  loops_no_loop_row: { tech: () => 'loops undo refused: there is no loops row to restore, and a loops row cannot be deleted by undo', plain: () => 'A loop cannot be removed on its own, so nothing was changed.' },
   // ---------- how a bisect of a red main line ends (runner/bisect.ts) ----------
   // tech: detail.  plain: none.
   no_green: { tech: (p) => text(p.detail, 'no_green'), plain: () => 'There is no earlier point where all tests passed, so the change that broke them cannot be found automatically. Nothing was taken back out.' },
@@ -663,3 +666,6 @@ export function words(code: string, params: WordParams = {}): Words & { code: st
 
 /** The eleven reasons the idea and feedback routes refuse what was sent. */
 export const FEEDBACK_REFUSAL_CODES = ['feedback_no_idea', 'feedback_idea_too_long', 'feedback_project_gone', 'feedback_no_verdict', 'feedback_no_about', 'feedback_no_task', 'feedback_no_task_picked', 'feedback_no_pick', 'feedback_name_too_long', 'feedback_note_not_text', 'feedback_note_too_long'] as const satisfies readonly WordCode[];
+
+/** The three reasons the loops routes refuse a start or an Undo. */
+export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly WordCode[];
