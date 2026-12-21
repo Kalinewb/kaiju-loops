@@ -7,6 +7,7 @@ import { openDataOrStop, details } from './db.ts';
 import { listenProblem, portFrom, UNEXPECTED } from './start-errors.ts';
 import { Auth, DEFAULT_SESSION_DAYS, sessionDaysNotice } from './auth.ts';
 import { createApp } from './app.ts';
+import { seedPresets } from './presets-seed.ts';
 import { safetyCopy as copyNow, listSafetyCopies } from './backup.ts';
 import { dailyCopies } from './daily-copies.ts';
 import { Hub } from './stream.ts';
@@ -17,6 +18,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = resolve(process.env.VIBMNGR_DATA ?? join(root, 'data'));
 // Keeps a copy in data/pre-update-copies/ first when this code has not opened the data before.
 const db = openDataOrStop(dataDir, 'VibMngr did not start', 'start VibMngr again');
+// The built-in teams are data, not schema: added when missing, never overwritten.
+seedPresets(db);
 
 /** Says in plain words why VibMngr could not start, without a stack trace, and ends the program. */
 function stop(problem: string, e: unknown): never {
