@@ -15,7 +15,9 @@ async function askPassword(): Promise<string> {
   const ask = `New password (at least ${MIN_PASSWORD} characters`;
   if (!process.stdin.isTTY) {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
-    const typed = await rl.question(`${ask}): `);
+    // When input ends with no line, question() never settles: an empty answer then, so setPassword says what is wrong.
+    const ended = new Promise<string>((done) => rl.once('close', () => done('')));
+    const typed = await Promise.race([rl.question(`${ask}): `), ended]);
     rl.close();
     return typed;
   }
