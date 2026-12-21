@@ -19,6 +19,7 @@ import type { EngineContext } from './engine/context.ts';
 import { feedbackRoutes } from './routes/feedback.ts';
 import { askRoutes } from './routes/ask.ts';
 import { insightsRoutes } from './routes/insights.ts';
+import { meterRoutes } from './routes/meters.ts';
 import { nowRoutes } from './routes/now.ts';
 import { planRoutes } from './routes/plan.ts';
 import './engine/task-undo.ts'; // the one Undo for the tasks table: a pin, and what the product manager and the lead changed
@@ -101,6 +102,7 @@ export function createApp(o: AppOptions) {
   // ---------- the Now screen ----------
   nowRoutes(app, engine);
   insightsRoutes(app, engine); // the figures of the Insights charts
+  meterRoutes(app, engine); // the top bar's Week and 5-hour meters
   askRoutes(app, engine); // its Ask box
   questionRoutes(app, engine); // "Needs you" on it
   taskRoutes(app, engine); // a card's detail
