@@ -31,7 +31,17 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
       .get(p.id) as RedBatch | undefined;
     if (!batch) continue;
     const jobs = db.prepare("SELECT state FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ?").all(p.id, batch.sha) as { state: string }[];
-    if (jobs.length >= MAX_BISECT_JOBS || jobs.some((j) => j.state === 'queued' || j.state === 'leased' || j.state === 'done')) continue;
+    if (jobs.some((j) => j.state === 'queued' || j.state === 'leased' || j.state === 'done')) continue;
+    if (jobs.length >= MAX_BISECT_JOBS) {
+      // Every job of this red commit was lost or failed and no more are made: say so once (takeBisect runs on every claim).
+      if (!db.prepare("SELECT 1 FROM events WHERE project_id=? AND task_id IS NULL AND text_code='bisect_given_up' AND json_extract(data, '$.red') = ?").get(p.id, batch.sha)) {
+        const text = words('bisect_given_up');
+        db.prepare("INSERT INTO events (id, at, project_id, task_id, actor_kind, kind, text_code, text_tech, text_plain, text_plain_by, data) VALUES (?,?,?,NULL,'system','red',?,?,?,'template',?)")
+          .run(randomUUID(), now, p.id, text.code, text.tech, text.plain, JSON.stringify({ red: batch.sha }));
+        ob.add('events', p.key);
+      }
+      continue;
+    }
     const moves = batch.from_sha === null ? null : bisectMoves(db, p.id, batch.from_sha, batch.sha);
     let failures: { cmd: string; expect?: string }[] = [];
     try { const parsed = JSON.parse(batch.failures) as unknown; if (Array.isArray(parsed)) failures = parsed as typeof failures; } catch { /* no usable list */ }
