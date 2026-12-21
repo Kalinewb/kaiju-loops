@@ -5,9 +5,9 @@ import { PLAN_NOTE_CODES, words } from '../shared/words.ts';
 import { addTask, joinMachine, seedProject } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
 
-test('PLAN_NOTE_CODES holds exactly ten codes, each with both wordings and no id, pin or command in the plain one', () => {
-  assert.equal(PLAN_NOTE_CODES.length, 10);
-  assert.equal(new Set(PLAN_NOTE_CODES).size, 10);
+test('PLAN_NOTE_CODES holds exactly twelve codes, each with both wordings and no id, pin or command in the plain one', () => {
+  assert.equal(PLAN_NOTE_CODES.length, 12);
+  assert.equal(new Set(PLAN_NOTE_CODES).size, 12);
   for (const code of PLAN_NOTE_CODES) {
     const w = words(code, { id: '3f2a9c1e-1111-4222-8333-444455556666', taskId: 'N-9', dir: 'up', end: 'first', pin: 4, place: 2 });
     assert.equal(w.code, code);

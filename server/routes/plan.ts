@@ -269,10 +269,17 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
 
   app.patch('/api/goals/:id', async (c) => {
     const id = c.req.param('id');
-    const title = goalTitle((await jsonObject(c)).title);
+    const body = await jsonObject(c);
+    const close = body.title === undefined && (body.state === 'done' || body.state === 'dropped') ? body.state : null;
+    const title = close ? '' : goalTitle(body.title);
     return change(c, () => {
       openGoal(db, id);
       const before = readGoal(db, id)!;
+      if (close) {
+        db.prepare('UPDATE goals SET state=? WHERE id=?').run(close, id);
+        const changeId = record(db, { ...by(c), table: 'goals', rowId: id, before, after: readGoal(db, id) });
+        return { changeId, note: words(close === 'done' ? 'goal_finished' : 'goal_dropped', { id }) };
+      }
       if (before.title === title) return { changeId: null, note: words('goal_same_name', { id }) };
       db.prepare('UPDATE goals SET title=? WHERE id=?').run(title, id);
       const changeId = record(db, { ...by(c), table: 'goals', rowId: id, before, after: readGoal(db, id) });

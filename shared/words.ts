@@ -692,6 +692,8 @@ const T = {
   goal_added: { tech: (p) => `goal ${String(p.id ?? '')} added`, plain: () => 'Goal added.' },
   goal_same_name: { tech: (p) => `goal ${String(p.id ?? '')} already has that title`, plain: () => 'The goal already has that name.' },
   goal_renamed: { tech: (p) => `goal ${String(p.id ?? '')} renamed`, plain: () => 'Goal renamed.' },
+  goal_finished: { tech: (p) => `goal ${String(p.id ?? '')} marked done`, plain: () => 'Goal marked done.' },
+  goal_dropped: { tech: (p) => `goal ${String(p.id ?? '')} dropped`, plain: () => 'Goal dropped.' },
   goal_at_end: { tech: (p) => `goal ${String(p.id ?? '')} is already ${String(p.end ?? '')}`, plain: (p) => `This goal is already ${String(p.end ?? '')}.` },
   goal_moved: { tech: (p) => `goal ${String(p.id ?? '')} moved ${String(p.dir ?? '')}`, plain: (p) => `Goal moved ${String(p.dir ?? '')}.` },
   task_already_top: { tech: (p) => `${String(p.id ?? '')} already has the highest queue_pin`, plain: () => 'You already moved this one ahead. Repairs, Critical tasks, your goals and priority still come first.' },
@@ -820,7 +822,7 @@ export const INSIGHTS_NOW_REFUSAL_CODES = ['insights_bad_since', 'insights_proje
 export const RULE_NOTE_CODES = ['rule_added', 'rule_same', 'rule_changed', 'rule_at_place', 'rule_moved', 'rule_removed'] as const satisfies readonly WordCode[];
 
 /** The notes the Plan routes answer with when a goal is added, renamed or moved, a task goes to the top, or an idea is shaped or dropped. */
-export const PLAN_NOTE_CODES = ['goal_added', 'goal_same_name', 'goal_renamed', 'goal_at_end', 'goal_moved', 'task_already_top', 'task_top', 'task_top_of_group', 'idea_shaping', 'idea_dropped'] as const satisfies readonly WordCode[];
+export const PLAN_NOTE_CODES = ['goal_added', 'goal_same_name', 'goal_renamed', 'goal_at_end', 'goal_moved', 'task_already_top', 'task_top', 'task_top_of_group', 'idea_shaping', 'idea_dropped', 'goal_finished', 'goal_dropped'] as const satisfies readonly WordCode[];
 
 /** The six reasons the "Who gets what" rule form refuses what was sent. */
 export const RULES_FORM_REFUSAL_CODES = ['rule_no_wording', 'rule_person_elsewhere', 'rule_bad_match', 'rule_no_person', 'rule_bad_tier', 'rule_bad_place'] as const satisfies readonly WordCode[];
