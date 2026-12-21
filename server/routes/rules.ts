@@ -12,6 +12,7 @@ import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
+import { words } from '../../shared/words.ts';
 
 /** One rule as the screen shows it: the people come with their names. */
 export interface RuleView {
@@ -25,8 +26,6 @@ export interface RuleChanged { changeId: string | null; note: { code: string } &
 
 const TIERS = ['small', 'standard', 'strong'];
 const SIZES = ['S', 'M', 'L'];
-
-const note = (code: string, tech: string, plain: string) => ({ code, tech, plain });
 
 const COLUMNS = ['project_id', 'sort', 'match', 'person_id', 'tier', 'then_person_id', 'label_tech', 'label_plain'];
 const readRule = (db: DatabaseSync, id: string): Row | null => {
@@ -152,7 +151,7 @@ export function ruleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       db.prepare('INSERT INTO assign_rules (id, project_id, sort, match, person_id, tier, then_person_id, label_tech, label_plain) VALUES (?,?,?,?,?,?,?,?,?)')
         .run(id, project, n, JSON.stringify(match), personId, tierV, thenId, labelTech, labelPlain);
       const changeId = record(db, { ...by(c), table: 'assign_rules', rowId: id, before: null, after: readRule(db, id) });
-      return { id, changeId, note: note('rule_added', `rule ${id} added at ${n}`, 'Rule added at the end of the list.') };
+      return { id, changeId, note: words('rule_added', { id, n }) };
     }, 201);
   });
 
@@ -169,10 +168,10 @@ export function ruleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       if ('thenPersonId' in body) next.then_person_id = person(db, project, body.thenPersonId, false);
       if ('labelTech' in body) next.label_tech = wording(body.labelTech);
       if ('labelPlain' in body) next.label_plain = wording(body.labelPlain);
-      if (COLUMNS.every((k) => next[k] === before[k])) return { changeId: null, note: note('rule_same', `rule ${id} already looks like that`, 'The rule already looks like that.') };
+      if (COLUMNS.every((k) => next[k] === before[k])) return { changeId: null, note: words('rule_same', { id }) };
       db.prepare(`UPDATE assign_rules SET ${COLUMNS.map((k) => `${k}=?`).join(', ')} WHERE id=?`).run(...COLUMNS.map((k) => next[k] as SQLInputValue), id);
       const changeId = record(db, { ...by(c), table: 'assign_rules', rowId: id, before, after: readRule(db, id) });
-      return { changeId, note: note('rule_changed', `rule ${id} changed`, 'Rule changed.') };
+      return { changeId, note: words('rule_changed', { id }) };
     });
   });
 
@@ -186,7 +185,7 @@ export function ruleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const to = body.to;
       if (!Number.isInteger(to) || to < 1 || to > order.length) throw refusal(400, 'rule_bad_place', { n: order.length });
       const at = order.findIndex((r) => r.id === id);
-      if (at === to - 1) return { changeId: null, note: note('rule_at_place', `rule ${id} is already at ${to}`, 'This rule is already there.') };
+      if (at === to - 1) return { changeId: null, note: words('rule_at_place', { id, place: to }) };
       const ids = order.map((r) => r.id);
       ids.splice(at, 1);
       ids.splice(to - 1, 0, id);
@@ -197,7 +196,7 @@ export function ruleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const put = db.prepare('UPDATE assign_rules SET sort=? WHERE id=?');
       for (const m of moved) put.run(m.sort, m.rid);
       const changeId = record(db, { ...by(c), table: 'assign_rule_order', rowId, before, after: readOrder(db, rowId) });
-      return { changeId, note: note('rule_moved', `rule ${id} moved to ${to}`, `Rule moved to place ${to}.`) };
+      return { changeId, note: words('rule_moved', { id, place: to }) };
     });
   });
 
@@ -208,7 +207,7 @@ export function ruleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const before = readRule(db, id)!;
       db.prepare('DELETE FROM assign_rules WHERE id=?').run(id);
       const changeId = record(db, { ...by(c), table: 'assign_rules', rowId: id, before, after: null });
-      return { changeId, note: note('rule_removed', `rule ${id} removed`, 'Rule removed.') };
+      return { changeId, note: words('rule_removed', { id }) };
     });
   });
 }

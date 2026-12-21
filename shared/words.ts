@@ -629,6 +629,12 @@ const T = {
   rule_no_person: { tech: () => 'rule refused: personId is missing or empty', plain: () => 'Choose who gets the task. Nothing was changed.' },
   rule_bad_tier: { tech: () => 'rule refused: tier is not small, standard or strong', plain: () => 'The model level must be small, standard or strong. Nothing was changed.' },
   rule_bad_place: { tech: (p) => `rule move refused: to is not an integer from 1 to ${count(p.n) ?? 0}`, plain: (p) => `Send "to" as a place in the list, from 1 to ${count(p.n) ?? 0}. Nothing was changed.` },
+  rule_added: { tech: (p) => `rule ${String(p.id ?? '')} added at ${count(p.n) ?? 0}`, plain: () => 'Rule added at the end of the list.' },
+  rule_same: { tech: (p) => `rule ${String(p.id ?? '')} already looks like that`, plain: () => 'The rule already looks like that.' },
+  rule_changed: { tech: (p) => `rule ${String(p.id ?? '')} changed`, plain: () => 'Rule changed.' },
+  rule_at_place: { tech: (p) => `rule ${String(p.id ?? '')} is already at ${count(p.place) ?? 0}`, plain: () => 'This rule is already there.' },
+  rule_moved: { tech: (p) => `rule ${String(p.id ?? '')} moved to ${count(p.place) ?? 0}`, plain: (p) => `Rule moved to place ${count(p.place) ?? 0}.` },
+  rule_removed: { tech: (p) => `rule ${String(p.id ?? '')} removed`, plain: () => 'Rule removed.' },
   ask_bad_question: { tech: () => 'ask refused: q is not waiting, merged or failed', plain: () => 'VibMngr can answer three questions so far: why tasks are waiting, what merged today and what failed today. Nothing was changed.' },
   loop_finish_hidden: { tech: () => 'loop settings refused: finish_by sent while goal is not fast', plain: () => 'A finish date only applies when the loop goes fast. Nothing was changed.' },
   loop_share_hidden: { tech: () => 'loop settings refused: week_share sent while goal is not steady', plain: () => 'A share of the week only applies when the loop goes steady. Nothing was changed.' },
@@ -729,6 +735,9 @@ export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loo
 export const INSIGHTS_NOW_REFUSAL_CODES = ['insights_bad_since', 'insights_project_gone', 'insights_bad_zone', 'now_bad_since'] as const satisfies readonly WordCode[];
 
 /** The six reasons the "Who gets what" rule form refuses what was sent. */
+/** The notes the 'Who gets what' routes answer with when a rule is added, changed, moved or removed. */
+export const RULE_NOTE_CODES = ['rule_added', 'rule_same', 'rule_changed', 'rule_at_place', 'rule_moved', 'rule_removed'] as const satisfies readonly WordCode[];
+
 export const RULES_FORM_REFUSAL_CODES = ['rule_no_wording', 'rule_person_elsewhere', 'rule_bad_match', 'rule_no_person', 'rule_bad_tier', 'rule_bad_place'] as const satisfies readonly WordCode[];
 
 /** The reasons the Ask box and the loop settings routes refuse (a refused change carries the schema's own code, not one of these). */
