@@ -4,6 +4,7 @@
 // the route and the screen are later tasks.
 import { parseExpect } from '../../../shared/runner-api.ts';
 import type { CheckSpec, ProjectStage } from '../../../shared/runner-api.ts';
+import { words } from '../../../shared/words.ts';
 import { validateChange } from '../../../shared/setup-schema.ts';
 
 export const MIN_CHECKS = 1;
@@ -42,15 +43,8 @@ export interface SetupSuggestions {
 export type SetupRefusalCode = 'read_unreadable' | 'read_text' | 'read_checks' | 'read_stage' | 'read_areas';
 export type SetupRead = ({ ok: true } & SetupSuggestions) | { ok: false; code: SetupRefusalCode; why: string };
 
-/** One fixed plain sentence per code. Nothing the model wrote is ever put in. */
-const WHY: Record<SetupRefusalCode, string> = {
-  read_unreadable: 'The reading of the project could not be understood, so nothing was filled in.',
-  read_text: 'The reading of the project had a description that was missing, too long or not on one line, so nothing was filled in.',
-  read_checks: 'The reading of the project had checks that could not be used, so nothing was filled in.',
-  read_stage: 'The reading of the project did not say how far along it is in a way that could be used, so nothing was filled in.',
-  read_areas: 'The reading of the project listed sensitive files or folders that could not be used, so nothing was filled in.',
-};
-const no = (code: SetupRefusalCode): SetupRead => ({ ok: false, code, why: WHY[code] });
+/** One fixed plain sentence per code, from the words. Nothing the model wrote is ever put in. */
+const no = (code: SetupRefusalCode): SetupRead => ({ ok: false, code, why: words(code).plain });
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const KEYS = Object.keys(READ_SCHEMA.properties);
 

@@ -472,6 +472,12 @@ const T = {
   log_part_refused: { tech: () => 'a piece of the job log was refused by the server for good and was not saved', plain: () => 'Part of this log could not be saved: the server refused it.' },
   machine_join_address_refused: { tech: () => 'join code refused: host is not a host name or IP address with an optional port', plain: () => 'This address could not be used to make the line for adding a machine, so nothing was changed. Open VibMngr by its usual address and try again.' },
   machine_join_note: { tech: () => 'join code: single use, expires after 10 minutes', plain: () => 'Run this on the computer you want to add. It works once, for 10 minutes.' },
+  // The repository reader's answer was refused (KL-039). One fixed sentence each; nothing the model wrote is ever put in. No params.
+  read_unreadable: { tech: () => 'setup read refused: the answer is not an object with exactly the schema keys', plain: () => 'The reading of the project could not be understood, so nothing was filled in.' },
+  read_text: { tech: () => 'setup read refused: tools, how_to_test, release or activity is not a string of 1 to 200 characters on one line', plain: () => 'The reading of the project had a description that was missing, too long or not on one line, so nothing was filled in.' },
+  read_checks: { tech: () => 'setup read refused: checks is not 1 to 8 objects of exactly cmd and expect, with a one-line cmd of at most 500 characters and an expect of exit0 or contains:', plain: () => 'The reading of the project had checks that could not be used, so nothing was filled in.' },
+  read_stage: { tech: () => 'setup read refused: stage is not prototype, development or maintained', plain: () => 'The reading of the project did not say how far along it is in a way that could be used, so nothing was filled in.' },
+  read_areas: { tech: () => 'setup read refused: sensitive_areas is not at most 20 safe paths inside the repository', plain: () => 'The reading of the project listed sensitive files or folders that could not be used, so nothing was filled in.' },
 } satisfies Record<string, Template>;
 
 export type WordCode = keyof typeof T;
