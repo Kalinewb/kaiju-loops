@@ -124,7 +124,7 @@ const minutesSince = (at: number, now: number) => Math.max(0, Math.floor((now - 
 /** What is happening to a task and for how long. The board adds the project's name and, once merged, the time. */
 function statusOf(t: TaskRow, now: number, ahead = 0): Words {
   // These are not on the board, but the task's detail says them.
-  if (t.stage === 'held') return say('held');
+  if (t.stage === 'held') return causeOf(t) ?? say('held');
   if (t.stage === 'triage') return say('waiting_triage');
   if (t.stage === 'dropped') return say('status_dropped');
   if (t.stage === 'merged') return say('status_merged', { sha: t.merged_sha ?? undefined });
