@@ -54,7 +54,7 @@ export function useProjectSetup() {
   async function change(c: SettingsChange): Promise<boolean> {
     if (making.current) await making.current.catch(() => {}); // a second answer waits for the project the first one makes
     try {
-      const id = draftId.current;
+      const id = made.current?.id ?? draftId.current; // not yet re-rendered after the first POST
       if (!id) {
         const p = call('POST', '/projects', c);
         making.current = p;
@@ -75,7 +75,7 @@ export function useProjectSetup() {
   /** Finishes the setup. True when the project is ready. */
   async function finish(): Promise<boolean> {
     if (making.current) await making.current.catch(() => {});
-    const id = draftId.current;
+    const id = made.current?.id ?? draftId.current;
     if (!id) return fail(new Error('Fill in where the code is and a name first.'));
     try {
       const { changeId } = await call('POST', `/projects/${encodeURIComponent(id)}/finish`, {});

@@ -118,3 +118,20 @@ test('Guided and All settings send the same request for the same input', async (
   await fill(again, 'Where is the code?', '  https://github.com/someone/thing  ');
   assert.deepEqual(writes(again).map((w) => [w.method, w.path, w.body]), guided);
 });
+
+test('two changes made before the first is answered make one project, then change it', async (t) => {
+  const m = await page(t);
+  const a = control(m.box, 'Where is the code?'), b = control(m.box, 'Name');
+  // Both answers leave together, with no render between them.
+  await act(async () => {
+    props(a).onChange({ target: { value: 'https://github.com/someone/thing' }, currentTarget: a });
+    props(b).onChange({ target: { value: 'Thing' }, currentTarget: b });
+    props(a).onBlur({ target: a });
+    props(b).onBlur({ target: b });
+  });
+  await m.settle();
+  assert.deepEqual(writes(m).map((w) => [w.method, w.path, w.body]), [
+    ['POST', '/api/projects', { repo_url: 'https://github.com/someone/thing' }],
+    ['PATCH', '/api/projects/p9', { name: 'Thing' }],
+  ]);
+});
