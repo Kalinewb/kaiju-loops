@@ -25,7 +25,7 @@ type BoardStage = 'ready' | 'building' | 'tests' | 'review' | 'merging' | 'merge
 interface TaskRow {
   id: string; title: string; kind: string; stage: BoardStage; stage_since: number; priority: Priority; severity: Priority | null;
   queue_pin: number; assignee_owner: number; merged_at: number | null; merged_sha: string | null; goal_rank: number | null;
-  project_name: string; loop_state: string | null;
+  project_id: string; project_name: string; loop_state: string | null;
   phase: string | null; phase_since: number | null; cause_code: string | null; cause_tech: string | null; cause_plain: string | null;
   attempt_n: number | null; fail_code: string | null; fail_tech: string | null; fail_plain: string | null;
 }
@@ -47,7 +47,7 @@ function startOfDay(sent: string | undefined): number {
 
 function boardTasks(db: DatabaseSync, since: number): TaskRow[] {
   const rows = db.prepare(`SELECT t.id, t.title, t.kind, t.stage, t.stage_since, t.priority, t.severity, t.queue_pin, t.assignee_owner, t.merged_at, t.merged_sha,
-      g.rank AS goal_rank, p.name AS project_name, l.state AS loop_state,
+      g.rank AS goal_rank, t.project_id, p.name AS project_name, l.state AS loop_state,
       ph.phase, ph.started_at AS phase_since, ph.cause_code, ph.cause_tech, ph.cause_plain,
       (SELECT max(n) FROM attempts WHERE task_id=t.id) AS attempt_n, a.fail_code, a.fail_tech, a.fail_plain
     FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.project_id=t.project_id LEFT JOIN goals g ON g.id=t.goal_id
@@ -66,22 +66,35 @@ function boardTasks(db: DatabaseSync, since: number): TaskRow[] {
 
 const causeOf = (t: TaskRow) => recorded(t.cause_code, t.cause_tech, t.cause_plain);
 const waitOf = (t: TaskRow): Words => causeOf(t) ?? say('waiting_start');
+
+/** For each ready task the owner does not keep: how many ready tasks of its own project the loop takes first. `tasks` has the ready ones in that order. */
+function placesAhead(tasks: TaskRow[]): Map<string, number> {
+  const seen = new Map<string, number>(), ahead = new Map<string, number>();
+  for (const t of tasks) {
+    if (t.stage !== 'ready' || t.assignee_owner) continue;
+    const n = seen.get(t.project_id) ?? 0;
+    ahead.set(t.id, n); seen.set(t.project_id, n + 1);
+  }
+  return ahead;
+}
 const minutesSince = (at: number, now: number) => Math.max(0, Math.floor((now - at) / 60_000));
 
 /** What is happening to a task and for how long. The board adds the project's name and, once merged, the time. */
-function statusOf(t: TaskRow, now: number): Words {
+function statusOf(t: TaskRow, now: number, ahead = 0): Words {
   if (t.stage === 'merged') return say('status_merged', { sha: t.merged_sha ?? undefined });
   if (t.stage === 'ready' && t.assignee_owner) return say('assign_owner');
   const minutes = minutesSince(t.phase_since ?? t.stage_since, now);
   if (t.stage !== 'ready' && !causeOf(t)) return say(`status_${t.stage}`, { n: t.attempt_n ?? undefined, minutes });
-  const wait = waitOf(t), lasted = say('status_lasted', { minutes });
+  // Only a plain wait for its turn gets a place in the queue; any other recorded cause says what it says.
+  const waitsForTurn = !causeOf(t) || t.cause_code === 'waiting_start';
+  const wait = t.stage === 'ready' && ahead >= 1 && waitsForTurn ? say('waiting_start', { ahead }) : waitOf(t), lasted = say('status_lasted', { minutes });
   return { tech: `${wait.tech} · ${lasted.tech}`, plain: `${wait.plain} ${lasted.plain}` };
 }
 
-function card(t: TaskRow, now: number): BoardCard {
+function card(t: TaskRow, now: number, ahead = 0): BoardCard {
   const problem = t.stage === 'merged' ? null : recorded(t.fail_code, t.fail_tech, t.fail_plain);
   return {
-    id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, now),
+    id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, now, ahead),
     ...(problem && { problem }), ...(t.stage === 'merged' && { mergedAt: t.merged_at! }),
   };
 }
@@ -146,9 +159,10 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
     const since = startOfDay(c.req.query('since'));
     const now = ctx.now();
     const tasks = boardTasks(db, since);
+    const ahead = placesAhead(tasks);
     const answer: NowAnswer = {
       projects: (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n,
-      since, cards: tasks.map((t) => card(t, now)), red: redLines(db, now), figures: figures(db, tasks), moves: moves(db),
+      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id))), red: redLines(db, now), figures: figures(db, tasks), moves: moves(db),
     };
     return c.json(answer);
   });
