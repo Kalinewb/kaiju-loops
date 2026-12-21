@@ -2,8 +2,8 @@
 // no login and no token yet. Because anyone can fetch it, it is built from an allow-list (runner/, shared/ and
 // package.json) and every file that could hold a secret or data is left out, even when one sits inside those folders.
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { lstat, readdir } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Hono } from 'hono';
@@ -54,20 +54,57 @@ async function list(root: string): Promise<Listing> {
   return { files, stamp: stamp.update(files.join('\0')).digest('hex') };
 }
 
-/** Runs the system `tar` with an argument array. The list of files goes in on stdin, so no file name is ever read as an option. */
-function pack(root: string, files: string[]): Promise<Buffer> {
-  return new Promise((resolveBytes, reject) => {
-    const tar = spawn('tar', ['-czf', '-', '-C', root, '--no-recursion', '--null', '--owner=0', '--group=0', '--numeric-owner', '-T', '-'],
-      { stdio: ['pipe', 'pipe', 'pipe'] });
-    const out: Buffer[] = [];
-    let err = '';
-    tar.stdout.on('data', (b: Buffer) => out.push(b));
-    tar.stderr.on('data', (b: Buffer) => { if (err.length < 2000) err += b.toString(); });
-    tar.on('error', reject);
-    tar.on('close', (code) => code === 0 ? resolveBytes(Buffer.concat(out)) : reject(new Error(`tar exited with ${code}: ${err}`)));
-    tar.stdin.on('error', () => { /* tar stopped early; its exit code says why */ });
-    tar.stdin.end(files.join('\0') + '\0');
-  });
+/** Splits a path into the ustar name (up to 100 bytes) and prefix (up to 155 bytes) fields, cutting at a "/". Throws when it cannot fit. */
+function splitPath(path: string): { name: Buffer; prefix: Buffer } {
+  const whole = Buffer.from(path);
+  if (whole.length <= 100) return { name: whole, prefix: Buffer.alloc(0) };
+  for (let i = path.length - 1; i > 0; i--) {
+    if (path[i] !== '/') continue;
+    const prefix = Buffer.from(path.slice(0, i));
+    const name = Buffer.from(path.slice(i + 1));
+    if (prefix.length <= 155 && name.length <= 100 && name.length > 0) return { name, prefix };
+  }
+  throw new Error('path too long for a tar header');
+}
+
+const octal = (n: number, width: number) => Buffer.from(Math.trunc(n).toString(8).padStart(width - 1, '0') + '\0');
+
+/** One 512-byte ustar header: owner 0, mode 0644 for files and 0755 for folders, the file's own mtime. */
+function header(path: string, isDir: boolean, size: number, mtimeSec: number): Buffer {
+  const { name, prefix } = splitPath(isDir ? `${path}/` : path);
+  const h = Buffer.alloc(512);
+  name.copy(h, 0);
+  octal(isDir ? 0o755 : 0o644, 8).copy(h, 100);
+  octal(0, 8).copy(h, 108); // uid
+  octal(0, 8).copy(h, 116); // gid
+  octal(size, 12).copy(h, 124);
+  octal(Math.max(0, mtimeSec), 12).copy(h, 136);
+  h.fill(0x20, 148, 156); // checksum counts as spaces while it is worked out
+  h[156] = isDir ? 0x35 : 0x30; // '5' folder, '0' file
+  h.write('ustar\0', 257, 'latin1');
+  h.write('00', 263, 'latin1');
+  prefix.copy(h, 345);
+  let sum = 0;
+  for (const byte of h) sum += byte;
+  h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 'latin1');
+  return h;
+}
+
+/** Writes the files as a ustar archive and gzips it, with node's own zlib: the same bytes on Linux and macOS, and no program to run. */
+async function pack(root: string, files: string[]): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  for (const rel of files) {
+    const st = await lstat(join(root, rel));
+    if (st.isDirectory()) {
+      parts.push(header(rel, true, 0, Math.floor(st.mtimeMs / 1000)));
+    } else {
+      const data = await readFile(join(root, rel));
+      parts.push(header(rel, false, data.length, Math.floor(st.mtimeMs / 1000)), data);
+      if (data.length % 512) parts.push(Buffer.alloc(512 - (data.length % 512)));
+    }
+  }
+  parts.push(Buffer.alloc(1024)); // end of archive
+  return gzipSync(Buffer.concat(parts));
 }
 
 export interface RunnerPackageOptions {
