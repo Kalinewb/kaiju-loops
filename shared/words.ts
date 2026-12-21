@@ -596,6 +596,12 @@ const T = {
   loops_not_set_up: { tech: () => 'loop start refused: the project setup_state is not ready', plain: () => 'Finish setting up this project before you start its loop. Nothing was changed.' },
   loops_no_machine: { tech: () => 'loop start refused: the project has no machine_id', plain: () => 'Choose the machine this project runs on before you start its loop. Nothing was changed.' },
   loops_no_loop_row: { tech: () => 'loops undo refused: there is no loops row to restore, and a loops row cannot be deleted by undo', plain: () => 'A loop cannot be removed on its own, so nothing was changed.' },
+  rule_no_wording: { tech: () => 'rule refused: labelTech or labelPlain is missing or empty', plain: () => 'Write the rule in both ways: a short technical line and a plain sentence. Nothing was changed.' },
+  rule_person_elsewhere: { tech: () => 'rule refused: personId or thenPersonId names a person who is not in this project', plain: () => 'That person does not work on this project. Choose someone from this project. Nothing was changed.' },
+  rule_bad_match: { tech: () => 'rule refused: match is not an object, or holds a key or value other than area, kind, failedMin, size or words', plain: () => 'The "match" must be an object that may hold area, kind, failedMin, size and words. Nothing was changed.' },
+  rule_no_person: { tech: () => 'rule refused: personId is missing or empty', plain: () => 'Choose who gets the task. Nothing was changed.' },
+  rule_bad_tier: { tech: () => 'rule refused: tier is not small, standard or strong', plain: () => 'The model level must be small, standard or strong. Nothing was changed.' },
+  rule_bad_place: { tech: (p) => `rule move refused: to is not an integer from 1 to ${count(p.n) ?? 0}`, plain: (p) => `Send "to" as a place in the list, from 1 to ${count(p.n) ?? 0}. Nothing was changed.` },
   // ---------- how a bisect of a red main line ends (runner/bisect.ts) ----------
   // tech: detail.  plain: none.
   no_green: { tech: (p) => text(p.detail, 'no_green'), plain: () => 'There is no earlier point where all tests passed, so the change that broke them cannot be found automatically. Nothing was taken back out.' },
@@ -669,3 +675,6 @@ export const FEEDBACK_REFUSAL_CODES = ['feedback_no_idea', 'feedback_idea_too_lo
 
 /** The three reasons the loops routes refuse a start or an Undo. */
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly WordCode[];
+
+/** The six reasons the "Who gets what" rule form refuses what was sent. */
+export const RULES_FORM_REFUSAL_CODES = ['rule_no_wording', 'rule_person_elsewhere', 'rule_bad_match', 'rule_no_person', 'rule_bad_tier', 'rule_bad_place'] as const satisfies readonly WordCode[];

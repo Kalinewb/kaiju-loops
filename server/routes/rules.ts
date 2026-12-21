@@ -3,7 +3,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
-import { words } from '../../shared/words.ts';
 import type { Words } from '../../shared/api.ts';
 import type { AssignMatch } from '../../shared/assign.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -11,7 +10,7 @@ import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
-import { HttpError, jsonObject } from '../http/errors.ts';
+import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
 
 /** One rule as the screen shows it: the people come with their names. */
@@ -24,8 +23,6 @@ export interface RuleView {
 }
 export interface RuleChanged { changeId: string | null; note: { code: string } & Words }
 
-const WORDING = 'Write the rule in both ways: a short technical line and a plain sentence. Nothing was changed.';
-const OTHER_PROJECT = 'That person does not work on this project. Choose someone from this project. Nothing was changed.';
 const TIERS = ['small', 'standard', 'strong'];
 const SIZES = ['S', 'M', 'L'];
 
@@ -46,7 +43,7 @@ registerUndoable('assign_rules', {
     try {
       if (readRule(db, id)) db.prepare(`UPDATE assign_rules SET ${COLUMNS.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
       else db.prepare(`INSERT INTO assign_rules (id, ${COLUMNS.join(', ')}) VALUES (?,${COLUMNS.map(() => '?').join(',')})`).run(id, ...values);
-    } catch { throw new HttpError(409, words('restore_person_gone').plain, { code: 'restore_person_gone', tech: words('restore_person_gone').tech }); }
+    } catch { throw refusal(409, 'restore_person_gone'); }
   },
 });
 
@@ -86,7 +83,7 @@ function list(db: DatabaseSync, project: string): RuleView[] {
 }
 
 function parseMatch(v: unknown): AssignMatch {
-  const bad = () => new HttpError(400, 'The "match" must be an object that may hold area, kind, failedMin, size and words. Nothing was changed.');
+  const bad = () => refusal(400, 'rule_bad_match');
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw bad();
   const m = v as Record<string, unknown>, out: AssignMatch = {};
   for (const [k, x] of Object.entries(m)) {
@@ -101,22 +98,22 @@ function parseMatch(v: unknown): AssignMatch {
 
 function wording(v: unknown): string {
   const s = typeof v === 'string' ? v.trim() : '';
-  if (!s) throw new HttpError(400, WORDING);
+  if (!s) throw refusal(400, 'rule_no_wording');
   return s;
 }
 
 function person(db: DatabaseSync, project: string, v: unknown, required: boolean): string | null {
   if (v === null || v === undefined || v === '') {
-    if (required) throw new HttpError(400, 'Choose who gets the task. Nothing was changed.');
+    if (required) throw refusal(400, 'rule_no_person');
     return null;
   }
-  if (typeof v !== 'string' || !db.prepare('SELECT 1 FROM people WHERE id=? AND project_id=?').get(v, project)) throw new HttpError(400, OTHER_PROJECT);
+  if (typeof v !== 'string' || !db.prepare('SELECT 1 FROM people WHERE id=? AND project_id=?').get(v, project)) throw refusal(400, 'rule_person_elsewhere');
   return v;
 }
 
 function tier(v: unknown): string | null {
   if (v === null || v === undefined || v === '') return null;
-  if (typeof v !== 'string' || !TIERS.includes(v)) throw new HttpError(400, 'The model level must be small, standard or strong. Nothing was changed.');
+  if (typeof v !== 'string' || !TIERS.includes(v)) throw refusal(400, 'rule_bad_tier');
   return v;
 }
 
@@ -187,7 +184,7 @@ export function ruleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const project = existing(id);
       const order = list(db, project).map((r) => ({ id: r.id, sort: r.sort }));
       const to = body.to;
-      if (!Number.isInteger(to) || to < 1 || to > order.length) throw new HttpError(400, `Send "to" as a place in the list, from 1 to ${order.length}. Nothing was changed.`);
+      if (!Number.isInteger(to) || to < 1 || to > order.length) throw refusal(400, 'rule_bad_place', { n: order.length });
       const at = order.findIndex((r) => r.id === id);
       if (at === to - 1) return { changeId: null, note: note('rule_at_place', `rule ${id} is already at ${to}`, 'This rule is already there.') };
       const ids = order.map((r) => r.id);
