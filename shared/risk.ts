@@ -47,33 +47,67 @@ export interface Hit extends Area { files: string[] }
 
 const bare = (path: string) => path.replace(/^\.\//, '');
 
-/** '*' is any characters, '/' included; '?' is one character; everything else is itself. */
+const WILD = /[*?]/;
+
+/**
+ * The longest glob that is compared character by character with another one. A longer one, which only a mistake would
+ * write, is judged by its fixed start alone and counts as touching whatever it could still reach: a planned file list
+ * must never stall or stop a risk decision, and a doubt here means more care, never less.
+ */
+const LONGEST_GLOB = 1024;
+
+/**
+ * '*' is any characters, '/' included; '?' is one character; everything else is itself. No RegExp: one '.*' per '*'
+ * can take exponential time. On a mismatch only the last '*' takes one more character, so the work is at most the two
+ * lengths multiplied.
+ */
 function matches(glob: string, file: string): boolean {
-  const source = bare(glob).replace(/[.+^${}()|[\]\\*?]/g, (c) => (c === '*' ? '.*' : c === '?' ? '.' : `\\${c}`));
-  return new RegExp(`^${source}$`, 's').test(bare(file));
+  if (glob.length > LONGEST_GLOB && file.length > LONGEST_GLOB && WILD.test(glob)) return file.startsWith(fixedStart(glob));
+  let g = 0;
+  let f = 0;
+  let star = -1;
+  let starFrom = 0;
+  while (f < file.length) {
+    if (glob[g] === '*') {
+      star = g++;
+      starFrom = f;
+    } else if (glob[g] === '?' || glob[g] === file[f]) {
+      g++;
+      f++;
+    } else if (star >= 0) {
+      g = star + 1;
+      f = ++starFrom;
+    } else return false;
+  }
+  while (glob[g] === '*') g++;
+  return g === glob.length;
 }
 
-/** True when at least one path could match both globs ('*' any characters, '/' included; '?' one character). */
+/**
+ * True when at least one path could match both globs ('*' any characters, '/' included; '?' one character). Row by row:
+ * row[j] says whether some text fits both the first i characters of `a` and the first j of `b`.
+ */
 function globsOverlap(a: string, b: string): boolean {
-  const seen = new Map<number, boolean>();
-  const walk = (i: number, j: number): boolean => {
-    const key = i * (b.length + 1) + j;
-    const known = seen.get(key);
-    if (known !== undefined) return known;
-    let result: boolean;
-    if (i === a.length && j === b.length) result = true;
-    else if (a[i] === '*') result = walk(i + 1, j) || (j < b.length && walk(i, j + 1));
-    else if (b[j] === '*') result = walk(i, j + 1) || (i < a.length && walk(i + 1, j));
-    else if (i === a.length || j === b.length) result = false;
-    else result = (a[i] === '?' || b[j] === '?' || a[i] === b[j]) && walk(i + 1, j + 1);
-    seen.set(key, result);
-    return result;
-  };
-  return walk(0, 0);
+  const startA = fixedStart(a);
+  const startB = fixedStart(b);
+  if (!startA.startsWith(startB) && !startB.startsWith(startA)) return false;
+  if (a.length > LONGEST_GLOB || b.length > LONGEST_GLOB) return true;
+  let row = [true];
+  for (let j = 1; j <= b.length; j++) row[j] = b[j - 1] === '*' && row[j - 1]!;
+  for (let i = 1; i <= a.length; i++) {
+    const above = row;
+    const x = a[i - 1];
+    row = [x === '*' && above[0]!];
+    for (let j = 1; j <= b.length; j++) {
+      const y = b[j - 1];
+      row[j] = x === '*' || y === '*' ? above[j]! || row[j - 1]! : (x === '?' || y === '?' || x === y) && above[j - 1]!;
+    }
+  }
+  return row[b.length]!;
 }
 
 /** The text of a glob before its first '*' or '?'. */
-const fixedStart = (glob: string) => glob.slice(0, glob.search(/[*?]/) < 0 ? glob.length : glob.search(/[*?]/));
+const fixedStart = (glob: string) => glob.slice(0, WILD.test(glob) ? glob.search(WILD) : glob.length);
 
 /**
  * A planned entry counts as touching an area glob when it is that very file, when it is a pattern that could match
@@ -81,11 +115,14 @@ const fixedStart = (glob: string) => glob.slice(0, glob.search(/[*?]/) < 0 ? glo
  * against a suffix glob such as "*.service": at merge time the entries are real changed files.
  */
 function covers(glob: string, entry: string): boolean {
-  if (matches(glob, entry)) return true;
   const area = bare(glob);
   const planned = bare(entry);
-  if (/[*?]/.test(planned)) return globsOverlap(area, planned);
-  const folder = planned.replace(/\/+$/, '');
+  if (WILD.test(planned)) return globsOverlap(area, planned);
+  if (matches(area, planned)) return true;
+  // Counted, not /\/+$/: that takes quadratic time on a long run of slashes in the middle.
+  let end = planned.length;
+  while (planned[end - 1] === '/') end--;
+  const folder = planned.slice(0, end);
   return folder !== '' && fixedStart(area).startsWith(`${folder}/`);
 }
 
