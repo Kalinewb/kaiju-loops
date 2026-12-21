@@ -49,7 +49,7 @@ test('a hostile first host is refused even when a later one is fine; a good firs
   refused(s, await post(s, { 'x-forwarded-host': 'a.com$(id), good.example' }), before);
   const ok = await post(s, { 'x-forwarded-host': 'good.example, evil;x' });
   assert.equal(ok.status, 201);
-  assert.equal(ok.json.command, `curl -fsSL http://good.example/install-runner.sh | bash -s -- --join ${ok.json.code}`);
+  assert.equal(ok.json.command, `curl -fsSL http://good.example/install-runner.sh | VIBMNGR_JOIN_CODE=${ok.json.code} VIBMNGR_SERVER=http://good.example bash`);
 });
 
 test('good addresses still give the same command', async (t) => {
@@ -58,8 +58,8 @@ test('good addresses still give the same command', async (t) => {
   for (const [h, proto] of [['vibmngr.lan:8080', 'http'], ['loops.example.com', 'https'], ['192.168.1.5:3210', 'http'], ['[fd00::1]:3210', 'http']]) {
     const r = await post(s, { 'x-forwarded-host': h, 'x-forwarded-proto': proto });
     assert.equal(r.status, 201, h);
-    assert.equal(r.json.command, `curl -fsSL ${proto}://${h}/install-runner.sh | bash -s -- --join ${r.json.code}`);
+    assert.equal(r.json.command, `curl -fsSL ${proto}://${h}/install-runner.sh | VIBMNGR_JOIN_CODE=${r.json.code} VIBMNGR_SERVER=${proto}://${h} bash`);
     const viaHost = await post(s, { host: h, 'x-forwarded-proto': proto });
-    assert.equal(viaHost.json.command, `curl -fsSL ${proto}://${h}/install-runner.sh | bash -s -- --join ${viaHost.json.code}`);
+    assert.equal(viaHost.json.command, `curl -fsSL ${proto}://${h}/install-runner.sh | VIBMNGR_JOIN_CODE=${viaHost.json.code} VIBMNGR_SERVER=${proto}://${h} bash`);
   }
 });

@@ -50,7 +50,7 @@ export function machineRoutes(app: Hono<Env>, ctx: EngineContext): void {
     const proto = c.req.header('x-forwarded-proto')?.split(',')[0].trim() === 'https' ? 'https' : new URL(c.req.url).protocol.replace(':', '');
     const answer: JoinCodeAnswer = {
       code, expiresAt,
-      command: `curl -fsSL ${proto}://${host}/install-runner.sh | bash -s -- --join ${code}`,
+      command: `curl -fsSL ${proto}://${host}/install-runner.sh | VIBMNGR_JOIN_CODE=${code} VIBMNGR_SERVER=${proto}://${host} bash`,
       note: words('machine_join_note').plain,
     };
     return c.json(answer, 201);

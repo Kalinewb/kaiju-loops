@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setup } from './helpers/server.ts';
+import { readFileSync } from 'node:fs';
 import { joinMachine, seedProject } from './helpers/engine.ts';
 
 test('the list shows machines by name with their states in both wordings, their projects, and no secret', async (t) => {
@@ -61,13 +62,27 @@ test('the command holds the code and the address the request came to, https from
   const s = setup(); t.after(s.close);
   await s.login();
   const http = await s.call('POST', '/api/machines/join-code', undefined, { host: 'vibmngr.lan:8080' });
-  assert.equal(http.json.command, `curl -fsSL http://vibmngr.lan:8080/install-runner.sh | bash -s -- --join ${http.json.code}`);
+  assert.equal(http.json.command, `curl -fsSL http://vibmngr.lan:8080/install-runner.sh | VIBMNGR_JOIN_CODE=${http.json.code} VIBMNGR_SERVER=http://vibmngr.lan:8080 bash`);
   const https = await s.call('POST', '/api/machines/join-code', undefined, { host: 'loops.example.com', 'x-forwarded-proto': 'https' });
-  assert.equal(https.json.command, `curl -fsSL https://loops.example.com/install-runner.sh | bash -s -- --join ${https.json.code}`);
+  assert.equal(https.json.command, `curl -fsSL https://loops.example.com/install-runner.sh | VIBMNGR_JOIN_CODE=${https.json.code} VIBMNGR_SERVER=https://loops.example.com bash`);
 });
 
 test('without a login or token both answer 401', async (t) => {
   const s = setup(); t.after(s.close);
   assert.equal((await s.read(await s.raw('/api/machines'))).status, 401);
   assert.equal((await s.read(await s.raw('/api/machines/join-code', { method: 'POST' }))).status, 401);
+});
+
+test('the line keeps the code out of the arguments and uses names the installer reads', async (t) => {
+  const s = setup(); t.after(s.close);
+  await s.login();
+  const r = await s.call('POST', '/api/machines/join-code', undefined, { host: 'vibmngr.lan:8080' });
+  const { code, command } = r.json;
+  assert.ok(!command.includes('--join'));
+  assert.equal(command.split(code).length, 2, 'the code appears once');
+  assert.ok(command.indexOf(code) === command.indexOf('VIBMNGR_JOIN_CODE=') + 'VIBMNGR_JOIN_CODE='.length, 'only after VIBMNGR_JOIN_CODE=');
+  assert.equal(command.replace(code, ''), 'curl -fsSL http://vibmngr.lan:8080/install-runner.sh | VIBMNGR_JOIN_CODE= VIBMNGR_SERVER=http://vibmngr.lan:8080 bash');
+  const script = readFileSync(new URL('../install/runner-install.sh', import.meta.url), 'utf8');
+  for (const name of command.match(/\bVIBMNGR_[A-Z_]+(?==)/g) ?? []) assert.ok(script.includes('${' + name), `${name} is read by the installer`);
+  assert.deepEqual(command.match(/\bVIBMNGR_[A-Z_]+(?==)/g), ['VIBMNGR_JOIN_CODE', 'VIBMNGR_SERVER']);
 });
