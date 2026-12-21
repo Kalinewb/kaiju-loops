@@ -127,3 +127,95 @@ test('an update that fails leaves the first install untouched', async (t) => {
   assert.ok(!existsSync(join(r.runnerHome, 'app.old')), 'an app.old folder was left');
   assertNoSecrets(r, `${first.all}${res.all}`);
 });
+
+// V-181: the join, a cut-short download, the service and the unit folder.
+const joinRefused = (r: R) => script(r.node, `if [ "$1" = "--version" ]; then echo v24.1.0; exit 0; fi
+echo "refused code $VIBMNGR_JOIN_CODE" >&2; exit 1`);
+
+test('a join VibMngr did not accept this machine stops in plain words, leaves no token or service, and a second run finishes', async (t) => {
+  const { r, run, mode } = await rig(t);
+  mode('good');
+  const working = readFileSync(r.node, 'utf8');
+  joinRefused(r);
+  const res = run();
+  assertFailedInPlainWords(res, /VibMngr did not accept this machine/);
+  assert.ok(!existsSync(join(r.runnerHome, 'token')), 'a token was left');
+  assert.deepEqual(existsSync(r.units) ? readdirSync(r.units) : [], [], 'a service file was left');
+  assert.deepEqual(readdirSync(r.runnerHome).filter((n) => n.startsWith('.install.')), [], 'a working folder was left');
+  assertNoSecrets(r, res.all);
+
+  writeFileSync(r.node, working); chmodSync(r.node, 0o755);
+  const again = run();
+  assert.equal(again.status, 0, again.all);
+  assert.ok(statSync(join(r.runnerHome, 'token')).isFile());
+  assert.ok(statSync(join(r.units, 'vibmngr-runner.service')).isFile());
+  assertNoSecrets(r, `${res.all}${again.all}`);
+});
+
+for (const kind of ['half', 'empty'] as const) {
+  const cut = (r: R, root: string) => {
+    const good = readFileSync(join(root, 'good.tgz'));
+    const file = join(root, `${kind}.tgz`);
+    writeFileSync(file, kind === 'half' ? good.subarray(0, Math.floor(good.length / 2)) : Buffer.alloc(0));
+    script(r.curl, `out=""; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; esac; shift; done\ncp "${file}" "$out"`);
+  };
+  const said = /could not be unpacked|did not hold the runner/;
+
+  test(`a download cut short (${kind}) is refused in plain words and leaves nothing behind on a first install`, async (t) => {
+    const { r, run } = await rig(t);
+    cut(r, r.root);
+    const res = run();
+    assertFailedInPlainWords(res, said);
+    assertNothingLeft(r, res.all);
+  });
+
+  test(`a download cut short (${kind}) over a good install leaves the app and the token as they were`, async (t) => {
+    const { r, run, mode } = await rig(t);
+    mode('good');
+    const first = run();
+    assert.equal(first.status, 0, first.all);
+    const appBefore = allFiles(join(r.runnerHome, 'app'));
+    const tokenBefore = readFileSync(join(r.runnerHome, 'token'));
+    assert.ok(appBefore.size > 0);
+    cut(r, r.root);
+    const res = run();
+    assertFailedInPlainWords(res, said);
+    assert.deepEqual(allFiles(join(r.runnerHome, 'app')), appBefore, 'the installed app changed');
+    assert.ok(readFileSync(join(r.runnerHome, 'token')).equals(tokenBefore), 'the token changed');
+    assert.deepEqual(readdirSync(r.runnerHome).filter((n) => n.startsWith('.install.') || n === 'app.old'), [], 'a working folder was left');
+    assertNoSecrets(r, `${first.all}${res.all}`);
+  });
+}
+
+test('a service that would not start says what to do, keeps the token and app, and a second run finishes', async (t) => {
+  const { r, run, mode } = await rig(t);
+  mode('good');
+  script(r.systemctl, 'exit 1');
+  const res = run();
+  assertFailedInPlainWords(res, /The service is written but would not start/);
+  assert.ok(statSync(join(r.runnerHome, 'token')).isFile(), 'the token was lost');
+  assert.ok(existsSync(join(r.runnerHome, 'app', 'runner', 'index.ts')), 'the app was lost');
+  assert.deepEqual(readdirSync(r.runnerHome).filter((n) => n.startsWith('.install.')), [], 'a working folder was left');
+  assertNoSecrets(r, res.all);
+
+  script(r.systemctl, 'exit 0');
+  const again = run();
+  assert.equal(again.status, 0, again.all);
+  assertNoSecrets(r, `${res.all}${again.all}`);
+});
+
+test('a file where the service folder should be says it could not make the folder, and a second run finishes', async (t) => {
+  const { r, run, mode } = await rig(t);
+  mode('good');
+  writeFileSync(r.units, 'not a folder');
+  const res = run();
+  assertFailedInPlainWords(res, /I could not make the folder/);
+  assert.ok(!res.all.includes(CODE) && !res.all.includes(TOKEN), 'the code or token is in the output');
+  assert.deepEqual(readdirSync(r.runnerHome).filter((n) => n.startsWith('.install.')), [], 'a working folder was left');
+
+  rmSync(r.units);
+  const again = run();
+  assert.equal(again.status, 0, again.all);
+  assert.ok(statSync(join(r.units, 'vibmngr-runner.service')).isFile());
+  assertNoSecrets(r, `${res.all}${again.all}`);
+});
