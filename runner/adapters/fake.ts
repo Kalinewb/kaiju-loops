@@ -42,7 +42,7 @@ function isTriage(schema: unknown): boolean {
 const DEFAULT_TRIAGE = {
   decision: 'now', size: 'S', risk: 'low', priority: 'medium',
   priority_reason: 'The fake provider puts every task in the queue.',
-  checks: [{ cmd: 'true', expect: 'exit0' }], files: [] as string[],
+  checks: [{ cmd: 'true', expect: 'exit0' }], files: ['fake-triage.txt'],
 };
 
 /** Reads the script for this run. A script that is not valid JSON is an error the run reports, not a crash. */
@@ -112,7 +112,7 @@ export const fakeAdapter: ProviderAdapter = {
     }
 
     if (isTriage(r.output?.schema)) {
-      const structured = script.triage ?? DEFAULT_TRIAGE;
+      const structured = structuredClone(script.triage ?? DEFAULT_TRIAGE); // a fresh copy: a caller may change it
       r.log('fake triage: answered\n');
       return done('ok', { text: script.text ?? String(structured.priority_reason ?? ''), structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
     }

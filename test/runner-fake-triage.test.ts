@@ -25,7 +25,7 @@ test('with no script a triage run with read access answers with every PM_SCHEMA 
   for (const k of ['decision', 'size', 'risk', 'priority']) assert.ok(props[k].enum.includes(a[k]), `${k} is allowed`);
   assert.equal(typeof a.priority_reason, 'string'); assert.ok(a.priority_reason.length > 0);
   assert.deepEqual(a.checks, [{ cmd: 'true', expect: 'exit0' }]);
-  assert.deepEqual(a.files, []);
+  assert.deepEqual(a.files, ['fake-triage.txt']);
 });
 
 test('a script with a triage entry returns it unchanged, also inside the {build, review, triage} form', async (t) => {
