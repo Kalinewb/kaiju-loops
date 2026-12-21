@@ -184,6 +184,24 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
 
   o.publicRoutes?.(app, { limiter, clientIp, isHttps });
 
+  // The same words the login check below uses, so the early check and the late re-check cannot say different things.
+  const BAD_TOKEN_WORDS = 'This access token is not valid. It may have been revoked or mistyped. Make a new one in the app.';
+  const LOGIN_WORDS = 'Please log in.';
+  /**
+   * A route that reads its body before it acts asks this again once the body is in: the caller was checked before the
+   * body arrived, and a token revoked or a login ended in between must not still get its way. A token must verify
+   * again and be the same token; a login must still be a valid session. Returns the refusal, or null when all is well.
+   */
+  const stillAllowed = (c: Context<any>): Response | null => {
+    if (c.get('agent')) {
+      const authz = c.req.header('authorization') ?? '';
+      const tok = authz.startsWith('Bearer ') ? tokens.verify(authz.slice(7).trim()) : null;
+      if (!tok || tok.id !== c.get('tokenId')) return c.json({ error: BAD_TOKEN_WORDS }, 401);
+      return null;
+    }
+    return auth.validSession(getCookie(c, COOKIE)) ? null : c.json({ error: LOGIN_WORDS }, 401);
+  };
+
   // Everything below needs a login
   app.use('/api/*', async (c, next) => {
     const authz = c.req.header('authorization');
@@ -201,7 +219,7 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
         const wait = limiter.retryAfter(badTokenKey(ip));
         if (wait) return c.json({ error: `Too many unknown or revoked access tokens came from this address, so they are refused for now. Try again in ${minutesLeft(wait)}. Check the token you used, or make a new one in the app.` }, 429);
         limiter.fail(badTokenKey(ip));
-        return c.json({ error: 'This access token is not valid. It may have been revoked or mistyped. Make a new one in the app.' }, 401);
+        return c.json({ error: BAD_TOKEN_WORDS }, 401);
       }
       const m = c.req.method; const path = c.req.path;
       if (!tokenMay(tok.scope, m, path)) return c.json({ error: refusal(tok.scope, m, path), needs_scope: scopeNeeded(m, path), token_scope: tok.scope }, 403);
@@ -209,7 +227,7 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
       c.set('agent', true); c.set('tokenId', tok.id); c.set('tokenName', tok.name);
       return next();
     }
-    if (!auth.validSession(getCookie(c, COOKIE))) return c.json({ error: 'Please log in.' }, 401);
+    if (!auth.validSession(getCookie(c, COOKIE))) return c.json({ error: LOGIN_WORDS }, 401);
     // The machine routes are for a machine's own token only; nobody signed in to the app reaches them.
     if (/^\/api\/runner(\/|$)/.test(c.req.path)) return c.json({ error: 'This address is for machines that run jobs, and only a machine\'s own token can use it.' }, 403);
     c.set('scope', 'owner'); c.set('actor', 'owner'); c.set('via', 'login'); c.set('agent', false);
@@ -218,6 +236,9 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
 
   app.post('/api/auth/change-password', async (c) => {
     const b = await jsonObject(c);
+    // The body may have taken a while: a token revoked or a login ended meanwhile must not change the password.
+    const gone = stillAllowed(c);
+    if (gone) return gone;
     const agent = c.get('agent');
     // Wrong guesses through a token count against that token AND the address it comes from (see ADDRESS_PW_FREE).
     // New tokens therefore do not buy new guesses. A try refused here while locked does not count.
@@ -259,7 +280,9 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
 
   // ---------- access tokens ----------
   app.get('/api/tokens', (c) => c.json(tokens.list()));
-  app.post('/api/tokens', async (c) => {
+  // The lock checks for making a token, in one place: asked before the body is read and again after it, against the
+  // state as it is then, so a lock that started while the body arrived still holds. Returns the refusal, or null.
+  const tokenMakingLocked = (c: Context<any>): Response | null => {
     // A token locked out for guessing the password may not make fresh tokens to keep guessing with.
     // While the address is locked, every token here is also refused when two or more of the tokens that guessed from
     // this address are locked out right now: tokens are being used in turn to guess. A token that made one old typo,
@@ -282,7 +305,15 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
       const own = limiter.retryAfter(sessionPwKey(getCookie(c, COOKIE) ?? ''));
       if (own) return c.json({ error: `This login is locked out after wrong passwords, so it cannot create tokens. Try again in ${minutesLeft(own)}.` }, 429);
     }
+    return null;
+  };
+  app.post('/api/tokens', async (c) => {
+    const lockedEarly = tokenMakingLocked(c);
+    if (lockedEarly) return lockedEarly;
     const b = await jsonObject(c);
+    // The body may have taken a while. Check the caller again, and the locks as they are now, before anything is made.
+    const gone = stillAllowed(c) ?? tokenMakingLocked(c);
+    if (gone) return gone;
     if ([b.name, b.scope].some((v) => v != null && typeof v !== 'string')) throw new HttpError(400, 'Write the token name and power level as text, then send them again.');
     const scope = b.scope ?? 'read';
     if (!(PERSON_SCOPES as readonly string[]).includes(scope)) throw new HttpError(400, `Unknown token power level. Use one of: ${PERSON_SCOPES.join(', ')}. A machine's token is made by adding a machine.`);
