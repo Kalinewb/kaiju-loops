@@ -75,7 +75,9 @@ export function finishBisect(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
     setPhase(db, known, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, now);
     eventRow(db, {
       at: now, projectId: known.project_id, taskId: known.id, actorKind: 'system', actorId: null, kind: 'reverted',
-      text: { code: 'reverted', params: {} }, data: { job_id: job.id, batch_id: batch?.id ?? null, revert_sha: end.revertSha, merged_sha: known.merged_sha ?? null },
+      text: { code: 'reverted', params: {} }, data: { job_id: job.id, batch_id: batch?.id ?? null, revert_sha: end.revertSha, merged_sha: known.merged_sha ?? null,
+        // Kept so a later bisect can still place the original move in the main line's list of moves (see bisect-moves.ts).
+        merged_at: known.merged_at ?? null },
     });
     record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: known.id, before: known as Record<string, unknown>, after: getTask(db, known.id) as Record<string, unknown> });
     taskChanged = true;
