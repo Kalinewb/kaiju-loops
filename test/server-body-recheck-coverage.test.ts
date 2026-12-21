@@ -124,6 +124,13 @@ const routes = [
     unchanged: 'First rule, Second rule', changed: 'First rule, Second rule, Third rule',
   },
   {
+    name: 'POST /api/projects/:project/areas', method: 'POST', path: '/api/projects/p1/areas',
+    body: { name: 'Payments', globs: ['src/pay/**'] }, ok: 201,
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM sensitive_areas ORDER BY sort'),
+    unchanged: '', changed: 'Payments',
+  },
+  {
     name: 'POST /api/rules/:id/move', method: 'POST', path: '/api/rules/r1/move', body: { to: 2 }, ok: 200,
     seed: seedRules,
     state: (s: Server) => texts(s, 'SELECT id AS v FROM assign_rules ORDER BY sort'),
