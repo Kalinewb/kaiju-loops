@@ -8,6 +8,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { filesOverlap } from '../../../shared/pick.ts';
 import { parseExpect } from '../../../shared/runner-api.ts';
 import type { CheckSpec } from '../../../shared/runner-api.ts';
+import { storedChecks, storedList } from '../stored-list.ts';
 import { words } from '../../../shared/words.ts';
 import type { WordParams } from '../../../shared/words.ts';
 
@@ -136,7 +137,7 @@ export function buildSplitPrompt(db: DatabaseSync, taskId: string): string | nul
     .slice(-SHOWN_FAILURES).map((a) => ({ attempt: a.n, failure: a.fail_tech.slice(0, FAILURE_CHARS) }));
   const about = {
     title: task.title, description: task.body,
-    checks: JSON.parse(task.checks) as CheckSpec[], files: JSON.parse(task.files) as string[], counted_failures: failures,
+    checks: storedChecks(task.checks), files: storedList(task.files), counted_failures: failures,
   };
   return [
     'You are the product manager. The engineers tried this task several times and did not get it working. Decide whether it can be cut into smaller tasks.',

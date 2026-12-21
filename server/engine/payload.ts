@@ -4,7 +4,7 @@ import { assessChange } from '../../shared/risk.ts';
 import type { Area, Assessment, Risk } from '../../shared/risk.ts';
 import type { BuildPayload, CheckSpec, ChecksPayload, ChecksResult, Effort, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
 import { HttpError } from '../http/errors.ts';
-import { storedList } from './stored-list.ts';
+import { storedChecks, storedList } from './stored-list.ts';
 
 /** A run that costs more than this is stopped, whatever the provider. */
 /** The kinds of job that belong to an attempt. */
@@ -70,10 +70,11 @@ export function lastFailure(db: DatabaseSync, taskId: string): string | null {
   if (!a) return null;
   const parts = [a.fail_tech];
   const checks = db.prepare("SELECT result FROM jobs WHERE attempt_id=? AND kind='checks' AND result IS NOT NULL ORDER BY created_at DESC LIMIT 1").get(a.id) as { result: string } | undefined;
-  const result = checks ? JSON.parse(checks.result) as Partial<ChecksResult> : undefined;
+  let result: Partial<ChecksResult> | undefined;
+  try { const parsed = checks ? JSON.parse(checks.result) as unknown : undefined; if (parsed && typeof parsed === 'object') result = parsed as Partial<ChecksResult>; } catch { /* an unreadable result counts as none */ }
   const tail = result?.failed?.output_tail;
   if (tail) parts.push(`Output of the failing command (end):\n${tail.slice(-2000)}`);
-  const blocks = result?.blocks ?? [];
+  const blocks = Array.isArray(result?.blocks) ? result.blocks : [];
   if (blocks.length) {
     parts.push('The change broke these rules, so no check was run. Put back every line that is listed as lost, and undo the rest:');
     // Every block is named. When they do not all fit, the later ones go without their lost lines.
@@ -86,8 +87,12 @@ export function lastFailure(db: DatabaseSync, taskId: string): string | null {
     if (result?.detail) parts.push(result.detail);
   }
   if (a.review_verdict) {
-    const v = JSON.parse(a.review_verdict) as { findings?: { severity: string; text: string }[] };
-    for (const f of (v.findings ?? []).filter((x) => x.severity === 'blocking')) parts.push(`Reviewer: ${f.text}`);
+    let found: { severity: string; text: string }[] = [];
+    try {
+      const v = JSON.parse(a.review_verdict) as { findings?: { severity: string; text: string }[] } | null;
+      if (Array.isArray(v?.findings)) found = v.findings;
+    } catch { /* an unreadable verdict counts as none */ }
+    for (const f of found.filter((x) => x && x.severity === 'blocking')) parts.push(`Reviewer: ${f.text}`);
   }
   return parts.join('\n').slice(0, blocks.length ? BLOCKED_FAILURE_CHARS : FAILURE_CHARS);
 }
@@ -123,7 +128,7 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
   const project = db.prepare('SELECT * FROM projects WHERE id=?').get(task.project_id) as unknown as ProjectRow;
   const base = {
     project: { id: project.id, key: project.key, name: project.name, repo_url: project.repo_url, main_branch: project.main_branch },
-    task: { id: task.id, title: task.title, body: task.body, hint: task.hint, checks: JSON.parse(task.checks) as CheckSpec[], files: storedList(task.files), allow_test_edits: task.allow_test_edits === 1 },
+    task: { id: task.id, title: task.title, body: task.body, hint: task.hint, checks: storedChecks(task.checks), files: storedList(task.files), allow_test_edits: task.allow_test_edits === 1 },
     attempt: { id: attempt.id, n: attempt.n, branch: attempt.branch ?? `loop/${task.id}-a${attempt.n}` },
   };
   const tier = attempt.tier ?? task.model_tier ?? 'standard';
