@@ -14,7 +14,7 @@ import { applyEvent, ensureWaiting, getTask, inTransaction, setPhase } from './a
 import type { TaskRow } from './apply.ts';
 import { chooseAssignee } from './assign.ts';
 import type { Assignee } from './assign.ts';
-import { takeBatch } from './batch-job.ts';
+import { endLostBatches, takeBatch } from './batch-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { providerHolds, showsHold as showsLimitHold, taskHold } from './hold.ts';
 import type { Hold, ProviderHold } from './hold.ts';
@@ -296,6 +296,7 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     const { db } = ctx;
     const machine = db.prepare('SELECT id, engineer_slots, test_slots FROM machines WHERE id=?').get(machineId) as MachineRow | undefined;
     if (!machine) return null;
+    endLostBatches(ctx);
     const engineerFree = req.free_engineer_slots > 0 && leasedCount(db, machineId, ['build', 'review', 'role']) < machine.engineer_slots;
     const testFree = req.free_test_slots > 0 && leasedCount(db, machineId, ['checks', 'batch']) < machine.test_slots;
     let job: JobRow | null = takeQueued(ctx, ob, machineId, ['merge']);

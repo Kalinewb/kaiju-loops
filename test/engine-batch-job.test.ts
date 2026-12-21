@@ -167,3 +167,15 @@ test('a red result that names no failing command is refused with a 400 and the j
   assert.equal(w.rows()[0].ended_at, null);
   assert.equal(w.project().red_since, null);
 });
+
+test('a batch job whose lease ran out ends its row with no result, so the run is due again', (t) => {
+  const w = world(); t.after(w.s.close);
+  const job = w.claim()!;
+  w.s.db.prepare("UPDATE jobs SET state='lost', lease_until=NULL, ended_at=? WHERE id=?").run(w.c.now, job.id);
+  assert.equal(w.claim(1)!.payload.kind, 'batch', 'the next claim hands out a new run');
+  const rows = w.rows();
+  assert.equal(rows.length, 2);
+  const old = rows.find((r: any) => r.id === (job.payload as any).batch_id);
+  assert.notEqual(old.ended_at, null); assert.equal(old.result, null);
+  assert.equal(w.project().red_since, null);
+});

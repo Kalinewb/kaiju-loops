@@ -26,6 +26,16 @@ export function fullChecks(checkConfig: string): { checks: CheckSpec[]; timeout_
 }
 
 /**
+ * A run whose job is gone (the lease ran out: the machine stopped or crashed) has no one to report it. It is closed with
+ * no result, so that the run is due again instead of waiting for ever.
+ */
+export function endLostBatches(ctx: EngineContext): void {
+  const open = ctx.db.prepare(`SELECT b.id FROM batches b WHERE b.ended_at IS NULL AND NOT EXISTS
+    (SELECT 1 FROM jobs j WHERE j.kind='batch' AND j.state IN ('queued','leased') AND json_extract(j.payload, '$.batch_id') = b.id)`).all() as { id: string }[];
+  for (const { id } of open) applyBatchResult(ctx.db, id, { result: 'not_run' }, ctx.now());
+}
+
+/**
  * For each project on this machine whose loop is running and whose whole suite is due: starts the run on the latest merged
  * commit, makes its batch job for this machine, leases it and returns it. A project with no `full` commands or no merged
  * task starts nothing and writes nothing.
