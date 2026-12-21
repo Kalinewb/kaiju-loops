@@ -72,13 +72,13 @@ function holdAgain(db: DatabaseSync, id: string, projectId: string, row: Row, no
   const limit = tooBigLimit(db, id);
   const size = typeof row.size === 'string' ? row.size : '';
   const tooBig = cause ? cause.cause_code === 'triage_too_big' : limit !== null;
-  const words = cause?.cause_plain
+  const wording = cause?.cause_plain
     ? { code: cause.cause_code, tech: cause.cause_tech, plain: cause.cause_plain, by: cause.cause_plain_by ?? 'template' }
     : tooBig
       ? { ...triageWords('triage_too_big', { size: size as 'S', limit: limit ?? 'what the project takes', detail: 'put back by Undo' }), by: 'template' }
-      : { code: 'held', tech: 'task is held', plain: 'This task is set aside. Nothing runs on it meanwhile.', by: 'template' };
+      : { ...words('held'), by: 'template' };
   db.prepare("INSERT INTO phases (id, task_id, project_id, phase, cause_code, cause_tech, cause_plain, cause_plain_by, started_at) VALUES (?,?,?,'held',?,?,?,?,?)")
-    .run(randomUUID(), id, projectId, words.code, words.tech, words.plain, words.by, now);
+    .run(randomUUID(), id, projectId, wording.code, wording.tech, wording.plain, wording.by, now);
   if (!tooBig) return;
   // One open question per task: any that is still open is closed before the new one is written.
   db.prepare("UPDATE questions SET state='dismissed', answered_at=? WHERE task_id=? AND kind='question' AND state='open' AND body_code='triage_too_big_question'").run(now, id);
