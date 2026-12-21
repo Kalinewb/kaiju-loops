@@ -1,7 +1,7 @@
 // The board on Now: Ready, Building, Tests, Review and Merged today. UX: a column shows a handful of cards and "and N
 // more" (Miller, Chunking), a board flows left to right (Jakob), and columns are regions (Common Region). E-ink has
 // pages instead. A card is one button, so its words follow the mode here; "Show technical detail" belongs to the detail.
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { PRIORITY_LETTER, boardColumns } from '../../../../shared/board.ts';
 import type { BoardCard, BoardColumn } from '../../../../shared/board.ts';
 import type { Words } from '../../../../shared/api.ts';
@@ -12,6 +12,7 @@ import { Paged } from '../../components/Paged.tsx';
 import { useAppearance } from '../../lib/appearance.ts';
 import { clock } from '../../lib/live.ts';
 import { useMode } from '../../lib/mode.ts';
+import { useNarrow } from '../../lib/narrow.ts';
 
 const PER_COLUMN = 4;
 const TONE: Record<Priority, Tone> = { critical: 'bad', high: 'warn', medium: 'acc', low: 'neutral' };
@@ -62,11 +63,62 @@ function Column({ column, onOpen }: { column: BoardColumn; onOpen: (id: string) 
   );
 }
 
+// The cards of one column: a handful and "and N more", or every card paged on E-ink.
+function Cards({ column, onOpen }: { column: BoardColumn; onOpen: (id: string) => void }) {
+  const eink = useAppearance()[0] === 'eink';
+  const listed = eink ? column.cards : column.cards.slice(0, PER_COLUMN);
+  const more = column.cards.length - listed.length;
+  return (
+    <>
+      <Paged items={listed} pageSize={PER_COLUMN} label={column.name}>
+        {(card) => <Card key={card.id} card={card} onOpen={onOpen} />}
+      </Paged>
+      {more > 0 && <p className="figures text-mut">and {more} more</p>}
+    </>
+  );
+}
+
+// On a phone a column is one full-width row with its count; pressing it shows or hides its cards (Fitts: a big target).
+function PhoneColumn({ column, open, onToggle, onOpen }: { column: BoardColumn; open: boolean; onToggle: () => void; onOpen: (id: string) => void }) {
+  const body = useId();
+  const total = column.cards.length;
+  return (
+    <section data-pick={`the ${column.name} column`} className="min-w-0 space-y-2 [&_nav]:flex-wrap">
+      {total === 0
+        ? <p className="flex min-h-target items-center justify-between text-lg"><span>{column.name}</span> <span className="figures text-mut">0</span></p>
+        : (
+          <h2 className="text-lg">
+            <button type="button" aria-expanded={open} aria-controls={body} onClick={onToggle} className="box flex min-h-target w-full items-center justify-between px-3 text-left hover:border-fg">
+              <span>{column.name}</span> <span className="figures text-mut">{total}</span>
+            </button>
+          </h2>
+        )}
+      {total > 0 && open && <div id={body} className="space-y-2"><Cards column={column} onOpen={onOpen} /></div>}
+    </section>
+  );
+}
+
+function PhoneBoard({ columns, onOpen }: { columns: BoardColumn[]; onOpen: (id: string) => void }) {
+  // Until a row is pressed, the first of Building, Tests and Review that has cards is the open one.
+  const first = columns.find((c) => (c.key === 'building' || c.key === 'tests' || c.key === 'review') && c.cards.length > 0)?.key;
+  const [pressed, setPressed] = useState<Record<string, boolean>>({});
+  return (
+    <div className="space-y-3">
+      {columns.map((c) => (
+        <PhoneColumn key={c.key} column={c} open={pressed[c.key] ?? c.key === first} onToggle={() => setPressed((p) => ({ ...p, [c.key]: !(p[c.key] ?? c.key === first) }))} onOpen={onOpen} />
+      ))}
+    </div>
+  );
+}
+
 /** `since` is when "today" began; left out, it is this device's midnight. */
 export function Board({ cards, onOpen, since = midnight() }: { cards: readonly BoardCard[]; onOpen: (id: string) => void; since?: number }) {
+  const narrow = useNarrow();
+  const columns = boardColumns(cards, since);
+  if (narrow) return <PhoneBoard columns={columns} onOpen={onOpen} />;
   return (
     <div className="grid items-start gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))]">
-      {boardColumns(cards, since).map((c) => <Column key={c.key} column={c} onOpen={onOpen} />)}
+      {columns.map((c) => <Column key={c.key} column={c} onOpen={onOpen} />)}
     </div>
   );
 }
