@@ -2,24 +2,33 @@
 // read and applied by lead.ts. Like buildTriagePrompt in pm.ts, text that others wrote (titles) goes in as JSON, so
 // none of it can pass for part of the instructions.
 import type { DatabaseSync } from 'node:sqlite';
+import { words } from '../../../shared/words.ts';
 import { SETTABLE } from './lead.ts';
 
 const SHOWN_TASKS = 100;
 
-interface TaskLine { id: string; title: string; stage: string; priority: string; model_tier: string; effort: string; allow_test_edits: number }
+interface TaskLine { id: string; title: string; stage: string; stage_since: number; priority: string; model_tier: string; effort: string; allow_test_edits: number }
 
 /** What the lead is asked about one project. null when there is no such project. */
-export function buildLeadPrompt(db: DatabaseSync, projectId: string): string | null {
+export function buildLeadPrompt(db: DatabaseSync, projectId: string, now = Date.now()): string | null {
   const project = db.prepare('SELECT name, stage FROM projects WHERE id=?').get(projectId) as { name: string; stage: string } | undefined;
   if (!project) return null;
   const goals = db.prepare("SELECT title FROM goals WHERE (project_id=? OR project_id IS NULL) AND state='open' ORDER BY rank, created_at").all(projectId) as { title: string }[];
   const open = "project_id=? AND stage NOT IN ('merged','dropped')";
   const total = (db.prepare(`SELECT COUNT(*) AS n FROM tasks WHERE ${open}`).get(projectId) as { n: number }).n;
   // Newest first, so the cut drops the oldest.
-  const rows = db.prepare(`SELECT id, title, stage, priority, model_tier, effort, allow_test_edits FROM tasks WHERE ${open} ORDER BY seq DESC LIMIT ?`).all(projectId, SHOWN_TASKS) as unknown as TaskLine[];
+  const rows = db.prepare(`SELECT id, title, stage, stage_since, priority, model_tier, effort, allow_test_edits FROM tasks WHERE ${open} ORDER BY seq DESC LIMIT ?`).all(projectId, SHOWN_TASKS) as unknown as TaskLine[];
   const depsOf = db.prepare('SELECT dep_id FROM task_deps WHERE task_id=? ORDER BY dep_id');
+  // The open phase the way routes/now.ts takes it: the latest row with no end.
+  const openPhase = db.prepare('SELECT cause_code, cause_plain, started_at FROM phases WHERE task_id=? AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1');
+  const minutes = (from: number) => Math.max(0, Math.floor((now - from) / 60000));
+  const waitingOf = (id: string) => {
+    const p = openPhase.get(id) as { cause_code: string | null; cause_plain: string | null; started_at: number } | undefined;
+    if (!p || !p.cause_code) return null;
+    return { code: p.cause_code, why: p.cause_plain || words(p.cause_code).plain, minutes: minutes(p.started_at) };
+  };
   const tasks = rows.map((t) => ({
-    id: t.id, title: t.title, stage: t.stage, priority: t.priority, model_tier: t.model_tier, effort: t.effort,
+    id: t.id, title: t.title, stage: t.stage, in_stage_minutes: minutes(t.stage_since), waiting: waitingOf(t.id), priority: t.priority, model_tier: t.model_tier, effort: t.effort,
     allow_test_edits: t.allow_test_edits === 1, waits_for: (depsOf.all(t.id) as { dep_id: string }[]).map((d) => d.dep_id),
   }));
 
@@ -31,6 +40,7 @@ export function buildLeadPrompt(db: DatabaseSync, projectId: string): string | n
     `- For a task, you may set only these fields: ${SETTABLE.join(', ')}. Say in "why" what the goals are for the change.`,
     '- Leave a field null to keep it as it is. Leave a task out of your answer if it needs no change.',
     '- deps is the full list of task ids the task waits for. A list that makes a circle is refused.',
+    '- waiting is what a task is blocked on now, and for how many minutes. Do not put a blocked task above work that can run.',
     '- Stage, checks, files, attempts, assignee and risk are not settable. Anything you send for them is ignored.',
     '',
     `Project: ${JSON.stringify(project.name)}`,
