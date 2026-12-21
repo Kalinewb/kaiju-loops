@@ -5,7 +5,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { FlowEvent } from '../../shared/flow.ts';
 import { MAX_LOG_CHUNK, SAFE_ID, parseEvent, parseResult } from '../../shared/runner-api.ts';
 import type { BatchResult, BisectJobResult, BuildResult, ChecksResult, FinishRequest, FinishResponse, JobKind, MergeResult, ReviewResult, RoleJobResult, RunnerEvent } from '../../shared/runner-api.ts';
-import { RUNNER_REFUSAL_CODES, words } from '../../shared/words.ts';
+import type { WordParams } from '../../shared/words.ts';
+import { RUNNER_PARSE_REFUSAL_CODES, RUNNER_REFUSAL_CODES, words } from '../../shared/words.ts';
 import { HttpError } from '../http/errors.ts';
 import { applyEvent, inTransaction } from './apply.ts';
 import { finishBisect } from './bisect-finish.ts';
@@ -22,8 +23,8 @@ export const MAX_LOG_BYTES = 20 * 1024 * 1024;
 export { MAX_LOG_CHUNK };
 
 /** A refusal with its word code: the plain wording is the message, the code and the technical wording travel along. */
-function refusal(status: number, code: (typeof RUNNER_REFUSAL_CODES)[number], extra: Record<string, unknown> = {}): HttpError {
-  const w = words(code);
+function refusal(status: number, code: (typeof RUNNER_REFUSAL_CODES)[number] | (typeof RUNNER_PARSE_REFUSAL_CODES)[number], extra: Record<string, unknown> = {}, params: WordParams = {}): HttpError {
+  const w = words(code, params);
   return new HttpError(status, w.plain, { ...extra, code, tech: w.tech });
 }
 
@@ -59,7 +60,7 @@ export function finishWork(ctx: EngineContext, machineId: string, jobId: string,
       state = 'failed'; result = { error: req.error.slice(0, 4000) }; event = { type: 'job_failed', error: req.error.slice(0, 500) };
     } else {
       const parsed = parseResult(job.kind as JobKind | 'role', req.result);
-      if (!parsed.ok) throw new HttpError(400, `${parsed.problem} Nothing was changed.`);
+      if (!parsed.ok) throw refusal(400, 'runner_result_bad', {}, { problem: parsed.problem });
       result = parsed.value; event = flowEvent(job, parsed.value);
     }
     const { first } = finishJob(ctx.db, jobId, machineId, state, result, ctx.now());
@@ -88,7 +89,7 @@ export function storeEvents(ctx: EngineContext, machineId: string, jobId: string
   const checked: RunnerEvent[] = [];
   for (const raw of events) {
     const p = parseEvent(raw);
-    if (!p.ok) throw new HttpError(400, `${p.problem} Nothing was stored.`);
+    if (!p.ok) throw refusal(400, 'runner_event_bad', {}, { problem: p.problem });
     checked.push(p.value);
   }
   return inTransaction(ctx, () => {

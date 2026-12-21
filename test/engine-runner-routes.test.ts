@@ -148,7 +148,7 @@ test('finish: a result moves the task on; a second finish is ignored; a wrong re
   const m = await withJob(s);
   const url = `/api/runner/jobs/${m.job.id}/finish`;
   const wrong = await s.withToken(m.token, 'POST', url, { result: { outcome: 'ok', files_changed: [] } });
-  assert.equal(wrong.status, 400); assert.match(wrong.json.error, /commit/);
+  assert.equal(wrong.status, 400); assert.match(wrong.json.tech, /commit/); assert.match(wrong.json.error, /Nothing was changed\.$/);
   assert.equal(one<any>(s.db, 'SELECT state FROM jobs WHERE id=?', m.job.id).state, 'leased');
   const ok = await s.withToken(m.token, 'POST', url, { result: { outcome: 'ok', head_sha: 'abc1234', base_sha: 'def5678', files_changed: ['a'] } });
   assert.deepEqual(ok.json, { ok: true, ignored: false });

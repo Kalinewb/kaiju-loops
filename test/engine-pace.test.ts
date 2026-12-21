@@ -10,6 +10,8 @@ import { T0, addTask, all, clock, joinMachine, makeCtx, one, seedProject } from 
 // The server's own time zone decides how a time is written, so the test fixes it.
 process.env.TZ = 'UTC';
 
+/** The validator's problem text travels in the technical wording; the plain one is a fixed sentence. */
+const techMatches = (re: RegExp) => (e: unknown) => re.test(String((e as { extra?: { tech?: string } }).extra?.tech)) && String((e as Error).message).endsWith('Nothing was stored.');
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 // T0 is Sunday 10:00. The provider's week runs from 3.5 days before to 3.5 days after it, so half of it has passed.
@@ -76,8 +78,8 @@ test('a reported sample is stored once, at the end of the run; a report without 
   assert.deepEqual(rows.map((r) => [r.provider_id, r.window, r.used_pct, r.resets_at, r.at]), [['v-claude-code', 'five_hour', 12, null, T0], ['v-claude-code', 'week', 30, RESETS, T0]]);
   assert.equal(storeEvents(w.ctx, w.m.machine_id, job.id, [run('00000000-0000-4000-8000-000000000002', undefined)]), 1);
   assert.equal(all(w.s.db, 'SELECT 1 FROM limit_samples').length, 2);
-  assert.throws(() => storeEvents(w.ctx, w.m.machine_id, job.id, [run('00000000-0000-4000-8000-000000000003', [{ window: 'month', used_pct: 1 }])]), /usage figures/);
-  assert.throws(() => storeEvents(w.ctx, w.m.machine_id, job.id, [run('00000000-0000-4000-8000-000000000004', Array.from({ length: 11 }, () => ({ window: 'week', used_pct: 1 })))]), /usage figures/);
+  assert.throws(() => storeEvents(w.ctx, w.m.machine_id, job.id, [run('00000000-0000-4000-8000-000000000003', [{ window: 'month', used_pct: 1 }])]), techMatches(/usage figures/));
+  assert.throws(() => storeEvents(w.ctx, w.m.machine_id, job.id, [run('00000000-0000-4000-8000-000000000004', Array.from({ length: 11 }, () => ({ window: 'week', used_pct: 1 })))]), techMatches(/usage figures/));
   assert.equal(all(w.s.db, 'SELECT 1 FROM model_runs').length, 2, 'a bad batch stores nothing');
 });
 

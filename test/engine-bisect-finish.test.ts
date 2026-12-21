@@ -172,7 +172,7 @@ test('a step code that is not a way a bisect ends is refused, and nothing is wri
   const before = w.tasks();
   const id = w.job();
   assert.throws(() => w.finish(id, done([{ code: 'something_new', tech: 'a newer runner said this' }], { culprit: 'N-2', revert_sha: REVERT_SHA, suspects: ['N-2'] })),
-    (e: unknown) => e instanceof HttpError && e.status === 400 && /unknown way of ending/.test(e.message) && e.message.endsWith('Nothing was changed.'));
+    (e: unknown) => e instanceof HttpError && e.status === 400 && /unknown way of ending/.test(String((e as { extra?: { tech?: string } }).extra?.tech)) && e.message.endsWith('Nothing was changed.'));
   assert.deepEqual(w.tasks(), before);
   assert.equal(w.events().length, 0);
   const state = one<any>(w.s.db, 'SELECT state FROM jobs WHERE id=?', id).state;

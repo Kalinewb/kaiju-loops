@@ -578,6 +578,9 @@ const T = {
   // The Needs you routes refused a change. Nothing was changed in any of these.
   runner_job_not_yours: { tech: () => 'runner request refused: no job with this id is leased to this machine', plain: () => "This job is not one of this machine's jobs. It may have been handed back." },
   runner_job_not_handed: { tech: () => 'finish refused: the job is still queued and was never leased', plain: () => 'This job was never handed to the machine, so it cannot be finished.' },
+  runner_result_bad: { tech: (p) => `finish refused: the result could not be read (400): ${text(p.problem, 'no detail')}`, plain: () => "The machine's result could not be read. Nothing was changed." },
+  runner_event_bad: { tech: (p) => `events refused: an event could not be read (400), none were stored: ${text(p.problem, 'no detail')}`, plain: () => "One of the machine's events could not be read. Nothing was stored." },
+  runner_job_task_gone: { tech: () => 'claim refused: the job names a task or attempt row that no longer exists (404)', plain: () => 'That job belongs to a task or attempt that is not there any more.' },
   runner_error_not_text: { tech: () => 'finish refused: the error field is not a string', plain: () => 'The error must be text.' },
   runner_log_no_place: { tech: () => 'log refused: the server has no data directory for job logs', plain: () => 'VibMngr was started without a place for job logs, so this log was not kept.' },
   runner_log_bad_offset: { tech: () => 'log refused: the offset is not a non-negative integer', plain: () => 'The offset must be a whole number of bytes, 0 or more.' },
@@ -680,6 +683,9 @@ export const PREFS_REFUSAL_CODES = ['prefs_bad_body', 'prefs_unknown_key', 'pref
 
 /** The eight reasons the runner's job report routes refuse a request. */
 export const RUNNER_REFUSAL_CODES = ['runner_job_not_yours', 'runner_job_not_handed', 'runner_error_not_text', 'runner_log_no_place', 'runner_log_bad_offset', 'runner_log_too_big', 'runner_log_gap', 'runner_log_full'] as const satisfies readonly WordCode[];
+
+/** The refusals of a result or an event the machine sent that cannot be read, and of a job whose task is gone. */
+export const RUNNER_PARSE_REFUSAL_CODES = ['runner_result_bad', 'runner_event_bad', 'runner_job_task_gone'] as const satisfies readonly WordCode[];
 
 /** The five static refusals of the runner's join route, its token check and its events route. */
 export const RUNNER_ROUTE_REFUSAL_CODES = ['runner_join_needs_https', 'runner_join_too_many', 'runner_join_wrong_code', 'runner_token_no_machine', 'runner_events_bad_list'] as const satisfies readonly WordCode[];
