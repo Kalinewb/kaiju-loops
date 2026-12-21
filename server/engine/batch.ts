@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Words } from '../../shared/api.ts';
+import { timeOfDay } from '../../shared/time-of-day.ts';
 import { parseExpect } from '../../shared/runner-api.ts';
 import type { CheckSpec, ProjectStage } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
@@ -44,9 +45,6 @@ export type BatchCode = (typeof BATCH_CODES)[number];
 export function batchWords(code: BatchCode, params: { project?: string; since?: string } = {}): Words & { code: BatchCode } {
   return { ...words(code, params), code };
 }
-
-/** The time of day on the server, as a person reads it. */
-const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 interface ProjectRow { id: string; key: string; name: string; stage: ProjectStage; red_since: number | null }
 interface BatchRow { id: string; project_id: string; sha: string; started_at: number; ended_at: number | null }
@@ -156,12 +154,12 @@ export function applyBatchResult(db: DatabaseSync, batchId: string, outcome: Bat
         // Kind 'green', not 'moved': task-undo reads a task's latest 'moved' event.
         systemEvent(db, { at: now, projectId: project.id, taskId: t.id, kind: 'green', text: words('red_wait_ended', { project: project.name }), data });
       }
-      systemEvent(db, { at: now, projectId: project.id, taskId: null, kind: 'green', text: batchWords('green_main', { project: project.name, since: clock(project.red_since) }), data });
+      systemEvent(db, { at: now, projectId: project.id, taskId: null, kind: 'green', text: batchWords('green_main', { project: project.name, since: timeOfDay(project.red_since) }), data });
       return { outcome: 'green', turnedGreen: true };
     }
 
     const since = project.red_since ?? now;
-    const text = words(`red_main_${project.stage}`, { project: project.name, since: clock(since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; ') });
+    const text = words(`red_main_${project.stage}`, { project: project.name, since: timeOfDay(since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; ') });
     db.prepare("UPDATE projects SET red_since=?, red_code=?, red_tech=?, red_plain=?, red_plain_by='template' WHERE id=?")
       .run(since, text.code, text.tech, text.plain, project.id);
     const repair = project.stage === 'development' ? createRepair(db, project, batch, failures, now) : undefined;

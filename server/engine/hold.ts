@@ -3,6 +3,7 @@
 // Nothing extra is stored: the reset time is read from the finished job's result.
 import type { DatabaseSync } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
+import { timeOfDay } from '../../shared/time-of-day.ts';
 
 /** How long a limit holds its provider when the provider did not say when it resets. */
 export const LIMIT_FALLBACK_MS = 15 * 60_000;
@@ -14,13 +15,11 @@ export interface Hold { until: number; phase: PhaseSpec }
 /** A hold on every build, review and triage run of one provider (the limit belongs to the provider, not the role). null is the machine's default provider. */
 export interface ProviderHold extends Hold { provider: string | null }
 
-/** The time of day, written as shared/flow.ts writes it, so the same wait is not recorded twice. */
-const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
 /** A reset time that had already passed when the limit was hit says nothing, so it counts as none given. */
 function limitHold(endedAt: number, resetsAt: number | null, window: string | null): Hold {
   const given = resetsAt !== null && resetsAt > endedAt;
-  const params = { window: window ?? undefined, until: given ? clock(resetsAt) : undefined };
+  const params = { window: window ?? undefined, until: given ? timeOfDay(resetsAt) : undefined };
   return { until: given ? resetsAt : endedAt + LIMIT_FALLBACK_MS, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params } } };
 }
 
@@ -53,7 +52,7 @@ function attemptHold(db: DatabaseSync, taskId: string): Hold | undefined {
   if (a.outcome === 'limit') return limitHold(a.ended_at, a.resets_at, a.window);
   if (a.outcome !== 'env_failed') return undefined;
   const until = a.ended_at + RETRY_AFTER_MS;
-  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: clock(until) } } } };
+  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(until) } } } };
 }
 
 /** Why a ready task may not be claimed at `now`: its own last attempt, or its provider's limit, whichever lasts longer. */

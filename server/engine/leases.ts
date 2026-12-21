@@ -5,9 +5,7 @@ import { applyEvent, inTransaction } from './apply.ts';
 import { endLostBatches } from './batch-job.ts';
 import { expireJobs } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
-
-/** The time of day a machine was last heard from, for the words ("01:22"). */
-const clock = (ms: number | null) => (ms === null ? undefined : new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
+import { timeOfDay } from '../../shared/time-of-day.ts';
 
 /**
  * Marks every job whose lease ran out before `at` as lost and sends its task back to ready. Callable with a fixed
@@ -24,8 +22,9 @@ export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow
         ob.add('machines');
       }
       if (job.task_id && job.attempt_id) {
+        const lastHeard = machine?.last_seen_at ?? job.lease_until;
         applyEvent(ctx, ob, job.task_id, {
-          type: 'lease_lost', machine: machine?.id, machineName: machine?.name, since: clock(machine?.last_seen_at ?? job.lease_until), lease: job.id,
+          type: 'lease_lost', machine: machine?.id, machineName: machine?.name, since: lastHeard === null ? undefined : timeOfDay(lastHeard), lease: job.id,
         }, job.attempt_id);
       }
     }

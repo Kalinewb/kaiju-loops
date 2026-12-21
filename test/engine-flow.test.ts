@@ -4,6 +4,7 @@ import { branchName, escalate, next } from '../shared/flow.ts';
 import type { FlowAttempt, FlowEvent, FlowPolicy, FlowTask, Stage, Transition } from '../shared/flow.ts';
 import { isWordCode, words } from '../shared/words.ts';
 import type { BuildResult } from '../shared/runner-api.ts';
+process.env.TZ = 'UTC';
 
 const policy: FlowPolicy = { projectStage: 'development', maxAttempts: 3 };
 const attempt: FlowAttempt = { id: 'a1', n: 1 };

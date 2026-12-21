@@ -11,6 +11,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { PhaseSpec } from '../../shared/flow.ts';
+import { timeOfDay } from '../../shared/time-of-day.ts';
 import type { RoleInfo, RoleJobResult, RolePayload, Tier, Effort } from '../../shared/runner-api.ts';
 import { record } from '../changes.ts';
 import { getTask, setPhase } from './apply.ts';
@@ -79,8 +80,6 @@ export function machineFailedInRow(db: DatabaseSync, taskId: string): number {
   return sharedMachineFailedInRow(db, taskId, TRIAGE_JOBS);
 }
 
-/** The time of day, written as hold.ts writes it, so the same wait is not recorded twice. */
-const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
 /**
  * Until when new triage work waits, and what to show meanwhile. A usage limit holds the whole project (its product manager
@@ -95,13 +94,13 @@ export function triageHold(db: DatabaseSync, task: { id: string; project_id: str
     .all(task.project_id) as { ended_at: number; resets_at: number | null; window: string | null }[];
   for (const l of limits) {
     const given = l.resets_at !== null && l.resets_at > l.ended_at;
-    later({ until: given ? l.resets_at! : l.ended_at + LIMIT_FALLBACK_MS, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: l.window ?? undefined, until: given ? clock(l.resets_at!) : undefined } } } });
+    later({ until: given ? l.resets_at! : l.ended_at + LIMIT_FALLBACK_MS, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: l.window ?? undefined, until: given ? timeOfDay(l.resets_at!) : undefined } } } });
   }
   const last = db.prepare(`SELECT state, ended_at, json_extract(result,'$.outcome') AS outcome FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS}
     AND state IN ('done','failed','lost') ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(task.id) as { state: string; ended_at: number | null; outcome: string | null } | undefined;
   if (last && last.ended_at !== null && (last.state === 'failed' || (last.state === 'done' && last.outcome === 'env_failed'))) {
     const until = last.ended_at + RETRY_AFTER_MS;
-    later({ until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: clock(until) } } } });
+    later({ until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(until) } } } });
   }
   return hold;
 }

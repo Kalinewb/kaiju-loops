@@ -9,6 +9,8 @@ import { WAIT_CODES } from '../shared/words.ts';
 import { setup } from './helpers/server.ts';
 import { T0, addTask, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 
+process.env.TZ = 'UTC';
+
 const MIN = 60_000;
 const RESET = T0 + 90 * MIN; // 11:30
 const BUILD_OK: JobResult = { outcome: 'ok', head_sha: 'abc1234', base_sha: 'def5678', files_changed: [] };

@@ -25,6 +25,7 @@ import type { ClaimedJob, FinishRequest, RoleJobResult, RolePayload } from '../s
 import { makeRemote, sh, tempDir } from './helpers/git.ts';
 import { addTask, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
+process.env.TZ = 'UTC';
 
 const SLOTS = { free_engineer_slots: 1, free_test_slots: 1 };
 const MINUTE = 60_000;

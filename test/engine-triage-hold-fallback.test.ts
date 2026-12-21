@@ -10,6 +10,7 @@ import { nextTriageTask, triageHold } from '../server/engine/triage.ts';
 import type { ClaimedJob, FinishRequest } from '../shared/runner-api.ts';
 import { setup } from './helpers/server.ts';
 import { T0, addTask, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
+process.env.TZ = 'UTC';
 
 const MIN = 60_000;
 const N2 = { id: 'N-2', project_id: 'p1' };

@@ -9,6 +9,8 @@ import type { ClaimedJob, FinishRequest } from '../shared/runner-api.ts';
 import { setup } from './helpers/server.ts';
 import { T0, addTask, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 
+process.env.TZ = 'UTC';
+
 const MIN = 60_000;
 const RESET = T0 + 90 * MIN;
 const limit = (resets_at?: number): FinishRequest => ({ result: { outcome: 'limit', limit: { window: 'five_hour', ...(resets_at === undefined ? {} : { resets_at }), tech: 'five_hour limit' }, detail: 'limit' } });

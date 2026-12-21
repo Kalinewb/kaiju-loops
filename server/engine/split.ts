@@ -16,6 +16,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP, attemptsQuestion } from '../../shared/flow.ts';
 import type { Cause, PhaseSpec } from '../../shared/flow.ts';
 import type { RoleJobResult, RolePayload } from '../../shared/runner-api.ts';
+import { timeOfDay } from '../../shared/time-of-day.ts';
 import { words } from '../../shared/words.ts';
 import type { WordParams } from '../../shared/words.ts';
 import { record } from '../changes.ts';
@@ -39,8 +40,6 @@ const SHOWN_TITLE = 60;
 
 type Done = { result: RoleJobResult } | { error: string };
 
-/** The time of day, written as hold.ts writes it, so the same wait is not recorded twice. */
-const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 const splitWaiting = (n: number): PhaseSpec => ({ phase: 'held', cause: { code: 'split_waiting', params: { n } } });
 
 /** How many split jobs of the project are open (queued, or leased to a machine). */
@@ -72,7 +71,7 @@ export function splitHold(db: DatabaseSync, task: { id: string }, now: number): 
     AND state IN ('done','failed','lost') ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(task.id) as { state: string; ended_at: number | null; outcome: string | null } | undefined;
   if (!last || last.ended_at === null || !(last.state === 'failed' || (last.state === 'done' && last.outcome === 'env_failed'))) return undefined;
   const until = last.ended_at + RETRY_AFTER_MS;
-  return until > now ? { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: clock(until) } } } } : undefined;
+  return until > now ? { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(until) } } } } : undefined;
 }
 
 /** The oldest task of the project that waits for a split and may be given to the product manager now. */
@@ -176,9 +175,9 @@ function waitAfter(result: RoleJobResult | undefined, ended: number): PhaseSpec 
   if (result?.outcome === 'limit') {
     const given = result.limit?.resets_at !== undefined && result.limit.resets_at > ended;
     const until = given ? result.limit!.resets_at! : ended + LIMIT_FALLBACK_MS;
-    return { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: result.limit?.window, until: given ? clock(until) : undefined } } };
+    return { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: result.limit?.window, until: given ? timeOfDay(until) : undefined } } };
   }
-  return { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: clock(ended + RETRY_AFTER_MS) } } };
+  return { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(ended + RETRY_AFTER_MS) } } };
 }
 
 /** The failure of the task's latest counted attempt, in the engine's own technical words. */

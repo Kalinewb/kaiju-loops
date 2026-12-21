@@ -11,6 +11,7 @@
 // - TODO held -> ready on an answered question (KL-028). The owner's Stop is done (`owner_stop`: ready, building, tests,
 //   review or merging -> held, no question), and so is the owner's Start (`owner_start`: held -> ready); their Undo is the tasks table's whole-row Undo (server/engine/task-undo.ts).
 // - TODO merged -> ready on a revert after a red batch (KL-018, KL-019).
+import { timeOfDay } from './time-of-day.ts';
 import type { WordParams } from './words.ts';
 import type { BuildResult, ChecksResult, JobKind, MergeResult, ProjectStage, ReviewResult, ReviewVerdict, Tier } from './runner-api.ts';
 
@@ -152,7 +153,7 @@ function ended(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, o: Ended): Tr
 
 /** A limit pauses the work: the attempt is not counted, and the task waits for the limit to lift. */
 function limited(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, limit: { window: string; resets_at?: number; tech: string } | undefined): Transition {
-  const until = limit?.resets_at === undefined ? undefined : new Date(limit.resets_at).toISOString().slice(11, 16);
+  const until = limit?.resets_at === undefined ? undefined : timeOfDay(limit.resets_at);
   const params = { window: limit?.window, until };
   return ended(task, a, policy, { outcome: 'limit', code: 'limit', params, counted: false, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params } } });
 }
