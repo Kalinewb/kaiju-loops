@@ -75,6 +75,9 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
 
 interface Active { kind: ClaimedJob['payload']['kind']; abort: AbortController; done: Promise<void> }
 
+/** What the log says where the server refused a piece for good. */
+const LOG_REFUSED_NOTE = 'Part of this log could not be saved: the server refused it.';
+
 export class Runner {
   readonly config: RunnerConfig;
   readonly client: RunnerClient;
@@ -177,6 +180,8 @@ export class Runner {
       try { logged += await this.client.log(job.id, offset, text); } catch (e) {
         logged += (e as { taken?: number }).taken ?? 0;
         console.error(`log: ${(e as Error).message}`);
+        // The dropped text leaves one plain line in its place, sent with the next flush. A refused note adds no second one.
+        if (!text.includes(LOG_REFUSED_NOTE)) buffer = `${LOG_REFUSED_NOTE}\n${buffer}`;
       }
     };
     // A long job sends its log as it grows, one flush after another, so each flush starts at what the server holds.
@@ -202,6 +207,7 @@ export class Runner {
     try {
       await flushing;
       await flushLog();
+      await flushLog(); // the note about a refused piece, once
       await this.client.events(job.id, redactDeep(events, secrets));
       await this.client.finish(job.id, body);
     } catch (e) {
