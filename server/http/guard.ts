@@ -24,6 +24,12 @@ export interface Env {
     agent: boolean;
     tokenId: string;
     tokenName: string;
+    /**
+     * Asks again whether the caller is still allowed, once a body has arrived (`jsonObject` does it): the words of the
+     * refusal, or null when all is well. Set by the login check; a request that skipped it (login, a machine joining)
+     * has none.
+     */
+    recheck?: () => string | null;
   };
 }
 
@@ -188,18 +194,18 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
   const BAD_TOKEN_WORDS = 'This access token is not valid. It may have been revoked or mistyped. Make a new one in the app.';
   const LOGIN_WORDS = 'Please log in.';
   /**
-   * A route that reads its body before it acts asks this again once the body is in: the caller was checked before the
-   * body arrived, and a token revoked or a login ended in between must not still get its way. A token must verify
-   * again and be the same token; a login must still be a valid session. Returns the refusal, or null when all is well.
+   * Whether the caller of this request is still allowed, asked again once the body is in: the caller was checked before
+   * the body arrived, and a token revoked or a login ended in between must not still get its way. A token must verify
+   * again and be the same token; a login must still be a valid session. Returns the words of the refusal, or null.
+   * The login check below leaves this on the request as `recheck`, and `jsonObject` asks it after reading the body.
    */
-  const stillAllowed = (c: Context<any>): Response | null => {
+  const whyNotAllowed = (c: Context<any>): string | null => {
     if (c.get('agent')) {
       const authz = c.req.header('authorization') ?? '';
       const tok = authz.startsWith('Bearer ') ? tokens.verify(authz.slice(7).trim()) : null;
-      if (!tok || tok.id !== c.get('tokenId')) return c.json({ error: BAD_TOKEN_WORDS }, 401);
-      return null;
+      return !tok || tok.id !== c.get('tokenId') ? BAD_TOKEN_WORDS : null;
     }
-    return auth.validSession(getCookie(c, COOKIE)) ? null : c.json({ error: LOGIN_WORDS }, 401);
+    return auth.validSession(getCookie(c, COOKIE)) ? null : LOGIN_WORDS;
   };
 
   // Everything below needs a login
@@ -225,20 +231,20 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
       if (!tokenMay(tok.scope, m, path)) return c.json({ error: refusal(tok.scope, m, path), needs_scope: scopeNeeded(m, path), token_scope: tok.scope }, 403);
       c.set('scope', tok.scope); c.set('actor', 'token'); c.set('via', `${tok.name} (${tok.scope} token)`);
       c.set('agent', true); c.set('tokenId', tok.id); c.set('tokenName', tok.name);
+      c.set('recheck', () => whyNotAllowed(c));
       return next();
     }
     if (!auth.validSession(getCookie(c, COOKIE))) return c.json({ error: LOGIN_WORDS }, 401);
     // The machine routes are for a machine's own token only; nobody signed in to the app reaches them.
     if (/^\/api\/runner(\/|$)/.test(c.req.path)) return c.json({ error: 'This address is for machines that run jobs, and only a machine\'s own token can use it.' }, 403);
     c.set('scope', 'owner'); c.set('actor', 'owner'); c.set('via', 'login'); c.set('agent', false);
+    c.set('recheck', () => whyNotAllowed(c));
     await next();
   });
 
   app.post('/api/auth/change-password', async (c) => {
+    // jsonObject asks the caller's re-check once the body is in: a token revoked or a login ended meanwhile must not change the password.
     const b = await jsonObject(c);
-    // The body may have taken a while: a token revoked or a login ended meanwhile must not change the password.
-    const gone = stillAllowed(c);
-    if (gone) return gone;
     const agent = c.get('agent');
     // Wrong guesses through a token count against that token AND the address it comes from (see ADDRESS_PW_FREE).
     // New tokens therefore do not buy new guesses. A try refused here while locked does not count.
@@ -311,8 +317,8 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
     const lockedEarly = tokenMakingLocked(c);
     if (lockedEarly) return lockedEarly;
     const b = await jsonObject(c);
-    // The body may have taken a while. Check the caller again, and the locks as they are now, before anything is made.
-    const gone = stillAllowed(c) ?? tokenMakingLocked(c);
+    // The body may have taken a while: jsonObject has checked the caller again; check the locks as they are now, before anything is made.
+    const gone = tokenMakingLocked(c);
     if (gone) return gone;
     if ([b.name, b.scope].some((v) => v != null && typeof v !== 'string')) throw new HttpError(400, 'Write the token name and power level as text, then send them again.');
     const scope = b.scope ?? 'read';
