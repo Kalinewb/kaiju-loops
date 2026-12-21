@@ -3,7 +3,11 @@
 //   - the product manager's and the lead's changes record the whole task row, and the lead's also record what the task
 //     waits for (`deps`, the task ids of task_deps). Undo puts every recorded column back, and those deps with them;
 //   - a task that was made records no "before". Taking that back would remove the task, so it is refused.
-// After a whole-row Undo the task's stage and its one open phase must agree: every wait has a cause.
+// After a whole-row Undo the task's stage and its one open phase must agree: every wait has a cause. A task put back on
+// hold also has its question back: the owner is asked again, so it is never held with nobody to choose.
+// The screens that show questions listen to the topic of the tasks as well as their own (web QUESTION_TOPICS), so the
+// one topic of this table, 'tasks', tells them.
+import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
 import { registerUndoable } from '../changes.ts';
@@ -11,6 +15,7 @@ import type { Row } from '../changes.ts';
 import { HttpError } from '../http/errors.ts';
 import { WAITING_PM, readPin, writePin } from '../routes/plan.ts';
 import { setPhase } from './apply.ts';
+import { triageWords } from './roles/pm.ts';
 
 const WAS_MADE = 'This task was made by that change, so taking the change back would remove the task and everything it holds. It was left as it is. Nothing was changed.';
 const CANNOT_RESTORE = 'This cannot be put back, because newer work has taken its place. Nothing was changed.';
@@ -46,6 +51,42 @@ function waitsFor(db: DatabaseSync, from: string, target: string): boolean {
   return false;
 }
 
+/** What the product manager recorded when it set the task aside as too big: the limit it was held to, from its latest move. */
+function tooBigLimit(db: DatabaseSync, id: string): string | null {
+  const e = db.prepare("SELECT data FROM events WHERE task_id=? AND kind='moved' ORDER BY at DESC, rowid DESC LIMIT 1").get(id) as { data: string } | undefined;
+  try {
+    const big = (JSON.parse(e?.data ?? 'null') as { too_big?: { limit?: unknown } } | null)?.too_big;
+    return typeof big?.limit === 'string' && big.limit ? big.limit : null;
+  } catch { return null; }
+}
+
+/**
+ * The task is on hold again (an Undo of an Undo): it gets the wait it had, with the cause the product manager wrote, and
+ * the owner's question again when it was held for being too big. Never more than one open phase or one open question.
+ */
+function holdAgain(db: DatabaseSync, id: string, projectId: string, row: Row, now: number): void {
+  setPhase(db, { id, project_id: projectId }, null, now);
+  const cause = db.prepare("SELECT cause_code, cause_tech, cause_plain, cause_plain_by FROM phases WHERE task_id=? AND phase='held' ORDER BY started_at DESC, rowid DESC LIMIT 1")
+    .get(id) as { cause_code: string | null; cause_tech: string | null; cause_plain: string | null; cause_plain_by: string | null } | undefined;
+  const limit = tooBigLimit(db, id);
+  const size = typeof row.size === 'string' ? row.size : '';
+  const tooBig = cause ? cause.cause_code === 'triage_too_big' : limit !== null;
+  const words = cause?.cause_plain
+    ? { code: cause.cause_code, tech: cause.cause_tech, plain: cause.cause_plain, by: cause.cause_plain_by ?? 'template' }
+    : tooBig
+      ? { ...triageWords('triage_too_big', { size: size as 'S', limit: limit ?? 'what the project takes', detail: 'put back by Undo' }), by: 'template' }
+      : { code: 'held', tech: 'task is held', plain: 'This task is set aside. Nothing runs on it meanwhile.', by: 'template' };
+  db.prepare("INSERT INTO phases (id, task_id, project_id, phase, cause_code, cause_tech, cause_plain, cause_plain_by, started_at) VALUES (?,?,?,'held',?,?,?,?,?)")
+    .run(randomUUID(), id, projectId, words.code, words.tech, words.plain, words.by, now);
+  if (!tooBig) return;
+  // One open question per task: any that is still open is closed before the new one is written.
+  db.prepare("UPDATE questions SET state='dismissed', answered_at=? WHERE task_id=? AND kind='question' AND state='open' AND body_code='triage_too_big_question'").run(now, id);
+  const q = triageWords('triage_too_big_question', { size: size as 'S', limit: limit ?? 'what the project takes' });
+  db.prepare('INSERT INTO questions (id, project_id, task_id, kind, blocks_text, body_code, body_tech, body_plain, body_plain_by, choices, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run(randomUUID(), projectId, id, 'question', 'This task stands still until you choose.', q.code, q.tech, q.plain, 'template',
+      JSON.stringify([{ label: 'Build it anyway', action: 'retry', primary: true }, { label: 'Drop this task', action: 'drop' }]), now);
+}
+
 function writeFull(db: DatabaseSync, id: string, row: Row): void {
   const now = Date.now();
   const current = db.prepare('SELECT project_id, stage FROM tasks WHERE id=?').get(id) as { project_id: string; stage: string } | undefined;
@@ -69,7 +110,8 @@ function writeFull(db: DatabaseSync, id: string, row: Row): void {
   const stage = String(row.stage ?? current.stage);
   if (stage !== current.stage) {
     const spec = stage === 'triage' ? WAITING_PM : stage === 'ready' ? WAITING_START : null;
-    setPhase(db, { id, project_id: current.project_id }, spec, now);
+    if (stage === 'held') holdAgain(db, id, current.project_id, row, now);
+    else setPhase(db, { id, project_id: current.project_id }, spec, now);
   }
   // The question that asked the owner to choose for a task that was too big goes when the task is no longer held.
   if (stage !== 'held') {
