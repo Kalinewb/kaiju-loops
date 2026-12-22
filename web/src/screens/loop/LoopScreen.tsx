@@ -22,7 +22,7 @@ import { LoopSettings } from './LoopSettings.tsx';
 import { MyPresets } from './MyPresets.tsx';
 import { People } from './People.tsx';
 import type { PersonRow } from './People.tsx';
-import { RuleForm } from './RuleForm.tsx';
+import { RuleForm, RuleFormUnread } from './RuleForm.tsx';
 import type { RuleBody, RuleFull } from './RuleForm.tsx';
 import { Rules } from './Rules.tsx';
 import type { RuleRow } from './Rules.tsx';
@@ -126,6 +126,9 @@ export function LoopScreen() {
     }
   };
   const editing = form && form !== 'new' ? rules.data?.rules.find((r) => r.id === form) : undefined;
+  const asked = rows !== undefined && (form === 'new' || editing !== undefined);
+  // While it is being read again it counts as loading, so "Try again" is seen to do something.
+  const unread = (r: { error: string | null; refreshing: boolean; reload: () => void }) => ({ failed: r.error !== null && !r.refreshing, retry: r.reload });
 
   return (
     <Page title={name ? `${name} · loop` : 'Loop'}>
@@ -137,8 +140,9 @@ export function LoopScreen() {
       <StageRisk project={project} />
       {(rules.error || !rows) && <LoadState what="the rules" error={rules.error} onRetry={rules.reload} />}
       {rows && <Rules rows={rows} onMove={move} onRemove={remove} onAdd={() => setForm('new')} onEdit={setForm} />}
-      {rows && people.data && (form === 'new' || editing) && (
-        <RuleForm key={form} rule={editing} people={people.data.people} areas={(areas.data?.areas ?? []).map((a) => a.name)}
+      {asked && !people.data && <RuleFormUnread editing={editing !== undefined} people={unread(people)} onClose={() => setForm(null)} />}
+      {asked && people.data && (
+        <RuleForm key={form} rule={editing} people={people.data.people} areas={areas.data ? areas.data.areas.map((a) => a.name) : unread(areas)}
           onSave={(body) => saveRule(editing?.id ?? null, body)} onClose={() => setForm(null)} />
       )}
       <Approvals project={project} />

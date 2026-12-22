@@ -4,6 +4,8 @@
 // server's plain sentence when it refused (shown beside the form, typed values kept) or null when it was saved.
 // UX: few choices at a time; no dialog (the caller offers Undo). loop.ceo: work is assigned with a stated reason, so
 // every rule gets both its wordings written from what was chosen.
+// A read that is waiting or failed is always said where the answer was asked for (`RuleFormUnread` for the people, a
+// sentence under "Which area" for the sensitive areas), never with a second alert: the page's own section raises that one.
 import { useState } from 'react';
 import { TIER_OPTIONS, tierWord } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
@@ -19,6 +21,9 @@ export interface PersonChoice { id: string; name: string }
 
 /** The body a save sends: a new rule sends all of it, an edit only what changed. */
 export type RuleBody = Record<string, unknown>;
+
+/** A list the form needs and does not have yet: whether reading it failed, and a way to read again. */
+export interface Unread { failed: boolean; retry: () => void }
 
 type When = 'all' | 'area' | 'failed' | 'words' | 'kept';
 
@@ -44,18 +49,36 @@ function whenOf(m: RuleFull['match']): When {
   return 'kept';
 }
 
+/** Stands where the form will be while the people are not read, so "Add a rule" and "Edit" always answer. */
+export function RuleFormUnread({ editing, people, onClose }: { editing: boolean; people: Unread; onClose: () => void }) {
+  return (
+    <section className="box space-y-3 p-4" aria-label={editing ? 'Edit a rule' : 'Add a rule'}>
+      <p role="status">{people.failed ? 'The form needs the list of people, and it cannot be read.' : 'Loading the people. The form opens when they are here.'}</p>
+      {people.failed && (
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={people.retry}>Try again</Button>
+          <Button variant="quiet" onClick={onClose}>Close</Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function RuleForm({ rule, people, areas, onSave, onClose }: {
   /** Given when editing; absent when adding. */
   rule?: RuleFull;
   people: PersonChoice[];
-  /** The names of the project's sensitive areas. */
-  areas: string[];
+  /** The names of the project's sensitive areas, or what is known while they are not read. */
+  areas: string[] | Unread;
   onSave: (body: RuleBody) => Promise<string | null> | string | null;
   onClose: () => void;
 }) {
   const start = rule?.match ?? {};
   const [when, setWhen] = useState<When>(rule ? whenOf(start) : 'all');
-  const [area, setArea] = useState(start.area ?? areas[0] ?? '');
+  const [picked, setArea] = useState(start.area ?? '');
+  const names = Array.isArray(areas) ? areas : null;
+  // Until one is chosen, the first in the list is shown, so it is also the one that is saved.
+  const area = picked || (names?.[0] ?? '');
   const [failed, setFailed] = useState(String(start.failedMin ?? 2));
   const [words, setWords] = useState((start.words ?? []).join(', '));
   const [person, setPerson] = useState(rule?.personId ?? '');
@@ -127,18 +150,27 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
           </select>
         )}
       </Field>
-      {when === 'area' && (
-        <Field label="Which area">
-          {(c) => areas.length || (area && !areas.includes(area))
-            ? (
-              <select {...c} className={field} value={area} onChange={(e) => setArea(e.target.value)}>
-                {!areas.includes(area) && area && <option value={area}>{area}</option>}
-                {areas.map((a) => <option key={a} value={a}>{a}</option>)}
-              </select>
-            )
-            : <input {...c} type="text" className={field} value={area} onChange={(e) => setArea(e.target.value)} />}
-        </Field>
-      )}
+      {when === 'area' && (Array.isArray(areas)
+        ? (
+          <Field label="Which area">
+            {(c) => areas.length || (area && !areas.includes(area))
+              ? (
+                <select {...c} className={field} value={area} onChange={(e) => setArea(e.target.value)}>
+                  {!areas.includes(area) && area && <option value={area}>{area}</option>}
+                  {areas.map((a) => <option key={a} value={a}>{a}</option>)}
+                </select>
+              )
+              : <input {...c} type="text" className={field} value={area} onChange={(e) => setArea(e.target.value)} />}
+          </Field>
+        )
+        : (
+          <div className="space-y-1">
+            <p className="font-medium">Which area</p>
+            {area && <p className="[overflow-wrap:anywhere]">{area}</p>}
+            <p role="status" className="text-sm text-mut">{areas.failed ? 'The sensitive areas cannot be read.' : 'Loading the sensitive areas.'}</p>
+            {areas.failed && <Button onClick={areas.retry}>Try again</Button>}
+          </div>
+        ))}
       {when === 'failed' && (
         <Field label="How many times">
           {(c) => <input {...c} type="number" inputMode="numeric" min={1} className={field} value={failed} onChange={(e) => setFailed(e.target.value)} />}
