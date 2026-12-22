@@ -20,6 +20,7 @@ import { JobLogView } from './JobLogView.tsx';
 import { Ask } from './Ask.tsx';
 import { Board } from './Board.tsx';
 import { NeedsYou } from './NeedsYou.tsx';
+import { SampleBar } from './SampleBar.tsx';
 import { TodayLine } from './TodayLine.tsx';
 import { Stopped } from './Stopped.tsx';
 import { Figures, RedLine, TeamMoves } from './Status.tsx';
@@ -150,6 +151,7 @@ export function NowScreen() {
       {(error || !data) && <LoadState error={error} onRetry={reload} />}
       {data && (data.projects === 0 ? <EmptyHome /> : (
         <>
+          <SampleBar />
           <TodayLine cards={data.cards} since={since} />
           <RedLine red={data.red} />
           <div className="grid items-start gap-4 wide:grid-cols-[18.75rem_minmax(0,1fr)]">
