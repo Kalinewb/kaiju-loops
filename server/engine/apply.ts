@@ -16,7 +16,7 @@ import { Outbox } from './context.ts';
 import { createJob } from './jobs.ts';
 import { insertEvent } from './system-event.ts';
 import { createFollowUpTasks } from './review-followups.ts';
-import { assessAttempt, buildPayload, jobPriority } from './payload.ts';
+import { assessAttempt, buildPayload, countLessonsUsed, jobPriority } from './payload.ts';
 import { refreshTestWaits } from './queue.ts';
 import { canSplit } from './roles/split.ts';
 
@@ -205,6 +205,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
       kind: j.kind, projectId: before.project_id, taskId, attemptId: attemptRef, machineId, priority: jobPriority(before),
       payload: buildPayload(db, j.kind, taskId, attemptRef),
     }, now);
+    if (j.kind === 'build' || j.kind === 'review') countLessonsUsed(db, before.project_id);
     // The build is sent the owner's hint in its payload (server/engine/payload.ts): the task's story says so, once for each attempt.
     if (j.kind === 'build' && typeof before.hint === 'string' && before.hint.trim() !== '') {
       const n = t.attemptCreate?.n ?? attempt?.n;

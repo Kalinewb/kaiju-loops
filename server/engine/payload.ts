@@ -146,10 +146,21 @@ function reviewRole(db: DatabaseSync, task: TaskRow, tier: Tier, strong: boolean
 const LESSONS_MAX = 10;
 const LESSON_CHARS = 300;
 
+/** The lessons a build or review is sent: the owner's active ones for a project (and those of no project), newest first, at most 10, each text cut to 300 characters. */
+export function lessonsSent(db: DatabaseSync, projectId: string): { id: string; text: string }[] {
+  const rows = db.prepare("SELECT id, text FROM lessons WHERE active=1 AND (project_id=? OR project_id IS NULL) AND trim(text) <> '' ORDER BY rowid DESC LIMIT ?").all(projectId, LESSONS_MAX) as { id: string; text: string }[];
+  return rows.map((r) => ({ id: r.id, text: r.text.slice(0, LESSON_CHARS) }));
+}
+
 /** The owner's active lessons for a project (and those of no project), newest first: at most 10, each cut to 300 characters. */
 export function lessonsFor(db: DatabaseSync, projectId: string): string[] {
-  const rows = db.prepare("SELECT text FROM lessons WHERE active=1 AND (project_id=? OR project_id IS NULL) AND trim(text) <> '' ORDER BY rowid DESC LIMIT ?").all(projectId, LESSONS_MAX) as { text: string }[];
-  return rows.map((r) => r.text.slice(0, LESSON_CHARS));
+  return lessonsSent(db, projectId).map((l) => l.text);
+}
+
+/** Counts one more use for each lesson that a build or review job of this project is sent; call it in the transaction that creates the job. */
+export function countLessonsUsed(db: DatabaseSync, projectId: string): void {
+  const count = db.prepare('UPDATE lessons SET used = used + 1 WHERE id=?');
+  for (const l of lessonsSent(db, projectId)) count.run(l.id);
 }
 
 /** The payload of a job of this kind for this attempt, from the rows as they are now. */
