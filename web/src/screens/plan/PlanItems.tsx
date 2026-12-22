@@ -1,0 +1,212 @@
+// Plan: what the app must have, the plan items of one project, grouped by part (Chunking, Common Region). Each says who
+// asked for it, because only the owner can drop one. A row is reworded in place, moved within its group or dropped, and
+// a dropped one is folded away until wanted. Every change is made at once and offers Undo (UX: Flow, no confirmation
+// dialogs). E-ink has pages.
+// The keyboard: after "Drop" and "Open again" it goes to the section's heading, after "Save" or "Cancel" to that row's
+// "Change", and after a move it follows the item (to its other move button at the end of its group, to the heading when
+// it is on another E-ink page). A refused change keeps what was typed and gives the keyboard back to the pressed button.
+// After a change of place or state, a keyboard the owner has put somewhere else in the meantime stays there.
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import type { Changed, PlanItem, PlanItems as Answer } from '../../../../shared/plan.ts';
+import { Button } from '../../components/Button.tsx';
+import { Field } from '../../components/Field.tsx';
+import { Paged } from '../../components/Paged.tsx';
+import { Said } from '../../components/Words.tsx';
+import { req } from '../../lib/api.ts';
+import { useMode } from '../../lib/mode.ts';
+import { useResource } from '../../lib/resource.ts';
+import { tellRefusal } from '../../lib/tell.ts';
+import { toast } from '../../lib/toast.ts';
+import { useOnce } from '../../lib/ui.ts';
+import { offerUndo, undoChange } from '../../lib/undo.ts';
+
+const TOPICS = ['plan'] as const;
+const PAGE = 5;
+const ASKED = { owner: 'You asked for this', ai: 'The AI added this' } as const;
+const address = (itemId: string) => `/plan-items/${encodeURIComponent(itemId)}`;
+
+/** The items of one project. `project` null: not asked for. */
+export const usePlanItems = (project: string | null) => useResource<Answer>(project ? `/api/projects/${encodeURIComponent(project)}/plan-items` : null, TOPICS);
+
+interface Group { name: string; items: PlanItem[] }
+
+/** The parts in order (the server sends them so), then the promises about the whole app, then what is left out. A group
+ * with nothing open is not drawn. */
+function groups(items: PlanItem[]): Group[] {
+  const parts = [...new Set(items.flatMap((i) => (i.slice === null ? [] : [i.slice])))];
+  return [
+    ...parts.map((n) => ({ name: `Part ${n}`, items: items.filter((i) => i.slice === n) })),
+    { name: 'The whole app', items: items.filter((i) => i.slice === null && i.kind === 'promise') },
+    { name: 'Not included', items: items.filter((i) => i.kind === 'not_included') },
+  ].filter((g) => g.items.some((i) => i.state === 'open'));
+}
+
+/** A pressed button whose keyboard still has to be placed. */
+interface Pressed {
+  key: 'up' | 'down' | 'drop' | 'open' | 'save';
+  /** The item, and its place in its group when pressed. */
+  id: string; from: number;
+  node: Element;
+  /** Whether the server made the change. Not set while it is running. */
+  made?: boolean;
+}
+
+export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
+  const simple = useMode() === 'simple';
+  const [busy, once] = useOnce();
+  const [edit, setEdit] = useState<{ id: string; text: string; blank?: boolean } | null>(null);
+  const [folded, setFolded] = useState(true);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const pressed = useRef<Pressed | null>(null);
+  const [ended, setEnded] = useState(0);
+  // The buttons on the page, by what they do and to which item.
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const keep = (name: string) => (el: HTMLButtonElement | null) => {
+    if (!el) return;
+    buttons.current.set(name, el);
+    return () => { buttons.current.delete(name); };
+  };
+
+  const items = read.data?.items ?? [];
+  const dropped = read.data?.dropped ?? [];
+  const shown = groups(items);
+
+  const send = async (job: () => Promise<Changed>): Promise<boolean> => {
+    try {
+      const { changeId, note } = await job();
+      const said = simple ? note.plain : note.tech;
+      if (changeId) offerUndo(said, () => undoChange(changeId));
+      else toast(said);
+      return true;
+    } catch (x) {
+      tellRefusal(x);
+      return false;
+    }
+  };
+
+  const change = (p: Pressed, job: () => Promise<Changed>) => once(async () => {
+    pressed.current = p;
+    p.made = await send(job);
+    setEnded((n) => n + 1);
+  });
+
+  // The new list is read after the request has ended, so after a move this waits for the groups to show it.
+  useEffect(() => {
+    const p = pressed.current;
+    if (!p || p.made === undefined || busy) return;
+    const group = shown.find((g) => g.items.some((i) => i.id === p.id))?.items ?? [];
+    const at = group.findIndex((i) => i.id === p.id);
+    const move = p.key === 'up' || p.key === 'down';
+    if (p.made && move && at === p.from) return;
+    pressed.current = null;
+    const here = document.activeElement;
+    if (here && here !== document.body && here !== p.node) return;
+    if (!p.made) { buttons.current.get(`${p.key}:${p.id}`)?.focus(); return; }
+    if (!move) { heading.current?.focus(); return; }
+    let key = p.key;
+    if (key === 'up' && at === 0) key = 'down';
+    else if (key === 'down' && at === group.length - 1) key = 'up';
+    (buttons.current.get(`${key}:${p.id}`) ?? heading.current)?.focus();
+  }, [read.data, busy, ended]);
+
+  // "Save" and "Cancel" take the form away, so the keyboard goes back to the row's "Change".
+  const [leftForm, setLeftForm] = useState<string | null>(null);
+  useEffect(() => {
+    if (leftForm === null) return;
+    buttons.current.get(`change:${leftForm}`)?.focus();
+    setLeftForm(null);
+  }, [leftForm]);
+  const close = (itemId: string) => { setEdit(null); setLeftForm(itemId); };
+
+  const save = (e: FormEvent, item: PlanItem) => {
+    e.preventDefault();
+    if (!edit) return;
+    const text = edit.text.trim();
+    if (!text) { setEdit({ ...edit, blank: true }); return; }
+    if (text === item.text) { close(item.id); return; }
+    // Taken now: "Save" is switched off while the change is saved, which drops the keyboard.
+    const node = buttons.current.get(`save:${item.id}`);
+    void once(async () => {
+      if (await send(() => req<Changed>('PATCH', address(item.id), { text }))) { close(item.id); return; }
+      if (node) pressed.current = { key: 'save', id: item.id, from: 0, node, made: false };
+      setEnded((n) => n + 1);
+    });
+  };
+
+  const words = (item: PlanItem) => (
+    <div className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
+      <p className="font-medium">{item.text}</p>
+      <p className="text-sm text-mut">{ASKED[item.askedBy]}</p>
+      {item.state === 'done' && <p className="text-sm text-mut">Done</p>}
+      {item.state !== 'dropped' && item.dropSuggested !== null && <p className="text-sm">Suggested: drop this. {item.dropSuggested}</p>}
+    </div>
+  );
+
+  const failed = read.error !== null && (
+    <div className="flex flex-wrap items-center gap-3">
+      <p role="status">What the app must have could not be loaded. {read.problem && <Said {...read.problem} />}</p>
+      <Button onClick={read.reload}>Load again</Button>
+    </div>
+  );
+  // A project without items has no section.
+  if (items.length === 0 && dropped.length === 0) return failed || null;
+
+  return (
+    <section aria-label="What the app must have" data-pick="what the app must have" className="box space-y-3 p-4">
+      <h2 ref={heading} tabIndex={-1} className="text-lg">What the app must have</h2>
+      {failed}
+      {items.length > 0 && shown.length === 0 && <p className="text-mut">Everything in the plan is done.</p>}
+      {shown.map((group) => (
+        <div key={group.name} className="space-y-2">
+          <h3 className="font-medium">{group.name}</h3>
+          <Paged items={group.items.map((item, i) => ({ item, i }))} pageSize={PAGE} label={group.name}>
+            {({ item, i }) => (
+              <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
+                {words(item)}
+                {item.state === 'open' && (
+                  <>
+                    <Button ref={keep(`change:${item.id}`)} aria-label={`Change: ${item.text}`} aria-expanded={edit?.id === item.id} onClick={() => setEdit({ id: item.id, text: item.text })}>Change</Button>
+                    {(['up', 'down'] as const).map((dir) => (
+                      <Button key={dir} ref={keep(`${dir}:${item.id}`)} disabled={busy || i === (dir === 'up' ? 0 : group.items.length - 1)} aria-label={`Move ${dir}: ${item.text}`}
+                        onClick={(e) => change({ key: dir, id: item.id, from: i, node: e.currentTarget }, () => req<Changed>('POST', `${address(item.id)}/move`, { dir }))}>Move {dir}</Button>
+                    ))}
+                    <Button ref={keep(`drop:${item.id}`)} disabled={busy} aria-label={`Drop: ${item.text}`}
+                      onClick={(e) => change({ key: 'drop', id: item.id, from: i, node: e.currentTarget }, () => req<Changed>('POST', `${address(item.id)}/drop`, {}))}>Drop</Button>
+                  </>
+                )}
+                {item.state === 'open' && edit?.id === item.id && (
+                  <form className="flex basis-full flex-wrap items-end gap-3" onSubmit={(e) => save(e, item)}>
+                    <div className="min-w-0 flex-1 basis-60">
+                      <Field label="What it should say" error={edit.blank ? 'Write what it should say.' : null}>
+                        {(c) => <input {...c} type="text" value={edit.text} onChange={(e) => setEdit({ id: item.id, text: e.target.value })} />}
+                      </Field>
+                    </div>
+                    <Button ref={keep(`save:${item.id}`)} type="submit" disabled={busy}>Save</Button>
+                    <Button type="button" onClick={() => close(item.id)}>Cancel</Button>
+                  </form>
+                )}
+              </div>
+            )}
+          </Paged>
+        </div>
+      ))}
+      {dropped.length > 0 && (
+        <div className="space-y-2">
+          <Button variant="quiet" aria-expanded={!folded} onClick={() => setFolded(!folded)}>Dropped ({dropped.length})</Button>
+          {!folded && (
+            <Paged items={dropped} pageSize={PAGE} label="Dropped">
+              {(item) => (
+                <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
+                  {words(item)}
+                  <Button ref={keep(`open:${item.id}`)} disabled={busy} aria-label={`Open again: ${item.text}`}
+                    onClick={(e) => change({ key: 'open', id: item.id, from: 0, node: e.currentTarget }, () => req<Changed>('POST', `${address(item.id)}/open`, {}))}>Open again</Button>
+                </div>
+              )}
+            </Paged>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

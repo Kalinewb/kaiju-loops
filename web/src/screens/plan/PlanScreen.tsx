@@ -2,7 +2,8 @@
 // lists and sends each change to the server, which answers with its undo line. Every change offers Undo (UX: Flow).
 // The lists follow the project chosen in the top bar; with 'all' they show every project and a goal moves among them all.
 // When the owner closes or drops the last thing here, the keyboard moves to the empty state's heading. Goals marked done or
-// dropped are folded away under the lists, and under the empty state (ClosedGoals.tsx).
+// dropped are folded away under the lists, and under the empty state (ClosedGoals.tsx). What one project's app must have
+// stands between the two (PlanItems.tsx); a project that has such items is not empty.
 import { useEffect, useRef, useState } from 'react';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -14,6 +15,7 @@ import { useResource } from '../../lib/resource.ts';
 import { undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
 import { ClosedGoals } from './ClosedGoals.tsx';
+import { PlanItems, usePlanItems } from './PlanItems.tsx';
 import { AddGoal, PlanLists } from './PlanLists.tsx';
 
 // A goal's place and a task's pin both change the queue, and Top and the engine's stage changes publish only `tasks`.
@@ -39,7 +41,14 @@ export function PlanScreen() {
   const error = plan.error ?? queue.error;
   const reload = () => { plan.reload(); queue.reload(); };
   const data = plan.data && queue.data ? { ...plan.data, queue: queue.data.tasks } : null;
-  const nothing = data !== null && data.goals.length === 0 && data.queue.length === 0 && data.ideas.length === 0;
+  const bare = data !== null && data.goals.length === 0 && data.queue.length === 0 && data.ideas.length === 0;
+  // An item belongs to one project: the chosen one, or with 'all' the only one there is.
+  const project = scope !== ALL_PROJECTS ? scope : data?.projects.length === 1 ? data.projects[0]!.id : null;
+  const items = usePlanItems(project);
+  // Until the items are read it is not known whether there is nothing; a failed read leaves the empty state usable.
+  const itemsUnknown = project !== null && !items.data && !items.error;
+  const nothing = bare && !itemsUnknown && !items.data?.items.length && !items.data?.dropped.length;
+  const drawn = data !== null && !nothing && !(bare && itemsUnknown) ? data : null;
 
   // Closing or dropping the last thing replaces the lists, and the heading that had the keyboard goes with them. So the
   // owner's change is remembered, with what was on screen when the server made it, until a re-read shows the outcome.
@@ -68,17 +77,18 @@ export function PlanScreen() {
     <Page title="Plan">
       <SampleNote project={scope === ALL_PROJECTS ? undefined : scope} />
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
-      {(error || !data) && <LoadState error={error} onRetry={reload} />}
+      {(error || !data || (bare && itemsUnknown)) && <LoadState error={error} onRetry={reload} />}
       {nothing && (
         <EmptyState title="Nothing to plan yet." headingRef={emptyHeading}>Your goals in order, the queue of next tasks and the ideas you typed will appear here.</EmptyState>
       )}
       {nothing && <div className="box p-4"><AddGoal onAddGoal={addGoal} onUndo={undoChange} /></div>}
-      {data && !nothing && (
+      {drawn && (
         <div ref={lists}>
-          <PlanLists goals={data.goals} queue={data.queue} ideas={data.ideas} projects={data.projects}
+          <PlanLists goals={drawn.goals} queue={drawn.queue} ideas={drawn.ideas} projects={drawn.projects}
             onAddGoal={addGoal} onRename={renameGoal} onClose={(goalId, state) => remember(closeGoal(goalId, state))} onMove={moveGoal} onTop={topTask} onShape={shapeIdea} onDrop={(ideaId) => remember(dropIdea(ideaId))} onUndo={undoChange} />
         </div>
       )}
+      {data && project && <PlanItems key={project} read={items} />}
       {data && <ClosedGoals goals={data.closed ?? []} onReopen={reopenGoal} onUndo={undoChange} goalsHeading={goalsHeading} />}
     </Page>
   );
