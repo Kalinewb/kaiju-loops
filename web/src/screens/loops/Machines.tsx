@@ -20,6 +20,13 @@ export function Machines() {
   const [refusal, setRefusal] = useState<string | null>(null);
   const [runOut, setRunOut] = useState(false);
   const list = machines.data?.machines ?? [];
+  // Keyboard place: a fresh code goes to the line (its onFocus selects it for copying), a refusal goes to its line.
+  const commandRef = useRef<HTMLInputElement>(null);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  const [codes, setCodes] = useState(0);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => { if (codes > 0) commandRef.current?.focus(); }, [codes]);
+  useEffect(() => { if (refusals > 0) alertRef.current?.focus(); }, [refusals]);
 
   // One timer for the time the code has left; a fresh code or leaving the screen clears it. A code already past its
   // time shows the run-out sentence at once.
@@ -34,8 +41,8 @@ export function Machines() {
 
   async function add() {
     setBusy(true); setRefusal(null);
-    try { setJoin(await req<JoinCodeAnswer>('POST', '/machines/join-code', {})); }
-    catch (x) { setJoin(null); setRefusal((x as Error).message); }
+    try { setJoin(await req<JoinCodeAnswer>('POST', '/machines/join-code', {})); setCodes((n) => n + 1); }
+    catch (x) { setJoin(null); setRefusal((x as Error).message); setRefusals((n) => n + 1); }
     finally { setBusy(false); }
   }
   async function copy(command: string) {
@@ -56,12 +63,12 @@ export function Machines() {
         </ul>
       )}
       <div><Button disabled={busy} onClick={() => void add()}>Add a machine</Button></div>
-      {refusal && <p role="alert" className="text-bad">{refusal}</p>}
+      {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad">{refusal}</p>}
       {join && (
         <div className="space-y-2">
           {!runOut && <p>{join.note}</p>}
           <div className="flex flex-wrap items-center gap-2">
-            <input readOnly aria-label="The line to run on the new computer" value={join.command} className="mono min-h-target min-w-0 flex-1" onFocus={(e) => e.currentTarget.select()} />
+            <input ref={commandRef} readOnly aria-label="The line to run on the new computer" value={join.command} className="mono min-h-target min-w-0 flex-1" onFocus={(e) => e.currentTarget.select()} />
             {!runOut && <Button onClick={() => void copy(join.command)}>Copy</Button>}
           </div>
           {runOut
