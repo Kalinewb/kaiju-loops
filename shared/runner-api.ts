@@ -198,7 +198,26 @@ export interface DeployPayload {
   /** The verdict of the whole-suite run the server already has for `sha`. The runner does not run the suite again. */
   suite: 'passed' | 'failed' | 'could_not_run';
 }
-export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | StartPayload | BatchPayload | BisectPayload | DeployPayload;
+/**
+ * One technical text to be rewritten in plain words. There is no repository and no task: the text is in the prompt. The
+ * answer comes back as a RoleJobResult, and the server checks it before it replaces anything.
+ */
+export interface PlainPayload {
+  kind: 'role';
+  role_name: 'plain';
+  person_id: string | null;
+  provider_id: string;
+  /** `repo_url` may be empty and is never used. */
+  project: ProjectInfo;
+  /** The attempt whose text it is. */
+  attempt_id: string;
+  prompt: string;
+  schema: object;
+  role: RoleInfo;
+  max_seconds: number;
+  max_usd: number | null;
+}
+export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | StartPayload | PlainPayload | BatchPayload | BisectPayload | DeployPayload;
 
 /**
  * Where a provider is and how to get in, for a build, review or role job whose provider needs it. Added when the job is
@@ -206,10 +225,10 @@ export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePay
  */
 export interface ProviderConnection { base_url?: string; api_key?: string }
 /**
- * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, start, batch, bisect and deploy jobs (the lead and the start questions have no task).
+ * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, start, plain, batch, bisect and deploy jobs (the lead, the start questions and the plain-words job have no task).
  * Reading `payload.task` stays safe on the default. The runner reads it as ClaimedJob<JobPayload>, since it can be handed any kind.
  */
-export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload | StartPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
+export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload | StartPayload | PlainPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
 
 // ---------- results ----------
 export interface BuildResult {
