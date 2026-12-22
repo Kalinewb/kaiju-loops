@@ -10,10 +10,10 @@ import { registryOf } from '../runner/adapters/index.ts';
 import { fakeAdapter } from '../runner/adapters/fake.ts';
 import type { ProviderAdapter } from '../runner/adapters/types.ts';
 import { RunnerHome } from '../runner/git.ts';
-import { runBuild, runReview } from '../runner/jobs.ts';
+import { runBuild, runReview, runRoleJob } from '../runner/jobs.ts';
 import type { JobEnv } from '../runner/jobs.ts';
 import type { SandboxOptions } from '../runner/sandbox.ts';
-import type { BuildPayload, ReviewPayload } from '../shared/runner-api.ts';
+import type { BuildPayload, LeadPayload, ReviewPayload, RolePayload } from '../shared/runner-api.ts';
 import { makeRemote, pushCommit } from './helpers/git.ts';
 
 const scripted = { skip: process.platform === 'win32' && 'the stand-in is a script run as a program' };
@@ -48,8 +48,15 @@ process.exit(run.status ?? 1);
   const review = (head: string): ReviewPayload => ({
     kind: 'review', project: project(remote.remote), attempt: { id: 'a1', n: 1, branch: 'vibmngr/N-1/1' }, task, role, base_sha: remote.seed, head_sha: head, max_seconds: 30, max_usd: null,
   });
+  const readRole = (name: 'pm' | 'split'): RolePayload => ({
+    kind: 'role', role_name: name, person_id: null, project: project(remote.remote), task: { id: 'N-1', title: 'Add files' },
+    prompt: 'Look at the task.', schema: { type: 'object' }, role, max_seconds: 30, max_usd: null,
+  });
+  const lead = (): LeadPayload => ({
+    kind: 'role', role_name: 'lead', person_id: null, project: project(remote.remote), prompt: 'Order the tasks.', schema: { type: 'object' }, role, max_seconds: 30, max_usd: null,
+  });
   const marks = () => lines.filter((l) => /sandbox_o(n|ff)/.test(l));
-  return { remote, root, home, env, lines, events, build, review, marks };
+  return { remote, root, home, env, lines, events, build, review, readRole, lead, marks };
 }
 
 const on = (bwrap: string, home: string): SandboxOptions => ({ platform: 'linux', available: () => true, bwrap, home });
@@ -85,3 +92,36 @@ test('a refused write run logs its refusal and no sandbox_on line', scripted, as
   assert.ok(!w.lines.some((l) => /sandbox_on/.test(l)));
   assert.ok(!w.events.includes('provider'));
 });
+
+const readingRuns = [
+  { name: 'a triage', prefix: 'pm', payload: (w: ReturnType<typeof world>) => w.readRole('pm') },
+  { name: 'a split', prefix: 'pm', payload: (w: ReturnType<typeof world>) => w.readRole('split') },
+  { name: 'a lead', prefix: 'lead', payload: (w: ReturnType<typeof world>) => w.lead() },
+] as const;
+
+for (const r of readingRuns) {
+  test(`${r.name} job with a working sandbox logs one ${r.prefix}: sandbox_on line before the provider starts`, scripted, async (t) => {
+    const w = world(t, on);
+    const res = await runRoleJob(w.env, r.payload(w));
+    assert.notEqual(res.outcome, 'env_failed', w.lines.join(''));
+    assert.ok(w.events.includes('provider'), 'the provider ran');
+    assert.equal(w.marks().length, 1, w.lines.join(''));
+    assert.match(w.marks()[0]!, new RegExp(`^${r.prefix}: sandbox_on: bubblewrap sandbox`));
+    if (r.prefix === 'lead') assert.match(w.marks()[0]!, /^lead: sandbox_on: bubblewrap sandbox/);
+    const logged = w.events.findIndex((e) => /^log:.*sandbox_on/.test(e));
+    assert.ok(logged >= 0 && logged < w.events.indexOf('provider'), 'the line comes before the provider starts');
+    const line = w.marks()[0]!;
+    assert.ok(!line.includes(w.home) && !line.includes(w.root) && !line.includes(w.remote.remote) && !line.includes(SECRET) && !line.includes('fake'), line);
+  });
+
+  test(`${r.name} job with no sandbox where that is allowed logs a ${r.prefix}: sandbox_off line`, scripted, async (t) => {
+    const w = world(t, (bwrap, home) => ({ ...off(bwrap, home), allowUnsandboxed: true }));
+    const res = await runRoleJob(w.env, r.payload(w));
+    assert.notEqual(res.outcome, 'env_failed', w.lines.join(''));
+    assert.equal(w.marks().length, 1, w.lines.join(''));
+    assert.match(w.marks()[0]!, /^(pm|lead): sandbox_off: no sandbox \(/);
+    assert.match(w.marks()[0]!, new RegExp(`^${r.prefix}: `));
+    const line = w.marks()[0]!;
+    assert.ok(!line.includes(w.home) && !line.includes(w.root) && !line.includes(w.remote.remote) && !line.includes(SECRET), line);
+  });
+}
