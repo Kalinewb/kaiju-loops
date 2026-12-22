@@ -243,10 +243,18 @@ function figures(db: DatabaseSync, tasks: TaskRow[], project: string | null = nu
   };
 }
 
-/** The newest moves. A recorded text does not say which task it is about, so that is put in front. */
+/**
+ * The newest moves. A recorded text does not say which task it is about, so that is put in front.
+ * A claim that goes to a stronger setting records 'assigned' and 'escalated' at the same moment with the same words. Both
+ * stay stored, but the list would say one thing twice, so the 'assigned' one of such a pair is left out, before the limit
+ * so that it takes no place in the list. (IS, not =, so that an event with no text code is never left out.)
+ */
 function moves(db: DatabaseSync, project: string | null = null): TeamMove[] {
   const rows = db.prepare(`SELECT e.at, e.kind, e.text_code, e.text_tech, e.text_plain, t.id AS task_id, t.title, p.key AS project_key, p.name AS project_name
-    FROM events e LEFT JOIN tasks t ON t.id=e.task_id LEFT JOIN projects p ON p.id=e.project_id WHERE (? IS NULL OR e.project_id=?) ORDER BY e.at DESC, e.rowid DESC LIMIT ?`).all(project, project, MOVES_MAX) as unknown as {
+    FROM events e LEFT JOIN tasks t ON t.id=e.task_id LEFT JOIN projects p ON p.id=e.project_id WHERE (? IS NULL OR e.project_id=?)
+      AND NOT (e.kind='assigned' AND e.text_code IS 'assign_escalated'
+        AND EXISTS (SELECT 1 FROM events x WHERE x.task_id=e.task_id AND x.at=e.at AND x.kind='escalated' AND x.text_code=e.text_code))
+    ORDER BY e.at DESC, e.rowid DESC LIMIT ?`).all(project, project, MOVES_MAX) as unknown as {
     at: number; kind: string; text_code: string | null; text_tech: string | null; text_plain: string | null; task_id: string | null; title: string | null; project_key: string | null; project_name: string | null;
   }[];
   return rows.map((e) => {
