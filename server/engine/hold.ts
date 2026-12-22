@@ -44,11 +44,6 @@ export function providerHolds(db: DatabaseSync, machineId: string, now: number):
   return [...holds.values()];
 }
 
-/** Until when (epoch ms) this provider is held on this machine, or undefined when it may be used. */
-export function providerHeldUntil(db: DatabaseSync, machineId: string, provider: string | null, now: number): number | undefined {
-  return providerHolds(db, machineId, now).find((h) => h.provider === provider)?.until;
-}
-
 /** The hold the task's own latest attempt left behind, whichever provider or machine it would use next. */
 function attemptHold(db: DatabaseSync, taskId: string): Hold | undefined {
   const a = db.prepare(`SELECT a.outcome, a.ended_at, json_extract(j.result,'$.limit.resets_at') AS resets_at, json_extract(j.result,'$.limit.window') AS window

@@ -1,15 +1,18 @@
 // A usage limit hit by the product manager's triage run belongs to the provider, so it holds that provider's builds and
 // reviews too (docs/ARCHITECTURE.md section 5), and no other provider's.
+import type { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { claimWork } from '../server/engine/claim.ts';
-import { LIMIT_FALLBACK_MS, providerHeldUntil } from '../server/engine/hold.ts';
+import { LIMIT_FALLBACK_MS, providerHolds } from '../server/engine/hold.ts';
 import { finishWork } from '../server/engine/report.ts';
 import type { ClaimedJob, FinishRequest } from '../shared/runner-api.ts';
 import { setup } from './helpers/server.ts';
 import { T0, addTask, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 
 process.env.TZ = 'UTC';
+
+const heldUntil = (db: DatabaseSync, machineId: string, kind: string | null, now: number) => providerHolds(db, machineId, now).find((h) => h.provider === kind)?.until;
 
 const MIN = 60_000;
 const RESET = T0 + 90 * MIN;
@@ -49,7 +52,7 @@ test('a triage limit with a reset time holds its provider until then, and a read
   const w = world(); t.after(w.s.close);
   const { job } = w.triage();
   w.finish(job, limit(RESET));
-  assert.equal(providerHeldUntil(w.s.db, w.m.machine_id, 'claude-code', w.c.now), RESET);
+  assert.equal(heldUntil(w.s.db, w.m.machine_id, 'claude-code', w.c.now), RESET);
   w.s.db.prepare("UPDATE jobs SET state='cancelled', ended_at=? WHERE kind!='role' AND state IN ('queued','running')").run(w.c.now);
   w.s.db.prepare("UPDATE tasks SET stage='merged' WHERE id='N-3'").run();
   w.s.db.prepare("UPDATE tasks SET stage='ready' WHERE id='N-1'").run();
@@ -60,7 +63,7 @@ test('a triage limit with a reset time holds its provider until then, and a read
   assert.equal(w.wait('N-1').cause_code, 'waiting_limit');
   assert.equal(w.wait('N-1').cause_plain, "Waiting for the AI plan's usage limit to reset at 11:30.");
   w.c.now = RESET;
-  assert.equal(providerHeldUntil(w.s.db, w.m.machine_id, 'claude-code', w.c.now), undefined);
+  assert.equal(heldUntil(w.s.db, w.m.machine_id, 'claude-code', w.c.now), undefined);
   const ids = [w.claim(), w.claim()].map((j) => j?.payload.task.id);
   assert.ok(ids.includes('N-1'), 'claimed at the reset time');
 });
@@ -69,7 +72,7 @@ test('a triage limit does not hold a task whose person uses another provider', (
   const w = world(); t.after(w.s.close);
   const { job, others } = w.triage();
   w.finish(job, limit(RESET));
-  assert.equal(providerHeldUntil(w.s.db, w.m.machine_id, 'codex-cli', w.c.now), undefined);
+  assert.equal(heldUntil(w.s.db, w.m.machine_id, 'codex-cli', w.c.now), undefined);
   // N-3 (provider Y) was handed out as a build despite the limit, or is still free to be.
   const y = others.find((j) => j.payload.task.id === 'N-3') ?? w.claim();
   assert.equal(y?.payload.task.id, 'N-3');
@@ -82,7 +85,7 @@ test('a triage limit with no reset time holds its provider for 15 minutes', (t) 
   const { job } = w.triage();
   const ended = w.c.now;
   w.finish(job, limit());
-  assert.equal(providerHeldUntil(w.s.db, w.m.machine_id, 'claude-code', ended), ended + LIMIT_FALLBACK_MS);
+  assert.equal(heldUntil(w.s.db, w.m.machine_id, 'claude-code', ended), ended + LIMIT_FALLBACK_MS);
   assert.equal(LIMIT_FALLBACK_MS, 15 * MIN);
-  assert.equal(providerHeldUntil(w.s.db, w.m.machine_id, 'claude-code', ended + LIMIT_FALLBACK_MS), undefined);
+  assert.equal(heldUntil(w.s.db, w.m.machine_id, 'claude-code', ended + LIMIT_FALLBACK_MS), undefined);
 });

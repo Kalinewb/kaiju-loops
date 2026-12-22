@@ -1,7 +1,8 @@
+import type { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { claimWork } from '../server/engine/claim.ts';
-import { providerHeldUntil } from '../server/engine/hold.ts';
+import { providerHolds } from '../server/engine/hold.ts';
 import { getJob } from '../server/engine/jobs.ts';
 import { finishWork } from '../server/engine/report.ts';
 import type { BuildPayload, ClaimedJob, JobResult } from '../shared/runner-api.ts';
@@ -10,6 +11,8 @@ import { setup } from './helpers/server.ts';
 import { T0, addTask, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 
 process.env.TZ = 'UTC';
+
+const heldUntil = (db: DatabaseSync, machineId: string, kind: string | null, now: number) => providerHolds(db, machineId, now).find((h) => h.provider === kind)?.until;
 
 const MIN = 60_000;
 const RESET = T0 + 90 * MIN; // 11:30
@@ -111,17 +114,17 @@ test('tasks without a provider of their own share the machine\'s default one', (
   assert.equal(w.wait('N-2').phase, 'waiting_limit');
 });
 
-test('the longest of two limits counts, and providerHeldUntil answers per provider and machine', (t) => {
+test('the longest of two limits counts, and providerHolds answers per provider and machine', (t) => {
   const w = world(); t.after(w.s.close);
   addTask(w.s.db, 'N-2', 2, { files: ['two'] });
   const a = w.claim()!, b = w.claim()!;
-  assert.equal(providerHeldUntil(w.s.db, w.m.machine_id, null, w.c.now), undefined);
+  assert.equal(heldUntil(w.s.db, w.m.machine_id, null, w.c.now), undefined);
   w.finish(a, limit(RESET + MIN, 'week')); w.finish(b, limit(RESET));
   const other = joinMachine(w.s.db, 'Other');
-  assert.equal(providerHeldUntil(w.s.db, w.m.machine_id, null, w.c.now), RESET + MIN);
-  assert.equal(providerHeldUntil(w.s.db, w.m.machine_id, 'claude-code', w.c.now), undefined);
-  assert.equal(providerHeldUntil(w.s.db, other.machine_id, null, w.c.now), undefined);
-  assert.equal(providerHeldUntil(w.s.db, w.m.machine_id, null, RESET + MIN), undefined, 'free at the reset time itself');
+  assert.equal(heldUntil(w.s.db, w.m.machine_id, null, w.c.now), RESET + MIN);
+  assert.equal(heldUntil(w.s.db, w.m.machine_id, 'claude-code', w.c.now), undefined);
+  assert.equal(heldUntil(w.s.db, other.machine_id, null, w.c.now), undefined);
+  assert.equal(heldUntil(w.s.db, w.m.machine_id, null, RESET + MIN), undefined, 'free at the reset time itself');
 });
 
 test('queued reviews stay queued until the reset and are then handed out; test runs and merges go on', (t) => {
