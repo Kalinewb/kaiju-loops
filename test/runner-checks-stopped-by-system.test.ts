@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { registryOf } from '../runner/adapters/index.ts';
 import { fakeAdapter } from '../runner/adapters/fake.ts';
@@ -25,6 +25,7 @@ function folder(t: test.TestContext) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8' }).trim();
 const run = (cwd: string, checks: CheckSpec[], extra: Partial<RunChecksOptions> = {}) => runChecks(checks, { cwd, sandbox: unsandboxed, timeoutS: 20, rerun: true, ...extra });
 /** How often a command that starts with `echo x >> runs` ran. */
 const runsOf = (dir: string) => readFileSync(join(dir, 'runs'), 'utf8').split('\n').filter(Boolean).length;
@@ -40,13 +41,19 @@ const endsWith = (code: number): CheckSandbox => async (cwd) => {
 for (const [signal, code, detail] of [['9', 137, OUT_OF_MEMORY], ['15', 143, ASKED_TO_STOP]] as const) {
   test(`a test program stopped inside the shell with signal ${signal} could not run, and runs once`, async (t) => {
     const dir = folder(t); const cache = folder(t);
-    execFileSync('git', ['init', '-q'], { cwd: dir });
+    // A committed, clean tree, so a pass could be kept. The file that counts the runs is ignored.
+    git(dir, 'init', '-q'); writeFileSync(join(dir, '.gitignore'), 'runs\n');
+    git(dir, 'add', '.gitignore'); git(dir, 'commit', '-qm', 'first');
+    const kept = { cacheDir: cache, treeSha: git(dir, 'rev-parse', 'HEAD^{tree}') };
     const cmd = `echo x >> runs; sh -c 'kill -${signal} $$'; exit $?`;
-    const r = await run(dir, [{ cmd, expect: 'exit0' }], { cacheDir: cache, treeSha: 'tree1' });
+    const r = await run(dir, [{ cmd, expect: 'exit0' }], kept);
     assert.deepEqual(r.result, { outcome: 'could_not_run', detail: detail(cmd) });
     assert.equal(r.runs[0].report.exit, code); assert.equal(r.runs[0].report.ok, false);
     assert.equal(runsOf(dir), 1);
     assert.deepEqual(readdirSync(cache), []);
+    // The control: in the same setup a command that passes does leave an entry.
+    assert.deepEqual((await run(dir, [{ cmd: 'true', expect: 'exit0' }], kept)).result, { outcome: 'passed' });
+    assert.equal(readdirSync(cache).length, 1);
   });
 
   test(`a sandbox program that ends with ${code} itself could not run`, async (t) => {
@@ -78,9 +85,8 @@ test('contains: that was met passes with exit 137, and one that was not met coul
 
 test('a command that moved the commit and was then stopped is a failure', async (t) => {
   const dir = folder(t);
-  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, encoding: 'utf8' });
-  git('init', '-q'); git('commit', '--allow-empty', '-qm', 'first');
-  const head = git('rev-parse', 'HEAD').trim();
+  git(dir, 'init', '-q'); git(dir, 'commit', '--allow-empty', '-qm', 'first');
+  const head = git(dir, 'rev-parse', 'HEAD');
   const r = await run(dir, [{ cmd: 'git -c user.name=t -c user.email=t@example.com commit --allow-empty -qm second; exit 137', expect: 'exit0' }], { expectedCommit: head });
   assert.equal(r.result.outcome, 'failed');
   assert.match(r.result.failed!.output_tail, /moved the commit/);
