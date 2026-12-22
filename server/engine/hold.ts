@@ -12,8 +12,14 @@ export const RETRY_AFTER_MS = 5 * 60_000;
 
 /** Work that may not start before `until` (epoch ms), and the wait to show meanwhile. */
 export interface Hold { until: number; phase: PhaseSpec }
-/** A hold on every build, review and triage run of one provider (the limit belongs to the provider, not the role). null is the machine's default provider. */
-export interface ProviderHold extends Hold { provider: string | null }
+/** Whose plan a piece of work runs on: the provider's kind (null is the machine's default) and, when the person tells it, which provider of that kind. */
+export interface WorkProvider { id: string | null; kind: string | null }
+/**
+ * A hold on every build, review, lead, triage and split run of one provider (the limit belongs to the provider, not the
+ * role). `provider` is the kind, null for the machine's default; `providerId` is null when the limited job does not tell
+ * which provider of the kind it ran on, and then the hold is for all of them.
+ */
+export interface ProviderHold extends Hold { provider: string | null; providerId: string | null }
 
 
 /** A reset time that had already passed when the limit was hit says nothing, so it counts as none given. */
@@ -31,17 +37,47 @@ export function retryHold(endedAt: number): Hold {
 
 const later = <T extends Hold>(a: T | undefined, b: T | undefined): T | undefined => (a && b ? (b.until > a.until ? b : a) : a ?? b);
 
-/** The providers this machine may not use at `now`: for each, the limit that lifts last. */
+/** The provider a person works with: no id and no kind for nobody, or for a person with no provider of their own. */
+export function personProvider(db: DatabaseSync, personId: string | null | undefined): WorkProvider {
+  const p = db.prepare('SELECT v.id, v.kind FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(personId ?? null) as { id: string; kind: string } | undefined;
+  return { id: p?.id ?? null, kind: p?.kind ?? null };
+}
+
+/** The provider of work that names a kind and is for this person: theirs, when it is of that kind; else no particular one. */
+export function providerOfWork(db: DatabaseSync, personId: string | null | undefined, kind: string | null): WorkProvider {
+  const own = personProvider(db, personId);
+  return { id: own.kind === kind ? own.id : null, kind };
+}
+
+/**
+ * The providers this machine may not use at `now`: for each, the limit that lifts last. The provider of a limited job is
+ * that of the person it was for: the one its payload names, else the one of its attempt.
+ */
 export function providerHolds(db: DatabaseSync, machineId: string, now: number): ProviderHold[] {
-  const rows = db.prepare(`SELECT json_extract(payload,'$.role.provider_kind') AS provider, ended_at, json_extract(result,'$.limit.resets_at') AS resets_at, json_extract(result,'$.limit.window') AS window
-    FROM jobs WHERE state='done' AND machine_id=? AND kind IN ('build','review','role') AND json_extract(result,'$.outcome')='limit' ORDER BY ended_at, id`)
-    .all(machineId) as { provider: string | null; ended_at: number; resets_at: number | null; window: string | null }[];
-  const holds = new Map<string | null, ProviderHold>();
+  const rows = db.prepare(`SELECT json_extract(j.payload,'$.role.provider_kind') AS provider, COALESCE(json_extract(j.payload,'$.person_id'), a.person_id) AS person_id,
+      j.ended_at, json_extract(j.result,'$.limit.resets_at') AS resets_at, json_extract(j.result,'$.limit.window') AS window
+    FROM jobs j LEFT JOIN attempts a ON a.id = j.attempt_id
+    WHERE j.state='done' AND j.machine_id=? AND j.kind IN ('build','review','role') AND json_extract(j.result,'$.outcome')='limit' ORDER BY j.ended_at, j.id`)
+    .all(machineId) as { provider: string | null; person_id: string | null; ended_at: number; resets_at: number | null; window: string | null }[];
+  const holds = new Map<string, ProviderHold>();
   for (const r of rows) {
-    const hold = { provider: r.provider, ...limitHold(r.ended_at, r.resets_at, r.window) };
-    if (hold.until > now) holds.set(r.provider, later(holds.get(r.provider), hold)!);
+    const limit = limitHold(r.ended_at, r.resets_at, r.window);
+    if (limit.until <= now) continue;
+    const providerId = providerOfWork(db, r.person_id, r.provider).id;
+    const key = JSON.stringify([r.provider, providerId]);
+    holds.set(key, later(holds.get(key), { provider: r.provider, providerId, ...limit })!);
   }
   return [...holds.values()];
+}
+
+/**
+ * The longest hold on work of this provider. When the hold and the work both name a provider, it must be the same one;
+ * when either names none, the same kind is enough.
+ */
+export function providerHold(holds: ProviderHold[], work: WorkProvider): Hold | undefined {
+  return holds
+    .filter((h) => (h.providerId !== null && work.id !== null ? h.providerId === work.id : h.provider === work.kind))
+    .reduce<Hold | undefined>(later, undefined);
 }
 
 /** The hold the task's own latest attempt left behind, whichever provider or machine it would use next. */
@@ -57,12 +93,8 @@ function attemptHold(db: DatabaseSync, taskId: string): Hold | undefined {
 
 /** Why a ready task may not be claimed at `now`: its own last attempt, or its provider's limit, whichever lasts longer. */
 export function taskHold(db: DatabaseSync, task: { id: string; assignee_person_id: string | null }, providers: ProviderHold[], now: number): Hold | undefined {
-  let limit: Hold | undefined;
-  if (providers.length) {
-    // The same provider the build job's payload will name.
-    const person = db.prepare('SELECT v.kind FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(task.assignee_person_id) as { kind: string } | undefined;
-    limit = providers.find((h) => h.provider === (person?.kind ?? null));
-  }
+  // The same provider the build job's payload will name.
+  const limit = providers.length ? providerHold(providers, personProvider(db, task.assignee_person_id)) : undefined;
   const hold = later(limit, attemptHold(db, task.id));
   return hold && hold.until > now ? hold : undefined;
 }

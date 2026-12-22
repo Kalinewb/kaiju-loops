@@ -25,8 +25,8 @@ import { endLostBatches, takeBatch } from './batch-job.ts';
 import { takeDeploy } from './deploy-job.ts';
 import { finishDueLoops } from './finish-by.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { providerHolds, showsHold as showsLimitHold, taskHold } from './hold.ts';
-import type { Hold, ProviderHold } from './hold.ts';
+import { personProvider, providerHold, providerHolds, providerOfWork, showsHold as showsLimitHold, taskHold } from './hold.ts';
+import type { Hold, ProviderHold, WorkProvider } from './hold.ts';
 import { getJob, leaseJob, leaseNext, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
@@ -92,13 +92,17 @@ function localTime(ms: number, now: number): string {
 }
 
 /**
- * The latest figure of a window for a provider kind, or, for no kind, the highest of each provider's latest. Needs a reset
- * time. A sample provider's figures are made up (sample-runs.ts), so they never hold real work.
+ * The latest figure of a window for the work's provider. For work that names a kind but no provider, the latest of that
+ * kind; for no kind either, the highest of each provider's latest. Needs a reset time. A sample provider's figures are made
+ * up (sample-runs.ts), so they never hold real work.
  */
-function latestSample(db: DatabaseSync, kind: string | null, window: 'week' | 'five_hour'): { used_pct: number; resets_at: number } | undefined {
-  const row = kind !== null
+function latestSample(db: DatabaseSync, work: WorkProvider, window: 'week' | 'five_hour'): { used_pct: number; resets_at: number } | undefined {
+  const row = work.id !== null
+    ? db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s
+        WHERE s.provider_id=? AND s."window"=? AND s.provider_id NOT LIKE 'sample-%' ORDER BY s.at DESC, s.rowid DESC LIMIT 1`).get(work.id, window)
+    : work.kind !== null
     ? db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s JOIN providers p ON p.id = s.provider_id
-        WHERE p.kind=? AND s."window"=? AND p.id NOT LIKE 'sample-%' ORDER BY s.at DESC, s.rowid DESC LIMIT 1`).get(kind, window)
+        WHERE p.kind=? AND s."window"=? AND p.id NOT LIKE 'sample-%' ORDER BY s.at DESC, s.rowid DESC LIMIT 1`).get(work.kind, window)
     : db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s WHERE s."window"=? AND s.resets_at IS NOT NULL AND s.provider_id NOT LIKE 'sample-%'
         AND s.rowid = (SELECT x.rowid FROM limit_samples x WHERE x.provider_id = s.provider_id AND x."window"=? ORDER BY x.at DESC, x.rowid DESC LIMIT 1)
         ORDER BY s.used_pct DESC LIMIT 1`).get(window, window);
@@ -114,13 +118,13 @@ const isPaceMode = (goal: string): goal is PaceMode => (PACE_MODES as readonly s
  * for Steady and Leave room for me, the week for Make the week last. No figure, no reset time or a window that has ended
  * holds nothing. A loop that waits for the plan's own reset is shown as a usage limit.
  */
-function paceHold(ctx: EngineContext, projectId: string, kind: string | null): Hold | undefined {
+function paceHold(ctx: EngineContext, projectId: string, work: WorkProvider): Hold | undefined {
   const { db } = ctx;
   const now = ctx.now();
   const loop = db.prepare('SELECT goal, week_share FROM loops WHERE project_id=?').get(projectId) as { goal: string; week_share: number } | undefined;
   if (!loop) return undefined;
-  if (isPaceMode(loop.goal)) return modeHold(db, now, loop.goal, kind);
-  const sample = latestSample(db, kind, 'week');
+  if (isPaceMode(loop.goal)) return modeHold(db, now, loop.goal, work);
+  const sample = latestSample(db, work, 'week');
   if (!sample || now >= sample.resets_at) return undefined;
   const d = decidePace({ goal: loop.goal as 'fast' | 'steady', weekSharePct: loop.week_share, now, week: { startsAt: sample.resets_at - WEEK_MS, resetsAt: sample.resets_at }, usedPct: sample.used_pct });
   if (d.run || !d.cause) return undefined;
@@ -132,9 +136,9 @@ function paceHold(ctx: EngineContext, projectId: string, kind: string | null): H
 }
 
 /** The hold of a loop on one of the four pace modes. Provider limit holds are `holds`' business, so no limitHitUntil is passed. */
-function modeHold(db: DatabaseSync, now: number, mode: PaceMode, kind: string | null): Hold | undefined {
-  const w = latestSample(db, kind, 'week');
-  const f = latestSample(db, kind, 'five_hour');
+function modeHold(db: DatabaseSync, now: number, mode: PaceMode, work: WorkProvider): Hold | undefined {
+  const w = latestSample(db, work, 'week');
+  const f = latestSample(db, work, 'five_hour');
   const d = decidePaceMode({
     mode, now,
     ...(w && { week: { startsAt: w.resets_at - WEEK_MS, resetsAt: w.resets_at, usedPct: w.used_pct } }),
@@ -192,9 +196,11 @@ function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]
   const queued = db.prepare("SELECT * FROM jobs WHERE state='queued' AND machine_id=? AND kind='review' ORDER BY priority DESC, created_at ASC, id ASC").all(machineId) as unknown as JobRow[];
   let taken: JobRow | null = null;
   for (const job of queued) {
-    const { provider_kind } = (JSON.parse(job.payload) as ReviewPayload).role;
-    const hold = longer(holds.find((h) => h.provider === provider_kind), paceHold(ctx, job.project_id, provider_kind));
+    const payload = JSON.parse(job.payload) as ReviewPayload;
     const task = job.task_id ? getTask(db, job.task_id) : undefined;
+    // Who reviews: the person the job names; a review queued before reviews named one is for the task's assigned person.
+    const provider = providerOfWork(db, payload.person_id !== undefined ? payload.person_id : task?.assignee_person_id, payload.role.provider_kind);
+    const hold = longer(providerHold(holds, provider), paceHold(ctx, job.project_id, provider));
     const show = (spec: PhaseSpec) => { if (task?.stage === 'review') setPhase(db, task, spec, now, job.attempt_id); };
     if (hold) { show(hold.phase); if (job.task_id) held.add(job.task_id); }
     else if (!taken) {
@@ -251,8 +257,9 @@ function takeLead(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: Pr
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     if (!leadDue(db, loop.project_id, ctx.now())) continue;
-    const kind = personOfTemplate(db, loop.project_id, 'lead').role.provider_kind;
-    if (holds.some((h) => h.provider === kind) || paceHold(ctx, loop.project_id, kind)) continue;
+    const lead = personOfTemplate(db, loop.project_id, 'lead');
+    const provider = providerOfWork(db, lead.id, lead.role.provider_kind);
+    if (providerHold(holds, provider) || paceHold(ctx, loop.project_id, provider)) continue;
     const building = busyEngineers(db, loop.project_id, held, 'lead');
     if (building >= engineerLimit(ctx, loop, machine)) continue;
     const job = startLeadJob(ctx, ob, loop.project_id, machine.id);
@@ -272,8 +279,9 @@ function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: 
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     if (openTriageJobs(db, loop.project_id) > 0) continue;
-    const kind = pmPerson(db, loop.project_id).role.provider_kind;
-    if (holds.some((h) => h.provider === kind) || paceHold(ctx, loop.project_id, kind)) continue;
+    const pm = pmPerson(db, loop.project_id);
+    const provider = providerOfWork(db, pm.id, pm.role.provider_kind);
+    if (providerHold(holds, provider) || paceHold(ctx, loop.project_id, provider)) continue;
     const building = busyEngineers(db, loop.project_id, held, 'triage');
     if (building >= engineerLimit(ctx, loop, machine)) continue;
     const task = nextTriageTask(db, loop.project_id, ctx.now());
@@ -294,8 +302,9 @@ function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     if (openSplitJobs(db, loop.project_id) > 0) continue;
-    const kind = pmPerson(db, loop.project_id).role.provider_kind;
-    if (holds.some((h) => h.provider === kind) || paceHold(ctx, loop.project_id, kind)) continue;
+    const pm = pmPerson(db, loop.project_id);
+    const provider = providerOfWork(db, pm.id, pm.role.provider_kind);
+    if (providerHold(holds, provider) || paceHold(ctx, loop.project_id, provider)) continue;
     const building = busyEngineers(db, loop.project_id, held, 'split');
     if (building >= engineerLimit(ctx, loop, machine)) continue;
     const task = nextSplitTask(db, loop.project_id, ctx.now());
@@ -332,8 +341,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
       // The hold is judged for the person who will really build it: the one the rules of "Who gets what" pick (a read only),
       // or the task's own person when they pick nobody. Else a task sent to a held provider would start a build that must fail.
       const personId = chooseAssignee(db, t)?.person.id ?? t.assignee_person_id;
-      const person = personId ? db.prepare('SELECT v.kind FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(personId) as { kind: string } | undefined : undefined;
-      const hold = longer(taskHold(db, { id: t.id, assignee_person_id: personId }, holds, ctx.now()), paceHold(ctx, t.project_id, person?.kind ?? null));
+      const hold = longer(taskHold(db, { id: t.id, assignee_person_id: personId }, holds, ctx.now()), paceHold(ctx, t.project_id, personProvider(db, personId)));
       const reader = hold ? undefined : readerHold(db, machine.id, personId);
       if (hold) setPhase(db, t, hold.phase, ctx.now());
       else if (reader) setPhase(db, t, reader, ctx.now());
