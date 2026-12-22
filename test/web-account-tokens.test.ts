@@ -157,6 +157,13 @@ test('the new token is gone after folding and unfolding, and after making anothe
   await makeOne(m);
   m.net.on('POST /api/tokens', () => json(429, { error: 'Not now.' }));
   await makeOne(m, 'Another');
+  assert.deepEqual(alerts(m), ['Not now.']);
+  assert.equal(props(tokenField(m)).value, SECRET, 'a refused attempt keeps the token not yet copied');
+
+  const NEXT = 'vmt_A_SECOND_TOKEN_9876543210';
+  m.net.on('POST /api/tokens', () => json(201, { id: 't10', token: NEXT, scope: 'read' }));
+  await makeOne(m, 'Another');
+  assert.equal(props(tokenField(m)).value, NEXT);
   assert.equal(page(m).includes(SECRET), false);
 });
 

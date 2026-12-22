@@ -73,13 +73,14 @@ function Unfolded({ onRemoved }: { onRemoved: () => void }) {
         </Paged>
       ))}
       {refused && <p role="alert" className="text-bad">{refused}</p>}
-      <MakeToken onMaking={() => setMade(null)} onMade={setMade} />
+      {/* Only a newly made token replaces the one shown: a refused or failed attempt must not lose it. */}
+      <MakeToken onMade={setMade} />
       {made && <NewToken key={made.id} token={made.token} />}
     </div>
   );
 }
 
-function MakeToken({ onMaking, onMade }: { onMaking: () => void; onMade: (made: { id: string; token: string }) => void }) {
+function MakeToken({ onMade }: { onMade: (made: { id: string; token: string }) => void }) {
   const [name, setName] = useState('');
   const [level, setLevel] = useState<TokenLevel>('read');
   const [refused, setRefused] = useState<string | null>(null);
@@ -89,7 +90,7 @@ function MakeToken({ onMaking, onMade }: { onMaking: () => void; onMade: (made: 
   function make(e: FormEvent) {
     e.preventDefault();
     void once(async () => {
-      setRefused(null); onMaking();
+      setRefused(null);
       try {
         const { id, token } = await api.makeToken(name, level);
         setName(''); setLevel('read');
