@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { redact } from '../process.ts';
 import type { Placed } from '../sandbox.ts';
 import type { Access, LimitSeen, ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Spawner, Usage } from './types.ts';
@@ -397,8 +397,10 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
     let ended: Ended;
     try {
       // Next to the working folder, not in the temporary folder: the runner's sandbox gives a run a private /tmp, where
-      // the file would not be seen. The run may not write here either.
-      folder = mkdtempSync(join(dirname(resolve(r.cwd)), '.claude-run-'));
+      // the file would not be seen. The run may not write here either. The sandbox shows a run only what carries the name
+      // of its working folder (runner/run-sandbox.ts).
+      const cwd = resolve(r.cwd);
+      folder = mkdtempSync(join(dirname(cwd), `.claude-run-${basename(cwd)}-`));
       const settingsFile = join(folder, 'settings.json');
       writeFileSync(settingsFile, JSON.stringify(settingsFor(r.access, r.cwd), null, 2), { mode: 0o600 });
       // A prompt that starts with a dash would be read as a flag.

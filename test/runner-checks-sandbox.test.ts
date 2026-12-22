@@ -214,7 +214,7 @@ test('an AI run sees its own clone and worktree, and no other worktree, clone or
     const { options, calls } = w.fake(false);
     const { spawn } = await spawnerForRun({ cwd: w.wt.dir, runnerHome: w.home, access: { mode, writable: [], tools: ['read'], network: false }, secretFiles: [w.token], signIn: [], options });
     // What an adapter writes for the run, after the sandbox is set up.
-    const settings = join(mkdtempSync(join(dirname(w.wt.dir), '.run-')), 'settings.json');
+    const settings = join(mkdtempSync(join(dirname(w.wt.dir), '.run-N-1-a1-')), 'settings.json');
     writeFileSync(settings, '{}');
     await new Promise((done) => spawn('provider', [], { cwd: w.wt.dir, stdio: 'ignore' }).on('close', done));
     const { args } = calls().at(-1)!;

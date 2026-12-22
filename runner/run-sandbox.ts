@@ -8,8 +8,8 @@
 //
 // The runner's folders hold other projects' clones and files, and the server's data folder can be on the same computer.
 // They are all hidden, and only what the run or check works on is put back.
-import { mkdirSync, readdirSync, realpathSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Access, Spawner } from './adapters/types.ts';
 import type { InstallSpec } from '../shared/runner-api.ts';
@@ -58,10 +58,18 @@ async function gitFolders(cwd: string): Promise<{ worktree: string; clone: strin
 }
 
 /**
- * The files and folders beside a worktree whose names start with a dot. An adapter writes the settings file of its run in
- * one; no worktree has such a name (safeName in runner/git.ts), so no other task's files come with them.
+ * The files and folders beside a worktree that are this run's own: the name starts with a dot and holds the worktree's
+ * folder name between '-' marks. An adapter writes the settings file of its run in one. No worktree has a name that starts
+ * with a dot (safeName in runner/git.ts), and other runs' folders are left out. One that is gone by now is left out too:
+ * bwrap cannot bind a path that is not there.
  */
-const beside = (worktree: string) => readdirSync(dirname(worktree)).filter((name) => name.startsWith('.')).map((name) => join(dirname(worktree), name));
+function beside(worktree: string): string[] {
+  const own = `-${basename(worktree)}-`;
+  return readdirSync(dirname(worktree))
+    .filter((name) => name.startsWith('.') && name.includes(own))
+    .map((name) => join(dirname(worktree), name))
+    .filter((path) => existsSync(path));
+}
 
 /** The Spawner for one run, and the status of the check that chose it. Throws a SandboxError when the run may not start on this machine. */
 export async function spawnerForRun({ cwd, runnerHome, access, secretFiles, serverData, signIn, options = {} }: RunSandbox): Promise<{ spawn: Spawner; status: SandboxStatus }> {
