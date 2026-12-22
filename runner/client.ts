@@ -2,12 +2,14 @@
 // runner away for a while or fails on a report, what a job reports (events, log, finish) is kept in `spool/<job>.jsonl`
 // and sent again, in order, before anything newer from that job. How long the server has failed on each report, and how
 // far a job's log was shifted, are kept in `spool/state.json`, so that a restart of the runner does not forget them. A kept
-// file that cannot be written again (no space left) stays as it was, and never stops a live report.
+// file that cannot be written again (no space left) stays as it was, and never stops a live report. A kept file that cannot
+// be read is skipped and left as it is, and fails for itself only: the other reports are sent, and the runner can still
+// say hello. A job's events are sent in batches the server takes.
 // The token is only ever sent as a header; it is never written to the spool or to a log.
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_LOG_CHUNK } from '../shared/runner-api.ts';
+import { MAX_EVENTS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
 import { words } from '../shared/words.ts';
 import type {
   ClaimRequest, ClaimResponse, EventsResponse, FinishRequest, FinishResponse, HeartbeatResponse, HelloRequest, HelloResponse, JoinRequest, JoinResponse, LogResponse, RunnerEvent,
@@ -68,7 +70,10 @@ function gapSize(e: unknown, offset: number): number | null {
   return typeof size === 'number' && Number.isInteger(size) && size >= 0 && size < offset ? size : null;
 }
 
-/** How a flush ended: all sent, held up only by reports the server failed on, or stopped because it takes nothing now. */
+/**
+ * How a flush ended: all sent; held up only by reports the server failed on or by files that cannot be read; or stopped
+ * because the server takes nothing now.
+ */
 type Flushed = 'sent' | 'held' | 'stopped';
 
 /** Where the note about lost log text stands on the server, and how far the server's offsets are from the runner's own. */
@@ -83,6 +88,30 @@ function isKeptState(v: unknown): v is KeptState {
     && Object.values(v.lost).every((l) => isObject(l) && Number.isInteger(l.noteAt) && Number.isInteger(l.shift));
 }
 const linesOf = (file: string) => readFileSync(file, 'utf8').split('\n').filter(Boolean);
+
+/**
+ * The events in order, in lists of at most MAX_EVENTS whose request body is at most MAX_LOG_CHUNK bytes. An event that is
+ * larger than that by itself is a list of its own.
+ */
+function batchesOf(events: RunnerEvent[]): RunnerEvent[][] {
+  const empty = Buffer.byteLength(JSON.stringify({ events: [] }));
+  const batches: RunnerEvent[][] = [];
+  let batch: RunnerEvent[] = [];
+  let size = empty;
+  for (const event of events) {
+    const bytes = Buffer.byteLength(JSON.stringify(event));
+    // The 1 is the comma before an event that is not the first of its list.
+    if (batch.length && (batch.length === MAX_EVENTS || size + 1 + bytes > MAX_LOG_CHUNK)) {
+      batches.push(batch);
+      batch = [];
+      size = empty;
+    }
+    size += (batch.length ? 1 : 0) + bytes;
+    batch.push(event);
+  }
+  if (batch.length) batches.push(batch);
+  return batches;
+}
 
 /** The report a kept line holds, or null when it cannot be used: cut short, not JSON, or not a report with all its op needs. */
 function readLine(line: string): Spooled | null {
@@ -137,6 +166,8 @@ export class RunnerClient {
   private dealt = new Map<string, number>();
   /** Jobs that ended by a live finish while their file still held such lines: their shift waits until those are gone. */
   private ended = new Set<string>();
+  /** The kept files that could not be read when last tried, so that each is said once and not on every flush. */
+  private unreadable = new Set<string>();
 
   constructor(o: ClientOptions) {
     this.base = o.baseUrl.replace(/\/+$/, '');
@@ -179,8 +210,19 @@ export class RunnerClient {
 
   // ---------- what a job reports: sent now, or kept when the server is away ----------
 
-  events(job: string, events: RunnerEvent[]): Promise<void> {
-    return events.length ? this.report({ op: 'events', job, events }) : Promise.resolve();
+  /**
+   * Sends a job's events in batches the server takes (see `batchesOf`), in order; each is sent, or kept in the spool. A
+   * batch the server refuses for good does not stop the ones after it: all are tried, then the first refusal is thrown.
+   */
+  async events(job: string, events: RunnerEvent[]): Promise<void> {
+    let refused: unknown;
+    for (const batch of batchesOf(events)) {
+      try { await this.report({ op: 'events', job, events: batch }); } catch (e) {
+        if (troubleOf(e) !== 'refused') throw e;
+        refused ??= e;
+      }
+    }
+    if (refused) throw refused;
   }
   /**
    * Sends log text in pieces of at most MAX_LOG_CHUNK bytes, in order, and returns how many bytes were taken: sent, or kept in the spool.
@@ -244,14 +286,15 @@ export class RunnerClient {
   /**
    * Sends one report, or keeps it in the spool when the server cannot take it now. Anything already waiting goes first,
    * so the server hears each job in order. The report waits behind the spool when the server takes nothing now, or when
-   * reports of its own job still wait there; another job's failing report does not hold it up. Throws only when the
-   * server refuses the report for good, or when it can neither be sent nor kept.
+   * reports of its own job still wait there; another job's failing report does not hold it up. When the job's own kept file
+   * cannot be read, the report is sent live. Throws only when the server refuses the report for good, or when it can neither
+   * be sent nor kept.
    */
   private async report(item: Spooled): Promise<void> {
     if (this.spoolFiles().length) {
       const flushed = await this.flushOnce();
       const own = this.file(item.job);
-      if (flushed === 'stopped' || (existsSync(own) && this.waitingIn(own).length)) { this.keep(item); return; }
+      if (flushed === 'stopped' || (existsSync(own) && this.waitingIn(own)?.length)) { this.keep(item); return; }
     }
     try { await this.send(item); } catch (e) {
       const trouble = troubleOf(e);
@@ -285,9 +328,13 @@ export class RunnerClient {
     this.lostText.set(job, lost);
     this.writeState();
   }
-  /** The server took or refused the job's live finish. Its shift stays while its file holds lines a restart would send again. */
+  /**
+   * The server took or refused the job's live finish. Its shift stays while its file holds lines a restart would send again,
+   * or cannot be read, so that it may hold lines still to send.
+   */
   private jobEnded(job: string) {
-    if (this.dealt.has(this.file(job))) this.ended.add(job);
+    const file = this.file(job);
+    if (this.dealt.has(file) || this.unreadable.has(file)) this.ended.add(job);
     else this.forgetShifts([job]);
   }
   /** Nothing more of these jobs' logs will be sent. */
@@ -299,8 +346,8 @@ export class RunnerClient {
   private stateFile() { return join(this.spoolDir, 'state.json'); }
   /**
    * Reads `state.json`, once, before the first use of what it holds. A client without a spool folder (joining) has none.
-   * A time whose report no longer waits is left out, and a time in the future counts as now. A file that cannot be used
-   * counts as empty.
+   * A time whose report no longer waits is left out, and a time in the future counts as now. While a kept file cannot be
+   * read, every time stays: its report may be in that file. A `state.json` that cannot be used counts as empty.
    */
   private readState() {
     if (this.stateRead || !this.spoolDir) return;
@@ -312,12 +359,15 @@ export class RunnerClient {
     // The line never says what the file holds: an error from JSON.parse quotes it.
     if (!isKeptState(kept)) { console.error(`Could not use ${this.stateFile()}, so it counts as empty.`); return; }
     for (const [job, { noteAt, shift }] of Object.entries(kept.lost)) this.lostText.set(job, { noteAt, shift });
-    const waiting = new Set(this.spoolFiles().flatMap((file) => linesOf(file).map(fingerprint)));
+    const files = this.spoolFiles().map((file) => this.linesIn(file));
+    const allRead = files.every((lines) => lines !== null);
+    const waiting = new Set(files.flatMap((lines) => (lines ?? []).map(fingerprint)));
     const now = this.now();
     let changed = false;
     for (const [key, since] of Object.entries(kept.failing)) {
-      if (waiting.has(key)) this.failingSince.set(key, Math.min(since, now));
-      if (!waiting.has(key) || since > now) changed = true;
+      const stays = !allRead || waiting.has(key);
+      if (stays) this.failingSince.set(key, Math.min(since, now));
+      if (!stays || since > now) changed = true;
     }
     if (changed) this.writeState();
   }
@@ -344,30 +394,54 @@ export class RunnerClient {
     // after must not lose a kept report.
     appendFileSync(file, `${endsMidLine(file) ? '\n' : ''}${JSON.stringify(item)}\n`, { flush: true });
   }
+  /** The kept files, oldest first. One whose age cannot be read comes first; reading it then says what is wrong. */
   private spoolFiles(): string[] {
     if (!existsSync(this.spoolDir)) return [];
+    const changedAt = (file: string) => { try { return statSync(file).mtimeMs; } catch { return 0; } };
     return readdirSync(this.spoolDir).filter((f) => f.endsWith('.jsonl')).map((f) => join(this.spoolDir, f))
-      .sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs || a.localeCompare(b));
+      .sort((a, b) => changedAt(a) - changedAt(b) || a.localeCompare(b));
   }
-  /** The lines of a kept file that still wait: without those dealt with that could not be taken out. */
-  private waitingIn(file: string): string[] {
-    return linesOf(file).slice(this.dealt.get(file) ?? 0);
+  /**
+   * The lines of a kept file, or null when it cannot be read. That is said once, and again only after the file was read in
+   * between. A file that is no longer there holds no lines.
+   */
+  private linesIn(file: string): string[] | null {
+    try {
+      const lines = linesOf(file);
+      this.unreadable.delete(file);
+      return lines;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code ?? 'unknown error';
+      // A link to something that is missing also says ENOENT, but it is there, and what it points to may come back.
+      if (code === 'ENOENT' && !lstatSync(file, { throwIfNoEntry: false })) return [];
+      if (!this.unreadable.has(file)) {
+        this.unreadable.add(file);
+        // Only the file and the code: never what the file holds.
+        console.error(`Could not read ${file} (${code}). It is left as it is for now.`);
+      }
+      return null;
+    }
   }
-  /** How many reports are waiting to be sent. */
+  /** The lines of a kept file that still wait: without those dealt with that could not be taken out. Null as for `linesIn`. */
+  private waitingIn(file: string): string[] | null {
+    return this.linesIn(file)?.slice(this.dealt.get(file) ?? 0) ?? null;
+  }
+  /** How many reports are waiting to be sent, in the files that can be read. */
   pending(): number {
-    return this.spoolFiles().reduce((n, f) => n + this.waitingIn(f).length, 0);
+    return this.spoolFiles().reduce((n, f) => n + (this.waitingIn(f)?.length ?? 0), 0);
   }
 
   /**
    * The jobs whose result (the finish report) still waits to be sent. The runner keeps naming them to the server, so the
-   * server does not hand the work out again. A job is left out once the server has failed on one of its waiting reports for
-   * an hour: a report it can never take must not hold the task for the 24 hours until it is dropped.
+   * server does not hand the work out again. A file that cannot be read names no job. A job is left out once the server has
+   * failed on one of its waiting reports for an hour: a report it can never take must not hold the task for the 24 hours
+   * until it is dropped.
    */
   unfinished(): string[] {
     this.readState();
     const waiting = new Set<string>(), tooLong = new Set<string>();
     for (const file of this.spoolFiles()) {
-      for (const line of this.waitingIn(file)) {
+      for (const line of this.waitingIn(file) ?? []) {
         const item = readLine(line);
         if (!item) continue;
         // The id comes from the line: the file name is cleaned, so it may not be the id.
@@ -388,7 +462,8 @@ export class RunnerClient {
    * example one cut short by a full disk. Each drop prints one line, without the report's contents. A log
    * piece that would start past the end of the server's log is not dropped: a note takes the lost text's place and the
    * piece follows it (see `sendLog`). A file that cannot be written again is said, and the others are still sent (see
-   * `takeOut`). Returns true when everything it found was sent or dropped.
+   * `takeOut`). A file that cannot be read is skipped and does not hold up the others (see `linesIn`). Returns true when
+   * everything it found was sent or dropped, and no file was skipped.
    */
   flush(): Promise<boolean> {
     return this.flushOnce().then((flushed) => flushed === 'sent');
@@ -403,6 +478,7 @@ export class RunnerClient {
     let flushed: Flushed = 'sent';
     for (const file of this.spoolFiles()) {
       const lines = this.waitingIn(file);
+      if (!lines) { flushed = 'held'; continue; }
       // How many lines from the file's start are done with: those of an earlier flush that could not take them out too.
       let done = this.dealt.get(file) ?? 0;
       for (const line of lines) {
@@ -435,11 +511,12 @@ export class RunnerClient {
    * file is removed. The file is read again, because a report of the job may have been kept while the flush was sending:
    * that line waits for the next flush. Counting from the start is safe: only `keep()` adds lines, always at the end, and
    * only one flush runs at a time. Reading and writing are one synchronous step, so no line can come in between. When the
-   * file cannot be written it stays as it was, and `done` is remembered (see `dealt`). The shift of a finished job's log is
-   * forgotten only once the file no longer holds what came before its finish.
+   * file cannot be read again or written it stays as it was, and `done` is remembered (see `dealt`). The shift of a finished
+   * job's log is forgotten only once the file no longer holds what came before its finish.
    */
   private takeOut(file: string, done: number) {
-    const lines = linesOf(file);
+    const lines = this.linesIn(file);
+    if (!lines) { this.dealt.set(file, done); return; }
     const left = lines.slice(done);
     const tmp = `${file}.tmp`;
     try {

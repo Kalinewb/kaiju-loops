@@ -5,7 +5,7 @@ import { jsonObject, recheckCaller } from '../http/errors.ts';
 import type { Env, PublicTools } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 import { isPrivateIp } from '../auth.ts';
-import { parseClaim, parseHeartbeat, parseHello, parseJoin } from '../../shared/runner-api.ts';
+import { MAX_EVENTS, parseClaim, parseHeartbeat, parseHello, parseJoin } from '../../shared/runner-api.ts';
 import type { ClaimResponse, EventsResponse, FinishRequest, HeartbeatResponse, LogResponse } from '../../shared/runner-api.ts';
 import { claimWork } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
@@ -71,7 +71,7 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.post('/api/runner/jobs/:id/events', async (c) => {
     const id = machine(c);
     const body = await jsonObject(c);
-    if (!Array.isArray(body.events) || body.events.length > 500) throw refusal(400, 'runner_events_bad_list');
+    if (!Array.isArray(body.events) || body.events.length > MAX_EVENTS) throw refusal(400, 'runner_events_bad_list');
     return c.json({ ok: true, stored: storeEvents(ctx, id, c.req.param('id'), body.events) } satisfies EventsResponse);
   });
 
