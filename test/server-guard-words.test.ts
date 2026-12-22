@@ -61,7 +61,7 @@ test('an operate token on the access tokens is refused and names the full level'
   const operate = await s.makeToken('operate');
   const r = await s.withToken(operate, 'POST', '/api/tokens', { name: 'x', scope: 'read' });
   assert.equal(r.status, 403);
-  assert.ok(r.json.error.includes('Changing the password, access tokens, backups and settings need a "full" token.'), r.json.error);
+  assert.ok(r.json.error.includes('Changing the password, access tokens, backups, settings and AI providers needs a "full" token.'), r.json.error);
   assert.equal(r.json.needs_scope, 'full');
   assert.equal(r.json.token_scope, 'operate');
 });

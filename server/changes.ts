@@ -30,6 +30,8 @@ export interface Undoable {
   write(db: DatabaseSync, rowId: string, row: Row | null): void;
   /** The screens to tell, after an undo, that something changed. */
   topic?: StreamMessage['topic'];
+  /** Set when making these changes takes more than an "operate" token: taking one back or redoing it takes the same. */
+  needs?: 'full';
 }
 
 const tables = new Map<string, Undoable>();
@@ -66,18 +68,26 @@ const parse = (s: string | null): Row | null => (s === null ? null : JSON.parse(
 /**
  * Puts the row back as it was before the change. Refuses, in plain words, when the change was already undone or
  * the row has changed since (undoing it then would lose the newer change). Returns the id of the new log line.
+ * `scope` is the level of whoever asks over the API (`owner` for a login): a table that needs a full token refuses any
+ * other level. Calls from inside the server give no scope. The log never holds it.
  */
-export function undo(db: DatabaseSync, changeId: string, by: { actor: string; via: string } = { actor: 'owner', via: 'login' }): { changeId: string; table: string } {
+export function undo(db: DatabaseSync, changeId: string, by: { actor: string; via: string; scope?: string } = { actor: 'owner', via: 'login' }): { changeId: string; table: string } {
+  const { scope, ...who } = by;
   return transaction(db, () => {
     const c = db.prepare('SELECT * FROM changes WHERE id=?').get(changeId) as ChangeRow | undefined;
     if (!c) throw refusal(404, 'undo_not_found');
-    if (c.undone_by) throw refusal(409, 'undo_already', { table: c.table_name });
     const how = tables.get(c.table_name);
+    if (how?.needs === 'full' && scope !== undefined && scope !== 'owner' && scope !== 'full') {
+      const no = refusal(403, 'undo_needs_full', { table: c.table_name });
+      no.extra = { ...no.extra, needs_scope: 'full', token_scope: scope }; // the two fields the guard sends
+      throw no;
+    }
+    if (c.undone_by) throw refusal(409, 'undo_already', { table: c.table_name });
     if (!how) throw refusal(409, 'undo_unknown_table', { table: c.table_name });
     const before = parse(c.before), after = parse(c.after);
     if (!same(how.read(db, c.row_id, after), after)) throw refusal(409, 'undo_changed_since', { table: c.table_name });
     how.write(db, c.row_id, before);
-    const next = record(db, { ...by, table: c.table_name, rowId: c.row_id, before: after, after: before });
+    const next = record(db, { ...who, table: c.table_name, rowId: c.row_id, before: after, after: before });
     db.prepare('UPDATE changes SET undone_by=? WHERE id=?').run(next, c.id);
     return { changeId: next, table: c.table_name };
   });

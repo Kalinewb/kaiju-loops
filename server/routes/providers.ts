@@ -42,6 +42,7 @@ const addressTaken = (db: DatabaseSync, address: string): boolean => !!db.prepar
 // Only adding is recorded, so a write either removes the row or puts a removed one back.
 registerUndoable('providers', {
   topic: 'loops',
+  needs: 'full', // like adding one: see /api/providers/connect in auth.ts
   read: readProvider,
   write(db, id, row) {
     if (row && addressTaken(db, String(row.base_url))) throw refusal(409, 'restore_newer_work');

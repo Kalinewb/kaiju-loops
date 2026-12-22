@@ -85,7 +85,7 @@ function refusal(scope: string, method: string, path: string): string {
   const what = need === 'runner' ? 'This address is for machines that run jobs, and only a machine\'s own token can use it.'
     : need === 'operate' ? 'Changing things needs an "operate" token.'
     : need === 'read' ? 'Looking at things needs a "read" token.'
-    : 'Changing the password, access tokens, backups and settings need a "full" token.';
+    : 'Changing the password, access tokens, backups, settings and AI providers needs a "full" token.';
   return `This token cannot do that. It has the "${scope}" power level and this needs "${need}". ${what} You can make a stronger token in the app, or do it in the app yourself.`;
 }
 

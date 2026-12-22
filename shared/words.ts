@@ -690,6 +690,7 @@ const T = {
   machine_test_slots_invalid: { tech: () => 'machine change refused: test_slots must be a whole number from 0 to 16', plain: () => 'Test runs at once must be a whole number from 0 to 16. Nothing was changed.' },
   machine_change_empty: { tech: () => 'machine change refused: the body has none of name, engineer_slots, test_slots', plain: () => 'There was nothing to change. Send a new name or a number of tasks at once. Nothing was changed.' },
   undo_unknown_table: { tech: (p) => `undo refused: ${text(p.table, 'unknown')} is not registered as undoable`, plain: () => 'This kind of change cannot be undone, so nothing was changed.' },
+  undo_needs_full: { tech: (p) => `undo refused: a change of ${text(p.table, 'unknown')} needs a full token`, plain: () => 'This token cannot undo that. Adding or removing an AI provider needs a "full" token, or you in the app. Nothing was changed.' },
   // The Plan's routes refused a change. Nothing was changed in any of these.
   plan_no_goal: { tech: () => 'plan refused: the goal does not exist or is no longer open', plain: () => 'This goal is no longer on the plan. Nothing was changed.' },
   plan_no_idea: { tech: () => 'plan refused: the idea does not exist', plain: () => 'This idea is no longer there. Nothing was changed.' },

@@ -82,7 +82,7 @@ export function createApp(o: AppOptions) {
   });
   app.get('/api/stream', streamHandler(hub));
   app.post('/api/undo/:changeId', (c) => {
-    const done = undo(db, c.req.param('changeId'), { actor: c.get('actor'), via: c.get('via') });
+    const done = undo(db, c.req.param('changeId'), { actor: c.get('actor'), via: c.get('via'), scope: c.get('scope') });
     const topic = undoableTopic(done.table);
     if (topic) hub.publish({ topic });
     // The new line can itself be undone, which does it again.
