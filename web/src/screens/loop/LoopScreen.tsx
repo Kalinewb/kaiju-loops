@@ -24,6 +24,7 @@ import { RuleForm } from './RuleForm.tsx';
 import type { RuleBody, RuleFull } from './RuleForm.tsx';
 import { Rules } from './Rules.tsx';
 import type { RuleRow } from './Rules.tsx';
+import { StageRisk } from './StageRisk.tsx';
 
 // The server publishes `loops` whenever a rule changes.
 const TOPICS = ['loops'] as const;
@@ -125,6 +126,7 @@ export function LoopScreen() {
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
       <SetupViewSwitch />
       <LoopSettings project={project} />
+      <StageRisk project={project} />
       {(rules.error || !rows) && <LoadState error={rules.error} onRetry={rules.reload} />}
       {rows && <Rules rows={rows} onMove={move} onRemove={remove} onAdd={() => setForm('new')} onEdit={setForm} />}
       {rows && people.data && (form === 'new' || editing) && (
