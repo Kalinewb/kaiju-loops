@@ -12,6 +12,7 @@ import { parseExpect } from '../../../shared/runner-api.ts';
 import type { CheckSpec, ProjectStage } from '../../../shared/runner-api.ts';
 import { record } from '../../changes.ts';
 import { getTask, inTransaction, setPhase } from '../apply.ts';
+import type { TaskRow } from '../apply.ts';
 import type { EngineContext } from '../context.ts';
 import { insertEvent } from '../system-event.ts';
 import { storedChecks, storedList } from '../stored-list.ts';
@@ -36,6 +37,8 @@ export interface TriageAnswer {
   files: string[];
   /** The id of the goal the task serves; '' when it names none. */
   goal: string;
+  /** 'fix' or 'feature', only for a task from an idea of the owner; absent leaves the kind as it is. */
+  kind?: 'fix' | 'feature';
 }
 
 /** Every property is required and nothing else is allowed, as providers with strict structured output ask. */
@@ -58,8 +61,31 @@ export const PM_SCHEMA = object({
   goal: { type: 'string', description: 'The id of the goal this task serves, taken from the list of goals, or an empty text when it serves none. Never make an id up.' },
 });
 
+/** What an idea of the owner may also be called, so that a bug they report does not wait as a new feature. */
+const KINDS = ['fix', 'feature'] as const;
+
+/** The schema for an owner's idea in a project with a maintenance loop: PM_SCHEMA and the kind. */
+export const PM_KIND_SCHEMA = object({
+  ...PM_SCHEMA.properties,
+  kind: { type: 'string', enum: KINDS, description: 'fix: something that exists does not work as it should. feature: anything else.' },
+});
+
 const ANSWER_FIELDS = Object.keys(PM_SCHEMA.properties);
 const CHECK_FIELDS = ['cmd', 'expect'];
+
+/**
+ * Did the task come from an idea of the owner? Only such a task's kind may be set by the product manager. An idea that a
+ * feature designer added (roles/findings.ts) is not the owner's, and neither is what a tester or auditor found.
+ */
+function ownerIdea(db: DatabaseSync, task: Record<string, unknown>): boolean {
+  if (task.source !== 'idea' || typeof task.source_ref !== 'string') return false;
+  return db.prepare("SELECT 1 FROM ideas WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM changes WHERE table_name='found_idea' AND row_id=?1)").get(task.source_ref) !== undefined;
+}
+
+/** Is the product manager asked for the kind of this task? Only where it decides something: with a maintenance loop beside Build. */
+export function asksKind(db: DatabaseSync, task: TaskRow): boolean {
+  return ownerIdea(db, task) && db.prepare("SELECT 1 FROM loops WHERE project_id=? AND job='maintain'").get(task.project_id) !== undefined;
+}
 
 // ---------- the prompt ----------
 
@@ -97,6 +123,7 @@ export function buildTriagePrompt(db: DatabaseSync, taskId: string): string | nu
     '- Checks are commands that fail until the task is done and pass afterwards, each with expect "exit0" or "contains:<text>". A task without checks is refused.',
     '- Files are the paths or globs the change will touch. Two tasks that touch the same files are not built at once. Name at least one for "now".',
     '- Goal is the id of the goal the task serves, copied from the list of goals, or an empty text when it serves none. Never make an id up.',
+    ...(asksKind(db, task) ? ['- Kind is "fix" when something that exists does not work as it should, and "feature" for anything else. The owner sent this one.'] : []),
     '',
     `Project: ${JSON.stringify(project.name)}`,
     `How the project is checked: ${project.check_config}`,
@@ -208,11 +235,14 @@ function repoPath(v: unknown): string | null {
   return !path || path === '.' || /^[/~]/.test(path) || path.split('/').includes('..') ? null : path;
 }
 
-/** The allowed fields of an answer, what is wrong with them, and the names of everything else it held. */
-function readAnswer(raw: unknown): { answer: TriageAnswer | null; problems: string[]; ignored: string[] } {
+/**
+ * The allowed fields of an answer, what is wrong with them, and the names of everything else it held. `withKind` says that
+ * the task's kind may be set (ownerIdea); for any other task it is one of the things that are left out.
+ */
+function readAnswer(raw: unknown, withKind: boolean): { answer: TriageAnswer | null; problems: string[]; ignored: string[] } {
   if (!isObject(raw)) return { answer: null, problems: ['the answer is not a JSON object'], ignored: [] };
   const problems: string[] = [];
-  const ignored = Object.keys(raw).filter((k) => !ANSWER_FIELDS.includes(k));
+  const ignored = Object.keys(raw).filter((k) => !ANSWER_FIELDS.includes(k) && !(withKind && k === 'kind'));
   const pick = <T extends string>(field: string, list: readonly T[]): T => {
     const v = raw[field];
     if (!oneOf(list, v)) problems.push(`${field} must be one of ${list.join(', ')}`);
@@ -248,7 +278,10 @@ function readAnswer(raw: unknown): { answer: TriageAnswer | null; problems: stri
   if (raw.goal !== undefined && typeof raw.goal !== 'string') problems.push('goal must be a text');
   const goal = typeof raw.goal === 'string' ? raw.goal.trim() : '';
 
-  const answer = problems.length ? null : { decision, size, risk, priority, priority_reason: reason, checks, files, goal };
+  // Without a kind the task keeps the one it has.
+  const kind = withKind && raw.kind !== undefined && raw.kind !== '' ? pick('kind', KINDS) : undefined;
+
+  const answer = problems.length ? null : { decision, size, risk, priority, priority_reason: reason, checks, files, goal, kind };
   return { answer, problems, ignored };
 }
 
@@ -268,11 +301,11 @@ const listed = (names: string[]) => names.slice(0, 20).map((n) => n.slice(0, 60)
 export function applyTriage(ctx: EngineContext, taskId: string, raw: unknown, by: { personId?: string } = {}): TriageResult {
   return inTransaction(ctx, (ob): TriageResult => {
     const { db } = ctx;
-    const read = readAnswer(raw);
+    const before = getTask(db, taskId);
+    const read = readAnswer(raw, before !== undefined && ownerIdea(db, before));
     const ignoredNames = [...read.ignored];
     const refused = (code: TriageCode, detail?: string): TriageResult => ({ ok: false, ignored: listed(ignoredNames), ...triageWords(code, { detail }) });
 
-    const before = getTask(db, taskId);
     if (!before) return refused('triage_no_task', taskId);
     if (before.stage !== 'triage') return refused('triage_not_in_triage', before.stage);
     const a = read.answer;
@@ -305,11 +338,12 @@ export function applyTriage(ctx: EngineContext, taskId: string, raw: unknown, by
     const stage = limit ? 'held' : STAGE_FOR[a.decision];
     const why = triageWords('triage_priority', { priority: a.priority, decision: limit ? 'later' : a.decision, detail: a.priority_reason });
     db.prepare(`UPDATE tasks SET stage=?, stage_since=?, updated_at=?, size=?, risk=?, priority=?,
-        priority_reason_code=?, priority_reason_tech=?, priority_reason_plain=?, priority_reason_plain_by='template', checks=?, files=?, goal_id=?
+        priority_reason_code=?, priority_reason_tech=?, priority_reason_plain=?, priority_reason_plain_by='template', checks=?, files=?, goal_id=?,
+        kind=coalesce(?, kind)
       WHERE id=?`)
-      .run(stage, now, now, a.size, a.risk, a.priority, why.code, why.tech, why.plain, JSON.stringify(checks), JSON.stringify(files), goalId, taskId);
+      .run(stage, now, now, a.size, a.risk, a.priority, why.code, why.tech, why.plain, JSON.stringify(checks), JSON.stringify(files), goalId, a.kind ?? null, taskId);
 
-    const detail = `size ${a.size}, risk ${a.risk}, priority ${a.priority}, ${checks.length} check(s), ${files.length} planned file(s): ${a.priority_reason}`;
+    const detail = `${a.kind ? `kind ${a.kind}, ` : ''}size ${a.size}, risk ${a.risk}, priority ${a.priority}, ${checks.length} check(s), ${files.length} planned file(s): ${a.priority_reason}`;
     const text = limit ? triageWords('triage_too_big', { size: a.size, limit, detail }) : triageWords(`triage_${a.decision as 'now'}`, { detail });
     // Every wait has a cause: a queued task waits for its turn, and one set aside says so.
     setPhase(db, before, stage === 'ready' ? { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } } : null, now);

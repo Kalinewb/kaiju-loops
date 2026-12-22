@@ -25,7 +25,8 @@ import { createJob, getJob, leaseJob } from './jobs.ts';
 import { latestEndedJob, machineFailedInRow as sharedMachineFailedInRow, openJobs } from './machine-failed.ts';
 import type { JobRow } from './jobs.ts';
 import { jobPriority, modelFor } from './payload.ts';
-import { PM_SCHEMA, buildTriagePrompt, applyTriage, triageWords } from './roles/pm.ts';
+import { hasWorkLoop } from './project-loops.ts';
+import { PM_KIND_SCHEMA, PM_SCHEMA, asksKind, buildTriagePrompt, applyTriage, triageWords } from './roles/pm.ts';
 import type { TriageText } from './roles/pm.ts';
 import { PM_TEMPLATES } from './roles/split.ts';
 import { readSampleMarker } from './sample-projects.ts';
@@ -132,12 +133,15 @@ export function nextTriageTask(db: DatabaseSync, projectId: string, now: number,
 }
 
 /**
- * Are the project's ideas shaped although its loop is paused? Its setup is finished, its loop was started and is now
- * stopped or stopping, it has a computer, and it is not part of the sample data.
+ * Are the project's ideas shaped although it is paused? Paused means that no 'build' and no 'maintain' loop of it runs.
+ * Its setup is finished, a loop of it was started and is now stopped or stopping, it has a computer, and it is not part of
+ * the sample data. A maintenance loop that was never started does not count as one.
  */
 export function shapesWhilePaused(db: DatabaseSync, projectId: string): boolean {
-  const paused = db.prepare(`SELECT 1 FROM projects p JOIN loops l ON l.id=p.id
-    WHERE p.id=? AND p.setup_state='ready' AND p.machine_id IS NOT NULL AND l.state IN ('stopped','stopping')`).get(projectId) !== undefined;
+  const paused = db.prepare(`SELECT 1 FROM projects p JOIN loops l ON l.project_id=p.id
+    WHERE p.id=? AND p.setup_state='ready' AND p.machine_id IS NOT NULL AND NOT ${hasWorkLoop('p.id')}
+      AND (l.job='build' AND l.state IN ('stopped','stopping') OR l.job='maintain' AND (l.state='stopping' OR l.state='stopped' AND l.started_at IS NOT NULL))`)
+    .get(projectId) !== undefined;
   return paused && !readSampleMarker(db)?.projects.includes(projectId);
 }
 
@@ -172,7 +176,7 @@ export function startTriageJob(ctx: EngineContext, ob: Outbox, task: TaskRow, ma
   const instructions = personInstructions(db, pm.id);
   const payload: RolePayload = {
     kind: 'role', role_name: 'pm', person_id: pm.id, project, task: { id: task.id, title: task.title },
-    prompt, schema: PM_SCHEMA, role: pm.role, max_seconds: PM_MAX_SECONDS, max_usd: PM_MAX_USD,
+    prompt, schema: asksKind(db, task) ? PM_KIND_SCHEMA : PM_SCHEMA, role: pm.role, max_seconds: PM_MAX_SECONDS, max_usd: PM_MAX_USD,
     ...(instructions ? { instructions } : {}),
     ...(whilePaused ? { while_paused: true } : {}),
   };

@@ -27,6 +27,8 @@ export interface PaceModeInput {
   fiveHour?: Window;
   /** The provider said a limit was hit and lifts at this time (epoch ms). */
   limitHitUntil?: number;
+  /** The percent of the mode's line this loop may use: under 100 while the rest is kept for another loop. 'full' has no line. */
+  linePct?: number;
 }
 
 export type PaceModeDecision = PaceDecision & { window?: 'week' | 'five_hour' };
@@ -37,11 +39,11 @@ function known(w: Window | undefined, now: number): w is Window & { usedPct: num
 }
 
 export function decidePaceMode(input: PaceModeInput): PaceModeDecision {
-  const { mode, now, week, fiveHour, limitHitUntil } = input;
+  const { mode, now, week, fiveHour, limitHitUntil, linePct = 100 } = input;
   const full = mode === 'full';
   // The window this mode paces by, and the share of it that is the loop's.
   const pacing = mode === 'week' ? { name: 'week' as const, w: week } : { name: 'five_hour' as const, w: fiveHour };
-  const sharePct = mode === 'half' ? 50 : 100;
+  const sharePct = (mode === 'half' ? 50 : 100) * linePct / 100;
 
   let base: PaceModeDecision = {
     run: true, used: null, allowed: null,

@@ -15,6 +15,7 @@ import type { EngineContext } from './context.ts';
 import { Outbox } from './context.ts';
 import { createJob } from './jobs.ts';
 import { insertEvent } from './system-event.ts';
+import { WORK_JOBS, builtBySql } from './project-loops.ts';
 import { createFollowUpTasks } from './review-followups.ts';
 import { assessAttempt, buildPayload, countLessonsUsed, jobPriority } from './payload.ts';
 import { retryHold, reviewRunsFailed } from './hold.ts';
@@ -70,30 +71,38 @@ export function heldForOk(db: DatabaseSync, taskId: string): boolean {
 }
 
 /**
- * Has the project a task that was started and has not ended yet? A loop that is stopping waits for these. A sample project
- * that stands still (standsStill) has none to wait for, whatever its tasks say: no computer works on them, so they never end.
+ * Has this loop of the project a task that was started and has not ended yet? A loop that is stopping waits for its own. A
+ * sample project that stands still (standsStill) has none to wait for, whatever its tasks say: no computer works on them, so
+ * they never end.
  */
-export function hasStartedTask(db: DatabaseSync, projectId: string): boolean {
-  const found = db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND stage IN ('building','tests','review','merging') LIMIT 1").get(projectId) !== undefined;
+export function hasStartedTask(db: DatabaseSync, projectId: string, loopId: string): boolean {
+  const found = db.prepare(`SELECT 1 FROM tasks t WHERE t.project_id=? AND t.stage IN ('building','tests','review','merging') AND ${builtBySql('t')}=? LIMIT 1`)
+    .get(projectId, loopId) !== undefined;
   return found && !standsStill(db, projectId);
 }
 
 /**
- * A loop that is stopping becomes stopped once its project has no started task left. This is the engine's own move, so
- * it leaves no Undo line. Returns true when it wrote 'stopped'. Call inside the caller's transaction.
+ * A loop of the project that is stopping becomes stopped once it has no started task left; the project's other loops do not
+ * hold it. This is the engine's own move, so it leaves no Undo line. Returns true when it wrote 'stopped' for any loop. Call
+ * inside the caller's transaction.
  */
 export function settleStoppingLoop(db: DatabaseSync, projectId: string): boolean {
-  const loop = db.prepare('SELECT state, state_reason_code FROM loops WHERE id=?').get(projectId) as { state: string; state_reason_code: string | null } | undefined;
-  if (loop?.state !== 'stopping' || hasStartedTask(db, projectId)) return false;
-  // A loop that stopped because its Finish-by date came keeps that reason: only the state moves.
-  if (loop.state_reason_code === 'loop_finished') {
-    db.prepare("UPDATE loops SET state='stopped' WHERE id=?").run(projectId);
-    return true;
+  const stopping = db.prepare(`SELECT id, state_reason_code FROM loops WHERE project_id=? AND job IN ${WORK_JOBS} AND state='stopping'`)
+    .all(projectId) as { id: string; state_reason_code: string | null }[];
+  let settled = false;
+  for (const loop of stopping) {
+    if (hasStartedTask(db, projectId, loop.id)) continue;
+    settled = true;
+    // A loop that stopped because its Finish-by date came keeps that reason: only the state moves.
+    if (loop.state_reason_code === 'loop_finished') {
+      db.prepare("UPDATE loops SET state='stopped' WHERE id=?").run(loop.id);
+      continue;
+    }
+    const w = words('loop_stopped_owner');
+    db.prepare("UPDATE loops SET state='stopped', state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE id=?")
+      .run(w.code, w.tech, w.plain, loop.id);
   }
-  const w = words('loop_stopped_owner');
-  db.prepare("UPDATE loops SET state='stopped', state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE id=?")
-    .run(w.code, w.tech, w.plain, projectId);
-  return true;
+  return settled;
 }
 
 export function getTask(db: DatabaseSync, id: string): TaskRow | undefined {

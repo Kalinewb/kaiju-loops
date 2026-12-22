@@ -18,6 +18,7 @@ import type { WordCode, WordParams } from '../../shared/words.ts';
 import { redMainWords } from '../engine/batch.ts';
 import { localTime } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { WORK_JOBS, hasWorkLoop, taskLoopSql } from '../engine/project-loops.ts';
 import { checkDurations, median, queuedChecks } from '../engine/queue.ts';
 import { limitWait, loopStuckLimits } from '../engine/stuck-limits.ts';
 import { TRIAGE_JOBS } from '../engine/triage.ts';
@@ -37,10 +38,13 @@ type BoardStage = 'triage' | 'held' | 'dropped' | 'ready' | 'building' | 'tests'
 /** The columns that say how a task's loop and computer are doing; `p` is the project, `l` its loop and `m` its machine. */
 export const LOOP_FIELDS = `p.setup_state, l.state AS loop_state, l.engineers_max,
   l.state_reason_code AS loop_code, l.state_reason_tech AS loop_tech, l.state_reason_plain AS loop_plain,
+  ${hasWorkLoop('p.id')} AS others_run,
   m.name AS machine_name, m.state AS machine_state, m.last_seen_at AS machine_seen_at`;
 
 export interface LoopFields {
   setup_state: LoopRow['setup_state']; loop_state: string | null; engineers_max: number | null;
+  /** 1 when some loop of the project takes work, whichever loop this row's task is shown with. */
+  others_run: number;
   loop_code: string | null; loop_tech: string | null; loop_plain: string | null;
   machine_name: string | null; machine_state: string | null; machine_seen_at: number | null;
 }
@@ -74,7 +78,7 @@ const TASK_COLUMNS = `SELECT t.id, t.title, t.kind, t.stage, t.stage_since, t.pr
       ph.phase, ph.started_at AS phase_since, ph.cause_code, ph.cause_tech, ph.cause_plain,
       pe.name AS person_name, pe.template AS person_template, pe.model_tier AS person_tier,
       (SELECT max(n) FROM attempts WHERE task_id=t.id) AS attempt_n, a.fail_code, a.fail_tech, a.fail_plain
-    FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.id=t.project_id LEFT JOIN machines m ON m.id=p.machine_id LEFT JOIN goals g ON g.id=t.goal_id LEFT JOIN people pe ON pe.id=t.assignee_person_id
+    FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.id=${taskLoopSql('t')} LEFT JOIN machines m ON m.id=p.machine_id LEFT JOIN goals g ON g.id=t.goal_id LEFT JOIN people pe ON pe.id=t.assignee_person_id
       LEFT JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
       LEFT JOIN attempts a ON a.id=(SELECT id FROM attempts WHERE task_id=t.id AND ended_at IS NOT NULL ORDER BY n DESC LIMIT 1)`;
 
@@ -113,8 +117,10 @@ export function taskStatus(db: DatabaseSync, id: string, now: number): Words | n
  * Why a task whose loop is not running is not being taken: the loop's own reason (its recorded one, or the one for
  * stopping, being set up, or ready to start). Null when the loop is running. Now's cards and the answer to Ask use this one rule.
  */
-export function loopWhy(t: LoopFields): Words | null {
+export function loopWhy(t: LoopFields & { stage?: string }): Words | null {
   if (t.loop_state === 'running') return null;
+  // A ready task is shown with the loop that does not run although another one does: only a new feature can be.
+  if (t.stage === 'ready' && t.others_run) return say('waiting_build_loop');
   const w = reasonOf({ setup_state: t.setup_state, engineers_max: t.engineers_max, code: t.loop_code, tech: t.loop_tech, plain: t.loop_plain }, (t.loop_state ?? 'setting_up') as LoopState);
   return { tech: w.tech, plain: w.plain };
 }
@@ -143,7 +149,8 @@ const waitOf = (t: TaskRow): Words => causeOf(t) ?? say('waiting_start');
 function placesAhead(tasks: TaskRow[]): Map<string, number> {
   const seen = new Map<string, number>(), ahead = new Map<string, number>();
   for (const t of tasks) {
-    if (t.stage !== 'ready' || t.assignee_owner) continue;
+    // A new feature that waits for the Build loop, while another loop works, is in nobody's way.
+    if (t.stage !== 'ready' || t.assignee_owner || (t.loop_state !== 'running' && t.others_run)) continue;
     const n = seen.get(t.project_id) ?? 0;
     ahead.set(t.id, n); seen.set(t.project_id, n + 1);
   }
@@ -246,7 +253,10 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
   const ready = tasks.filter((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
   // One whose computer answers says more about what happens next than one whose computer is away.
   const next = ready.find((t) => t.machine_state !== 'asleep') ?? ready[0];
-  return next ? awayWhy(next, now) ?? waitOf(next) : startedAway(tasks, now) ?? say('idle_nothing_ready');
+  if (next) return awayWhy(next, now) ?? waitOf(next);
+  // Only new features are ready while the Build loop does not run: "nothing is ready" would not be true.
+  const features = tasks.some((t) => t.stage === 'ready' && t.loop_state !== 'running' && t.others_run && !t.assignee_owner);
+  return startedAway(tasks, now) ?? say(features ? 'waiting_build_loop' : 'idle_nothing_ready');
 }
 
 /**
@@ -278,7 +288,8 @@ function figures(db: DatabaseSync, tasks: TaskRow[], now: number, project: strin
   const atWork = atWorkOf(tasks);
   // Loops on one machine share its places. A machine that is away has none to give.
   const { engineers } = db.prepare(`SELECT coalesce(sum(n), 0) AS engineers FROM (SELECT min(sum(l.engineers_max), m.engineer_slots) AS n
-    FROM loops l JOIN projects p ON p.id=l.id JOIN machines m ON m.id=p.machine_id WHERE l.state='running' AND m.state <> 'asleep' AND (? IS NULL OR l.id=?) GROUP BY m.id)`).get(project, project) as { engineers: number };
+    FROM loops l JOIN projects p ON p.id=l.project_id JOIN machines m ON m.id=p.machine_id
+    WHERE l.job IN ${WORK_JOBS} AND l.state='running' AND m.state <> 'asleep' AND (? IS NULL OR p.id=?) GROUP BY m.id)`).get(project, project) as { engineers: number };
   const note = testNote(db, project);
   return {
     atWork, engineers, ...(note && { note }),

@@ -9,6 +9,7 @@ import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { readCheckConfig, withInstall } from './payload.ts';
 import { systemEventOnce } from './system-event.ts';
+import { hasWorkLoop } from './project-loops.ts';
 
 /** The most bisect jobs one red commit gets, in any state: a job that was lost is offered again, up to here. */
 const MAX_BISECT_JOBS = 3;
@@ -23,8 +24,8 @@ interface RedBatch { sha: string; from_sha: string | null; failures: string }
 export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string }): JobRow | null {
   const { db } = ctx;
   const now = ctx.now();
-  const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.check_config FROM projects p JOIN loops l ON l.id = p.id
-    WHERE l.state='running' AND p.machine_id=? AND p.stage='maintained' AND p.red_since IS NOT NULL ORDER BY p.key`).all(machine.id) as unknown as (ProjectInfo & { check_config: string })[];
+  const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.check_config FROM projects p
+    WHERE p.machine_id=? AND ${hasWorkLoop('p.id')} AND p.stage='maintained' AND p.red_since IS NOT NULL ORDER BY p.key`).all(machine.id) as unknown as (ProjectInfo & { check_config: string })[];
   for (const p of projects) {
     if (db.prepare('SELECT 1 FROM batches WHERE project_id=? AND ended_at IS NULL').get(p.id)) continue;
     const batch = db.prepare("SELECT sha, from_sha, failures FROM batches WHERE project_id=? AND ended_at IS NOT NULL AND result='red' ORDER BY ended_at DESC, started_at DESC, rowid DESC LIMIT 1")

@@ -7,6 +7,7 @@ import type { Words } from '../../shared/api.ts';
 import { ASK_TASKS_MAX, failedLead, isAskQuestion, mergedLead, waitingLead } from '../../shared/ask.ts';
 import type { AskAnswer, AskGroup, AskTask } from '../../shared/ask.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { taskLoopSql } from '../engine/project-loops.ts';
 import { FAILURES, FAILURE_FALLBACK } from '../insights.ts';
 import { refusal } from '../http/refusal.ts';
 import { words } from '../../shared/words.ts';
@@ -30,7 +31,7 @@ const QUEUE_CODES = ['waiting_start', 'waiting_tests', 'waiting_review'] as cons
 function candidates(db: DatabaseSync, project: string | null): Row[] {
   return db.prepare(`SELECT t.id, t.title, t.stage, t.stage_since, t.assignee_owner, t.project_id, p.name AS project_name, ${LOOP_FIELDS},
       ph.started_at AS phase_since, ph.cause_code, ph.cause_tech, ph.cause_plain
-    FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.id=t.project_id LEFT JOIN machines m ON m.id=p.machine_id
+    FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.id=${taskLoopSql('t')} LEFT JOIN machines m ON m.id=p.machine_id
       LEFT JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
     WHERE t.stage IN ('triage','ready','building','tests','review','merging','held') AND (? IS NULL OR t.project_id=?)
     ORDER BY t.stage_since, t.id`).all(project, project) as unknown as Row[];

@@ -7,6 +7,7 @@ import type { DeployPayload, ProjectStage } from '../../shared/runner-api.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
+import { hasWorkLoop } from './project-loops.ts';
 
 /** A deploy job that ended less than this long ago holds the next one back. */
 const COOLDOWN_MS = 60_000;
@@ -60,15 +61,15 @@ function commitToShip(db: EngineContext['db'], projectId: string, stage: Project
 }
 
 /**
- * For each project on this machine whose loop is running and that has deploy settings: when the main line has a commit to
+ * For each project on this machine with a running loop and deploy settings: when the main line has a commit to
  * release and the step would do something, makes the deploy job for this machine, leases it and returns it. Never while
  * the project has a deploy job queued or leased, and not within a minute of one ending.
  */
 export function takeDeploy(ctx: EngineContext, _ob: Outbox, machine: { id: string }): JobRow | null {
   const { db } = ctx;
   const now = ctx.now();
-  const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.stage, p.deploy FROM projects p JOIN loops l ON l.id = p.id
-    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as unknown as
+  const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.stage, p.deploy FROM projects p
+    WHERE p.machine_id=? AND ${hasWorkLoop('p.id')} ORDER BY p.key`).all(machine.id) as unknown as
     { id: string; key: string; name: string; repo_url: string | null; main_branch: string; stage: ProjectStage; deploy: string }[];
   for (const p of projects) {
     const config = readDeploySettings(p.deploy);

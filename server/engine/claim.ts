@@ -9,9 +9,14 @@
 // all, a failed try gets its plain words (plain-job.ts).
 // Builds, reviews, the lead, triage, splits, that planning, that looking and those words wait while their provider's limit
 // lasts, and a task rests after a failure of the machine (hold.ts), as does a review that did not finish.
+// A project can have several loops (shared/loop-work.ts). A ready task is taken for the one loop its kind names, and that
+// loop's engineers, gradual start and pace decide; the machine's slots and the overlap with running work are shared by all.
+// The project's own jobs (lead, triage, split, the tests of the main line, releases) are made once per project, under the
+// limits of the Build loop, or of the maintenance loop when only that runs.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
+import { loopFor } from '../../shared/loop-work.ts';
 import { decidePace } from '../../shared/pace.ts';
 import { PACE_MODES, decidePaceMode } from '../../shared/pace-modes.ts';
 import type { PaceMode } from '../../shared/pace-modes.ts';
@@ -41,6 +46,8 @@ import { leadDue, startLeadJob } from './lead-job.ts';
 import { dueLookers, openLookJobs, startLookJob } from './look-job.ts';
 import { editsKey } from './machines.ts';
 import { startPlainJob } from './plain-job.ts';
+import { hasWorkLoop, loopsOf, runningProjects } from './project-loops.ts';
+import type { EngineLoop } from './project-loops.ts';
 import { reviewRoleNow } from './payload.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
 import { PAUSED_SHAPINGS_MAX, nextTriageTask, openTriageJobs, pausedShapings, personOfTemplate, pmPerson, shapesWhilePaused, startTriageJob } from './triage.ts';
@@ -140,16 +147,33 @@ const isPaceMode = (goal: string): goal is PaceMode => (PACE_MODES as readonly s
  * share (shared/pace.ts); a loop on one of the four pace modes follows its own line (shared/pace-modes.ts): the 5-hour window
  * for Steady and Leave room for me, the week for Make the week last. No figure, no reset time or a window that has ended
  * holds nothing. A loop that waits for the plan's own reset is shown as a usage limit.
+ *
+ * Every loop's line is measured against the provider's total use, so two loops never add up to more than the larger share.
+ * So that Build cannot use up what another loop needs, the Build loop's line is lowered by the largest `reserve_pct` of the
+ * project's other running loops. A wait that only the lowered line makes says that the rest is kept.
  */
-function paceHold(ctx: EngineContext, projectId: string, work: WorkProvider): Hold | undefined {
+function paceHold(ctx: EngineContext, loopId: string, work: WorkProvider): Hold | undefined {
+  const { db } = ctx;
+  const loop = db.prepare('SELECT project_id, job, goal, week_share FROM loops WHERE id=?').get(loopId) as PacedLoop | undefined;
+  if (!loop) return undefined;
+  const kept = loop.job !== 'build' ? undefined : db.prepare(`SELECT reserve_pct, job FROM loops WHERE project_id=? AND id<>? AND state='running' AND reserve_pct>0
+    ORDER BY reserve_pct DESC, job='maintain' DESC LIMIT 1`).get(loop.project_id, loopId) as { reserve_pct: number; job: string } | undefined;
+  const hold = lineHold(ctx, loop, work, 100 - (kept?.reserve_pct ?? 0));
+  if (!hold || !kept || hold.phase.cause?.code !== 'waiting_pace' || lineHold(ctx, loop, work, 100)) return hold;
+  const { next } = hold.phase.cause.params ?? {};
+  return { until: hold.until, phase: { phase: 'waiting_start', cause: { code: 'waiting_reserve', params: { reserve: kept.reserve_pct, job: kept.job, next } } } };
+}
+
+interface PacedLoop { project_id: string; job: string; goal: string; week_share: number }
+
+/** The wait of one loop's line when `linePct` percent of it is the loop's to use. 'fast' and 'full' have no line to lower. */
+function lineHold(ctx: EngineContext, loop: PacedLoop, work: WorkProvider, linePct: number): Hold | undefined {
   const { db } = ctx;
   const now = ctx.now();
-  const loop = db.prepare('SELECT goal, week_share FROM loops WHERE id=?').get(projectId) as { goal: string; week_share: number } | undefined;
-  if (!loop) return undefined;
-  if (isPaceMode(loop.goal)) return modeHold(db, now, loop.goal, work);
+  if (isPaceMode(loop.goal)) return modeHold(db, now, loop.goal, work, linePct);
   const sample = latestSample(db, work, 'week');
   if (!sample || now >= sample.resets_at) return undefined;
-  const d = decidePace({ goal: loop.goal as 'fast' | 'steady', weekSharePct: loop.week_share, now, week: { startsAt: sample.resets_at - WEEK_MS, resetsAt: sample.resets_at }, usedPct: sample.used_pct });
+  const d = decidePace({ goal: loop.goal as 'fast' | 'steady', weekSharePct: loop.week_share * linePct / 100, now, week: { startsAt: sample.resets_at - WEEK_MS, resetsAt: sample.resets_at }, usedPct: sample.used_pct });
   if (d.run || !d.cause) return undefined;
   // No time to name (a share of nothing): the sample itself stops holding when its week ends.
   const until = d.until ?? sample.resets_at;
@@ -159,11 +183,11 @@ function paceHold(ctx: EngineContext, projectId: string, work: WorkProvider): Ho
 }
 
 /** The hold of a loop on one of the four pace modes. Provider limit holds are `holds`' business, so no limitHitUntil is passed. */
-function modeHold(db: DatabaseSync, now: number, mode: PaceMode, work: WorkProvider): Hold | undefined {
+function modeHold(db: DatabaseSync, now: number, mode: PaceMode, work: WorkProvider, linePct: number): Hold | undefined {
   const w = latestSample(db, work, 'week');
   const f = latestSample(db, work, 'five_hour');
   const d = decidePaceMode({
-    mode, now,
+    mode, now, linePct,
     ...(w && { week: { startsAt: w.resets_at - WEEK_MS, resetsAt: w.resets_at, usedPct: w.used_pct } }),
     ...(f && { fiveHour: { startsAt: f.resets_at - FIVE_HOURS_MS, resetsAt: f.resets_at, usedPct: f.used_pct } }),
   });
@@ -187,7 +211,7 @@ function readerHold(db: DatabaseSync, machineId: string, personId: string | null
 
 /** Does the task still show a hold, a pace wait or a reader wait included? Asked once the hold is over, so that a wait never names a time that has passed. */
 const showsHold = (db: DatabaseSync, taskId: string): boolean =>
-  showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_pace','waiting_reader','waiting_red')").get(taskId) !== undefined;
+  showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_pace','waiting_reader','waiting_red','waiting_reserve','waiting_build_loop')").get(taskId) !== undefined;
 
 /** Does the task still say its computer stopped answering? A review queued again after a lost lease does, until that computer asks for work. */
 const showsAsleep = (db: DatabaseSync, taskId: string): boolean => db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code='asleep'").get(taskId) !== undefined;
@@ -270,7 +294,9 @@ function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]
     refreshReviewer(db, job, payload);
     // Who reviews: the person the job names; a review queued before reviews named one is for the task's assigned person.
     const provider = providerOfWork(db, payload.person_id !== undefined ? payload.person_id : task?.assignee_person_id, payload.role.provider_kind);
-    const hold = longer(longer(providerHold(holds, provider), paceHold(ctx, job.project_id, provider)), job.attempt_id ? reviewRetryHold(db, job.attempt_id, now) : undefined);
+    // A review follows the line of the loop that built the change.
+    const attempt = db.prepare('SELECT loop_id FROM attempts WHERE id=?').get(job.attempt_id) as { loop_id: string | null } | undefined;
+    const hold = longer(longer(providerHold(holds, provider), paceHold(ctx, attempt?.loop_id ?? job.project_id, provider)), job.attempt_id ? reviewRetryHold(db, job.attempt_id, now) : undefined);
     const show = (spec: PhaseSpec) => { if (task?.stage === 'review') setPhase(db, task, spec, now, job.attempt_id); };
     if (hold) { show(hold.phase); if (job.task_id) held.add(job.task_id); }
     else if (free && !taken) {
@@ -295,17 +321,19 @@ export const loopRamp = (ctx: Pick<EngineContext, 'now'>, loop: RampLoop) =>
  * `started_at` and so writes its steps again. A loop on the goals 'full' and 'fast', or with no stored start, never ramps
  * and writes nothing. The decision itself is not touched: this only records it.
  */
-function recordRamp(ctx: EngineContext, projectId: string, loop: RampLoop, machine: MachineRow, ramp: ReturnType<typeof loopRamp>): void {
+function recordRamp(ctx: EngineContext, loop: EngineLoop, machine: MachineRow, ramp: ReturnType<typeof loopRamp>): void {
   const { db } = ctx;
+  const projectId = loop.project_id;
   const cap = Math.min(loop.engineers_max, machine.engineer_slots);
   const shown = Math.min(ramp.allowed, cap);
   if (fullByRule(loop) || shown < 2) return;
-  if (db.prepare("SELECT 1 FROM events WHERE project_id=? AND kind='ramp' AND json_extract(data, '$.started') = ? AND json_extract(data, '$.allowed') = ?")
-    .get(projectId, loop.started_at, shown)) return;
+  // The line of a loop other than the Build loop names it, so that two loops started together each write their own.
+  if (db.prepare("SELECT 1 FROM events WHERE project_id=?1 AND kind='ramp' AND json_extract(data, '$.started') = ?2 AND json_extract(data, '$.allowed') = ?3 AND coalesce(json_extract(data, '$.loop'), ?1) = ?4")
+    .get(projectId, loop.started_at, shown, loop.id)) return;
   const text = shown < cap ? words('ramp_step', { allowed: shown, max: cap })
     : cap < loop.engineers_max ? words('ramp_full_slots', { allowed: cap, max: loop.engineers_max })
     : words('ramp_full', { max: loop.engineers_max });
-  systemEvent(db, { at: ctx.now(), projectId, taskId: null, kind: 'ramp', text, data: { started: loop.started_at, allowed: shown } });
+  systemEvent(db, { at: ctx.now(), projectId, taskId: null, kind: 'ramp', text, data: { started: loop.started_at, allowed: shown, ...(loop.id !== projectId ? { loop: loop.id } : {}) } });
 }
 
 /**
@@ -316,22 +344,29 @@ function recordRamp(ctx: EngineContext, projectId: string, loop: RampLoop, machi
 const engineerLimit = (ctx: EngineContext, loop: RampLoop, machine: MachineRow): number =>
   Math.min(loop.engineers_max, machine.engineer_slots, loopRamp(ctx, loop).allowed);
 
+type OwnJob = 'triage' | 'split' | 'lead' | 'goals' | 'look';
+
 /**
- * Gives the lead of a running loop on this machine its job when it is due (lead-job.ts), as a job that takes an engineer slot.
+ * May no job of the project's own start under this loop's limits: its engineers are all busy, or all the project's loops
+ * together use every slot of the machine.
+ */
+const noEngineer = (ctx: EngineContext, loop: EngineLoop, machine: MachineRow, held: Set<string>, leaving: OwnJob): boolean =>
+  busyEngineers(ctx.db, loop.project_id, held, leaving, loop.id) >= engineerLimit(ctx, loop, machine)
+  || busyEngineers(ctx.db, loop.project_id, held, leaving) >= machine.engineer_slots;
+
+/**
+ * Gives the lead of a project with a running loop on this machine its job when it is due (lead-job.ts), as a job that takes an engineer slot.
  * Not while the project's engineers are all busy, or while the lead's provider is held by a usage limit or by the pace (the
  * holds that stop a build stop this too). The lead has no task, so no task shows a wait for it.
  */
 function takeLead(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
-    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
-  for (const loop of loops) {
+  for (const loop of runningProjects(db, machine.id)) {
     if (!leadDue(db, loop.project_id, ctx.now())) continue;
     const lead = personOfTemplate(db, loop.project_id, 'lead');
     const provider = providerOfWork(db, lead.id, lead.role.provider_kind);
-    if (providerHold(holds, provider) || paceHold(ctx, loop.project_id, provider)) continue;
-    const building = busyEngineers(db, loop.project_id, held, 'lead');
-    if (building >= engineerLimit(ctx, loop, machine)) continue;
+    if (providerHold(holds, provider) || paceHold(ctx, loop.id, provider)) continue;
+    if (noEngineer(ctx, loop, machine, held, 'lead')) continue;
     const job = startLeadJob(ctx, ob, loop.project_id, machine.id);
     if (job) return job;
   }
@@ -344,32 +379,35 @@ function takeLead(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: Pr
  * provider is held by a usage limit or by the pace (the holds that stop a build stop this too).
  *
  * A paused project's ideas are shaped too (triage.ts, shapesWhilePaused), under the same holds and its own limit, but only
- * when no running loop on this machine has a task to shape. Only its ideas: nothing else in its triage is taken. The
- * gradual start belongs to a running loop, so it is not asked here.
+ * when no project with a running loop on this machine has a task to shape. Only its ideas: nothing else in its triage is
+ * taken. The gradual start belongs to a running loop, so it is not asked here.
  */
 function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = (states: string) => db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
-    WHERE l.state IN (${states}) AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
-  const take = (loop: ReturnType<typeof loops>[number], paused: boolean): JobRow | null => {
+  const take = (loop: EngineLoop, paused: boolean): JobRow | null => {
     if (openTriageJobs(db, loop.project_id) > 0) return null;
     const pm = pmPerson(db, loop.project_id);
     const provider = providerOfWork(db, pm.id, pm.role.provider_kind);
-    if (providerHold(holds, provider) || paceHold(ctx, loop.project_id, provider)) return null;
-    const limit = paused ? Math.min(loop.engineers_max, machine.engineer_slots) : engineerLimit(ctx, loop, machine);
-    if (busyEngineers(db, loop.project_id, held, 'triage') >= limit) return null;
+    if (providerHold(holds, provider) || paceHold(ctx, loop.id, provider)) return null;
+    const full = paused
+      ? busyEngineers(db, loop.project_id, held, 'triage') >= Math.min(loop.engineers_max, machine.engineer_slots)
+      : noEngineer(ctx, loop, machine, held, 'triage');
+    if (full) return null;
     const task = nextTriageTask(db, loop.project_id, ctx.now(), paused);
     return task ? startTriageJob(ctx, ob, task, machine.id, paused) : null;
   };
-  const running = loops("'running'");
+  const running = runningProjects(db, machine.id);
   for (const loop of running) {
     const job = take(loop, false);
     if (job) return job;
   }
   // Running loops come first.
   if (running.some((l) => nextTriageTask(db, l.project_id, ctx.now()))) return null;
-  for (const loop of loops("'stopped','stopping'")) {
-    if (!shapesWhilePaused(db, loop.project_id) || pausedShapings(db, loop.project_id, ctx.now()) >= PAUSED_SHAPINGS_MAX) continue;
+  const paused = db.prepare(`SELECT p.id FROM projects p WHERE p.machine_id=? AND NOT ${hasWorkLoop('p.id')} ORDER BY p.key`).all(machine.id) as { id: string }[];
+  for (const { id } of paused) {
+    // Its limits are those of the Build loop, or of the maintenance loop when it has no other.
+    const loop = loopsOf(db, id).filter((l) => l.job !== 'check').sort((a, b) => Number(b.job === 'build') - Number(a.job === 'build'))[0];
+    if (!loop || !shapesWhilePaused(db, id) || pausedShapings(db, id, ctx.now()) >= PAUSED_SHAPINGS_MAX) continue;
     const job = take(loop, true);
     if (job) return job;
   }
@@ -378,25 +416,33 @@ function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: 
 
 /**
  * Gives the oldest task that used up its tries to the product manager to be split, as a job that takes an engineer slot. The
- * rules are triage's: a running loop on this machine, not while the project has a split job open, while its engineers are all
+ * rules are triage's: a project with a running loop on this machine, not while the project has a split job open, while its engineers are all
  * busy, or while the product manager's provider is held by a usage limit or by the pace.
  */
 function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
-    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
-  for (const loop of loops) {
+  for (const loop of runningProjects(db, machine.id)) {
     if (openSplitJobs(db, loop.project_id) > 0) continue;
     const pm = pmPerson(db, loop.project_id);
     const provider = providerOfWork(db, pm.id, pm.role.provider_kind);
-    if (providerHold(holds, provider) || paceHold(ctx, loop.project_id, provider)) continue;
-    const building = busyEngineers(db, loop.project_id, held, 'split');
-    if (building >= engineerLimit(ctx, loop, machine)) continue;
+    if (providerHold(holds, provider) || paceHold(ctx, loop.id, provider)) continue;
+    if (noEngineer(ctx, loop, machine, held, 'split')) continue;
     const task = nextSplitTask(db, loop.project_id, ctx.now());
     const job = task && startSplitJob(ctx, ob, task, machine.id);
     if (job) return job;
   }
   return null;
+}
+
+/**
+ * The engineer a loop gives a task to: the one the rules of "Who gets what" pick from its people (or the owner's choice),
+ * else the task's own person when that is one of them.
+ */
+function engineerFor(db: DatabaseSync, task: ReadyRow, loopId: string) {
+  const chosen = chooseAssignee(db, task, loopId);
+  const own = !chosen && task.assignee_person_id
+    ? db.prepare('SELECT id, name, model_tier FROM people WHERE id=? AND coalesce(loop_id, project_id)=?').get(task.assignee_person_id, loopId) as Assignee | undefined : undefined;
+  return { chosen, person: chosen?.person ?? own };
 }
 
 /**
@@ -406,61 +452,78 @@ function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
  */
 function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>, leased?: number): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
-    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
-  for (const loop of loops) {
+  for (const { project_id: projectId } of runningProjects(db, machine.id)) {
+    const loops = loopsOf(db, projectId);
     const all = db.prepare(`SELECT t.*, g.rank AS goal_rank FROM tasks t LEFT JOIN goals g ON g.id = t.goal_id
-      WHERE t.project_id=? AND t.stage='ready' AND t.assignee_owner=0`).all(loop.project_id) as ReadyRow[];
+      WHERE t.project_id=? AND t.stage='ready' AND t.assignee_owner=0`).all(projectId) as ReadyRow[];
     // While the main line is red, a project in development or maintained starts only Critical and repair tasks.
-    const proj = db.prepare('SELECT name, stage, red_since FROM projects WHERE id=?').get(loop.project_id) as { name: string; stage: string; red_since: number | null };
+    const proj = db.prepare('SELECT name, stage, red_since FROM projects WHERE id=?').get(projectId) as { name: string; stage: string; red_since: number | null };
     const redHeld = proj.red_since !== null && proj.stage !== 'prototype';
     // Held tasks are set aside first, so no other wait is written over theirs.
     const ready: ReadyRow[] = [];
+    /** The id of the loop that takes each ready task. */
+    const loopOf = new Map<string, string>();
     for (const t of all) {
+      const loop = loopFor(t.kind, loops);
+      // Only a new feature while the Build loop does not run has nobody to build it here.
+      if (!loop) {
+        setPhase(db, t, { phase: 'waiting_start', cause: { code: 'waiting_build_loop', params: {} } }, ctx.now());
+        continue;
+      }
       if (redHeld && t.priority !== 'critical' && t.kind !== 'repair') {
         const started = setPhase(db, t, { phase: 'waiting_red', cause: { code: 'waiting_red', params: { project: proj.name, since: localTime(proj.red_since!, ctx.now()) } } }, ctx.now());
         // The wait really began now (not a repeat claim): its own history shows it, as it shows its end.
         if (started) eventRow(db, { at: ctx.now(), projectId: t.project_id, taskId: t.id, actorKind: 'system', actorId: null, kind: 'red', text: { code: 'red_wait_started', params: { project: proj.name } }, data: { red_since: proj.red_since } });
         continue;
       }
-      // The hold is judged for the person who will really build it: the one the rules of "Who gets what" pick (a read only),
-      // or the task's own person when they pick nobody. Else a task sent to a held provider would start a build that must fail.
-      const personId = chooseAssignee(db, t)?.person.id ?? t.assignee_person_id;
-      const hold = longer(taskHold(db, { id: t.id, assignee_person_id: personId }, holds, ctx.now()), paceHold(ctx, t.project_id, personProvider(db, personId)));
+      // The hold is judged for the person who will really build it (a read only). Else a task sent to a held provider would
+      // start a build that must fail.
+      const personId = engineerFor(db, t, loop.id).person?.id ?? null;
+      const hold = longer(taskHold(db, { id: t.id, assignee_person_id: personId }, holds, ctx.now()), paceHold(ctx, loop.id, personProvider(db, personId)));
       const reader = hold ? undefined : readerHold(db, machine.id, personId);
       if (hold) setPhase(db, t, hold.phase, ctx.now());
       else if (reader) setPhase(db, t, reader, ctx.now());
-      else ready.push(t);
+      else { ready.push(t); loopOf.set(t.id, loop.id); }
     }
-    // The gradual start is worked out before the loop is skipped for having nothing ready, so its steps reach the history even then.
-    const ramp = loopRamp(ctx, loop);
-    recordRamp(ctx, loop.project_id, loop, machine, ramp);
-    if (!ready.length) continue;
-    // A review held by a limit or by the pace takes no engineer; one that is running, or queued only for a free slot, does. So does a triage, split, lead, goals or look-around run.
-    const building = Math.max(busyEngineers(db, loop.project_id, held), leased ?? 0);
-    const max = Math.min(loop.engineers_max, machine.engineer_slots);
-    if (building >= max) {
-      // Never "3 of 1 busy": slots lowered below the work running show as all busy.
-      for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'waiting_slot', params: { busy: Math.min(building, max), max } } }, ctx.now());
-      continue;
-    }
-    // A loop that has just started adds engineers one at a time (shared/ramp.ts). A loop with no stored start (started before
-    // schema 8), and the goals 'full' and 'fast', keep their whole count.
-    if (building >= ramp.allowed && ramp.allowed < max) {
-      for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'ramp_growing', params: { allowed: ramp.allowed, max, step: RAMP_STEP_MIN, next: timeOfDay(ramp.nextAt!) } } }, ctx.now());
-      continue;
-    }
-    // A task waits for the tasks it depends on to be merged.
+    // Each loop has its own engineers, and all of them together have the machine's slots. A review held by a limit or by the
+    // pace takes no engineer; one that is running, or queued only for a free slot, does. So does a triage, split, lead, goals
+    // or look-around run.
+    const total = Math.max(busyEngineers(db, projectId, held), leased ?? 0);
     const open: ReadyRow[] = [];
-    for (const t of ready) {
-      const deps = db.prepare("SELECT d.dep_id FROM task_deps d JOIN tasks x ON x.id = d.dep_id WHERE d.task_id=? AND x.stage <> 'merged' ORDER BY d.dep_id").all(t.id) as { dep_id: string }[];
-      if (deps.length) setPhase(db, t, { phase: 'waiting_deps', cause: { code: 'waiting_deps', params: { deps: deps.map((d) => d.dep_id).join(', '), count: deps.length } } }, ctx.now());
-      else open.push(t);
+    for (const loop of loops) {
+      if (loop.job === 'check' || loop.state !== 'running') continue;
+      // The gradual start is worked out before the loop is skipped for having nothing ready, so its steps reach the history even then.
+      const ramp = loopRamp(ctx, loop);
+      recordRamp(ctx, loop, machine, ramp);
+      const mine = ready.filter((t) => loopOf.get(t.id) === loop.id);
+      if (!mine.length) continue;
+      const building = Math.max(busyEngineers(db, projectId, held, undefined, loop.id), leased ?? 0);
+      const max = Math.min(loop.engineers_max, machine.engineer_slots);
+      // Never "3 of 1 busy": slots lowered below the work running show as all busy.
+      const full = building >= max ? { busy: Math.min(building, max), max }
+        : total >= machine.engineer_slots ? { busy: machine.engineer_slots, max: machine.engineer_slots } : null;
+      if (full) {
+        for (const t of mine) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'waiting_slot', params: full } }, ctx.now());
+        continue;
+      }
+      // A loop that has just started adds engineers one at a time (shared/ramp.ts). A loop with no stored start (started
+      // before schema 8), and the goals 'full' and 'fast', keep their whole count.
+      if (building >= ramp.allowed && ramp.allowed < max) {
+        for (const t of mine) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'ramp_growing', params: { allowed: ramp.allowed, max, step: RAMP_STEP_MIN, next: timeOfDay(ramp.nextAt!) } } }, ctx.now());
+        continue;
+      }
+      // A task waits for the tasks it depends on to be merged.
+      for (const t of mine) {
+        const deps = db.prepare("SELECT d.dep_id FROM task_deps d JOIN tasks x ON x.id = d.dep_id WHERE d.task_id=? AND x.stage <> 'merged' ORDER BY d.dep_id").all(t.id) as { dep_id: string }[];
+        if (deps.length) setPhase(db, t, { phase: 'waiting_deps', cause: { code: 'waiting_deps', params: { deps: deps.map((d) => d.dep_id).join(', '), count: deps.length } } }, ctx.now());
+        else open.push(t);
+      }
     }
+    if (!open.length) continue;
     // A finished change held for the owner's OK still counts as running work: its merge is coming, so a task on the same files must
-    // not start now. A task held for any other reason (stopped, too big, a question) does not count.
+    // not start now. A task held for any other reason (stopped, too big, a question) does not count. Every loop's work counts.
     const running = (db.prepare(`SELECT t.*, NULL AS goal_rank FROM tasks t WHERE t.project_id=? AND (t.stage IN ('building','tests','review','merging')
-      OR (t.stage='held' AND EXISTS (SELECT 1 FROM phases ph WHERE ph.task_id=t.id AND ph.ended_at IS NULL AND ph.cause_code='held_for_ok')))`).all(loop.project_id) as ReadyRow[]).map((t) => toPick(db, t));
+      OR (t.stage='held' AND EXISTS (SELECT 1 FROM phases ph WHERE ph.task_id=t.id AND ph.ended_at IS NULL AND ph.cause_code='held_for_ok')))`).all(projectId) as ReadyRow[]).map((t) => toPick(db, t));
     const { task, skipped } = pickNext(open.map((t) => toPick(db, t)), running);
     for (const s of skipped) {
       const row = open.find((t) => t.id === s.task.id)!;
@@ -472,11 +535,15 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
       if (t.id !== task.id && !skipped.some((s) => s.task.id === t.id) && showsHold(db, t.id)) setPhase(db, t, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, ctx.now());
     }
     const row = open.find((t) => t.id === task.id)!;
+    const loopId = loopOf.get(row.id)!;
     ensureWaiting(db, row);
-    // The rules of "Who gets what" pick the person, the tier they ask for and the reason. With nobody to give the task to, it
-    // keeps whoever it has. The rule's tier is not written to the task, so the next attempt is judged again.
-    const chosen = chooseAssignee(db, row);
-    const person = chosen?.person ?? (row.assignee_person_id ? db.prepare('SELECT id, name, model_tier FROM people WHERE id=?').get(row.assignee_person_id) as Assignee | undefined : undefined);
+    // The rules of "Who gets what" pick the person from the loop's people, the tier they ask for and the reason. With nobody
+    // to give the task to, it keeps whoever it has, unless that is a person of another loop. The rule's tier is not written to
+    // the task, so the next attempt is judged again.
+    const { chosen, person } = engineerFor(db, row, loopId);
+    if (!person && row.assignee_person_id) {
+      db.prepare('UPDATE tasks SET assignee_person_id=NULL, assign_reason_code=NULL, assign_reason_tech=NULL, assign_reason_plain=NULL, assign_reason_plain_by=NULL WHERE id=?').run(row.id);
+    }
     const n = ((db.prepare('SELECT max(n) AS n FROM attempts WHERE task_id=?').get(row.id) as { n: number | null }).n ?? 0) + 1;
     const attemptId = randomUUID();
     const t = applyEvent(ctx, ob, row.id, {
@@ -484,6 +551,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
       ...(chosen ? { reason: chosen.reason } : {}),
     });
     if (!t) continue;
+    db.prepare('UPDATE attempts SET loop_id=? WHERE id=?').run(loopId, attemptId);
     const job = db.prepare("SELECT * FROM jobs WHERE attempt_id=? AND kind='build' AND state='queued'").get(attemptId) as unknown as JobRow;
     leaseJob(db, job.id, ctx.now(), ctx.leaseMs);
     db.prepare('UPDATE machines SET state=? WHERE id=?').run('running', machine.id);
@@ -493,20 +561,20 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
 }
 
 /**
- * Asks the product manager of a running loop on this machine for the next tasks when that is due (goals-job.ts), as a job that
- * takes an engineer slot. It comes after every other engineer job, so planning never goes before work that can start now. Not
- * while the project's engineers are all busy, or while the product manager's provider is held by a usage limit or by the pace.
+ * Asks the product manager of a project whose Build loop runs on this machine for the next tasks when that is due
+ * (goals-job.ts), as a job that takes an engineer slot. It comes after every other engineer job, so planning never goes before
+ * work that can start now. Not while the project's engineers are all busy, or while the product manager's provider is held by
+ * a usage limit or by the pace.
  */
 function takeGoals(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
-    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
-  for (const loop of loops) {
+  // Goals are new work, so planning from them needs the Build loop.
+  for (const loop of runningProjects(db, machine.id).filter((l) => l.job === 'build')) {
     if (!goalsDue(db, loop.project_id, ctx.now())) continue;
     const pm = pmPerson(db, loop.project_id);
     const provider = providerOfWork(db, pm.id, pm.role.provider_kind);
-    if (providerHold(holds, provider) || paceHold(ctx, loop.project_id, provider)) continue;
-    if (busyEngineers(db, loop.project_id, held, 'goals') >= engineerLimit(ctx, loop, machine)) continue;
+    if (providerHold(holds, provider) || paceHold(ctx, loop.id, provider)) continue;
+    if (noEngineer(ctx, loop, machine, held, 'goals')) continue;
     const job = startGoalsJob(ctx, ob, loop.project_id, machine.id);
     if (job) return job;
   }
@@ -521,14 +589,12 @@ function takeGoals(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
  */
 function takeLook(ctx: EngineContext, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
-    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
-  for (const loop of loops) {
+  for (const loop of runningProjects(db, machine.id).filter((l) => l.job === 'build')) {
     if (openLookJobs(db, loop.project_id) > 0) continue;
-    if (busyEngineers(db, loop.project_id, held, 'look') >= engineerLimit(ctx, loop, machine)) continue;
+    if (noEngineer(ctx, loop, machine, held, 'look')) continue;
     for (const person of dueLookers(db, loop.project_id, ctx.now())) {
       const provider = providerOfWork(db, person.id, person.role.provider_kind);
-      if (providerHold(holds, provider) || paceHold(ctx, loop.project_id, provider)) continue;
+      if (providerHold(holds, provider) || paceHold(ctx, loop.id, provider)) continue;
       const job = startLookJob(ctx, loop.project_id, person, machine.id);
       if (job) return job;
     }
@@ -557,7 +623,7 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
       job = takeStart(ctx, ob, machineId) ?? takeRead(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held)
-        ?? startPlainJob(ctx, machineId, (projectId, work) => !!(providerHold(holds, work) ?? paceHold(ctx, projectId, work)));
+        ?? startPlainJob(ctx, machineId, (loopId, work) => !!(providerHold(holds, work) ?? paceHold(ctx, loopId, work)));
     }
     // No engineer can start: the stored slots are used up (the owner lowered them) or the runner itself reports none free. The
     // queued reviews and the ready tasks still say why they wait. A runner with no free slot has every one of the machine's slots busy.

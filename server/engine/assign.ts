@@ -52,13 +52,15 @@ interface StoredRule {
 }
 
 /** The project's rules in their order, without those whose match cannot be read. */
-function storedRules(db: DatabaseSync, projectId: string): { rules: AssignRule[]; any: boolean } {
+function storedRules(db: DatabaseSync, projectId: string, loopId: string | null): { rules: AssignRule[]; any: boolean } {
   const rows = db.prepare('SELECT id, sort, match, person_id, tier, then_person_id, label_tech, label_plain FROM assign_rules WHERE project_id=? ORDER BY sort, rowid')
     .all(projectId) as unknown as StoredRule[];
+  const elsewhere = db.prepare('SELECT 1 FROM people WHERE id=? AND coalesce(loop_id, project_id)<>?');
   const rules: AssignRule[] = [];
   for (const r of rows) {
     const match = readMatch(r.match);
-    if (!match) continue;
+    // A rule that names a person of another loop is passed over.
+    if (!match || (loopId !== null && r.person_id && elsewhere.get(r.person_id, loopId))) continue;
     rules.push({
       id: r.id, sort: r.sort, match, personId: r.person_id ?? '', ...(r.tier ? { tier: r.tier } : {}),
       ...(r.then_person_id ? { thenPersonId: r.then_person_id } : {}), labelTech: r.label_tech, labelPlain: r.label_plain,
@@ -74,14 +76,15 @@ function areasOf(db: DatabaseSync, task: AssignableTask): string[] {
   return sensitiveHits(storedList(typeof task.files === 'string' ? task.files : undefined), areas).map((h) => h.name.toLowerCase());
 }
 
-const PERSON = 'SELECT id, name, model_tier FROM people WHERE project_id=? AND working=1';
-/** A working person of the project by id, or by template. The task's own person comes first when it fits. */
-const byId = (db: DatabaseSync, projectId: string, id: string | null): Assignee | undefined =>
-  id ? db.prepare(`${PERSON} AND id=?`).get(projectId, id) as Assignee | undefined : undefined;
-function byTemplate(db: DatabaseSync, task: AssignableTask, template: string): Assignee | undefined {
+// ?1 is the project and ?2 the loop whose people are asked (null asks them all). A person with no loop is the Build loop's.
+const PERSON = 'SELECT id, name, model_tier FROM people WHERE project_id=?1 AND working=1 AND (?2 IS NULL OR coalesce(loop_id, project_id)=?2)';
+/** A working person of the loop by id, or by template. The task's own person comes first when it fits. */
+const byId = (db: DatabaseSync, projectId: string, loopId: string | null, id: string | null): Assignee | undefined =>
+  id ? db.prepare(`${PERSON} AND id=?3`).get(projectId, loopId, id) as Assignee | undefined : undefined;
+function byTemplate(db: DatabaseSync, task: AssignableTask, loopId: string | null, template: string): Assignee | undefined {
   const own = task.assignee_person_id
-    ? db.prepare(`${PERSON} AND id=? AND template=?`).get(task.project_id, task.assignee_person_id, template) as Assignee | undefined : undefined;
-  return own ?? db.prepare(`${PERSON} AND template=? ORDER BY sort, rowid LIMIT 1`).get(task.project_id, template) as Assignee | undefined;
+    ? db.prepare(`${PERSON} AND id=?3 AND template=?4`).get(task.project_id, loopId, task.assignee_person_id, template) as Assignee | undefined : undefined;
+  return own ?? db.prepare(`${PERSON} AND template=?3 ORDER BY sort, rowid LIMIT 1`).get(task.project_id, loopId, template) as Assignee | undefined;
 }
 
 const dropStop = (text: string) => text.replace(/[.!?]+$/, '');
@@ -93,26 +96,28 @@ const dropStop = (text: string) => text.replace(/[.!?]+$/, '');
  * first that holds decides (`assign_rule`); with no rules at all the default ones are used, each naming a template, and a
  * rule whose person is missing or not working falls back to the first working engineer. When no rule holds, the task keeps
  * its person, or goes to the first working engineer (`assign_free`). A rule's second reviewer is left to the review.
+ *
+ * With `loopId`, only the people of that loop are given work; the owner's own choice still stands.
  */
-export function chooseAssignee(db: DatabaseSync, task: AssignableTask): Chosen | null {
+export function chooseAssignee(db: DatabaseSync, task: AssignableTask, loopId: string | null = null): Chosen | null {
   // The owner's choice stands, even for a person who is not working at the moment.
   const chosen = task.assign_mode === 'manual' && task.assignee_person_id
     ? db.prepare('SELECT id, name, model_tier FROM people WHERE id=?').get(task.assignee_person_id) as Assignee | undefined : undefined;
   if (chosen) return { person: chosen, reason: { code: 'assign_manual', params: { person: chosen.name } } };
 
-  const stored = storedRules(db, task.project_id);
+  const stored = storedRules(db, task.project_id, loopId);
   const fromDefaults = !stored.any;
   const assignment = assignTask({
     id: task.id, kind: task.kind, size: SIZES.includes(String(task.size)) ? task.size as 'S' | 'M' | 'L' : undefined, failedAttempts: task.attempts_count,
     title: task.title, body: typeof task.body === 'string' ? task.body : undefined, areas: areasOf(db, task),
   }, fromDefaults ? DEFAULT_RULES : stored.rules);
 
-  const engineer = () => byTemplate(db, task, 'engineer');
+  const engineer = () => byTemplate(db, task, loopId, 'engineer');
   if (!assignment.rule) {
-    const person = byId(db, task.project_id, task.assignee_person_id) ?? engineer();
+    const person = byId(db, task.project_id, loopId, task.assignee_person_id) ?? engineer();
     return person ? { person, reason: { code: 'assign_free', params: { person: person.name } } } : null;
   }
-  const person = (fromDefaults ? byTemplate(db, task, assignment.personId!) : byId(db, task.project_id, assignment.personId)) ?? engineer();
+  const person = (fromDefaults ? byTemplate(db, task, loopId, assignment.personId!) : byId(db, task.project_id, loopId, assignment.personId)) ?? engineer();
   if (!person) return null;
   return {
     person, ...(assignment.tier ? { ruleTier: assignment.tier } : {}),

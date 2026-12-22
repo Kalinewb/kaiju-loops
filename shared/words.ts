@@ -437,6 +437,16 @@ const T = {
       return `${five ? 'Keeping a steady pace inside the 5-hour limit' : 'Keeping a steady pace, so the AI plan lasts all week'}:${figures}${next ? `, so the next task starts at ${next}` : ''}.`;
     },
   },
+  // Only the Build loop's lowered line stops it (server/engine/claim.ts). tech: reserve, job, next.  plain: job, next.
+  waiting_reserve: {
+    tech: (p) => `pace: line lowered by the ${text(p.reserve, '?')}% reserve of a ${text(p.job, 'running')} loop${p.next ? ` · next start ${text(p.next, '')}` : ''}`,
+    plain: (p) => `Build waits: the rest is kept for ${p.job === undefined || p.job === 'maintain' ? 'the maintenance loop' : 'another loop'}.${p.next ? ` The next task starts at ${text(p.next, '')}.` : ''}`,
+  },
+  // A new feature while only the maintenance loop runs.
+  waiting_build_loop: {
+    tech: () => 'no running build loop: a maintenance loop takes no features',
+    plain: () => 'New features wait: the Build loop is paused.',
+  },
   // tech: deps.  plain: count.
   waiting_deps: {
     tech: (p) => `waiting for ${text(p.deps, 'earlier tasks')}`,
@@ -1192,7 +1202,7 @@ export const WORD_CODES = Object.keys(T) as WordCode[];
 /** The codes that explain why an attempt did not merge: the same names as `attempts.outcome`, without `merged`. */
 export const ATTEMPT_FAILURE_CODES = ['checks_failed', 'review_blocked', 'guard_blocked', 'conflict', 'needs_you', 'stopped', 'lost', 'limit', 'env_failed', 'requeued_red'] as const satisfies readonly WordCode[];
 /** The codes that say why something waits: the same names as the waiting phases, plus asleep and held, plus the five that name their own reason. */
-export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'ramp_growing', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'held_stopped', 'held_for_ok', 'waiting_pace', 'waiting_machine', 'waiting_reader', 'waiting_retry', 'waiting_pm', 'waiting_triage', 'triage_stopped', 'triage_machine_stopped', 'split_waiting', 'split_machine_stopped'] as const satisfies readonly WordCode[];
+export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'ramp_growing', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'held_stopped', 'held_for_ok', 'waiting_pace', 'waiting_machine', 'waiting_reader', 'waiting_retry', 'waiting_pm', 'waiting_triage', 'triage_stopped', 'triage_machine_stopped', 'split_waiting', 'split_machine_stopped', 'waiting_reserve', 'waiting_build_loop'] as const satisfies readonly WordCode[];
 /** The codes of the split step: the wait, the event, why an answer was refused, and the question when it cannot be split. */
 export const SPLIT_CODES = ['split_waiting', 'split_machine_stopped', 'split_done', 'split_unreadable', 'split_declined', 'split_count', 'split_part_title', 'split_part_checks', 'split_part_files', 'split_overlap', 'split_failed', 'question_cannot_split'] as const satisfies readonly WordCode[];
 export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_sample_still'] as const satisfies readonly WordCode[];

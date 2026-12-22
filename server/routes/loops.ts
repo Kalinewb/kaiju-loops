@@ -138,7 +138,7 @@ export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       // A loop still being set up is not running, so there is nothing to stop.
       if (before.state === ask || (ask === 'stopped' && before.state === 'setting_up')) return null;
       // Stopping a running loop that still has started tasks only stops it taking more; stopping a stopping one ends it now.
-      const to = ask === 'stopped' && before.state === 'running' && hasStartedTask(db, id) ? 'stopping' : ask;
+      const to = ask === 'stopped' && before.state === 'running' && hasStartedTask(db, id, id) ? 'stopping' : ask;
       // Read again: the row inserted above may be the first to say how many engineers the loop has.
       const w = to === 'running' ? words('loop_running', capacity(find(id)))
         : to === 'stopping' ? words('loop_stopping') : words('loop_stopped_owner');

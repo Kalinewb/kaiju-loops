@@ -24,6 +24,7 @@ import { awayWhy, LOOP_FIELDS, loopWhy, recorded } from './now.ts';
 import type { LoopFields } from './now.ts';
 import { projectOf } from './project-of.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { projectLoopSql } from '../engine/project-loops.ts';
 // Loading the Plan's routes also registers the one Undo for tasks, so a pin can be undone wherever they are loaded. That
 // file does not import the routes back: the engine depends on no route.
 import '../engine/task-undo.ts';
@@ -98,7 +99,8 @@ function triageTask(db: DatabaseSync, taskId: string): TriageTask {
  * matching words that name it. A recorded reason of a paused project's task gives null, so that Plan shows that reason.
  */
 export function loopWaitNote(db: DatabaseSync, code: 'idea_saved_waiting' | 'idea_shape_waiting', project: string, params: { id: string; taskId?: string }, now: number): (Words & { code: string }) | null {
-  const loop = db.prepare(`SELECT ${LOOP_FIELDS} FROM projects p LEFT JOIN loops l ON l.id=p.id LEFT JOIN machines m ON m.id=p.machine_id WHERE p.id=?`)
+  // The loop whose limits shaping runs under: the maintenance loop when only that runs, else the Build loop.
+  const loop = db.prepare(`SELECT ${LOOP_FIELDS} FROM projects p LEFT JOIN loops l ON l.id=${projectLoopSql('p.id')} LEFT JOIN machines m ON m.id=p.machine_id WHERE p.id=?`)
     .get(project) as unknown as LoopFields;
   const why = loopWhy(loop);
   const paused = why !== null && shapesWhilePaused(db, project);
