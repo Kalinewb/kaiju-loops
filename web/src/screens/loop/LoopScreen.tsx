@@ -49,10 +49,14 @@ export function LoopScreen() {
 
   // A person's change: the server's text is shown when it refuses, and Undo is offered only when something was recorded.
   const change = async (id: string, what: SettingsChange): Promise<boolean> => {
-    const name = people.data?.people.find((p) => p.id === id)?.name ?? 'This person';
+    const person = people.data?.people.find((p) => p.id === id);
+    const name = person?.name ?? 'This person';
     try {
-      const { changeId } = await recorded('PATCH', `/people/${encodeURIComponent(id)}`, what);
-      const text = 'working' in what ? (what.working ? `${name} is working.` : `${name} is resting. Nothing is lost.`) : `Changed ${name}.`;
+      const { reply, changeId } = await recorded<{ modelId?: string | null }>('PATCH', `/people/${encodeURIComponent(id)}`, what);
+      // Another AI provider can take the exact model with it (server/routes/people.ts): say so, since only Advanced mode shows it.
+      const cleared = 'provider_id' in what && !('model_id' in what) && !!person?.modelId && reply?.modelId === null;
+      const text = 'working' in what ? (what.working ? `${name} is working.` : `${name} is resting. Nothing is lost.`)
+        : cleared ? `Changed ${name}. The exact model was cleared, because it belongs to the other AI provider.` : `Changed ${name}.`;
       if (changeId) offerUndo(text, () => undoChange(changeId));
       else toast('Nothing was changed.');
       return true;

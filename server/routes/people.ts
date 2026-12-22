@@ -64,6 +64,16 @@ export const personUndo: Undoable = {
 };
 registerUndoable('people', personUndo);
 
+/** Whether the provider's stored model list names exactly this model. No provider, and a list that cannot be read, name nothing. */
+function namesModel(db: DatabaseSync, providerId: unknown, model: unknown): boolean {
+  const row = db.prepare('SELECT models FROM providers WHERE id=?').get(providerId as SQLInputValue) as { models: string } | undefined;
+  if (!row) return false;
+  try {
+    const list = JSON.parse(row.models) as unknown;
+    return Array.isArray(list) && list.some((m) => (m as { id?: unknown } | null)?.id === model);
+  } catch { return false; }
+}
+
 /** The providers a person of this project can be given. No machine can run a sample provider, so only sample projects offer it. */
 function providersOf(db: DatabaseSync, project: string): Option[] {
   const marker = readSampleMarker(db);
@@ -140,6 +150,8 @@ export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
       if (!before) throw refusal(404, 'refusal_person_gone');
       const next: Row = { ...before };
       for (const [k, v] of Object.entries(given)) next[COLUMN_OF[k]] = stored(k, v);
+      // An exact model belongs to the provider it was chosen for: another provider is not asked for it unless it lists it.
+      if (next.provider_id !== before.provider_id && !('model_id' in given) && !namesModel(db, next.provider_id, next.model_id)) next.model_id = null;
       // Sending what is already stored changes nothing, so it leaves no line to undo.
       if (COLUMNS.every((k) => next[k] === before[k])) return { person: viewOf(db, id), changeId: null };
       db.prepare(`UPDATE people SET ${COLUMNS.map((k) => `${k}=?`).join(', ')} WHERE id=?`).run(...COLUMNS.map((k) => next[k] as SQLInputValue), id);
