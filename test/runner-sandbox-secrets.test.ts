@@ -11,8 +11,16 @@ import type { Access } from '../runner/adapters/types.ts';
 import { SandboxError, bwrapArgv, createSandboxSpawner, sandboxStatus } from '../runner/sandbox.ts';
 import type { SandboxOptions } from '../runner/sandbox.ts';
 
-const FOLDERS = ['.ssh', '.aws', '.gnupg', '.azure', '.config/gcloud', '.config/gh', '.kube', '.claude', '.codex', '.gemini'];
-const FILES = ['.netrc', '.git-credentials', '.config/git/credentials', '.npmrc', '.docker/config.json', '.claude.json'];
+const FOLDERS = [
+  '.ssh', '.aws', '.gnupg', '.azure', '.config/gcloud', '.config/gh', '.kube', '.claude', '.codex', '.gemini',
+  '.config/pip', '.config/glab-cli', '.config/op', '.password-store', '.local/share/keyrings',
+];
+const FILES = [
+  '.netrc', '.git-credentials', '.config/git/credentials', '.npmrc', '.docker/config.json', '.claude.json',
+  '.cargo/credentials', '.cargo/credentials.toml', '.pypirc', '.yarnrc', '.yarnrc.yml', '.gem/credentials',
+  '.composer/auth.json', '.config/composer/auth.json', '.m2/settings.xml', '.gradle/gradle.properties',
+  '.nuget/NuGet/NuGet.Config', '.terraform.d/credentials.tfrc.json', '.vault-token', '.config/hub', '.pgpass', '.my.cnf',
+];
 const PLANTED = 'planted-fake-value';
 
 const access = (over: Partial<Access> = {}): Access => ({ mode: 'read', writable: [], tools: [], network: false, ...over });

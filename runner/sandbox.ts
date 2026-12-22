@@ -81,10 +81,17 @@ export class SandboxError extends Error implements Words {
   }
 }
 
-/** Where keys and sign-ins are kept, under the home folder. */
+/**
+ * Where keys and sign-ins are kept, under the home folder. A list of known places, not a promise about every tool:
+ * what is not named here stays readable.
+ */
 const HOME_SECRETS = [
   '.ssh', '.aws', '.gnupg', '.azure', '.config/gcloud', '.config/gh', '.netrc', '.git-credentials', '.config/git/credentials',
   '.npmrc', '.docker/config.json', '.kube', '.claude', '.claude.json', '.codex', '.gemini',
+  '.cargo/credentials', '.cargo/credentials.toml', '.pypirc', '.config/pip', '.yarnrc', '.yarnrc.yml', '.gem/credentials',
+  '.composer/auth.json', '.config/composer/auth.json', '.m2/settings.xml', '.gradle/gradle.properties',
+  '.nuget/NuGet/NuGet.Config', '.terraform.d/credentials.tfrc.json', '.vault-token', '.config/hub', '.config/glab-cli',
+  '.config/op', '.password-store', '.local/share/keyrings', '.pgpass', '.my.cnf',
 ];
 
 /** Sockets that control the machine's containers. /var/run is usually a link to /run, and then each counts once. */
