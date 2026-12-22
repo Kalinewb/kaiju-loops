@@ -1,11 +1,19 @@
-// One pill per project in the top bar: "Notch · running". The state is told by the word and by the dot's line style
-// (filled for running, hollow for the rest), never by colour alone. While loading, failed or with no loops nothing is drawn.
+// One pill per project in the top bar: "Notch · running". The word comes from the loop's state, except that a running loop
+// whose reason says nothing moves says why instead: a sample project that stands still, or a computer that is away. The dot
+// is filled only for "running" and hollow for the rest, so it is never told by colour alone. While loading, failed or with
+// no loops nothing is drawn.
 import { Link } from 'react-router-dom';
-import type { LoopState, LoopsAnswer } from '../../../shared/loops.ts';
+import type { LoopEntry, LoopState, LoopsAnswer } from '../../../shared/loops.ts';
 import { useNarrow } from '../lib/narrow.ts';
 import { useResource } from '../lib/resource.ts';
 
 const WORD: Record<LoopState, string> = { running: 'running', stopping: 'stopping', stopped: 'stopped', setting_up: 'setting up' };
+/** Reasons under which a running loop does no work. */
+const NOT_WORKING: Record<string, string> = { loop_sample_still: 'sample, standing still', loop_machine_away: 'computer away' };
+
+function wordOf({ state, reason }: LoopEntry): string {
+  return (state === 'running' ? NOT_WORKING[reason.code] : undefined) ?? WORD[state] ?? state;
+}
 
 export function LoopPills() {
   const { data } = useResource<LoopsAnswer>('/api/loops', ['loops']);
@@ -14,12 +22,15 @@ export function LoopPills() {
   if (narrow || loops.length === 0) return null;
   return (
     <div data-pick="the loop pills" aria-label="Loops" className="flex flex-wrap items-center gap-x-2">
-      {loops.map((l) => (
-        <Link key={l.project_id} to={`/loop/${l.project_id}`} className="flex min-h-target items-center gap-2 rounded-ui px-2 text-sm no-underline">
-          <span aria-hidden="true" className={`inline-block size-2.5 rounded-full border ${l.state === 'running' ? 'border-ok bg-ok' : 'border-fg bg-transparent'}`} />
-          {l.name} · {WORD[l.state] ?? l.state}
-        </Link>
-      ))}
+      {loops.map((l) => {
+        const word = wordOf(l);
+        return (
+          <Link key={l.project_id} to={`/loop/${l.project_id}`} className="flex min-h-target items-center gap-2 rounded-ui px-2 text-sm no-underline">
+            <span aria-hidden="true" className={`inline-block size-2.5 rounded-full border ${word === WORD.running ? 'border-ok bg-ok' : 'border-fg bg-transparent'}`} />
+            {l.name} · {word}
+          </Link>
+        );
+      })}
     </div>
   );
 }
