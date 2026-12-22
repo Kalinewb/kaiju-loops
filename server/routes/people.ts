@@ -7,6 +7,7 @@ import type { Option, Problem, SettingsChange } from '../../shared/setup-schema.
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
+import { readSampleMarker } from '../engine/sample-projects.ts';
 import { insertPerson } from '../engine/team.ts';
 import type { PersonRow } from '../engine/team.ts';
 import type { EngineContext } from '../engine/context.ts';
@@ -61,8 +62,13 @@ registerUndoable('people', {
   },
 });
 
-const providersOf = (db: DatabaseSync): Option[] =>
-  (db.prepare('SELECT id, name FROM providers ORDER BY created_at, rowid').all() as { id: string; name: string }[]).map((p) => ({ value: p.id, label: p.name }));
+/** The providers a person of this project can be given. No machine can run a sample provider, so only sample projects offer it. */
+function providersOf(db: DatabaseSync, project: string): Option[] {
+  const marker = readSampleMarker(db);
+  const hidden = new Set(marker && !marker.projects.includes(project) ? marker.providers : []);
+  return (db.prepare('SELECT id, name FROM providers ORDER BY created_at, rowid').all() as { id: string; name: string }[])
+    .filter((p) => !hidden.has(p.id)).map((p) => ({ value: p.id, label: p.name }));
+}
 
 const view = (r: Record<string, any>): PersonView => ({
   id: r.id, template: r.template, name: r.name, jobLine: r.job_line, instructions: r.instructions, may: r.may, runs: r.runs, runsArg: r.runs_arg,
@@ -75,8 +81,8 @@ const list = (db: DatabaseSync, project: string): PersonView[] =>
   (db.prepare(`${SELECT} WHERE project_id=? ORDER BY sort, rowid`).all(project) as Record<string, any>[]).map(view);
 
 /** The checked change, or a 400 that says what the schema says. */
-function checked(db: DatabaseSync, body: Record<string, unknown>): SettingsChange {
-  const result = validateChange('person', body, { choices: { providers: providersOf(db) } });
+function checked(db: DatabaseSync, project: string, body: Record<string, unknown>): SettingsChange {
+  const result = validateChange('person', body, { choices: { providers: providersOf(db, project) } });
   if (!result.ok) return refused(result.errors);
   return result.change;
 }
@@ -100,16 +106,18 @@ export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
     return c.json(person, status);
   }
 
-  app.get('/api/projects/:project/people', (c) =>
-    c.json({ people: list(db, projectOf(db, c.req.param('project'))), choices: { providers: providersOf(db) } }));
+  app.get('/api/projects/:project/people', (c) => {
+    const project = projectOf(db, c.req.param('project'));
+    return c.json({ people: list(db, project), choices: { providers: providersOf(db, project) } });
+  });
 
   app.post('/api/projects/:project/people', async (c) => {
     const body = await jsonObject(c);
     const project = projectOf(db, c.req.param('project'));
-    const given = checked(db, body);
+    const given = checked(db, project, body);
     // What is not sent starts from the schema's defaults; the whole person is checked again so a missing name is refused.
     const full = { ...defaultsOf('person'), ...given };
-    const whole = validateChange('person', full, { choices: { providers: providersOf(db) } });
+    const whole = validateChange('person', full, { choices: { providers: providersOf(db, project) } });
     if (!whole.ok) refused(whole.errors);
     return change(c, () => {
       const row = Object.fromEntries(Object.keys(COLUMN_OF).map((k) => [COLUMN_OF[k], stored(k, whole.change[k])])) as unknown as PersonRow;
@@ -122,8 +130,9 @@ export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
   app.patch('/api/people/:id', async (c) => {
     const id = c.req.param('id');
     const body = await jsonObject(c);
-    if (!readPerson(db, id)) throw refusal(404, 'refusal_person_gone');
-    const given = checked(db, body);
+    const person = readPerson(db, id);
+    if (!person) throw refusal(404, 'refusal_person_gone');
+    const given = checked(db, person.project_id as string, body);
     return change(c, () => {
       const before = readPerson(db, id);
       if (!before) throw refusal(404, 'refusal_person_gone');
