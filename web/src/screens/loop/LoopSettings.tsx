@@ -22,7 +22,9 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 
 /** The one line under the settings: what the stored goal means for the week. */
 export function goalLine(goal: unknown, resetsAt: number | null | undefined, now: number): string {
-  if (goal === 'fast') return "At this pace the week's limit is reached before it resets. The loops then wait.";
+  if (goal === 'five_hour') return 'At this pace each 5-hour limit is used up just as it resets. The weekly limit is not watched.';
+  if (goal === 'half') return 'At this pace half of every 5-hour limit is left for you.';
+  if (goal === 'fast' || goal === 'full') return "At this pace the week's limit is reached before it resets. The loops then wait.";
   if (typeof resetsAt !== 'number' || !(resetsAt > now)) return 'At this pace the week lasts until it resets.';
   const at = new Date(resetsAt);
   const two = (n: number) => String(n).padStart(2, '0');

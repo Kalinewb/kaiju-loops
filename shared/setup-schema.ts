@@ -115,6 +115,10 @@ const loop: KindSchema = {
       options: options([
         ['fast', 'Finish fast', 'Use everything available now. More engineers at once, stronger models, two attempts on hard tasks. The weekly limit can run out early.'],
         ['steady', 'Stay steady', 'The same amount of work every day. Never runs out before the week resets. Audits keep running.'],
+        ['five_hour', 'Use each 5-hour limit', 'Spreads the work across each 5-hour window and uses it fully. The weekly limit is not watched.'],
+        ['week', 'Make the week last', 'Spreads the work evenly, so the weekly limit runs out just as it resets.'],
+        ['half', 'Leave room for me', 'Uses at most half of every 5-hour limit. The other half stays yours.'],
+        ['full', 'Full speed', 'No pacing. It waits only when a provider says its limit is reached.'],
       ]),
     }),
     field('finish_by', 'date', 'Finish by', 'The day the work should be done.', null, 'goal', 'goal',
