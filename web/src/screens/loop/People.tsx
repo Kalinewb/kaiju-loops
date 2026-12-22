@@ -8,6 +8,13 @@ import { Button } from '../../components/Button.tsx';
 import { useMode } from '../../lib/mode.ts';
 import { SettingsForm } from '../../setup/SettingsForm.tsx';
 
+/** The Model line: "Claude · Standard" when the person's provider is among the choices, the tier word alone otherwise. */
+function modelLine(providerId: string | null | undefined, tier: string, choices?: Choices): string {
+  const word = wordOf('model_tier', tier);
+  const provider = providerId ? choices?.providers?.find((o) => o.value === providerId) : undefined;
+  return provider ? `${provider.label} · ${word}` : word;
+}
+
 /** One person as GET /api/projects/:project/people gives them. */
 export interface PersonRow {
   id: string; template: string; name: string; jobLine: string; instructions: string;
@@ -76,7 +83,7 @@ export function People({ rows, choices, onChange }: {
                   <p className="[overflow-wrap:anywhere]">{p.jobLine}</p>
                   <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm text-mut">
                     <dt>Model</dt>
-                    <dd>{wordOf('model_tier', p.modelTier)}{advanced && p.modelId && <span className="mono ml-2">{p.modelId}</span>}</dd>
+                    <dd>{modelLine(p.providerId, p.modelTier, choices)}{advanced && p.modelId && <span className="mono ml-2">{p.modelId}</span>}</dd>
                     <dt>Runs</dt><dd>{wordOf('runs', p.runs, p.runsArg)}</dd>
                     <dt>Share of the spend</dt><dd>{wordOf('spend_share', p.spendShare)}</dd>
                   </dl>
