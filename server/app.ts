@@ -9,7 +9,7 @@ import { createGuard } from './http/guard.ts';
 import type { Env } from './http/guard.ts';
 import { jsonObject } from './http/errors.ts';
 import { refusal } from './http/refusal.ts';
-import { undo, undoableTopic } from './changes.ts';
+import { undo, undoableAlso, undoableTopic } from './changes.ts';
 import { getMe, patchPrefs } from './prefs.ts';
 import { Hub, streamHandler } from './stream.ts';
 import type { DailyCopies } from './daily-copies.ts';
@@ -88,6 +88,7 @@ export function createApp(o: AppOptions) {
     const done = undo(db, c.req.param('changeId'), { actor: c.get('actor'), via: c.get('via'), scope: c.get('scope') });
     const topic = undoableTopic(done.table);
     if (topic) hub.publish({ topic });
+    for (const also of undoableAlso(done.table)) hub.publish({ topic: also });
     // The new line can itself be undone, which does it again.
     c.header('X-Change-Id', done.changeId);
     return c.json({ ok: true, changeId: done.changeId });

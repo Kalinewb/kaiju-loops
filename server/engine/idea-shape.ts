@@ -67,4 +67,4 @@ export function writeShape(db: DatabaseSync, ideaId: string, row: Row): void {
   else if (then && !now) restoreIdeaTask(db, then);
   db.prepare('UPDATE ideas SET state=?, task_ids=? WHERE id=?').run(String(row.state), String(row.task_ids), ideaId);
 }
-registerUndoable('idea_shape', { topic: 'plan', read: readShape, write: (db, id, row) => writeShape(db, id, row!) });
+registerUndoable('idea_shape', { topic: 'plan', also: ['tasks'], read: readShape, write: (db, id, row) => writeShape(db, id, row!) });

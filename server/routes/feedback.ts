@@ -15,6 +15,7 @@ import { ideaTask, removeIdeaTask, restoreIdeaTask, shapeIntoTask } from '../eng
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
+import { loopWaitNote } from './plan.ts';
 import { projectOf } from './project-of.ts';
 import { words } from '../../shared/words.ts';
 
@@ -71,6 +72,7 @@ function readSent(db: DatabaseSync, id: string, recorded?: Row | null): Row | nu
 
 registerUndoable(IDEA_UNDO, {
   topic: 'plan',
+  also: ['tasks'],
   read: readSent,
   write(db, id, row) {
     if (isShaped(row)) {
@@ -207,7 +209,8 @@ export function feedbackRoutes(app: Hono<Env>, ctx: EngineContext) {
     told('plan', project?.key);
     if (project) told('tasks', project.key);
     c.header('X-Change-Id', changeId);
-    return c.json({ id, note: words(project ? 'idea_saved_shaping' : 'idea_saved_no_project', { id, taskId }) }, 201);
+    const waits = project ? loopWaitNote(db, 'idea_saved_waiting', project.id, { id, taskId }) : null;
+    return c.json({ id, note: waits ?? words(project ? 'idea_saved_shaping' : 'idea_saved_no_project', { id, taskId }) }, 201);
   });
 
   app.post('/api/feedback', async (c) => {

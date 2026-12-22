@@ -12,6 +12,7 @@ async function server(t: { after: (f: () => void) => void }) {
   const s = setup(); t.after(s.close);
   await s.login();
   s.db.prepare("INSERT INTO projects (id, key, name, created_at) VALUES ('p1','N','Notch',1)").run();
+  s.db.prepare("INSERT INTO loops (project_id, state) VALUES ('p1','running')").run();
   const send = async (body: object) => {
     const r = await s.call('POST', '/api/ideas', body);
     assert.equal(r.status, 201);

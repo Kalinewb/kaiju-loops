@@ -132,7 +132,7 @@ test('Undo takes an idea back, and undoing that brings it back', async (t) => {
   const undone = await s.call('POST', `/api/undo/${sent.headers.get('x-change-id')}`);
   assert.equal(undone.status, 200);
   assert.equal(all(s.db, 'ideas').length, 0);
-  assert.deepEqual(s.seen, [{ topic: 'plan' }]);
+  assert.deepEqual(s.seen, [{ topic: 'plan' }, { topic: 'tasks' }]);
   assert.equal((await s.call('POST', `/api/undo/${undone.json.changeId}`)).status, 200);
   assert.deepEqual(all(s.db, 'ideas'), before);
 });

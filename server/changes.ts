@@ -30,6 +30,8 @@ export interface Undoable {
   write(db: DatabaseSync, rowId: string, row: Row | null): void;
   /** The screens to tell, after an undo, that something changed. */
   topic?: StreamMessage['topic'];
+  /** Further screens to tell after the main topic, when one change also touches what another screen shows. */
+  also?: StreamMessage['topic'][];
   /** Set when making these changes takes more than an "operate" token: taking one back or redoing it takes the same. */
   needs?: 'full';
 }
@@ -38,6 +40,8 @@ const tables = new Map<string, Undoable>();
 /** Makes a table undoable. A route's table registers itself once, when its module loads. */
 export function registerUndoable(table: string, how: Undoable): void { tables.set(table, how); }
 export function undoableTopic(table: string): StreamMessage['topic'] | undefined { return tables.get(table)?.topic; }
+
+export function undoableAlso(table: string): StreamMessage['topic'][] { return tables.get(table)?.also ?? []; }
 
 export const UNDO_NOT_FOUND = words('undo_not_found').plain;
 export const UNDO_ALREADY = words('undo_already').plain;

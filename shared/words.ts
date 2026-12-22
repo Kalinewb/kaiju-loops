@@ -869,6 +869,9 @@ const T = {
   task_top: { tech: (p) => `${String(p.id ?? '')} queue_pin ${count(p.pin) ?? 0}: now first`, plain: () => 'It is now first in the queue.' },
   task_top_of_group: { tech: (p) => `${String(p.id ?? '')} queue_pin ${count(p.pin) ?? 0}: place ${count(p.place) ?? 0}, behind repair, critical, goal rank or priority`, plain: (p) => `It is now number ${count(p.place) ?? 0} in the queue. Repairs, Critical tasks, your goals and priority still come first.` },
   idea_shaping: { tech: (p) => `idea ${String(p.id ?? '')} shaping as ${String(p.taskId ?? '')} (triage)`, plain: () => 'The product manager is shaping it: it gets a size, a risk level and its checks, then joins the queue.' },
+  // The same while nobody can shape it: the project's loop is not running. The loop's own reason follows as a second sentence.
+  idea_saved_waiting: { tech: (p) => `idea ${String(p.id ?? '')} saved and waiting as ${String(p.taskId ?? '')} (triage): the loop is not running`, plain: () => 'Saved. The product manager shapes it once this project\'s loop is running.' },
+  idea_shape_waiting: { tech: (p) => `idea ${String(p.id ?? '')} waiting as ${String(p.taskId ?? '')} (triage): the loop is not running`, plain: () => 'The product manager shapes it once this project\'s loop is running.' },
   idea_dropped: { tech: (p) => `idea ${String(p.id ?? '')} dropped`, plain: () => 'Idea dropped.' },
   ask_bad_question: { tech: () => 'ask refused: q is not waiting, merged or failed', plain: () => 'VibMngr can answer three questions so far: why tasks are waiting, what merged today and what failed today. Nothing was changed.' },
   loop_finish_hidden: { tech: () => 'loop settings refused: finish_by sent while goal is not fast', plain: () => 'A finish date only applies when the loop goes fast. Nothing was changed.' },
@@ -1109,6 +1112,9 @@ export const PROVIDER_KEY_REFUSAL_CODES = ['provider_key_no_provider', 'provider
 
 /** The reasons the route that adds an OpenAI-compatible address refuses. */
 export const PROVIDER_CONNECT_REFUSAL_CODES = ['provider_connect_no_name', 'provider_connect_bad_address', 'provider_connect_same_address'] as const satisfies readonly WordCode[];
+
+/** The answers for a sent or shaped idea whose project's loop is not running. */
+export const IDEA_WAIT_CODES = ['idea_saved_waiting', 'idea_shape_waiting'] as const satisfies readonly WordCode[];
 
 /** The notes the Plan routes answer with when a goal is added, renamed or moved, a task goes to the top, or an idea is shaped or dropped. */
 export const PLAN_NOTE_CODES = ['goal_added', 'goal_same_name', 'goal_renamed', 'goal_at_end', 'goal_moved', 'task_already_top', 'task_top', 'task_top_of_group', 'idea_shaping', 'idea_dropped', 'goal_finished', 'goal_dropped'] as const satisfies readonly WordCode[];

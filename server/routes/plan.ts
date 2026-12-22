@@ -10,12 +10,16 @@ import type { Changed, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '
 import { compareTasks } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import { words } from '../../shared/words.ts';
+import type { WordCode, WordParams } from '../../shared/words.ts';
 // Loading this also registers the Undo of "Shape it".
 import { readShape, shapeIntoTask } from '../engine/idea-shape.ts';
 import { readPin, writePin } from '../engine/pin.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
+// now.ts imports projectId from here: both sides use the other only inside functions.
+import { LOOP_FIELDS, loopWhy } from './now.ts';
+import type { LoopFields } from './now.ts';
 import { projectOf } from './project-of.ts';
 import type { EngineContext } from '../engine/context.ts';
 // Loading the Plan's routes also registers the one Undo for tasks, so a pin can be undone wherever they are loaded. That
@@ -66,14 +70,33 @@ function progressOf(g: GoalRow): Words {
   return { tech: `${g.merged}/${g.total} tasks merged`, plain: `${g.merged} of ${g.total} ${g.total === 1 ? 'task' : 'tasks'} merged` };
 }
 
+/**
+ * What to say about an idea's task while the project's loop is not running: nobody shapes it until it is. The words for
+ * `code`, followed by the loop's own reason. Null when the loop is running.
+ */
+export function loopWaitNote(db: DatabaseSync, code: WordCode, project: string, params: WordParams): (Words & { code: string }) | null {
+  const loop = db.prepare(`SELECT ${LOOP_FIELDS} FROM projects p LEFT JOIN loops l ON l.project_id=p.id LEFT JOIN machines m ON m.id=p.machine_id WHERE p.id=?`)
+    .get(project) as unknown as LoopFields;
+  const why = loopWhy(loop);
+  if (!why) return null;
+  const w = words(code, params);
+  return { code: w.code, tech: `${w.tech}. ${why.tech}`, plain: `${w.plain} ${why.plain}` };
+}
+
+/** The line under a shaping idea. */
+function shapingStatus(db: DatabaseSync, ideaId: string, taskIds: string[]): Words {
+  const task = db.prepare("SELECT id, project_id FROM tasks WHERE source='idea' AND source_ref=? AND stage='triage' ORDER BY seq LIMIT 1").get(ideaId) as { id: string; project_id: string } | undefined;
+  const waits = task ? loopWaitNote(db, 'idea_shape_waiting', task.project_id, { id: ideaId, taskId: task.id }) : null;
+  if (waits) return { tech: waits.tech, plain: waits.plain };
+  return { tech: `shaping · triage: ${taskIds.join(', ') || 'no task yet'}`, plain: 'Waiting for the product manager to shape it. It joins the queue once it has its checks.' };
+}
+
 function ideas(db: DatabaseSync, scope: string | null): PlanIdea[] {
   const rows = db.prepare(`SELECT i.id, i.project_id, i.text, i.state, i.task_ids, p.name AS project FROM ideas i LEFT JOIN projects p ON p.id=i.project_id
     WHERE i.state IN ('new','shaping') ORDER BY i.created_at DESC, i.rowid DESC`).all() as unknown as { id: string; project_id: string | null; text: string; state: 'new' | 'shaping'; task_ids: string; project: string | null }[];
   return rows.filter(inScope(scope)).map((i) => ({
     id: i.id, text: i.text, project: i.project, projectId: i.project_id, state: i.state,
-    status: i.state === 'shaping'
-      ? { tech: `shaping · triage: ${(JSON.parse(i.task_ids) as string[]).join(', ') || 'no task yet'}`, plain: 'Waiting for the product manager to shape it. It joins the queue once it has its checks.' }
-      : null,
+    status: i.state === 'shaping' ? shapingStatus(db, i.id, JSON.parse(i.task_ids) as string[]) : null,
   }));
 }
 
@@ -304,7 +327,7 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const changeId = record(db, { ...by(c), table: 'idea_shape', rowId: id, before, after: readShape(db, id) });
       return {
         changeId,
-        note: words('idea_shaping', { id, taskId }),
+        note: loopWaitNote(db, 'idea_shape_waiting', target, { id, taskId }) ?? words('idea_shaping', { id, taskId }),
       };
     }, 'tasks');
   });
