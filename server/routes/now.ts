@@ -16,6 +16,7 @@ import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 import { reasonOf } from './loops.ts';
+import { projectId } from './plan.ts';
 import type { LoopRow } from './loops.ts';
 
 export const BAD_SINCE = words('now_bad_since').plain;
@@ -76,10 +77,11 @@ function readyInOrder(rows: TaskRow[]): TaskRow[] {
   return rows.filter((t) => t.stage === 'ready').sort((a, b) => a.assignee_owner - b.assignee_owner || compareTasks(pick(a), pick(b)));
 }
 
-export function boardTasks(db: DatabaseSync, since: number): TaskRow[] {
+/** The board's tasks; with a project id, only that project's. */
+export function boardTasks(db: DatabaseSync, since: number, project: string | null = null): TaskRow[] {
   const rows = db.prepare(`${TASK_COLUMNS}
-    WHERE t.stage IN ('ready','building','tests','review','merging') OR (t.stage='merged' AND t.merged_at >= ?)
-    ORDER BY t.stage_since, t.id`).all(since) as unknown as TaskRow[];
+    WHERE (t.stage IN ('ready','building','tests','review','merging') OR (t.stage='merged' AND t.merged_at >= ?)) AND (? IS NULL OR t.project_id=?)
+    ORDER BY t.stage_since, t.id`).all(since, project, project) as unknown as TaskRow[];
   const merged = rows.filter((t) => t.stage === 'merged').sort((a, b) => b.merged_at! - a.merged_at!);
   return [...readyInOrder(rows), ...rows.filter((t) => t.stage !== 'ready' && t.stage !== 'merged'), ...merged];
 }
@@ -156,10 +158,10 @@ function card(t: TaskRow, now: number, ahead = 0): BoardCard {
   };
 }
 
-function redLines(db: DatabaseSync, now: number): RedMain[] {
+function redLines(db: DatabaseSync, now: number, project: string | null = null): RedMain[] {
   const rows = db.prepare(`SELECT p.name, p.stage, p.red_since, p.red_code, p.red_tech, p.red_plain, r.id AS repair_id, r.title AS repair_title
     FROM projects p LEFT JOIN tasks r ON r.id=(SELECT id FROM tasks WHERE project_id=p.id AND kind='repair' AND stage NOT IN ('merged','dropped') ORDER BY created_at DESC, seq DESC LIMIT 1)
-    WHERE p.red_since IS NOT NULL ORDER BY p.red_since, p.key`).all() as unknown as {
+    WHERE p.red_since IS NOT NULL AND (? IS NULL OR p.id=?) ORDER BY p.red_since, p.key`).all(project, project) as unknown as {
     name: string; stage: ProjectStage; red_since: number; red_code: string | null; red_tech: string | null; red_plain: string | null; repair_id: string | null; repair_title: string | null;
   }[];
   return rows.map((p) => ({
@@ -207,9 +209,9 @@ function figures(db: DatabaseSync, tasks: TaskRow[]): NowFigures {
 }
 
 /** The newest moves. A recorded text does not say which task it is about, so that is put in front. */
-function moves(db: DatabaseSync): TeamMove[] {
+function moves(db: DatabaseSync, project: string | null = null): TeamMove[] {
   const rows = db.prepare(`SELECT e.at, e.kind, e.text_code, e.text_tech, e.text_plain, t.id AS task_id, t.title
-    FROM events e LEFT JOIN tasks t ON t.id=e.task_id ORDER BY e.at DESC, e.rowid DESC LIMIT ?`).all(MOVES_MAX) as unknown as {
+    FROM events e LEFT JOIN tasks t ON t.id=e.task_id WHERE (? IS NULL OR t.project_id=?) ORDER BY e.at DESC, e.rowid DESC LIMIT ?`).all(project, project, MOVES_MAX) as unknown as {
     at: number; kind: string; text_code: string | null; text_tech: string | null; text_plain: string | null; task_id: string | null; title: string | null;
   }[];
   return rows.map((e) => {
@@ -219,12 +221,12 @@ function moves(db: DatabaseSync): TeamMove[] {
 }
 
 /** Tasks the owner stopped: held with the cause 'held_stopped' (never a question, never a split) and with exactly one open wait, as Start needs, the one stopped first first. */
-function stoppedTasks(db: DatabaseSync): StoppedTask[] {
+function stoppedTasks(db: DatabaseSync, project: string | null = null): StoppedTask[] {
   const rows = db.prepare(`SELECT t.id, t.title, p.name AS project_name, ph.cause_code, ph.cause_tech, ph.cause_plain
     FROM tasks t JOIN projects p ON p.id=t.project_id
       JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
     WHERE t.stage='held' AND ph.cause_code='held_stopped'
-      AND (SELECT count(*) FROM phases WHERE task_id=t.id AND ended_at IS NULL)=1 ORDER BY t.stage_since, t.id`).all() as unknown as
+      AND (SELECT count(*) FROM phases WHERE task_id=t.id AND ended_at IS NULL)=1 AND (? IS NULL OR t.project_id=?) ORDER BY t.stage_since, t.id`).all(project, project) as unknown as
     { id: string; title: string; project_name: string; cause_code: string; cause_tech: string | null; cause_plain: string | null }[];
   return rows.map((r) => ({ id: r.id, title: r.title, projectName: r.project_name, status: recorded(r.cause_code, r.cause_tech, r.cause_plain) ?? say('held_stopped') }));
 }
@@ -234,13 +236,14 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
     const { db } = ctx;
     const since = startOfDay(c.req.query('since'));
     const now = ctx.now();
-    const tasks = boardTasks(db, since);
+    const project = projectId(db, c.req.query('project'));
+    const tasks = boardTasks(db, since, project);
     const ahead = placesAhead(tasks);
     const answer: NowAnswer = {
       projects: (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n,
-      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id))), red: redLines(db, now), figures: figures(db, tasks), moves: moves(db),
+      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id))), red: redLines(db, now, project), figures: figures(db, tasks), moves: moves(db, project),
     };
-    const stopped = stoppedTasks(db);
+    const stopped = stoppedTasks(db, project);
     if (stopped.length) answer.stopped = stopped;
     return c.json(answer);
   });

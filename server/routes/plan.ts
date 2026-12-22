@@ -38,7 +38,7 @@ function projects(db: DatabaseSync): PlanProject[] {
 }
 
 /** The project a caller names, by id or key. Nothing, or "all", means every project (null). */
-function projectId(db: DatabaseSync, named: unknown): string | null {
+export function projectId(db: DatabaseSync, named: unknown): string | null {
   if (named === undefined || named === null || named === '' || named === 'all') return null;
   const row = typeof named === 'string' ? db.prepare('SELECT id FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as { id: string } | undefined : undefined;
   if (!row) throw refusal(404, 'refusal_project_gone');
