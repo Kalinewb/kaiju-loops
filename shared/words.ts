@@ -257,6 +257,10 @@ const T = {
   provider_key_no_provider: { tech: () => 'provider key refused: no provider has this id', plain: () => 'This AI provider is not in VibMngr any more, so nothing was changed. Reload the page.' },
   provider_key_not_needed: { tech: () => 'provider key refused: only an openai-compat provider takes a key; a command-line provider signs in on its machine', plain: () => 'This AI provider takes no key here: it signs in on the machine that runs it. Nothing was changed.' },
   provider_key_empty: { tech: () => 'provider key refused: api_key is missing, not text, blank or longer than 4096 characters', plain: () => 'There is no usable key here, so nothing was changed. Paste the key from your AI provider: it can be up to 4096 characters long.' },
+  // The secrets file stopped a save or a removal. No wording takes a parameter, so none can quote the file, a key or a folder.
+  provider_keys_unreadable: { tech: () => 'provider key change refused: secrets.json in the data folder could not be read', plain: () => 'The file with the saved keys could not be read, so nothing was changed. Ask whoever set up VibMngr to check the file secrets.json in its data folder.' },
+  provider_keys_damaged: { tech: () => 'provider key change refused: secrets.json is not JSON or not in the expected form', plain: () => 'The file with the saved keys is damaged, so nothing was changed. Ask whoever set up VibMngr to repair or remove the file secrets.json in its data folder, then save your keys again.' },
+  provider_keys_not_saved: { tech: () => 'provider key change failed: secrets.json or its folder could not be written', plain: () => 'The key file could not be written, so nothing was changed. Check that the server has free space and may write in its data folder, then try again.' },
   // Saving the list of an openai-compat provider's models. No wording takes a parameter.
   provider_models_saved: { tech: () => 'provider model list saved', plain: () => 'Models saved.' },
   provider_models_same: { tech: () => 'provider model list unchanged: the same list is stored already', plain: () => 'These models are already saved, so nothing was changed.' },
@@ -1024,8 +1028,8 @@ export const INSIGHTS_NOW_REFUSAL_CODES = ['insights_bad_since', 'insights_proje
 /** The notes the 'Who gets what' routes answer with when a rule is added, changed, moved or removed. */
 export const RULE_NOTE_CODES = ['rule_added', 'rule_same', 'rule_changed', 'rule_at_place', 'rule_moved', 'rule_removed'] as const satisfies readonly WordCode[];
 
-/** The reasons the routes that save and remove an AI provider's key refuse. */
-export const PROVIDER_KEY_REFUSAL_CODES = ['provider_key_no_provider', 'provider_key_not_needed', 'provider_key_empty'] as const satisfies readonly WordCode[];
+/** The reasons the routes that save and remove an AI provider's key refuse or fail. */
+export const PROVIDER_KEY_REFUSAL_CODES = ['provider_key_no_provider', 'provider_key_not_needed', 'provider_key_empty', 'provider_keys_unreadable', 'provider_keys_damaged', 'provider_keys_not_saved'] as const satisfies readonly WordCode[];
 
 /** The reasons the route that adds an OpenAI-compatible address refuses. */
 export const PROVIDER_CONNECT_REFUSAL_CODES = ['provider_connect_no_name', 'provider_connect_bad_address', 'provider_connect_same_address'] as const satisfies readonly WordCode[];

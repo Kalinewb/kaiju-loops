@@ -10,6 +10,15 @@ import { join } from 'node:path';
 
 export const SECRETS_FILE = 'secrets.json';
 
+/** The secrets file stopped a save or a removal, and nothing was changed: it cannot be read, is not in the documented shape, or cannot be written. */
+export class KeyFileError extends Error {
+  readonly reason: 'unreadable' | 'damaged' | 'not_saved';
+  constructor(reason: KeyFileError['reason'], message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
 /** The key stored for this provider, or undefined when there is none: no folder, no file, a file that cannot be read or is not in the shape above. */
 export function providerKey(dataDir: string, providerId: string): string | undefined {
   if (!dataDir) return undefined; // an engine with no folder keeps nothing; never look in the current folder instead
@@ -39,16 +48,16 @@ function readForChange(path: string): SecretsFile | undefined {
     text = readFileSync(path, 'utf8');
   } catch (e) {
     if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined;
-    throw new Error('The saved keys could not be read, so nothing was changed.');
+    throw new KeyFileError('unreadable', 'The saved keys could not be read, so nothing was changed.');
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('The saved keys file is damaged, so nothing was changed.');
+    throw new KeyFileError('damaged', 'The saved keys file is damaged, so nothing was changed.');
   }
   if (!isPlain(parsed) || ('providers' in parsed && !isPlain(parsed.providers))) {
-    throw new Error('The saved keys file is not in the expected form, so nothing was changed.');
+    throw new KeyFileError('damaged', 'The saved keys file is not in the expected form, so nothing was changed.');
   }
   return parsed as SecretsFile;
 }
@@ -58,10 +67,10 @@ function setOwn(target: Record<string, unknown>, name: string, value: unknown): 
 }
 
 function writeWhole(dir: string, path: string, content: SecretsFile): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = join(dir, `.${SECRETS_FILE}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
   let fd: number | undefined;
   try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
     fd = openSync(tmp, 'wx', 0o600);
     writeSync(fd, JSON.stringify(content, null, 2) + '\n');
     fsyncSync(fd);
@@ -72,7 +81,7 @@ function writeWhole(dir: string, path: string, content: SecretsFile): void {
   } catch {
     if (fd !== undefined) try { closeSync(fd); } catch { /* already closed */ }
     try { unlinkSync(tmp); } catch { /* nothing was created */ }
-    throw new Error('The key could not be saved, so nothing was changed.');
+    throw new KeyFileError('not_saved', 'The key could not be saved, so nothing was changed.');
   }
 }
 
@@ -94,7 +103,7 @@ export function saveProviderKey(dataDir: string, providerId: string, key: string
   const file = readForChange(path) ?? {};
   const providers: Record<string, unknown> = isPlain(file.providers) ? file.providers : {};
   const current = Object.hasOwn(providers, providerId) ? providers[providerId] : undefined;
-  if (current !== undefined && !isPlain(current)) throw new Error('The saved keys file is not in the expected form, so nothing was changed.');
+  if (current !== undefined && !isPlain(current)) throw new KeyFileError('damaged', 'The saved keys file is not in the expected form, so nothing was changed.');
   if (current && current.api_key === trimmed && mode(path) === 0o600) return false;
   const entry: Record<string, unknown> = { ...(current ?? {}) };
   entry.api_key = trimmed;
@@ -111,7 +120,7 @@ export function removeProviderKey(dataDir: string, providerId: string): boolean 
   const path = join(dataDir, SECRETS_FILE);
   const file = readForChange(path);
   if (!file || !isPlain(file.providers) || !Object.hasOwn(file.providers, providerId)) return false;
-  if (!isPlain(file.providers[providerId])) throw new Error('The saved keys file is not in the expected form, so nothing was changed.');
+  if (!isPlain(file.providers[providerId])) throw new KeyFileError('damaged', 'The saved keys file is not in the expected form, so nothing was changed.');
   const nextProviders: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(file.providers)) if (k !== providerId) setOwn(nextProviders, k, v);
   writeWhole(dataDir, path, { ...file, providers: nextProviders });

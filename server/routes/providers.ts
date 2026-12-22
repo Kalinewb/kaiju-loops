@@ -16,7 +16,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { providerKey, removeProviderKey, saveProviderKey } from '../engine/keys.ts';
+import { KeyFileError, providerKey, removeProviderKey, saveProviderKey } from '../engine/keys.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
@@ -78,6 +78,16 @@ function requireKeyProvider(ctx: EngineContext, id: string): void {
   const row = ctx.db.prepare('SELECT kind FROM providers WHERE id = ?').get(id) as { kind: string } | undefined;
   if (!row) throw refusal(404, 'provider_key_no_provider');
   if (row.kind !== 'openai-compat') throw refusal(409, 'provider_key_not_needed');
+}
+
+/** Runs a change to the secrets file; a file that stops it becomes a refusal that says what to do. */
+function changeKeyFile(change: () => void): void {
+  try {
+    change();
+  } catch (e) {
+    if (e instanceof KeyFileError) throw refusal(503, `provider_keys_${e.reason}`);
+    throw e;
+  }
 }
 
 function howText(kind: string, baseUrl: string | null): string {
@@ -142,14 +152,14 @@ export function providerRoutes(app: Hono<Env>, ctx: EngineContext) {
     requireKeyProvider(ctx, id);
     const key = typeof body.api_key === 'string' ? body.api_key.trim() : '';
     if (key === '' || key.length > MAX_KEY_LENGTH) throw refusal(400, 'provider_key_empty');
-    saveProviderKey(ctx.dataDir, id, key);
+    changeKeyFile(() => saveProviderKey(ctx.dataDir, id, key));
     return c.json({ ok: true, note: words('provider_key_saved') });
   });
 
   app.delete('/api/providers/:id/key', (c) => {
     const id = c.req.param('id');
     requireKeyProvider(ctx, id);
-    removeProviderKey(ctx.dataDir, id);
+    changeKeyFile(() => removeProviderKey(ctx.dataDir, id));
     return c.json({ ok: true, note: words('provider_key_removed') });
   });
 }
