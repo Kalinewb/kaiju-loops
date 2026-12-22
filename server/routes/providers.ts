@@ -4,9 +4,16 @@
 // PUT and DELETE /api/providers/:id/key: the owner (or a full token) saves or removes an openai-compat provider's key in
 // the secrets file. No answer holds the key. No changes row is written: an Undo would have to keep the key in the
 // database, so DELETE is the way back.
+// POST /api/providers/connect: the owner (or a full token) adds an openai-compat address, with one Undo. An address
+// that could carry a key is refused, so no key reaches the database through it.
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Hono } from 'hono';
 import type { ProviderEntry, ProvidersAnswer } from '../../shared/providers.ts';
 import { words } from '../../shared/words.ts';
+import { record, registerUndoable } from '../changes.ts';
+import type { Row } from '../changes.ts';
+import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { removeProviderKey, saveProviderKey } from '../engine/keys.ts';
 import { jsonObject } from '../http/errors.ts';
@@ -21,6 +28,48 @@ const HOW: Record<string, string> = {
 };
 const NO_ADDRESS = 'an address you give';
 const MAX_KEY_LENGTH = 4096;
+const MAX_NAME_LENGTH = 60;
+const MAX_ADDRESS_LENGTH = 500;
+
+const COLUMNS = ['kind', 'name', 'base_url', 'models', 'created_at'];
+const readProvider = (db: DatabaseSync, id: string): Row | null => {
+  const row = db.prepare(`SELECT ${COLUMNS.join(', ')} FROM providers WHERE id=?`).get(id) as Row | undefined;
+  return row ? { ...row } : null;
+};
+const addressTaken = (db: DatabaseSync, address: string): boolean => !!db.prepare('SELECT 1 FROM providers WHERE base_url=?').get(address);
+
+// Only adding is recorded, so a write either removes the row or puts a removed one back.
+registerUndoable('providers', {
+  topic: 'loops',
+  read: readProvider,
+  write(db, id, row) {
+    if (row && addressTaken(db, String(row.base_url))) throw refusal(409, 'restore_newer_work');
+    try {
+      // A person or a run record that points at the provider makes the delete fail.
+      if (row === null) { db.prepare('DELETE FROM providers WHERE id=?').run(id); return; }
+      db.prepare(`INSERT INTO providers (id, ${COLUMNS.join(', ')}) VALUES (?,${COLUMNS.map(() => '?').join(',')})`)
+        .run(id, ...COLUMNS.map((c) => row[c] as SQLInputValue));
+    } catch { throw refusal(409, 'restore_newer_work'); }
+  },
+});
+
+function parseName(v: unknown): string {
+  const name = typeof v === 'string' ? v.trim() : '';
+  if (!name || name.length > MAX_NAME_LENGTH || /[\r\n\u2028\u2029]/.test(name)) throw refusal(400, 'provider_connect_no_name');
+  return name;
+}
+
+function parseAddress(v: unknown): string {
+  const address = typeof v === 'string' ? v.trim() : '';
+  const bad = () => refusal(400, 'provider_connect_bad_address');
+  // The text itself is searched: new URL reports an empty query or fragment as none, and drops tabs and line breaks,
+  // so what it judged would not be what is stored.
+  if (!address || address.length > MAX_ADDRESS_LENGTH || /[\s\p{Cc}?#]/u.test(address)) throw bad();
+  let url: URL;
+  try { url = new URL(address); } catch { throw bad(); }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) throw bad();
+  return address;
+}
 
 /** Refuses unless this provider exists and is one that is reached with a key. */
 function requireKeyProvider(ctx: EngineContext, id: string): void {
@@ -62,6 +111,21 @@ export function providerRoutes(app: Hono<Env>, ctx: EngineContext) {
     const people = (ctx.db.prepare('SELECT COUNT(*) AS n FROM people').get() as { n: number }).n;
     const answer: ProvidersAnswer = { providers, people };
     return c.json(answer);
+  });
+
+  app.post('/api/providers/connect', async (c) => {
+    const body = await jsonObject(c);
+    const name = parseName(body.name);
+    const address = parseAddress(body.base_url);
+    const id = randomUUID();
+    const changeId = transaction(ctx.db, () => {
+      if (addressTaken(ctx.db, address)) throw refusal(409, 'provider_connect_same_address');
+      ctx.db.prepare("INSERT INTO providers (id, kind, name, models, base_url, created_at) VALUES (?,'openai-compat',?,'[]',?,?)").run(id, name, address, ctx.now());
+      return record(ctx.db, { actor: c.get('actor'), via: c.get('via'), table: 'providers', rowId: id, before: null, after: readProvider(ctx.db, id) });
+    });
+    ctx.publish({ topic: 'loops' });
+    c.header('X-Change-Id', changeId);
+    return c.json({ changeId, id, note: words('provider_added', { name }) }, 201);
   });
 
   app.put('/api/providers/:id/key', async (c) => {

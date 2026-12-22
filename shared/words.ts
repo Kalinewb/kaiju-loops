@@ -242,6 +242,14 @@ const T = {
   // Saving and removing an AI provider's key. No wording here takes a parameter, so none can ever quote a key.
   provider_key_saved: { tech: () => 'provider key saved in the secrets file, not in the database', plain: () => 'Key saved. It is kept only on this server, never in the database.' },
   provider_key_removed: { tech: () => 'no provider key is kept for this provider in the secrets file now', plain: () => 'Key removed.' },
+  // Adding an OpenAI-compatible address. tech: name.  plain: name. No wording takes the address, so none can quote a key in it.
+  provider_added: {
+    tech: (p) => `openai-compat provider ${text(p.name, 'with no name')} added; no key is saved for it`,
+    plain: (p) => `Added ${text(p.name, 'the AI provider')}. Save its key to connect it.`,
+  },
+  provider_connect_no_name: { tech: () => 'provider connect refused: name is missing, not text, blank, longer than 60 characters or more than one line', plain: () => 'There is no usable name here, so nothing was added. Give it a name of up to 60 characters, on one line.' },
+  provider_connect_bad_address: { tech: () => 'provider connect refused: base_url is not an http or https address of at most 500 characters with no user, password, query, fragment or space', plain: () => 'This address cannot be used, so nothing was added. Give an address that starts with http:// or https:// and holds no key or password. Leave out spaces and anything from a question mark or a # sign on.' },
+  provider_connect_same_address: { tech: () => 'provider connect refused: a provider with this base_url exists already', plain: () => 'This address has been added already, so nothing was changed.' },
   provider_key_no_provider: { tech: () => 'provider key refused: no provider has this id', plain: () => 'This AI provider is not in VibMngr any more, so nothing was changed. Reload the page.' },
   provider_key_not_needed: { tech: () => 'provider key refused: only an openai-compat provider takes a key; a command-line provider signs in on its machine', plain: () => 'This AI provider takes no key here: it signs in on the machine that runs it. Nothing was changed.' },
   provider_key_empty: { tech: () => 'provider key refused: api_key is missing, not text, blank or longer than 4096 characters', plain: () => 'There is no usable key here, so nothing was changed. Paste the key from your AI provider: it can be up to 4096 characters long.' },
@@ -948,6 +956,9 @@ export const RULE_NOTE_CODES = ['rule_added', 'rule_same', 'rule_changed', 'rule
 
 /** The reasons the routes that save and remove an AI provider's key refuse. */
 export const PROVIDER_KEY_REFUSAL_CODES = ['provider_key_no_provider', 'provider_key_not_needed', 'provider_key_empty'] as const satisfies readonly WordCode[];
+
+/** The reasons the route that adds an OpenAI-compatible address refuses. */
+export const PROVIDER_CONNECT_REFUSAL_CODES = ['provider_connect_no_name', 'provider_connect_bad_address', 'provider_connect_same_address'] as const satisfies readonly WordCode[];
 
 /** The notes the Plan routes answer with when a goal is added, renamed or moved, a task goes to the top, or an idea is shaped or dropped. */
 export const PLAN_NOTE_CODES = ['goal_added', 'goal_same_name', 'goal_renamed', 'goal_at_end', 'goal_moved', 'task_already_top', 'task_top', 'task_top_of_group', 'idea_shaping', 'idea_dropped', 'goal_finished', 'goal_dropped'] as const satisfies readonly WordCode[];

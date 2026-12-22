@@ -1,7 +1,8 @@
 // A caller that is revoked or logged out while a route's JSON body is still arriving gets nothing from that route:
 // `jsonObject` asks the guard's re-check once the body is in, so no route has to remember to. Shown for the
 // preferences and for a rule; POST /api/tokens and change-password have their own cases in server-token-post-race.test.ts.
-// Also shown for a goal, a project, a question's answer, feedback, who does a task and an AI provider's key.
+// Also shown for a goal, a project, a question's answer, feedback, who does a task, an AI provider's key and a new
+// provider's address.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { heldBody } from './helpers/held-body.ts';
@@ -123,6 +124,14 @@ const routes = [
     state: (s: Server) => providerKey(s.dir, 'api1') ?? '',
     unchanged: '', changed: 'sk-test-first-not-a-real-key',
     undoLinesPerChange: 0,
+  },
+  {
+    name: 'POST /api/providers/connect',
+    method: 'POST', path: () => '/api/providers/connect', body: { name: 'Acme', base_url: 'https://one.example/v1' },
+    ok: 201, again: { path: '/api/providers/connect', body: { name: 'Bolt', base_url: 'https://two.example/v1' }, changed: 'Acme, Bolt' },
+    seed: (_s: Server) => {},
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM providers ORDER BY rowid'),
+    unchanged: '', changed: 'Acme',
   },
 ];
 

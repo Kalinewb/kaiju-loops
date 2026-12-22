@@ -76,6 +76,7 @@ const LEVELS: Record<string, TokenScope> = {
   'GET /api/tokens': 'full',
   'POST /api/tokens': 'full',
   'DELETE /api/tokens/:id': 'full',
+  'POST /api/providers/connect': 'full',
   'PUT /api/providers/:id/key': 'full',
   'DELETE /api/providers/:id/key': 'full',
   // a machine's own token
