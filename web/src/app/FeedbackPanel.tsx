@@ -33,7 +33,7 @@ const taskLabel = (task: ChoiceTask, advanced: boolean) => (advanced ? `${task.i
 export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   const { data: choices } = useResource<FeedbackChoices>(CHOICES_URL, ['tasks', 'plan']);
   const advanced = useMode() === 'advanced';
-  const verdictName = useId(); const aboutName = useId();
+  const verdictName = useId(); const aboutName = useId(); const reasonId = useId();
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [about, setAbout] = useState<About>('last');
   const [picked, setPicked] = useState(''); const [picking, setPicking] = useState(false);
@@ -91,8 +91,14 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
     document.getElementById('main')?.focus({ preventScroll: true }); // Tab then goes on from the top of the page
   };
 
-  // With the choices unread (a 404, or still loading) a task cannot be picked, so Send behaves as it always did.
-  const ready = verdict !== null && (about !== 'screen' || picked !== '') && (about !== 'task' || !choices || taskId !== '');
+  // Why Send is off, the first that holds; '' when it works (every wait has a cause). With the choices unread (a 404, or
+  // still loading) a task cannot be picked, so Send needs only Good or Bad.
+  const reason = verdict === null ? 'Choose Good or Bad first.'
+    : about === 'task' && choices && !choices.tasks.some((task) => task.id === taskId)
+      ? (choices.tasks.length ? 'Pick a task first.' : 'There is no task to pick yet. Choose something else above.')
+      : about === 'screen' && !picked ? 'Pick something on the screen first.' : '';
+  const ready = reason === '';
+  const shownReason = busy ? '' : reason;
   const send = () => once(async () => {
     if (!verdict) return;
     setProblem('');
@@ -145,8 +151,8 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
             <>
               <Field label="Say more (optional)">{(c) => <input {...c} type="text" value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
               {problem && <p role="alert" className="text-bad">{problem}</p>}
-              <Button type="submit" variant="filled" disabled={busy || !ready}>{busy ? 'Sending…' : 'Send'}</Button>
-              {!verdict && <p className="text-sm text-mut">Choose Good or Bad first.</p>}
+              <Button type="submit" variant="filled" disabled={busy || !ready} aria-describedby={shownReason ? reasonId : undefined}>{busy ? 'Sending…' : 'Send'}</Button>
+              {shownReason && <p id={reasonId} className="text-sm text-mut">{shownReason}</p>}
             </>
           )}
         </form>
