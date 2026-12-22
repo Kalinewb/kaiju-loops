@@ -159,12 +159,13 @@ export function applyBatchResult(db: DatabaseSync, batchId: string, outcome: Bat
     }
 
     const since = project.red_since ?? now;
-    const text = words(`red_main_${project.stage}`, { project: project.name, since: timeOfDay(since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; ') });
-    db.prepare("UPDATE projects SET red_since=?, red_code=?, red_tech=?, red_plain=?, red_plain_by='template' WHERE id=?")
-      .run(since, text.code, text.tech, text.plain, project.id);
+    // The repair comes first: the project's sentence says whether one is being built.
     const repair = project.stage === 'development' ? createRepair(db, project, batch, failures, now) : undefined;
     const repairTaskId = repair && 'id' in repair ? repair.id : undefined;
     const skipped = repair && 'skipped' in repair ? repair.skipped : undefined;
+    const text = words(`red_main_${project.stage}`, { project: project.name, since: timeOfDay(since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; '), repair: skipped === 'merged_during_run' ? 'merged' : undefined });
+    db.prepare("UPDATE projects SET red_since=?, red_code=?, red_tech=?, red_plain=?, red_plain_by='template' WHERE id=?")
+      .run(since, text.code, text.tech, text.plain, project.id);
     const eventText = skipped === 'merged_during_run' ? batchWords('red_repair_merged') : skipped === 'open' ? batchWords('red_repair_open') : text;
     systemEvent(db, { at: now, projectId: project.id, taskId: repairTaskId ?? null, kind: 'red', text: eventText, data: { ...data, failing: failures.length } });
     return { outcome: 'red', ...(repairTaskId ? { repairTaskId } : {}) };
