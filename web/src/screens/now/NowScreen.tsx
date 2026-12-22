@@ -145,13 +145,16 @@ export function NowScreen() {
     const card = opener.current; opener.current = null;
     if (card?.isConnected) queueMicrotask(() => card.focus());
   }, []);
+  // Filling or removing the sample data takes the pressed button off the page, so the keyboard goes to the heading.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const toHeading = useCallback(() => { heading.current?.focus(); }, []);
   return (
-    <Page title="Now">
+    <Page title="Now" headingRef={heading}>
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
       {(error || !data) && <LoadState error={error} onRetry={reload} />}
-      {data && (data.projects === 0 ? <EmptyHome /> : (
+      {data && (data.projects === 0 ? <EmptyHome onAccepted={toHeading} /> : (
         <>
-          <SampleBar />
+          <SampleBar onAccepted={toHeading} />
           <TodayLine cards={data.cards} since={since} />
           <RedLine red={data.red} />
           <div className="grid items-start gap-4 wide:grid-cols-[18.75rem_minmax(0,1fr)]">
