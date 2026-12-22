@@ -8,6 +8,7 @@ import { SidePanel } from '../components/SidePanel.tsx';
 import type { ChoiceTask, FeedbackChoices } from '../../../shared/feedback.ts';
 import { ApiError, api } from '../lib/api.ts';
 import { useMode } from '../lib/mode.ts';
+import { useNarrow } from '../lib/narrow.ts';
 import { useResource } from '../lib/resource.ts';
 import { offerUndo, undoChange } from '../lib/undo.ts';
 import { useOnce } from '../lib/ui.ts';
@@ -40,6 +41,10 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState(''); const [reply, setReply] = useState('');
   const [busy, once] = useOnce();
+  // On a phone the panel covers the whole page, so while picking it shrinks to a strip and the page can be tapped. The
+  // rest of the form is only out of sight: what was chosen and typed is kept here and comes back.
+  const narrow = useNarrow();
+  const docked = narrow && picking && about === 'screen';
 
   const pickButton = useRef<HTMLButtonElement>(null);
   // "Pick it on the screen": the next click on the page names what was meant. A click inside the panel is not a pick.
@@ -101,39 +106,49 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   });
 
   return (
-    <SidePanel title="Tell the team" onClose={onClose} scrim={!picking} trap={!picking}>
+    <SidePanel title="Tell the team" onClose={onClose} scrim={!picking} trap={!picking} docked={docked}>
       {reply ? (
         <div className="space-y-4"><p role="status">{reply}</p><Button variant="plain" onClick={onClose}>Close</Button></div>
       ) : (
         <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); if (ready) void send(); }}>
-          <fieldset className="m-0 grid min-w-0 grid-cols-2 gap-2 border-0 p-0">
-            <legend className="sr-only">Is it good or bad?</legend>
-            <SelectCard name={verdictName} value="good" checked={verdict === 'good'} onSelect={() => setVerdict('good')} title="Good: keep doing this" />
-            <SelectCard name={verdictName} value="bad" checked={verdict === 'bad'} onSelect={() => setVerdict('bad')} title="Bad: change this" />
-          </fieldset>
+          {!docked && (
+            <fieldset className="m-0 grid min-w-0 grid-cols-2 gap-2 border-0 p-0">
+              <legend className="sr-only">Is it good or bad?</legend>
+              <SelectCard name={verdictName} value="good" checked={verdict === 'good'} onSelect={() => setVerdict('good')} title="Good: keep doing this" />
+              <SelectCard name={verdictName} value="bad" checked={verdict === 'bad'} onSelect={() => setVerdict('bad')} title="Bad: change this" />
+            </fieldset>
+          )}
           <fieldset className="m-0 min-w-0 space-y-1 border-0 p-0">
-            <legend className="mb-1 font-medium">About</legend>
-            <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'last'} onChange={() => setAbout('last')} />The last change</label>
-            {about === 'last' && <p className="pl-8 text-mut">{choices?.last ? taskLabel(choices.last, advanced) : 'Nothing has merged yet.'}</p>}
-            <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'task'} onChange={() => setAbout('task')} />A task I pick</label>
-            {about === 'task' && (choices?.tasks.length ? (
-              <select aria-label="Task" value={taskId} onChange={(e) => setTaskId(e.target.value)} className="ml-8 w-auto max-w-full">
-                <option value="">Pick a task</option>
-                {choices.tasks.map((task) => <option key={task.id} value={task.id}>{taskLabel(task, advanced)}</option>)}
-              </select>
-            ) : <select aria-label="Task" disabled className="ml-8 w-auto"><option>No tasks yet</option></select>)}
-            <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'screen'} onChange={() => setAbout('screen')} />Something on the screen</label>
+            {!docked && (
+              <>
+                <legend className="mb-1 font-medium">About</legend>
+                <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'last'} onChange={() => setAbout('last')} />The last change</label>
+                {about === 'last' && <p className="pl-8 text-mut">{choices?.last ? taskLabel(choices.last, advanced) : 'Nothing has merged yet.'}</p>}
+                <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'task'} onChange={() => setAbout('task')} />A task I pick</label>
+                {about === 'task' && (choices?.tasks.length ? (
+                  <select aria-label="Task" value={taskId} onChange={(e) => setTaskId(e.target.value)} className="ml-8 w-auto max-w-full">
+                    <option value="">Pick a task</option>
+                    {choices.tasks.map((task) => <option key={task.id} value={task.id}>{taskLabel(task, advanced)}</option>)}
+                  </select>
+                ) : <select aria-label="Task" disabled className="ml-8 w-auto"><option>No tasks yet</option></select>)}
+                <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'screen'} onChange={() => setAbout('screen')} />Something on the screen</label>
+              </>
+            )}
             {about === 'screen' && (
-              <div className="space-y-1 pl-8">
+              <div className={docked ? 'space-y-1' : 'space-y-1 pl-8'}>
                 <Button ref={pickButton} variant="plain" onClick={startPicking}>{picking ? 'Cancel picking' : 'Pick it on the screen'}</Button>
-                <p className="text-mut" role="status">{picking ? 'Press Tab to move to what you mean, then Enter. Escape stops picking.' : picked ? `Picked: ${picked}` : 'Nothing picked yet.'}</p>
+                <p className="text-mut" role="status">{docked ? 'Tap what you mean on the page.' : picking ? 'Press Tab to move to what you mean, then Enter. Escape stops picking.' : picked ? `Picked: ${picked}` : 'Nothing picked yet.'}</p>
               </div>
             )}
           </fieldset>
-          <Field label="Say more (optional)">{(c) => <input {...c} type="text" value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
-          {problem && <p role="alert" className="text-bad">{problem}</p>}
-          <Button type="submit" variant="filled" disabled={busy || !ready}>{busy ? 'Sending…' : 'Send'}</Button>
-          {!verdict && <p className="text-sm text-mut">Choose Good or Bad first.</p>}
+          {!docked && (
+            <>
+              <Field label="Say more (optional)">{(c) => <input {...c} type="text" value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
+              {problem && <p role="alert" className="text-bad">{problem}</p>}
+              <Button type="submit" variant="filled" disabled={busy || !ready}>{busy ? 'Sending…' : 'Send'}</Button>
+              {!verdict && <p className="text-sm text-mut">Choose Good or Bad first.</p>}
+            </>
+          )}
         </form>
       )}
     </SidePanel>
