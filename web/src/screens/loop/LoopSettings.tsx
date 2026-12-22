@@ -3,6 +3,7 @@
 // one PATCH with only the changed key, acts at once and offers Undo. UX: related things share a box (Law of Common
 // Region); a half-set loop shows what is left (Zeigarnik effect).
 import type { MetersAnswer } from '../../../../shared/meters.ts';
+import { timeOfDay } from '../../../../shared/time-of-day.ts';
 import type { Option, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { LoadState } from '../../components/LoadState.tsx';
 import { recorded } from '../../lib/api.ts';
@@ -27,8 +28,7 @@ export function goalLine(goal: unknown, resetsAt: number | null | undefined, now
   if (goal === 'fast' || goal === 'full') return "At this pace the week's limit is reached before it resets. The loops then wait.";
   if (typeof resetsAt !== 'number' || !(resetsAt > now)) return 'At this pace the week lasts until it resets.';
   const at = new Date(resetsAt);
-  const two = (n: number) => String(n).padStart(2, '0');
-  return `At this pace the week lasts until it resets on ${DAY_NAMES[at.getDay()]} ${two(at.getHours())}:${two(at.getMinutes())}.`;
+  return `At this pace the week lasts until it resets on ${DAY_NAMES[at.getDay()]} ${timeOfDay(resetsAt)}.`;
 }
 
 /** What was changed, in plain words, from the one key that was sent. */
