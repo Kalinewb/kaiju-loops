@@ -247,7 +247,7 @@ function waitOf(db: DatabaseSync, project: Project, task: Made, all: Made[]): Ph
     // Ahead of it: the reviews running or waiting that were started before it.
     case 'review': return spec('waiting_review', { ahead: (db.prepare("SELECT count(*) AS n FROM tasks WHERE stage='review' AND stage_since < (SELECT stage_since FROM tasks WHERE id=?)").get(task.id) as { n: number }).n });
     case 'slot': {
-      const { max } = db.prepare('SELECT engineers_max AS max FROM loops WHERE project_id=?').get(project.id) as { max: number };
+      const { max } = db.prepare('SELECT engineers_max AS max FROM loops WHERE id=?').get(project.id) as { max: number };
       return spec('waiting_slot', { busy: max, max });
     }
     case 'overlap': return spec('waiting_overlap', { other: other!.id, otherTitle: other!.sample.title, files: sample.files.filter((f) => other!.sample.files.includes(f)).join(', ') });

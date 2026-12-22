@@ -107,7 +107,7 @@ function refuseMoveUnderWork(db: DatabaseSync, id: string, next: Record<string, 
 function readProject(db: DatabaseSync, id: string): Row | null {
   const p = db.prepare(`${SELECT} WHERE id=?`).get(id) as ProjectRow | undefined;
   if (!p) return null;
-  const loop = db.prepare('SELECT state FROM loops WHERE project_id=?').get(id) as { state: string } | undefined;
+  const loop = db.prepare('SELECT state FROM loops WHERE id=?').get(id) as { state: string } | undefined;
   const { id: _id, ...stored } = p;
   return { ...stored, owner_only_paths: JSON.parse(p.owner_only_paths), loop: loop?.state ?? null };
 }
@@ -131,6 +131,7 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
     if (used) throw refusal(409, 'project_has_work');
     removeStartTalk(db, id); // a later refusal rolls this back with the rest of the Undo
     try {
+      // By project_id on purpose: removing a project removes every loop it has, not only its Build loop.
       db.prepare('DELETE FROM loops WHERE project_id=?').run(id);
       db.prepare('DELETE FROM projects WHERE id=?').run(id);
     } catch { throw refusal(409, 'project_has_work'); }

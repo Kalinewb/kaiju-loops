@@ -75,7 +75,7 @@ export function addSampleProjects(db: DatabaseSync, now: number): { added: boole
         .run(s.id, s.state, s.preset, s.state === 'running' ? now - DAY_MS : null);
       if (s.state === 'stopped') {
         const w = words('loop_stopped_ready');
-        db.prepare("UPDATE loops SET state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE project_id=?")
+        db.prepare("UPDATE loops SET state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE id=?")
           .run(w.code, w.tech, w.plain, s.id);
       }
       giveTeamIfNone(db, s.id);

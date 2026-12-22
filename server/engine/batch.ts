@@ -84,7 +84,7 @@ export function isBatchDue(db: DatabaseSync, projectId: string, now: number): bo
   // As in the loop: with no run on record there is nothing to wait for.
   if (!last) return red || n > 0;
   if (red) return n > 0 || pendingRevert(db, projectId) !== null || now - last.ended_at >= RED_RETRY_MS;
-  const loop = db.prepare('SELECT batch_merges, batch_age_s FROM loops WHERE project_id=?').get(projectId) as { batch_merges: number; batch_age_s: number } | undefined;
+  const loop = db.prepare('SELECT batch_merges, batch_age_s FROM loops WHERE id=?').get(projectId) as { batch_merges: number; batch_age_s: number } | undefined;
   return n >= (loop?.batch_merges ?? DEFAULT_MERGES) || (n > 0 && now - last.ended_at >= (loop?.batch_age_s ?? DEFAULT_AGE_S) * 1000);
 }
 

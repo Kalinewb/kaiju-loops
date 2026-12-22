@@ -28,8 +28,12 @@ const readPreset = (db: DatabaseSync, id: string): Row | null => {
   return row ? { ...row } : null;
 };
 
+/**
+ * The projects with a loop that has this preset, each once. Every loop counts, not only the Build loop (so by project_id):
+ * a preset any loop still has cannot be removed.
+ */
 const usedBy = (db: DatabaseSync, id: string): string[] =>
-  (db.prepare('SELECT p.name FROM loops l JOIN projects p ON p.id=l.project_id WHERE l.preset_id=? ORDER BY p.name, p.id')
+  (db.prepare('SELECT p.name FROM projects p WHERE EXISTS (SELECT 1 FROM loops l WHERE l.project_id=p.id AND l.preset_id=?) ORDER BY p.name, p.id')
     .all(id) as { name: string }[]).map((p) => p.name);
 
 /** Names are the same in any letter case. Compared here because SQLite's lower() only knows the English letters. */

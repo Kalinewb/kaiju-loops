@@ -23,7 +23,7 @@ interface RedBatch { sha: string; from_sha: string | null; failures: string }
 export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string }): JobRow | null {
   const { db } = ctx;
   const now = ctx.now();
-  const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.check_config FROM projects p JOIN loops l ON l.project_id = p.id
+  const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.check_config FROM projects p JOIN loops l ON l.id = p.id
     WHERE l.state='running' AND p.machine_id=? AND p.stage='maintained' AND p.red_since IS NOT NULL ORDER BY p.key`).all(machine.id) as unknown as (ProjectInfo & { check_config: string })[];
   for (const p of projects) {
     if (db.prepare('SELECT 1 FROM batches WHERE project_id=? AND ended_at IS NULL').get(p.id)) continue;

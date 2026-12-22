@@ -142,7 +142,7 @@ const isPaceMode = (goal: string): goal is PaceMode => (PACE_MODES as readonly s
 function paceHold(ctx: EngineContext, projectId: string, work: WorkProvider): Hold | undefined {
   const { db } = ctx;
   const now = ctx.now();
-  const loop = db.prepare('SELECT goal, week_share FROM loops WHERE project_id=?').get(projectId) as { goal: string; week_share: number } | undefined;
+  const loop = db.prepare('SELECT goal, week_share FROM loops WHERE id=?').get(projectId) as { goal: string; week_share: number } | undefined;
   if (!loop) return undefined;
   if (isPaceMode(loop.goal)) return modeHold(db, now, loop.goal, work);
   const sample = latestSample(db, work, 'week');
@@ -308,7 +308,7 @@ const engineerLimit = (ctx: EngineContext, loop: RampLoop, machine: MachineRow):
  */
 function takeLead(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     if (!leadDue(db, loop.project_id, ctx.now())) continue;
@@ -334,7 +334,7 @@ function takeLead(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: Pr
  */
 function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = (states: string) => db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+  const loops = (states: string) => db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
     WHERE l.state IN (${states}) AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   const take = (loop: ReturnType<typeof loops>[number], paused: boolean): JobRow | null => {
     if (openTriageJobs(db, loop.project_id) > 0) return null;
@@ -368,7 +368,7 @@ function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: 
  */
 function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     if (openSplitJobs(db, loop.project_id) > 0) continue;
@@ -391,7 +391,7 @@ function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
  */
 function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>, leased?: number): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     const all = db.prepare(`SELECT t.*, g.rank AS goal_rank FROM tasks t LEFT JOIN goals g ON g.id = t.goal_id
@@ -484,7 +484,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
  */
 function takeGoals(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     if (!goalsDue(db, loop.project_id, ctx.now())) continue;
@@ -506,7 +506,7 @@ function takeGoals(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
  */
 function takeLook(ctx: EngineContext, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.id
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     if (openLookJobs(db, loop.project_id) > 0) continue;

@@ -131,9 +131,9 @@ export function swapTeam(db: DatabaseSync, projectId: string, fromPresetId: stri
   const engineers = engineersWorking(db, projectId);
   if (!followTeam || engineers === 0) return;
   if (engineersBefore === 0) {
-    db.prepare('UPDATE loops SET engineers_max=min(max(engineers_max, ?), ?) WHERE project_id=?').run(engineers, TEAM_MAX, projectId);
+    db.prepare('UPDATE loops SET engineers_max=min(max(engineers_max, ?), ?) WHERE id=?').run(engineers, TEAM_MAX, projectId);
   } else {
-    db.prepare('UPDATE loops SET engineers_max=? WHERE project_id=? AND engineers_max=?')
+    db.prepare('UPDATE loops SET engineers_max=? WHERE id=? AND engineers_max=?')
       .run(Math.min(engineers, TEAM_MAX), projectId, Math.min(engineersBefore, TEAM_MAX));
   }
 }
@@ -152,7 +152,7 @@ export function addPeopleOfPreset(db: DatabaseSync, projectId: string, presetId:
  */
 export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
   if (db.prepare('SELECT 1 FROM people WHERE project_id=?').get(projectId)) return;
-  const loop = db.prepare('SELECT preset_id FROM loops WHERE project_id=?').get(projectId) as { preset_id: string | null } | undefined;
+  const loop = db.prepare('SELECT preset_id FROM loops WHERE id=?').get(projectId) as { preset_id: string | null } | undefined;
   let presetId = loop?.preset_id ?? null;
   if (presetId === null) {
     presetId = DEFAULT_PRESET_ID;
@@ -160,7 +160,7 @@ export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
     const p = BUILTIN_PRESETS.find((b) => b.id === presetId)!;
     db.prepare("INSERT OR IGNORE INTO presets (id, name, line, people, defaults, builtin) VALUES (?, ?, ?, ?, '{}', 1)")
       .run(p.id, p.name, p.line, JSON.stringify(p.people));
-    db.prepare('UPDATE loops SET preset_id=? WHERE project_id=?').run(presetId, projectId);
+    db.prepare('UPDATE loops SET preset_id=? WHERE id=?').run(presetId, projectId);
   }
   addPeopleOfPreset(db, projectId, presetId);
   letEveryEngineerWork(db, projectId);
@@ -173,7 +173,7 @@ export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
 function letEveryEngineerWork(db: DatabaseSync, projectId: string): void {
   const { n } = db.prepare("SELECT coalesce(sum(count), 0) AS n FROM people WHERE project_id=? AND template='engineer'").get(projectId) as { n: number };
   if (n === 0) return;
-  db.prepare('UPDATE loops SET engineers_max=? WHERE project_id=? AND engineers_max=?')
+  db.prepare('UPDATE loops SET engineers_max=? WHERE id=? AND engineers_max=?')
     .run(Math.min(n, TEAM_MAX), projectId, defaultsOf('loop').engineers_max as number);
 }
 
@@ -183,7 +183,7 @@ function letEveryEngineerWork(db: DatabaseSync, projectId: string): void {
  * is the owner's work and is kept.
  */
 export function teamIsUntouched(db: DatabaseSync, projectId: string): boolean {
-  const loop = db.prepare('SELECT preset_id FROM loops WHERE project_id=?').get(projectId) as { preset_id: string | null } | undefined;
+  const loop = db.prepare('SELECT preset_id FROM loops WHERE id=?').get(projectId) as { preset_id: string | null } | undefined;
   if (!loop?.preset_id) return false;
   const want = membersOf(db, loop.preset_id).map((m, i) => personValues(m.template, m.count, i + 1));
   const have = db.prepare(`SELECT template, sort, name, job_line, instructions, count, may, runs, runs_arg, working, model_tier, provider_id,

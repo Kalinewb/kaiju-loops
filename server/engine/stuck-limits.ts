@@ -6,7 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { readStuckLimits, type StuckLimits } from '../../shared/stuck.ts';
 
 export function loopStuckLimits(db: DatabaseSync, projectId: string): StuckLimits {
-  const row = db.prepare('SELECT stuck_failures, stuck_hours FROM loops WHERE project_id=?').get(projectId) as
+  const row = db.prepare('SELECT stuck_failures, stuck_hours FROM loops WHERE id=?').get(projectId) as
     { stuck_failures: number | null; stuck_hours: number | null } | undefined;
   return readStuckLimits({ sameFailures: row?.stuck_failures, stageHours: row?.stuck_hours });
 }

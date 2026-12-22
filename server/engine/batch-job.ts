@@ -27,7 +27,7 @@ export function endLostBatches(ctx: EngineContext): void {
 export function takeBatch(ctx: EngineContext, _ob: Outbox, machine: { id: string }): JobRow | null {
   const { db } = ctx;
   const now = ctx.now();
-  const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.check_config FROM projects p JOIN loops l ON l.project_id = p.id
+  const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.check_config FROM projects p JOIN loops l ON l.id = p.id
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as unknown as (ProjectInfo & { check_config: string })[];
   for (const p of projects) {
     const { full: checks, timeout_s } = readCheckConfig(p.check_config);

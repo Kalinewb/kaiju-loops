@@ -120,7 +120,7 @@ export function addLiveSample(db: DatabaseSync, dataDir: string, now: number): b
       db.prepare("UPDATE projects SET machine_id=?, repo_url=?, main_branch='main' WHERE id=?").run(machine_id, origin, marker.live);
       // 'fast': the pace line follows the owner's real usage, which the made-up work does not add to.
       db.prepare(`UPDATE loops SET state='running', goal='fast', preset_id='prototype-crew', started_at=coalesce(started_at, ?),
-          state_reason_code=NULL, state_reason_tech=NULL, state_reason_plain=NULL, state_reason_plain_by=NULL WHERE project_id=?`).run(now, marker.live);
+          state_reason_code=NULL, state_reason_tech=NULL, state_reason_plain=NULL, state_reason_plain_by=NULL WHERE id=?`).run(now, marker.live);
       const live: LiveMarker = { ...marker, machines: [...marker.machines, machine_id], liveMachine: machine_id, liveFolder: name };
       db.prepare("UPDATE settings SET value=? WHERE key='sample_data'").run(JSON.stringify(live));
       return { earlier: marker.liveFolder };
@@ -187,7 +187,7 @@ function oldestEnded(db: DatabaseSync, projectId: string): string[] | null {
  * Returns the project's key and the jobs of what was removed.
  */
 function addIdea(db: DatabaseSync, { live: projectId, liveMachine }: LiveMarker, now: number): { key: string; removedJobs: string[] } | null {
-  const project = db.prepare("SELECT p.key FROM projects p JOIN loops l ON l.project_id=p.id WHERE p.id=? AND p.machine_id=? AND l.state='running'")
+  const project = db.prepare("SELECT p.key FROM projects p JOIN loops l ON l.id=p.id WHERE p.id=? AND p.machine_id=? AND l.state='running'")
     .get(projectId, liveMachine ?? null) as { key: string } | undefined;
   if (!project) return null;
   // Both numbers are read before anything is removed, so that neither an idea's id nor a task's is used twice.
@@ -221,14 +221,14 @@ function addIdea(db: DatabaseSync, { live: projectId, liveMachine }: LiveMarker,
  */
 function stopStandingLoops(db: DatabaseSync): boolean {
   return transaction(db, () => {
-    const stopping = db.prepare("SELECT project_id, state_reason_code AS code FROM loops WHERE state='stopping'").all() as { project_id: string; code: string | null }[];
+    const stopping = db.prepare("SELECT project_id, state_reason_code AS code FROM loops WHERE id=project_id AND state='stopping'").all() as { project_id: string; code: string | null }[];
     const still = stopping.filter((l) => standsStill(db, l.project_id));
     const w = words('loop_stopped_ready');
     for (const { project_id, code } of still) {
-      db.prepare("UPDATE loops SET state='stopped' WHERE project_id=?").run(project_id);
+      db.prepare("UPDATE loops SET state='stopped' WHERE id=?").run(project_id);
       // Another reason, such as a Finish-by date that came, is still true.
       if (code !== 'loop_stopping') continue;
-      db.prepare("UPDATE loops SET state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE project_id=?")
+      db.prepare("UPDATE loops SET state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE id=?")
         .run(w.code, w.tech, w.plain, project_id);
     }
     return still.length > 0;

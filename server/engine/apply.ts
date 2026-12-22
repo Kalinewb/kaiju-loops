@@ -83,15 +83,15 @@ export function hasStartedTask(db: DatabaseSync, projectId: string): boolean {
  * it leaves no Undo line. Returns true when it wrote 'stopped'. Call inside the caller's transaction.
  */
 export function settleStoppingLoop(db: DatabaseSync, projectId: string): boolean {
-  const loop = db.prepare('SELECT state, state_reason_code FROM loops WHERE project_id=?').get(projectId) as { state: string; state_reason_code: string | null } | undefined;
+  const loop = db.prepare('SELECT state, state_reason_code FROM loops WHERE id=?').get(projectId) as { state: string; state_reason_code: string | null } | undefined;
   if (loop?.state !== 'stopping' || hasStartedTask(db, projectId)) return false;
   // A loop that stopped because its Finish-by date came keeps that reason: only the state moves.
   if (loop.state_reason_code === 'loop_finished') {
-    db.prepare("UPDATE loops SET state='stopped' WHERE project_id=?").run(projectId);
+    db.prepare("UPDATE loops SET state='stopped' WHERE id=?").run(projectId);
     return true;
   }
   const w = words('loop_stopped_owner');
-  db.prepare("UPDATE loops SET state='stopped', state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE project_id=?")
+  db.prepare("UPDATE loops SET state='stopped', state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE id=?")
     .run(w.code, w.tech, w.plain, projectId);
   return true;
 }
@@ -145,7 +145,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   const before = getTask(db, taskId);
   if (!before) return null;
   const project = db.prepare('SELECT id, key, stage, machine_id, red_since FROM projects WHERE id=?').get(before.project_id) as { id: string; key: string; stage: ProjectStage; machine_id: string | null; red_since: number | null };
-  const loop = db.prepare('SELECT max_attempts FROM loops WHERE project_id=?').get(project.id) as { max_attempts: number } | undefined;
+  const loop = db.prepare('SELECT max_attempts FROM loops WHERE id=?').get(project.id) as { max_attempts: number } | undefined;
   let attempt: AttemptRow | null = null;
   if (event.type === 'owner_start') {
     // The owner's Start looks up no attempt: a held task has none open, and the fresh one is made by the next claim.

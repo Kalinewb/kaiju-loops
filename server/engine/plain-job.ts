@@ -35,7 +35,7 @@ export function startPlainJob(ctx: EngineContext, machineId: string, held: (proj
   if (db.prepare(`SELECT 1 FROM jobs WHERE machine_id=? AND ${PLAIN_JOBS} AND state IN ('queued','leased')`).get(machineId)) return null;
   const now = ctx.now();
   const tries = db.prepare(`SELECT a.id AS attempt_id, a.fail_tech, a.fail_plain, p.id, p.key, p.name, p.repo_url, p.main_branch
-    FROM attempts a JOIN tasks t ON t.id = a.task_id JOIN projects p ON p.id = t.project_id JOIN loops l ON l.project_id = p.id
+    FROM attempts a JOIN tasks t ON t.id = a.task_id JOIN projects p ON p.id = t.project_id JOIN loops l ON l.id = p.id
     WHERE p.machine_id=? AND l.state IN ('running','stopping') AND a.ended_at >= ?
       AND a.fail_code IN ('review_blocked','build_failed','env_failed') AND a.fail_plain_by='template'
       AND a.n = (SELECT max(n) FROM attempts WHERE task_id=a.task_id)

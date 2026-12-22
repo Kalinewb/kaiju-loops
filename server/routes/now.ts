@@ -74,7 +74,7 @@ const TASK_COLUMNS = `SELECT t.id, t.title, t.kind, t.stage, t.stage_since, t.pr
       ph.phase, ph.started_at AS phase_since, ph.cause_code, ph.cause_tech, ph.cause_plain,
       pe.name AS person_name, pe.template AS person_template, pe.model_tier AS person_tier,
       (SELECT max(n) FROM attempts WHERE task_id=t.id) AS attempt_n, a.fail_code, a.fail_tech, a.fail_plain
-    FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.project_id=t.project_id LEFT JOIN machines m ON m.id=p.machine_id LEFT JOIN goals g ON g.id=t.goal_id LEFT JOIN people pe ON pe.id=t.assignee_person_id
+    FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.id=t.project_id LEFT JOIN machines m ON m.id=p.machine_id LEFT JOIN goals g ON g.id=t.goal_id LEFT JOIN people pe ON pe.id=t.assignee_person_id
       LEFT JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
       LEFT JOIN attempts a ON a.id=(SELECT id FROM attempts WHERE task_id=t.id AND ended_at IS NOT NULL ORDER BY n DESC LIMIT 1)`;
 
@@ -240,6 +240,7 @@ function startedAway(tasks: TaskRow[], now: number): Words | null {
 
 /** Why nobody is at work. `tasks` has the ready ones in the order they are taken. */
 export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words {
+  // By project_id on purpose: the question is whether any loop of the project runs, not only its Build loop.
   const states = (db.prepare('SELECT DISTINCT state FROM loops WHERE (? IS NULL OR project_id=?)').all(project, project) as { state: string }[]).map((l) => l.state);
   if (!states.includes('running')) return states.includes('stopping') ? startedAway(tasks, now) ?? say('loop_stopping') : say('idle_no_loop');
   const ready = tasks.filter((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
@@ -277,11 +278,12 @@ function figures(db: DatabaseSync, tasks: TaskRow[], now: number, project: strin
   const atWork = atWorkOf(tasks);
   // Loops on one machine share its places. A machine that is away has none to give.
   const { engineers } = db.prepare(`SELECT coalesce(sum(n), 0) AS engineers FROM (SELECT min(sum(l.engineers_max), m.engineer_slots) AS n
-    FROM loops l JOIN projects p ON p.id=l.project_id JOIN machines m ON m.id=p.machine_id WHERE l.state='running' AND m.state <> 'asleep' AND (? IS NULL OR l.project_id=?) GROUP BY m.id)`).get(project, project) as { engineers: number };
+    FROM loops l JOIN projects p ON p.id=l.id JOIN machines m ON m.id=p.machine_id WHERE l.state='running' AND m.state <> 'asleep' AND (? IS NULL OR l.id=?) GROUP BY m.id)`).get(project, project) as { engineers: number };
   const note = testNote(db, project);
   return {
     atWork, engineers, ...(note && { note }),
     // With engineers at work only in loops that are stopping, idleWhy says they are stopping.
+    // By project_id, as in idleWhy: any running loop of the project counts, not only its Build loop.
     idle: atWork && db.prepare("SELECT 1 FROM loops WHERE state='running' AND (? IS NULL OR project_id=?)").get(project, project) ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks, now, project),
     tests: waiting(tasks, now, 'tests', 'waiting_tests'),
     // A ready task whose loop is not running, or whose computer is away, waits for that, which its card says; not for an engineer.

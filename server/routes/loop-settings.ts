@@ -46,7 +46,7 @@ const presets = (db: DatabaseSync): Option[] =>
 
 /** The ten stored values of a project's loop, or null when it has no loop. */
 function readSettings(db: DatabaseSync, project: string): Row | null {
-  const row = db.prepare(`SELECT ${FIELDS.join(', ')} FROM loops WHERE project_id=?`).get(project) as Row | undefined;
+  const row = db.prepare(`SELECT ${FIELDS.join(', ')} FROM loops WHERE id=?`).get(project) as Row | undefined;
   return row ? { ...row } : null;
 }
 
@@ -107,7 +107,7 @@ function writeSettings(db: DatabaseSync, project: string, row: Row | null): void
     throw refusal(409, 'restore_team_gone');
   }
   try {
-    db.prepare(`UPDATE loops SET ${FIELDS.map((f) => `${f}=?`).join(', ')} WHERE project_id=?`)
+    db.prepare(`UPDATE loops SET ${FIELDS.map((f) => `${f}=?`).join(', ')} WHERE id=?`)
       .run(...FIELDS.map((f) => row[f] as SQLInputValue), project);
   } catch { throw refusal(409, 'restore_team_gone'); }
   // Undo runs in one transaction, so a person who cannot be taken away leaves the settings as they were too.
@@ -147,7 +147,7 @@ export function loopSettingsRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db'
           throw refusal(400, HIDDEN[f.key as keyof typeof HIDDEN]);
         }
       }
-      if (keys.length) db.prepare(`UPDATE loops SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE project_id=?`).run(...keys.map((k) => given[k] as SQLInputValue), project);
+      if (keys.length) db.prepare(`UPDATE loops SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`).run(...keys.map((k) => given[k] as SQLInputValue), project);
       const teamBefore: Team = {};
       const teamAfter: Team = {};
       if (Object.hasOwn(given, 'preset_id') && given.preset_id !== before.preset_id) {

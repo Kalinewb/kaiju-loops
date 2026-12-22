@@ -98,7 +98,7 @@ function triageTask(db: DatabaseSync, taskId: string): TriageTask {
  * matching words that name it. A recorded reason of a paused project's task gives null, so that Plan shows that reason.
  */
 export function loopWaitNote(db: DatabaseSync, code: 'idea_saved_waiting' | 'idea_shape_waiting', project: string, params: { id: string; taskId?: string }, now: number): (Words & { code: string }) | null {
-  const loop = db.prepare(`SELECT ${LOOP_FIELDS} FROM projects p LEFT JOIN loops l ON l.project_id=p.id LEFT JOIN machines m ON m.id=p.machine_id WHERE p.id=?`)
+  const loop = db.prepare(`SELECT ${LOOP_FIELDS} FROM projects p LEFT JOIN loops l ON l.id=p.id LEFT JOIN machines m ON m.id=p.machine_id WHERE p.id=?`)
     .get(project) as unknown as LoopFields;
   const why = loopWhy(loop);
   const paused = why !== null && shapesWhilePaused(db, project);

@@ -7,6 +7,8 @@
 // A running loop whose machine is asleep answers that its computer is away; the stored reason is not changed.
 // A running loop of a sample project that stands still (server/engine/sample-projects.ts) answers that no team works on
 // it, with no gradual start, since its tasks never move; the stored reason is not changed either.
+// The loop shown and changed here is the project's Build loop, the row whose id is the project's id (migration 10). A
+// project's other loops are neither listed nor touched; the same holds wherever "the loop" of a project is read.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import type { Words } from '../../shared/api.ts';
@@ -38,7 +40,7 @@ export interface LoopRow {
 const SELECT = `SELECT p.id, p.name, p.stage, p.setup_state, p.machine_id, m.name AS machine, m.engineer_slots, m.state AS machine_state, m.last_seen_at AS machine_seen_at, l.state, l.engineers_max,
   l.state_reason_code AS code, l.state_reason_tech AS tech, l.state_reason_plain AS plain,
   l.goal AS goal, l.started_at AS started_at, pr.name AS preset
-  FROM projects p LEFT JOIN loops l ON l.project_id=p.id LEFT JOIN presets pr ON pr.id=l.preset_id LEFT JOIN machines m ON m.id=p.machine_id`;
+  FROM projects p LEFT JOIN loops l ON l.id=p.id LEFT JOIN presets pr ON pr.id=l.preset_id LEFT JOIN machines m ON m.id=p.machine_id`;
 
 type Capacity = Pick<LoopRow, 'engineers_max' | 'engineer_slots'>;
 
@@ -96,13 +98,13 @@ const REASON = ['state', 'state_reason_code', 'state_reason_tech', 'state_reason
  */
 function readLoop(db: DatabaseSync, id: string, recorded?: Row | null): Row | null {
   const cols = recorded && !('started_at' in recorded) ? [...REASON] : [...REASON, 'started_at'];
-  return (db.prepare(`SELECT ${cols.join(', ')} FROM loops WHERE project_id=?`).get(id) as Row | undefined) ?? null;
+  return (db.prepare(`SELECT ${cols.join(', ')} FROM loops WHERE id=?`).get(id) as Row | undefined) ?? null;
 }
 /** Puts the row back; the start time only when the row carries it, so an older line leaves it as it is. */
 function writeLoop(db: DatabaseSync, id: string, row: Row | null): void {
   if (row === null) throw refusal(409, 'loops_no_loop_row');
   const cols: string[] = [...REASON, ...('started_at' in row ? ['started_at'] : [])];
-  db.prepare(`UPDATE loops SET ${cols.map((c) => `${c}=?`).join(', ')} WHERE project_id=?`)
+  db.prepare(`UPDATE loops SET ${cols.map((c) => `${c}=?`).join(', ')} WHERE id=?`)
     .run(...cols.map((c) => (row[c] ?? null) as string | number | null), id);
   // Put back to 'stopping' after its last started task ended: no task is left to move it on, so it is stopped now.
   settleStoppingLoop(db, id);
@@ -141,7 +143,7 @@ export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const w = to === 'running' ? words('loop_running', capacity(find(id)))
         : to === 'stopping' ? words('loop_stopping') : words('loop_stopped_owner');
       // Only a real move to 'running' (a Start that changed something) writes the start time; Stop leaves it as it was.
-      db.prepare(`UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template'${to === 'running' ? ', started_at=?' : ''} WHERE project_id=?`)
+      db.prepare(`UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template'${to === 'running' ? ', started_at=?' : ''} WHERE id=?`)
         .run(to, w.code, w.tech, w.plain, ...(to === 'running' ? [ctx.now()] : []), id);
       return record(db, { actor: c.get('actor'), via: c.get('via'), table: 'loops', rowId: id, before, after: readLoop(db, id) });
     });

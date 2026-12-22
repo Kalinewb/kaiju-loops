@@ -136,7 +136,7 @@ export function nextTriageTask(db: DatabaseSync, projectId: string, now: number,
  * stopped or stopping, it has a computer, and it is not part of the sample data.
  */
 export function shapesWhilePaused(db: DatabaseSync, projectId: string): boolean {
-  const paused = db.prepare(`SELECT 1 FROM projects p JOIN loops l ON l.project_id=p.id
+  const paused = db.prepare(`SELECT 1 FROM projects p JOIN loops l ON l.id=p.id
     WHERE p.id=? AND p.setup_state='ready' AND p.machine_id IS NOT NULL AND l.state IN ('stopped','stopping')`).get(projectId) !== undefined;
   return paused && !readSampleMarker(db)?.projects.includes(projectId);
 }
