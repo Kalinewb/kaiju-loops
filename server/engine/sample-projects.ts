@@ -59,8 +59,6 @@ export function addSampleProjects(db: DatabaseSync, now: number): { added: boole
       giveTeamIfNone(db, s.id);
       giveAreasIfNone(db, s.id);
       giveRulesIfNone(db, s.id);
-      db.prepare("UPDATE loops SET engineers_max=(SELECT coalesce(sum(count), 0) FROM people WHERE project_id=? AND template='engineer') WHERE project_id=?")
-        .run(s.id, s.id);
       s.goals.forEach((title, n) => db.prepare('INSERT INTO goals (id, project_id, rank, title, created_at) VALUES (?,?,?,?,?)')
         .run(`${s.id}-goal-${n + 1}`, s.id, ++rank, title, now));
     });

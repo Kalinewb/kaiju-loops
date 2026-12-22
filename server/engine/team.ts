@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { BUILTIN_PRESETS, PERSON_TEMPLATES, personFromTemplate } from '../../shared/presets.ts';
-import type { TeamMember } from '../../shared/setup-schema.ts';
+import { defaultsOf, TEAM_MAX, type TeamMember } from '../../shared/setup-schema.ts';
 
 /** The preset a loop without a chosen team starts from. */
 export const DEFAULT_PRESET_ID = 'product-team';
@@ -70,7 +70,8 @@ export function addPeopleOfPreset(db: DatabaseSync, projectId: string, presetId:
 
 /**
  * Gives a project its team when it has none: the loop's preset, or the built-in "Product team" (whose id is then stored
- * on the loop). A project that already has people gets nobody added.
+ * on the loop). The loop then lets all of the team's engineers work. A project that already has people gets nobody added
+ * and keeps its number.
  */
 export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
   if (db.prepare('SELECT 1 FROM people WHERE project_id=?').get(projectId)) return;
@@ -85,6 +86,18 @@ export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
     db.prepare('UPDATE loops SET preset_id=? WHERE project_id=?').run(presetId, projectId);
   }
   addPeopleOfPreset(db, projectId, presetId);
+  letEveryEngineerWork(db, projectId);
+}
+
+/**
+ * Lets as many engineers work as the new team has. A number other than the loop form's default is the owner's choice and
+ * is kept; so is the number for a team without engineers, because triage and lead work use the same limit.
+ */
+function letEveryEngineerWork(db: DatabaseSync, projectId: string): void {
+  const { n } = db.prepare("SELECT coalesce(sum(count), 0) AS n FROM people WHERE project_id=? AND template='engineer'").get(projectId) as { n: number };
+  if (n === 0) return;
+  db.prepare('UPDATE loops SET engineers_max=? WHERE project_id=? AND engineers_max=?')
+    .run(Math.min(n, TEAM_MAX), projectId, defaultsOf('loop').engineers_max as number);
 }
 
 /**
