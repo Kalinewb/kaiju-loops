@@ -2,11 +2,12 @@
 import { defaultSetupView } from '../../../shared/api.ts';
 import type { SetupView } from '../../../shared/api.ts';
 import { getMe, patchPrefs, useMe } from './me.ts';
+import { getMode, useMode } from './mode.ts';
 import { offerUndo } from './undo.ts';
 
 export const SETUP_VIEW_LABEL: Record<SetupView, string> = { guided: 'Guided', all: 'All settings' };
-export const getSetupView = (): SetupView => { const m = getMe(); return m?.setup ?? defaultSetupView(m?.mode ?? 'simple'); };
-export const useSetupView = (): SetupView => { const m = useMe(); return m?.setup ?? defaultSetupView(m?.mode ?? 'simple'); };
+export const getSetupView = (): SetupView => { const m = getMe(); return m?.setup ?? defaultSetupView(getMode()); };
+export const useSetupView = (): SetupView => { const m = useMe(); const mode = useMode(); return m?.setup ?? defaultSetupView(mode); };
 
 /** Changes the view at once and offers Undo. */
 export async function setSetupView(next: SetupView) {
