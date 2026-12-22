@@ -72,7 +72,7 @@ test('the last change with nothing merged has no task, and a note is the lesson'
   assert.deepEqual(all(s.db, 'lessons').map((l) => [l.project_id, l.text]), [[null, 'Keep doing what the last change did.'], [null, 'Small changes']]);
 });
 
-test('bad feedback on a task or the screen is stored with no outcome and no lesson', async (t) => {
+test('bad feedback on a task becomes a task to shape, one on the screen an idea, and neither a lesson', async (t) => {
   const s = await server(t);
   project(s.db);
   task(s.db, 't1', 'A card');
@@ -80,8 +80,9 @@ test('bad feedback on a task or the screen is stored with no outcome and no less
   assert.deepEqual(r.json, { id: r.json.id, text: BAD });
   assert.equal((await s.call('POST', '/api/feedback', { verdict: 'bad', about: { kind: 'screen', name: ' the Merged today column ' } })).status, 201);
   const rows = all(s.db, 'feedback');
+  const made = all(s.db, 'tasks')[1], screenIdea = all(s.db, 'ideas')[1];
   assert.deepEqual(rows.map((f) => [f.polarity, f.about, f.task_id, f.text, f.outcome, f.outcome_ref]),
-    [['bad', 'task', 't1', 'Too slow', null, null], ['bad', 'screen', null, '', null, null]]);
+    [['bad', 'task', 't1', 'Too slow', 'task', made.id], ['bad', 'screen', null, '', null, screenIdea.id]]);
   assert.deepEqual(JSON.parse(rows[1].screen_ref as string), { label: 'the Merged today column' });
   assert.equal(all(s.db, 'lessons').length, 0);
 });

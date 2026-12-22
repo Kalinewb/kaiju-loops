@@ -1,6 +1,8 @@
 // What the owner sends from the "+ Idea" and "Feedback" panels (docs/ARCHITECTURE.md section 6). An idea for a project
-// goes to its product manager at once (engine/idea-shape.ts); one for no project waits in state 'new'. Good feedback becomes a lesson at once; bad feedback is stored with no outcome, which
-// marks it for the product manager. Each success is one line in the undo log, so one Undo takes all of it back.
+// goes to its product manager at once (engine/idea-shape.ts); one for no project waits in state 'new'. Good feedback
+// becomes a lesson at once. Bad feedback becomes an idea: about a task it is shaped into a task of that project at once;
+// with no task to name a project it waits in state 'new' on Plan. Each success is one line in the undo log, so one Undo
+// takes all of it back.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Hono } from 'hono';
@@ -48,6 +50,7 @@ export const NOTE_TOO_LONG = words('feedback_note_too_long', { max: NOTE_MAX }).
 
 const IDEA_UNDO = 'idea_sent';
 const FEEDBACK_UNDO = 'feedback_sent';
+const BAD_UNDO = 'feedback_bad_sent';
 
 const one = (db: DatabaseSync, sql: string, id: string): Row | null => {
   const row = db.prepare(sql).get(id) as Row | undefined;
@@ -113,6 +116,38 @@ registerUndoable(FEEDBACK_UNDO, {
   },
 });
 
+/** Bad feedback with the idea it made and that idea's task, if it has one. With nothing recorded, the feedback only has to be absent. */
+function readBad(db: DatabaseSync, id: string, recorded?: Row | null): Row | null {
+  const feedback = one(db, 'SELECT * FROM feedback WHERE id=?', id);
+  if (!feedback || !recorded) return feedback;
+  const ideaId = String((recorded.idea as Row).id);
+  return { feedback, idea: readIdea(db, ideaId), task: ideaTask(db, ideaId) };
+}
+
+registerUndoable(BAD_UNDO, {
+  topic: 'plan',
+  also: ['tasks', 'events'],
+  read: readBad,
+  write(db, id, row) {
+    if (row) {
+      const { feedback, idea, task } = row as { feedback: Row; idea: Row; task: Row | null };
+      insert(db, 'ideas', idea);
+      if (task) restoreIdeaTask(db, task);
+      insert(db, 'feedback', feedback);
+      return;
+    }
+    const sent = one(db, 'SELECT outcome, outcome_ref FROM feedback WHERE id=?', id)!;
+    const ref = String(sent.outcome_ref);
+    let ideaId = ref;
+    if (sent.outcome === 'task') {
+      ideaId = String(one(db, 'SELECT source_ref FROM tasks WHERE id=?', ref)!.source_ref);
+      removeIdeaTask(db, ref);
+    }
+    db.prepare('DELETE FROM ideas WHERE id=?').run(ideaId);
+    db.prepare('DELETE FROM feedback WHERE id=?').run(id);
+  },
+});
+
 // ---------- what was sent ----------
 // Refusals are never answered with 404: the panels read that as "This is not built yet." and hide the words here.
 
@@ -162,6 +197,14 @@ function subjectOf(db: DatabaseSync, sent: unknown): Subject {
     return { about: 'screen', task: null, screen, praise: `Keep this as it is on the screen: ${screen}.` };
   }
   throw refusal(400, 'feedback_no_about');
+}
+
+/** The idea's words for bad feedback. They name what was meant by its title, never by an id. */
+function badText({ task, screen }: Subject, note: string): string {
+  const title = task?.title ?? screen ?? 'the last change';
+  return note
+    ? `${note}\n\nThe owner sent this as bad feedback about "${title}".`
+    : `Make "${title}" better\n\nThe owner marked it as bad and gave no reason.`;
 }
 
 function noteOf(sent: unknown): string {
@@ -219,19 +262,35 @@ export function feedbackRoutes(app: Hono<Env>, ctx: EngineContext) {
     if (verdict !== 'good' && verdict !== 'bad') throw refusal(400, 'feedback_no_verdict');
     const note = noteOf(body.note);
     const id = randomUUID();
-    const { changeId, project } = transaction(db, () => {
-      const { about, task, screen, praise } = subjectOf(db, body.about);
-      const lesson = verdict === 'good' ? randomUUID() : null;
+    const { changeId, project, taskId } = transaction(db, () => {
+      const subject = subjectOf(db, body.about);
+      const { about, task, screen, praise } = subject;
+      const now = ctx.now();
+      const lessonId = verdict === 'good' ? randomUUID() : null;
+      // Bad feedback becomes an idea. With a task it is shaped at once; without one no project is known.
+      const ideaId = verdict === 'bad' ? randomUUID() : null;
+      let taskId: string | undefined;
+      if (ideaId) {
+        const text = badText(subject, note);
+        insert(db, 'ideas', { id: ideaId, project_id: task?.project_id ?? null, text, state: 'new', created_at: now });
+        if (task) taskId = shapeIntoTask(db, { id: ideaId, text, task_ids: '[]' }, task.project_id, now);
+      }
       insert(db, 'feedback', {
         id, polarity: verdict, about, task_id: task?.id ?? null, screen_ref: screen === null ? null : JSON.stringify({ label: screen }),
-        text: note, outcome: lesson ? 'lesson' : null, outcome_ref: lesson, created_at: ctx.now(),
+        // A new idea is not one of the outcomes the column allows, so it has none; the ref still names the idea.
+        text: note, outcome: lessonId ? 'lesson' : taskId ? 'task' : null, outcome_ref: lessonId ?? taskId ?? ideaId, created_at: now,
       });
-      if (lesson) insert(db, 'lessons', { id: lesson, project_id: task?.project_id ?? null, text: note || praise, source: 'feedback', source_ref: id });
-      return { project: task?.key, changeId: record(db, { actor: c.get('actor'), via: c.get('via'), table: FEEDBACK_UNDO, rowId: id, before: null, after: readFeedback(db, id) }) };
+      if (lessonId) insert(db, 'lessons', { id: lessonId, project_id: task?.project_id ?? null, text: note || praise, source: 'feedback', source_ref: id });
+      const table = ideaId ? BAD_UNDO : FEEDBACK_UNDO;
+      const after = ideaId ? readBad(db, id, { idea: { id: ideaId } }) : readFeedback(db, id);
+      return { project: task?.key, taskId, changeId: record(db, { actor: c.get('actor'), via: c.get('via'), table, rowId: id, before: null, after }) };
     });
     told('events', project);
+    if (verdict === 'bad') told('plan', project);
+    if (taskId) told('tasks', project);
     c.header('X-Change-Id', changeId);
     // No field called `outcome`: the panel would show its value in place of the sentence.
-    return c.json({ id, text: SAVED[verdict] }, 201);
+    const text = verdict === 'bad' && !taskId ? words('feedback_saved_bad_no_project').plain : SAVED[verdict];
+    return c.json({ id, text }, 201);
   });
 }
