@@ -88,7 +88,11 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
   function openForm() { setName(m.name); setTasks(String(m.engineerSlots)); setTests(String(m.testSlots)); setRefusal(null); setOpen(true); }
   const num = (v: string) => (v.trim() === '' ? NaN : Number(v));
 
+  const okCount = (v: string) => /^\d+$/.test(v.trim()) && Number(v) <= 16;
+
   async function save() {
+    if (!okCount(tasks)) { setRefusal('Tasks at once must be a whole number from 0 to 16. Nothing was changed.'); return; }
+    if (!okCount(tests)) { setRefusal('Test runs at once must be a whole number from 0 to 16. Nothing was changed.'); return; }
     const body: Record<string, string | number> = {};
     const trimmed = name.trim();
     if (trimmed !== m.name) body.name = trimmed;
@@ -130,7 +134,7 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
           </div>
           {refusal && <p role="alert" className="text-bad">{refusal}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button variant="filled" disabled={saving} onClick={() => void save()}>Save</Button>
+            <Button type="submit" variant="filled" disabled={saving} onClick={(e) => { e.preventDefault(); void save(); }}>Save</Button>
             <Button onClick={() => { setOpen(false); setRefusal(null); }}>Cancel</Button>
           </div>
         </form>
