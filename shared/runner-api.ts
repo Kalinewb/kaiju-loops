@@ -9,8 +9,8 @@ import { BISECT_CODES } from './words.ts';
 
 export type Tier = 'small' | 'standard' | 'strong';
 export type Effort = 'low' | 'medium' | 'high' | 'max';
-export type JobKind = 'build' | 'checks' | 'review' | 'merge' | 'batch' | 'bisect';
-export const JOB_KINDS: readonly JobKind[] = ['build', 'checks', 'review', 'merge', 'batch', 'bisect'];
+export type JobKind = 'build' | 'checks' | 'review' | 'merge' | 'batch' | 'bisect' | 'deploy';
+export const JOB_KINDS: readonly JobKind[] = ['build', 'checks', 'review', 'merge', 'batch', 'bisect', 'deploy'];
 export type RunState = 'ok' | 'error' | 'limit' | 'timeout' | 'budget' | 'aborted' | 'env_failed';
 export type ProjectStage = 'prototype' | 'development' | 'maintained';
 
@@ -152,7 +152,23 @@ export interface BisectPayload {
   /** The longest one command may run. */
   timeout_s: number;
 }
-export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | BatchPayload | BisectPayload;
+/**
+ * Ship a green main line (KL-025): one release step on the project's machine. It has no task, attempt or role and needs no
+ * provider. The server decides whether to make it and stores what comes back for the next step.
+ */
+export interface DeployPayload {
+  kind: 'deploy';
+  project: ProjectInfo;
+  /** The main-line commit to release, as a full id. */
+  sha: string;
+  /** The project's stored deploy settings (see DeployConfig in runner/deploy.ts); the step checks them. */
+  config: Record<string, unknown>;
+  /** What the last step returned (DeployState in runner/deploy.ts), or null before the first. */
+  state: unknown;
+  /** The verdict of the whole-suite run the server already has for `sha`. The runner does not run the suite again. */
+  suite: 'passed' | 'failed' | 'could_not_run';
+}
+export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | BatchPayload | BisectPayload | DeployPayload;
 
 /**
  * Where a provider is and how to get in, for a build, review or role job whose provider needs it. Added when the job is
@@ -160,10 +176,10 @@ export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePay
  */
 export interface ProviderConnection { base_url?: string; api_key?: string }
 /**
- * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, batch and bisect jobs (the lead has no task; the server hands it out from its next task on).
+ * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, batch, bisect and deploy jobs (the lead has no task; the server hands it out from its next task on).
  * Reading `payload.task` stays safe on the default. The runner reads it as ClaimedJob<JobPayload>, since it can be handed any kind.
  */
-export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | LeadPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
+export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
 
 // ---------- results ----------
 export interface BuildResult {
@@ -243,7 +259,25 @@ export type BisectJobResult =
 /** The most a bisect result may list. */
 export const BISECT_LIST_MAX = 5000;
 export const BISECT_OUTCOMES_MAX = 50;
-export type JobResult = BuildResult | ChecksResult | ReviewResult | MergeResult | RoleJobResult | BatchResult | BisectJobResult;
+/**
+ * What a deploy job reports. `done`: one step ran; `state` is what the next step is given and `outcomes` is what happened
+ * (possibly nothing, when there was nothing to do), each with both wordings. `not_run`: no step ran (the commit is not
+ * valid, the repository could not be reached, or the job was stopped).
+ */
+export type DeployJobResult =
+  | { outcome: 'done'; state: unknown; outcomes: { code: string; tech: string; plain: string }[] }
+  | { outcome: 'not_run'; detail: string };
+/** Every way a deploy step can end (DeployCode in runner/deploy.ts). */
+export const DEPLOY_CODES = [
+  'deploy_bad_settings', 'deploy_commit_unreadable', 'deploy_tests_not_run', 'deploy_tests_failed',
+  'deploy_push_refused', 'deploy_sent', 'deploy_live', 'deploy_overdue',
+  'deploy_script_missing', 'deploy_snapshot_failed', 'deploy_done', 'deploy_branches_not_moved', 'deploy_branches_moved',
+  'deploy_rolled_back', 'deploy_server_refused', 'deploy_failed', 'deploy_no_result', 'deploy_snapshots_kept',
+] as const;
+/** The most a deploy result may list, and the largest state it may carry. */
+export const DEPLOY_OUTCOMES_MAX = 50;
+export const DEPLOY_STATE_MAX_CHARS = 20000;
+export type JobResult = BuildResult | ChecksResult | ReviewResult | MergeResult | RoleJobResult | BatchResult | BisectJobResult | DeployJobResult;
 
 /** POST /api/runner/jobs/:id/finish. A second finish for the same job is ignored. `error`: the runner itself failed. */
 export type FinishRequest = { result: JobResult } | { error: string };
@@ -345,6 +379,25 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
       value.failed = { cmd: f.cmd, exit: f.exit as number | null, output_tail: (f.output_tail as string | undefined) ?? '' };
     }
     return { ok: true, value };
+  }
+  if (kind === 'deploy') {
+    if (!oneOf(raw.outcome, ['done', 'not_run'] as const)) return bad('The deploy result has an unknown outcome.');
+    if (raw.outcome === 'not_run') {
+      if (!str(raw.detail, 4000)) return bad('A deploy that was not run must say why, as text.');
+      return { ok: true, value: { outcome: 'not_run', detail: raw.detail } };
+    }
+    const list = raw.outcomes;
+    if (!Array.isArray(list) || list.length > DEPLOY_OUTCOMES_MAX) return bad(`A deploy that ran must list what happened, up to ${DEPLOY_OUTCOMES_MAX} steps.`);
+    const outcomes: { code: string; tech: string; plain: string }[] = [];
+    for (const o of list) {
+      if (!isObj(o) || !str(o.code, 100) || !o.code || !str(o.tech, 4000) || !str(o.plain, 4000)) return bad('Each step must have a code, a technical wording and a plain wording, as text.');
+      if (!(DEPLOY_CODES as readonly string[]).includes(o.code)) return bad('A step of the deploy has an unknown way of ending.');
+      outcomes.push({ code: o.code, tech: o.tech, plain: o.plain });
+    }
+    let size = 0;
+    try { size = raw.state === undefined ? 0 : (JSON.stringify(raw.state) ?? '').length; } catch { return bad('The state must be data that can be written as JSON.'); }
+    if (size > DEPLOY_STATE_MAX_CHARS) return bad(`The state is too long: at most ${DEPLOY_STATE_MAX_CHARS.toLocaleString('en-US')} characters are kept.`);
+    return { ok: true, value: { outcome: 'done', state: raw.state === undefined ? null : raw.state, outcomes } };
   }
   if (kind === 'batch') {
     if (!oneOf(raw.outcome, ['green', 'red', 'not_run'] as const)) return bad('The batch result has an unknown outcome.');

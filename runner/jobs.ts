@@ -14,6 +14,7 @@ import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { runBatchJob } from './batch.ts';
 import { runBisectJob } from './bisect-job.ts';
+import { runDeployJob } from './deploy-job.ts';
 import { mergeAttempt } from './merge.ts';
 import { serial } from './process.ts';
 import { spawnerForRun } from './run-sandbox.ts';
@@ -318,5 +319,6 @@ export function runJob(env: JobEnv, payload: JobPayload): Promise<JobResult> {
     case 'role': return runRoleJob(env, payload);
     case 'batch': return runBatchJob(env, payload);
     case 'bisect': return runBisectJob(env, payload);
+    case 'deploy': return runDeployJob(env, payload);
   }
 }

@@ -179,7 +179,7 @@ export class Runner {
     const secrets = new Set<string>();
     // The key came with this job only. It goes to the provider through the environment and out of every text that is sent back.
     if (job.connection?.api_key) secrets.add(job.connection.api_key);
-    const kind = job.payload.kind === 'checks' || job.payload.kind === 'merge' || job.payload.kind === 'batch' || job.payload.kind === 'bisect' ? null : job.payload.role.provider_kind;
+    const kind = job.payload.kind === 'checks' || job.payload.kind === 'merge' || job.payload.kind === 'batch' || job.payload.kind === 'bisect' || job.payload.kind === 'deploy' ? null : job.payload.role.provider_kind;
     const events: RunnerEvent[] = [];
     // One hider for the whole job: a key that arrives split across two log pieces is held until it can be told from other text.
     const hider = makeLogHider(secrets);
