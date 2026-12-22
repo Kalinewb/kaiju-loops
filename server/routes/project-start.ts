@@ -1,7 +1,7 @@
 // The start talk routes (docs/PRODUCT.md "Starting a project" and "Dry run"): read where the talk stands, and send the
-// idea, the answers to the open questions, or ask a failed round again. A round is one question job (server/engine/
-// start-job.ts) and nothing else is made, so a round has no undo line: taking back the draft project takes the talk too
-// (server/routes/projects.ts). Using the summary fills in the project and makes its first steps goals, with one undo line.
+// idea, the answers to the open questions, ask a failed round again, or take back a round that still waits. A round is one
+// question job (server/engine/start-job.ts) and nothing else is made, so a round has no undo line: taking back the draft
+// project takes the talk too (server/routes/projects.ts). Using the summary fills in the project and makes its first steps goals, with one undo line.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
@@ -12,7 +12,7 @@ import type { Row } from '../changes.ts';
 import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { MAX_ANSWER, MAX_IDEA } from '../engine/roles/start.ts';
-import { makeStartJob, startTalk } from '../engine/start-job.ts';
+import { makeStartJob, START_JOBS, startTalk } from '../engine/start-job.ts';
 import { readGoal, writeGoal } from './plan.ts';
 import { DRAFT_NAME } from './projects.ts';
 import type { StartTalk, StartTalkInput } from '../engine/start-job.ts';
@@ -30,22 +30,23 @@ export const PROJECT_START_REFUSAL_CODES = [
 /** The reasons using the summary is refused, besides a project that is gone or already set up. */
 export const START_USE_REFUSAL_CODES = ['start_talk_no_summary'] as const satisfies readonly WordCode[];
 
-type Sent = { idea: string } | { answers: string[] } | { again: true };
+type Sent = { idea: string } | { answers: string[] } | { again: true } | { stop: true };
 
-/** The body as exactly one of the three messages; anything else is refused. */
+/** The body as exactly one of the four messages; anything else is refused. */
 function read(body: Record<string, unknown>): Sent {
   const keys = Object.keys(body);
-  const { idea, answers, again } = body;
+  const { idea, answers, again, stop } = body;
   if (keys.length === 1) {
     if (typeof idea === 'string') return { idea };
     if (Array.isArray(answers) && answers.every((a) => typeof a === 'string')) return { answers: answers as string[] };
     if (again === true) return { again };
+    if (stop === true) return { stop };
   }
   throw refusal(400, 'start_talk_bad_request');
 }
 
 /** What the next round is asked, given where the talk stands. Spaces around what was typed are left out. */
-function nextRound(sent: Sent, talk: StartTalk): StartTalkInput {
+function nextRound(sent: Exclude<Sent, { stop: true }>, talk: StartTalk): StartTalkInput {
   if (talk.state === 'waiting' || talk.state === 'thinking') throw refusal(409, 'start_talk_running');
   if ('again' in sent) {
     if (talk.state !== 'failed') throw refusal(409, 'start_talk_no_retry');
@@ -77,6 +78,13 @@ function setupState(db: DatabaseSync, id: string): string {
 /** Only a project that is still being set up can be talked about. */
 function stillSettingUp(db: DatabaseSync, id: string): void {
   if (setupState(db, id) !== 'setting_up') throw refusal(409, 'start_talk_project_ready');
+}
+
+/** Takes back the newest round while no computer has taken it. It never ran, so its job just goes. Call in a transaction. */
+function takeBack(db: DatabaseSync, projectId: string): void {
+  const gone = db.prepare(`DELETE FROM jobs WHERE state='queued'
+    AND id = (SELECT id FROM jobs WHERE project_id=? AND ${START_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1)`).run(projectId);
+  if (!gone.changes) throw refusal(409, 'start_talk_not_waiting');
 }
 
 // ---------- using the summary, and its Undo ----------
@@ -143,7 +151,13 @@ export function projectStartRoutes(app: Hono<Env>, ctx: EngineContext): void {
     const body = await jsonObject(c);
     const view = inTransaction(ctx, (ob) => {
       stillSettingUp(db, id); // it may have been finished or removed while the body was on its way
-      const made = makeStartJob(ctx, ob, id, nextRound(read(body), startTalk(db, id)));
+      const sent = read(body);
+      if ('stop' in sent) {
+        takeBack(db, id);
+        ob.add('loops');
+        return startTalk(db, id);
+      }
+      const made = makeStartJob(ctx, ob, id, nextRound(sent, startTalk(db, id)));
       if (!made.ok) throw refusal(409, made.missing === 'machine' ? 'start_talk_no_machine' : 'start_talk_no_provider');
       return startTalk(db, id);
     });

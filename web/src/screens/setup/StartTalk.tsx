@@ -1,5 +1,5 @@
 // "What do you want to build?" on Add a project (PRODUCT.md "Starting a project" and "Dry run"): type an idea, answer a few
-// questions, read a plain summary. Only the question agent runs. The summary changes nothing until "Use this summary" is
+// questions, read a plain summary. While a message still waits it can be taken back. Only the question agent runs. The summary changes nothing until "Use this summary" is
 // pressed, which fills in the project and offers Undo (UX: Tesler's Law, nothing known is typed twice). Nothing is read until
 // a draft exists, and a talk left half-way is picked up again (UX: Zeigarnik effect). A wait says what it is (Doherty).
 import { useEffect, useId, useRef, useState } from 'react';
@@ -18,16 +18,20 @@ import { offerUndo, undoChange } from '../../lib/undo.ts';
 interface Talk {
   state: 'none' | 'waiting' | 'thinking' | 'questions' | 'summary' | 'failed';
   idea: string;
+  answered: { question: string; answer: string }[];
   questions: string[];
   summary: { name: string; text: string; first_steps: string[] } | null;
   failure: { tech: string; plain: string } | null;
   /** Why the round has not been picked up yet; only while 'waiting'. */
-  wait?: { tech: string; plain: string };
+  wait?: { code: string; tech: string; plain: string };
   cost_usd: number;
 }
 /** What POST /api/projects/:id/start-talk/use answers (server/routes/project-start.ts). */
 interface Used { changeId: string | null; note: { tech: string; plain: string } }
 type Message = { idea: string } | { answers: string[] } | { again: true };
+
+/** The waits that no computer is working through, so the page must not say one is thinking. */
+const HELD = ['start_wait_machine', 'start_wait_slots'];
 
 const BOX = 'w-full min-h-target rounded-ui border border-field bg-panel px-3 py-2';
 
@@ -95,6 +99,8 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   useEffect(() => { if (notUsed) notUsedLine.current?.focus(); }, [notUsed]);
   // What the last message was answered with, shown until the talk has been read again.
   const [sent, setSent] = useState<{ id: string; talk: Talk; over: Talk | undefined } | null>(null);
+  // Where the keyboard goes once a message was taken back, or was refused. A new object each time.
+  const [back, setBack] = useState<{ to: 'idea' | 'question' | 'refusal' } | null>(null);
   const latest = useRef(read.data);
   latest.current = read.data;
 
@@ -103,6 +109,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   const idea = typed ?? talk?.idea ?? '';
   const questions = talk?.questions ?? [];
   const thinking = state === 'waiting' || state === 'thinking';
+  const held = state === 'waiting' && HELD.includes(talk?.wait?.code ?? '');
 
   // When what was being waited for arrives, the keyboard moves to it. A talk that was already there when the page opened
   // moves nothing.
@@ -118,7 +125,37 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
     waited.current = false;
   }, [state, asked]);
 
+  const ideaBox = useRef<HTMLTextAreaElement>(null);
+  const refusedLine = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (back) ({ idea: ideaBox, question: first, refusal: refusedLine })[back.to].current?.focus();
+  }, [back]);
+
+  const takeBack = (waiting: Talk) => once(async () => {
+    setRefused(null);
+    setBack(null);
+    try {
+      const id = draftId!;
+      const reply = await req<Talk>('POST', `/projects/${encodeURIComponent(id)}/start-talk`, { stop: true });
+      // What was waited for will not come, so its arrival must not move the keyboard.
+      waited.current = false;
+      setSent({ id, talk: reply, over: latest.current });
+      // What was sent goes back where it was typed. Anything typed since then stays.
+      const answered = waiting.answered.length > 0 && reply.state === 'questions';
+      if (answered) {
+        const was = Object.fromEntries(waiting.answered.map((a) => [a.question, a.answer]));
+        setAnswers((now) => ({ ...was, ...now }));
+      } else if (!waiting.answered.length) setTyped((now) => now || waiting.idea);
+      setBack({ to: answered ? 'question' : 'idea' });
+    } catch (x) {
+      setRefused(said(x, advanced));
+      setBack({ to: 'refusal' });
+      read.reload();
+    }
+  });
+
   const send = (message: Message) => once(async () => {
+    setBack(null);
     setRefused(null);
     setNotUsed(null);
     try {
@@ -142,10 +179,10 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   return (
     <section aria-labelledby="start-talk" className="box space-y-3 p-5">
       <h2 id="start-talk" className="text-lg">What do you want to build?</h2>
-      <textarea aria-labelledby="start-talk" aria-describedby="start-talk-only" rows={3} className={BOX} value={idea} onChange={(e) => setTyped(e.target.value)} />
+      <textarea ref={ideaBox} aria-labelledby="start-talk" aria-describedby="start-talk-only" rows={3} className={BOX} value={idea} onChange={(e) => setTyped(e.target.value)} />
       <p id="start-talk-only" className="text-sm text-mut">Only the question agent runs, on a small model. Nothing else is started.</p>
       <Reasoned why={whyNoAsk} onPress={() => send({ idea })}>Ask me questions</Reasoned>
-      {refused && <p role="alert" className="text-bad">{refused}</p>}
+      {refused && <p ref={refusedLine} role="alert" tabIndex={-1} className="text-bad">{refused}</p>}
       {url && !talk && read.state === 'error' && (
         <div className="flex flex-wrap items-center gap-3">
           <p role="status">The questions about your idea could not be loaded. {read.error}</p>
@@ -153,9 +190,12 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
         </div>
       )}
       {thinking && (
-        <div role="status">
-          <p>Thinking of questions</p>
-          {state === 'waiting' && talk?.wait && <p className="text-mut"><Words t={talk.wait} /></p>}
+        <div className="flex flex-wrap items-center gap-3">
+          <div role="status">
+            <p>{held ? 'Your idea is waiting to be asked' : 'Thinking of questions'}</p>
+            {state === 'waiting' && talk?.wait && <p className="text-mut"><Words t={talk.wait} /></p>}
+          </div>
+          {state === 'waiting' && talk && <Button onClick={() => takeBack(talk)}>Take it back</Button>}
         </div>
       )}
       {state === 'questions' && (

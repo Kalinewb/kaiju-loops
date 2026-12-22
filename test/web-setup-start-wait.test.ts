@@ -27,7 +27,7 @@ async function page(t: TestContext, mode: 'simple' | 'advanced', talk: Record<st
   m.net.on('GET /api/projects/p2/start-talk', () => server.talk);
   await act(async () => { setMe({ user: { id: 'u', name: 'O' }, mode, setup: 'all' }); show(true); });
   await m.settle();
-  const status = () => find(m.box, (n: Node_) => n.attributes.role === 'status' && n.textContent.startsWith('Thinking of questions'));
+  const status = () => find(m.box, (n: Node_) => n.attributes.role === 'status' && /^(Thinking of questions|Your idea is waiting to be asked)/.test(n.textContent));
   const reads = () => m.net.sent.filter((s) => s.path.endsWith('/start-talk')).length;
   return Object.assign(m, { server, status, reads });
 }
@@ -36,6 +36,7 @@ for (const [mode, shown, hidden] of [['simple', AWAY.plain, AWAY.tech], ['advanc
   test(`${mode}: a waiting round says why, and a change of a machine shows the new cause`, async (t) => {
     const [first, firstHidden] = mode === 'simple' ? [PICKUP.plain, PICKUP.tech] : [PICKUP.tech, PICKUP.plain];
     const m = await page(t, mode, talkOf({ wait: PICKUP }));
+    assert.ok(m.status()!.textContent.startsWith('Thinking of questions'));
     assert.ok(m.status()!.textContent.includes(first));
     assert.ok(!m.status()!.textContent.includes(firstHidden));
     const before = m.reads();
@@ -46,6 +47,7 @@ for (const [mode, shown, hidden] of [['simple', AWAY.plain, AWAY.tech], ['advanc
     assert.ok(m.status()!.textContent.includes(shown));
     assert.ok(!m.status()!.textContent.includes(hidden));
     assert.ok(!m.status()!.textContent.includes(first));
+    assert.ok(m.status()!.textContent.startsWith('Your idea is waiting to be asked'));
   });
 }
 

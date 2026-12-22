@@ -936,7 +936,8 @@ const T = {
   start_talk_running: { tech: () => 'start talk refused: a round is already queued or running', plain: () => 'Your last message is still being answered. Wait for the reply, then send this. Nothing was changed.' },
   start_talk_no_question: { tech: () => 'start talk refused: answers were sent while no questions are open', plain: () => 'There are no questions waiting for an answer. Nothing was changed.' },
   start_talk_no_retry: { tech: () => 'start talk refused: again was sent while the last round has not failed', plain: () => 'There is nothing to try again. Nothing was changed.' },
-  start_talk_bad_request: { tech: () => 'start talk refused: the body is not exactly one of idea (text), answers (list of texts) or again (true)', plain: () => 'That could not be read. Send your idea or your answers, or ask to try again. Nothing was changed.' },
+  start_talk_bad_request: { tech: () => 'start talk refused: the body is not exactly one of idea (text), answers (list of texts), again (true) or stop (true)', plain: () => 'That could not be read. Send your idea or your answers, or ask to try again. Nothing was changed.' },
+  start_talk_not_waiting: { tech: () => 'start talk stop refused: the newest round is not queued', plain: () => 'This is no longer waiting, so it cannot be taken back. Nothing was changed.' },
   start_talk_idea_empty: { tech: () => 'start talk refused: idea is empty after trimming', plain: () => 'Say what you want to build first. Nothing was changed.' },
   start_talk_idea_long: {
     tech: (p) => `start talk refused: idea is longer than ${count(p.max) ?? 'the allowed'} characters`,
@@ -1080,6 +1081,8 @@ export const STOP_REFUSAL_CODES = ['refusal_task_gone', 'stop_task_ended', 'stop
 /** The reason the owner's Stop refuses while the task's merge is being pushed (kept apart: the stop route test answers every code in STOP_REFUSAL_CODES). */
 export const STOP_MERGING_REFUSAL_CODES = ['stop_task_merging'] as const satisfies readonly WordCode[];
 /** The two reasons the owner's Start on a stopped task refuses. */
+/** The reason taking back a waiting round of the start talk is refused. */
+export const START_TALK_STOP_REFUSAL_CODES = ['start_talk_not_waiting'] as const satisfies readonly WordCode[];
 export const START_REFUSAL_CODES = ['refusal_task_gone', 'start_task_not_stopped'] as const satisfies readonly WordCode[];
 /** The four reasons "Give a hint" refuses. */
 export const HINT_REFUSAL_CODES = ['hint_no_text', 'hint_too_long', 'refusal_task_gone', 'hint_task_ended'] as const satisfies readonly WordCode[];
