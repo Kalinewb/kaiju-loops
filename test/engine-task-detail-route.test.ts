@@ -76,7 +76,7 @@ test('who has it: the owner, or a person the owner chose, with the reason', asyn
   s.db.prepare("UPDATE tasks SET assign_mode='manual', assignee_person_id='pe1', assign_reason_code='assign_manual', assign_reason_tech='assigned by the owner to Ada', assign_reason_plain='You chose who does this.' WHERE id='N-1'").run();
   let d: TaskDetail = (await s.read('N-1')).json;
   assert.equal(d.assigned, 'pe1');
-  assert.ok(d.assignees.some((a) => a.value === 'pe1' && a.label.plain === 'Ada'));
+  assert.ok(d.assignees.some((a) => a.value === 'pe1' && a.label.plain === 'Ada · Standard'));
   assert.equal(d.reason.plain, 'You chose who does this.');
   s.db.prepare("UPDATE tasks SET assignee_owner=1 WHERE id='N-1'").run();
   d = (await s.read('N-1')).json;

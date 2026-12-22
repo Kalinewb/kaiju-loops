@@ -5,6 +5,7 @@ import type { Hono } from 'hono';
 import type { Stage } from '../../shared/flow.ts';
 import type { Priority } from '../../shared/pick.ts';
 import type { AssigneeChoice, AttemptLine, TaskDetail } from '../../shared/task-detail.ts';
+import { SETUP } from '../../shared/setup-schema.ts';
 import { isWordCode, words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { refusal } from '../http/refusal.ts';
@@ -37,11 +38,16 @@ function attemptLine(a: AttemptRow): AttemptLine {
   return { n, text: { tech: `attempt ${n} · ${a.ended_at ? 'ended' : 'working'}`, plain: a.ended_at ? `Attempt ${n} ended.` : `Attempt ${n} is being worked on.` } };
 }
 
+/** The plain word for a person's model strength (the Loop page's own: Lighter, Standard, Stronger), or none. */
+function tierWord(tier: string): string | undefined {
+  return SETUP.person.fields.find((f) => f.key === 'model_tier')?.options?.find((o) => o.value === tier)?.label;
+}
+
 function assigneesOf(db: DatabaseSync, t: Row): AssigneeChoice[] {
   const people = db.prepare('SELECT id, name, template, model_tier FROM people WHERE project_id=? AND working=1 ORDER BY sort, rowid').all(t.project_id) as unknown as PersonRow[];
   return [
     { value: 'auto', label: { tech: 'Automatic (the lead decides)', plain: 'Automatic (the lead decides)' } },
-    ...people.map((p) => ({ value: p.id, label: { tech: `${p.template} · ${p.name} · ${p.model_tier}`, plain: p.name } })),
+    ...people.map((p) => ({ value: p.id, label: { tech: `${p.template} · ${p.name} · ${p.model_tier}`, plain: tierWord(p.model_tier) ? `${p.name} · ${tierWord(p.model_tier)}` : p.name } })),
     { value: 'owner', label: { tech: 'Me: the loop leaves it alone', plain: 'Me: the loop leaves it alone' } },
   ];
 }
