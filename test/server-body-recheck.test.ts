@@ -45,6 +45,17 @@ function seedQuestions(s: Server): void {
   ask.run('q2', 'N-2', choices);
 }
 
+/** Two draft projects, and a machine with an AI provider that works, for the start talk. */
+function seedDrafts(s: Server): void {
+  const machine = joinMachine(s.db).machine_id;
+  s.db.prepare("UPDATE machines SET state='ready' WHERE id=?").run(machine);
+  s.db.prepare("INSERT INTO providers (id, kind, name, created_at) VALUES ('cli1','claude-code','Plan',0)").run();
+  s.db.prepare("INSERT INTO machine_providers (machine_id, provider_id, ok) VALUES (?,'cli1',1)").run(machine);
+  const draft = s.db.prepare("INSERT INTO projects (id, key, name, created_at) VALUES (?,?,'New project',0)");
+  draft.run('d1', 'D1');
+  draft.run('d2', 'D2');
+}
+
 /** One text column of every row, oldest first, as one line to compare. */
 const texts = (s: Server, sql: string) => all<{ v: string }>(s.db, sql).map((r) => r.v).join(', ');
 
@@ -140,6 +151,17 @@ const routes = [
     seed: (s: Server) => { s.db.prepare("INSERT INTO providers (id, kind, name, created_at) VALUES ('api1','openai-compat','Acme',0)").run(); },
     state: (s: Server) => texts(s, 'SELECT models AS v FROM providers'),
     unchanged: '[]', changed: '[{"id":"one","tier":"small","label":"one"}]',
+  },
+  {
+    // A round of the start talk is a queued job and writes no undo line. The second request is for another draft, because
+    // one round at a time is asked for each project.
+    name: 'POST /api/projects/:id/start-talk',
+    method: 'POST', path: () => '/api/projects/d1/start-talk', body: { idea: 'Recipes' },
+    ok: 200, again: { path: '/api/projects/d2/start-talk', body: { idea: 'Chores' }, changed: 'Recipes, Chores' },
+    seed: seedDrafts,
+    state: (s: Server) => texts(s, "SELECT json_extract(payload, '$.talk.idea') AS v FROM jobs ORDER BY rowid"),
+    unchanged: '', changed: 'Recipes',
+    undoLinesPerChange: 0,
   },
 ];
 

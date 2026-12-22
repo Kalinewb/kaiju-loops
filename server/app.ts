@@ -40,6 +40,7 @@ import { taskStopRoutes } from './routes/task-stop.ts';
 import { taskStartRoutes } from './routes/task-start.ts';
 import { taskHintRoutes } from './routes/task-hint.ts';
 import { projectRoutes } from './routes/projects.ts';
+import { projectStartRoutes } from './routes/project-start.ts';
 import { questionRoutes } from './routes/questions.ts';
 import { machineRoutes } from './routes/machines.ts';
 import { runnerJoinRoute, runnerRoutes } from './routes/runner.ts';
@@ -129,6 +130,7 @@ export function createApp(o: AppOptions) {
   projectCheckRoutes(app, engine);
   peopleRoutes(app, engine);
   projectRoutes(app, engine);
+  projectStartRoutes(app, engine); // the start talk: "What do you want to build?"
   loopRoutes(app, engine);
   loopSettingsRoutes(app, engine); // a loop's preset, goal and pace
   machineRoutes(app, engine); // "Where the loops run": the machines, and the one-time line that adds one

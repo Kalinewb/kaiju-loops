@@ -897,6 +897,26 @@ const T = {
     tech: (p) => `start talk failed: the provider hit its ${text(p.window, 'usage')} limit`,
     plain: (p) => `The AI provider reached its usage limit, so your idea got no answer. Try again after ${text(p.until, 'it lifts')}.`,
   },
+  // ---------- a message of the start talk that was refused (server/routes/project-start.ts) ----------
+  // tech: max.  plain: max.
+  start_talk_project_ready: { tech: () => 'start talk refused: the project setup is already finished', plain: () => 'This project is already set up, so there are no questions about starting it. Nothing was changed.' },
+  start_talk_running: { tech: () => 'start talk refused: a round is already queued or running', plain: () => 'Your last message is still being answered. Wait for the reply, then send this. Nothing was changed.' },
+  start_talk_no_question: { tech: () => 'start talk refused: answers were sent while no questions are open', plain: () => 'There are no questions waiting for an answer. Nothing was changed.' },
+  start_talk_no_retry: { tech: () => 'start talk refused: again was sent while the last round has not failed', plain: () => 'There is nothing to try again. Nothing was changed.' },
+  start_talk_bad_request: { tech: () => 'start talk refused: the body is not exactly one of idea (text), answers (list of texts) or again (true)', plain: () => 'That could not be read. Send your idea or your answers, or ask to try again. Nothing was changed.' },
+  start_talk_idea_empty: { tech: () => 'start talk refused: idea is empty after trimming', plain: () => 'Say what you want to build first. Nothing was changed.' },
+  start_talk_idea_long: {
+    tech: (p) => `start talk refused: idea is longer than ${count(p.max) ?? 'the allowed'} characters`,
+    plain: (p) => `Your idea is too long. ${count(p.max) === undefined ? 'Make it shorter.' : `Use at most ${count(p.max)} characters.`} Nothing was changed.`,
+  },
+  start_talk_answer_count: { tech: () => 'start talk refused: the number of answers is not the number of open questions', plain: () => 'Send one answer for each question. Nothing was changed.' },
+  start_talk_answer_empty: { tech: () => 'start talk refused: an answer is empty after trimming', plain: () => 'Answer every question before you send. Nothing was changed.' },
+  start_talk_answer_long: {
+    tech: (p) => `start talk refused: an answer is longer than ${count(p.max) ?? 'the allowed'} characters`,
+    plain: (p) => `One of your answers is too long. ${count(p.max) === undefined ? 'Make it shorter.' : `Use at most ${count(p.max)} characters.`} Nothing was changed.`,
+  },
+  start_talk_no_machine: { tech: () => 'start talk refused: no machine is ready or running', plain: () => 'No computer is connected right now, so your idea cannot be answered. Connect one or wake it, then send this again. Nothing was changed.' },
+  start_talk_no_provider: { tech: () => 'start talk refused: the machine has no usable AI provider', plain: () => 'No AI provider is ready on your computer. Set one up, then send this again. Nothing was changed.' },
 } satisfies Record<string, Template>;
 
 export type WordCode = keyof typeof T;

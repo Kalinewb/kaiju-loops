@@ -13,6 +13,7 @@ import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { areasAreUntouched, giveAreasIfNone } from '../engine/areas-default.ts';
 import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
+import { START_JOBS } from '../engine/start-job.ts';
 import { giveTeamIfNone, teamIsUntouched } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
@@ -88,6 +89,16 @@ function readProject(db: DatabaseSync, id: string): Row | null {
   return { ...stored, owner_only_paths: JSON.parse(p.owner_only_paths), loop: loop?.state ?? null };
 }
 
+/**
+ * Takes away the start talk of a draft project: its rounds go, and their model runs stay with no project and no job, so
+ * the money spent still counts. A round running on a machine is work, so it keeps the project. Call in a transaction.
+ */
+function removeStartTalk(db: DatabaseSync, id: string): void {
+  if (db.prepare(`SELECT 1 FROM jobs WHERE project_id=? AND ${START_JOBS} AND state='leased'`).get(id)) throw refusal(409, 'project_has_work');
+  db.prepare(`UPDATE model_runs SET job_id=NULL, project_id=NULL WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${START_JOBS})`).run(id);
+  db.prepare(`DELETE FROM jobs WHERE project_id=? AND ${START_JOBS}`).run(id);
+}
+
 function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
   if (row === null) {
     // Removing it would lose what was planned or done for it.
@@ -95,6 +106,7 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
     const used = ['tasks', 'goals', 'ideas', 'people', 'sensitive_areas', 'assign_rules', 'lessons']
       .some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id) && !(t === 'people' && teamIsUntouched(db, id)) && !(t === 'sensitive_areas' && areasAreUntouched(db, id)) && !(t === 'assign_rules' && rulesAreUntouched(db, id)));
     if (used) throw refusal(409, 'project_has_work');
+    removeStartTalk(db, id); // a later refusal rolls this back with the rest of the Undo
     try {
       db.prepare('DELETE FROM loops WHERE project_id=?').run(id);
       db.prepare('DELETE FROM projects WHERE id=?').run(id);
