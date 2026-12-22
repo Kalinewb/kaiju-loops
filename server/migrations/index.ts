@@ -10,6 +10,7 @@ import * as loopStartedAt from './008-loop-started-at.ts';
 import * as eventKindLoopRamp from './009-event-kind-loop-ramp.ts';
 import * as loopIdentity from './010-loop-identity.ts';
 import * as loopIdIndexes from './011-loop-id-indexes.ts';
+import * as planItems from './012-plan-items.ts';
 
 export interface Migration { version: number; name: string; up: (db: DatabaseSync) => void }
 
@@ -30,6 +31,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 9, name: 'event-kind-loop-ramp', up: eventKindLoopRamp.up },
   { version: 10, name: 'loop-identity', up: loopIdentity.up },
   { version: 11, name: 'loop-id-indexes', up: loopIdIndexes.up },
+  { version: 12, name: 'plan-items', up: planItems.up },
 ];
 
 export const LATEST_VERSION: number = MIGRATIONS.length;

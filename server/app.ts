@@ -25,6 +25,7 @@ import { providerModelRoutes } from './routes/provider-models.ts';
 import { sampleRoutes } from './routes/sample.ts';
 import { nowRoutes } from './routes/now.ts';
 import { planRoutes } from './routes/plan.ts';
+import { planItemRoutes } from './routes/plan-items.ts';
 import './engine/task-undo.ts'; // the one Undo for the tasks table: a pin, and what the product manager and the lead changed
 import { peopleRoutes } from './routes/people.ts';
 import { areaRoutes } from './routes/areas.ts';
@@ -127,6 +128,7 @@ export function createApp(o: AppOptions) {
 
   // ---------- the Plan screen: goals in order, the queue, ideas ----------
   planRoutes(app, engine);
+  planItemRoutes(app, engine); // what a project's plan holds, item by item
   ruleRoutes(app, engine);
   areaRoutes(app, engine);
   approvalRoutes(app, engine);

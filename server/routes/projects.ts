@@ -130,7 +130,7 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
   if (row === null) {
     // Removing it would lose what was planned or done for it.
     // The team its preset gave, with nothing changed, is not work: finishing the setup makes it again.
-    const used = ['tasks', 'goals', 'ideas', 'people', 'sensitive_areas', 'assign_rules', 'lessons']
+    const used = ['tasks', 'goals', 'ideas', 'people', 'sensitive_areas', 'assign_rules', 'lessons', 'plan_items']
       .some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id) && !(t === 'people' && teamIsUntouched(db, id)) && !(t === 'sensitive_areas' && areasAreUntouched(db, id)) && !(t === 'assign_rules' && rulesAreUntouched(db, id)));
     if (used) throw refusal(409, 'project_has_work');
     removeStartTalk(db, id); // a later refusal rolls this back with the rest of the Undo

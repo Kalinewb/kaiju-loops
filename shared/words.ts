@@ -816,7 +816,9 @@ const T = {
   machine_test_slots_invalid: { tech: () => 'machine change refused: test_slots must be a whole number from 0 to 16', plain: () => 'Test runs at once must be a whole number from 0 to 16. Nothing was changed.' },
   machine_change_empty: { tech: () => 'machine change refused: the body has none of name, engineer_slots, test_slots', plain: () => 'There was nothing to change. Send a new name or a number of tasks at once. Nothing was changed.' },
   undo_unknown_table: { tech: (p) => `undo refused: ${text(p.table, 'unknown')} is not registered as undoable`, plain: () => 'This kind of change cannot be undone, so nothing was changed.' },
-  undo_needs_full: { tech: (p) => `undo refused: a change of ${text(p.table, 'unknown')} needs a full token`, plain: () => 'This token cannot undo that. Adding or removing an AI provider needs a "full" token, or you in the app. Nothing was changed.' },
+  undo_needs_full: { tech: (p) => `undo refused: a change of ${text(p.table, 'unknown')} needs a full token`, plain: (p) => (p.table === 'plan_item_state'
+    ? 'This token cannot undo that. Only you, or a "full" access token, can drop something from the plan. Nothing was changed.'
+    : 'This token cannot undo that. Adding or removing an AI provider needs a "full" token, or you in the app. Nothing was changed.') },
   // The Plan's routes refused a change. Nothing was changed in any of these.
   plan_no_goal: { tech: () => 'plan refused: the goal does not exist or is no longer open', plain: () => 'This goal is no longer on the plan. Nothing was changed.' },
   plan_no_idea: { tech: () => 'plan refused: the idea does not exist', plain: () => 'This idea is no longer there. Nothing was changed.' },
@@ -1001,6 +1003,25 @@ const T = {
     plain: (p) => ideaTomorrow(p),
   },
   idea_dropped: { tech: (p) => `idea ${String(p.id ?? '')} dropped`, plain: () => 'Idea dropped.' },
+  // ---------- the items of a project's plan (server/routes/plan-items.ts) ----------
+  plan_item_gone: { tech: () => 'plan item refused: no plan item has this id', plain: () => 'This is not in the plan any more. Nothing was changed.' },
+  plan_item_no_text: { tech: () => 'plan item refused: the text is missing or empty', plain: () => 'Write what it should say. Nothing was changed.' },
+  plan_item_text_long: { tech: (p) => `plan item refused: the text is longer than ${count(p.limit) ?? 300} characters`, plain: (p) => `One line in the plan can be at most ${count(p.limit) ?? 300} characters. Make it shorter. Nothing was changed.` },
+  plan_item_bad_kind: { tech: () => 'plan item refused: "kind" is not part, promise or not_included', plain: () => 'Choose whether this is something the app has, a promise, or something not included. Nothing was changed.' },
+  plan_item_bad_slice: { tech: () => 'plan item refused: "slice" must be a whole number from 1; a part needs one, not_included takes none', plain: () => 'Something the app has needs its slice, as a whole number from 1. A promise may have one, and something not included has none. Nothing was changed.' },
+  plan_items_full: { tech: (p) => `plan item refused: the project would hold more than ${count(p.limit) ?? 200} open items`, plain: (p) => `A project's plan holds at most ${count(p.limit) ?? 200} open items, and this would go over that. Drop some first. Nothing was changed.` },
+  plan_item_bad_direction: { tech: () => 'plan item move refused: "dir" was neither up nor down', plain: () => 'Choose whether this goes up or down. Nothing was changed.' },
+  plan_item_is_dropped: { tech: () => 'plan item move refused: the item is dropped', plain: () => 'This was dropped from the plan. Open it again before you move it. Nothing was changed.' },
+  plan_item_drop_owner_only: { tech: () => 'plan item drop refused: needs a login or a full token (403)', plain: () => 'Only you, or a full access token, can drop something from the plan. Nothing was changed.' },
+  plan_item_added: { tech: (p) => `plan item ${String(p.id ?? '')} added`, plain: () => 'Added to the plan.' },
+  plan_item_changed: { tech: (p) => `plan item ${String(p.id ?? '')} changed`, plain: () => 'The plan is changed.' },
+  plan_item_same: { tech: (p) => `plan item ${String(p.id ?? '')} already has that text and slice`, plain: () => 'It already reads like that.' },
+  plan_item_moved: { tech: (p) => `plan item ${String(p.id ?? '')} moved ${String(p.dir ?? '')}`, plain: (p) => `Moved ${p.dir === 'down' ? 'down' : 'up'}.` },
+  plan_item_at_end: { tech: (p) => `plan item ${String(p.id ?? '')} is already ${String(p.end ?? '')} in its group`, plain: (p) => `This is already the ${p.end === 'last' ? 'last' : 'first'} one.` },
+  plan_item_dropped: { tech: (p) => `plan item ${String(p.id ?? '')} dropped`, plain: () => 'Dropped from the plan.' },
+  plan_item_already_dropped: { tech: (p) => `plan item ${String(p.id ?? '')} is already dropped`, plain: () => 'This was already dropped.' },
+  plan_item_opened: { tech: (p) => `plan item ${String(p.id ?? '')} opened again`, plain: () => 'Back in the plan.' },
+  plan_item_already_open: { tech: (p) => `plan item ${String(p.id ?? '')} is already open`, plain: () => 'This is already open.' },
   ask_bad_question: { tech: () => 'ask refused: q is not waiting, merged or failed', plain: () => 'VibMngr can answer three questions so far: why tasks are waiting, what merged today and what failed today. Nothing was changed.' },
   loop_finish_hidden: { tech: () => 'loop settings refused: finish_by sent while goal is not fast', plain: () => 'A finish date only applies when the loop goes fast. Nothing was changed.' },
   loop_share_hidden: { tech: () => 'loop settings refused: week_share sent while goal is not steady', plain: () => 'A share of the week only applies when the loop goes steady. Nothing was changed.' },
@@ -1171,6 +1192,9 @@ export const UNDO_CODES = ['undo_not_found', 'undo_already', 'undo_changed_since
 export const PLAN_REFUSAL_CODES = ['plan_no_goal', 'plan_no_idea', 'plan_idea_done', 'plan_not_queued', 'plan_needs_project', 'plan_no_projects', 'plan_goal_in_use', 'plan_work_started'] as const satisfies readonly WordCode[];
 /** The refusals of the goal form, the sort direction and the Undo of a made task. */
 export const PLAN_FORM_REFUSAL_CODES = ['plan_goal_no_title', 'plan_goal_title_long', 'plan_bad_direction'] as const satisfies readonly WordCode[];
+
+/** The reasons the plan item routes refuse a change. */
+export const PLAN_ITEM_REFUSAL_CODES = ['plan_item_gone', 'plan_item_no_text', 'plan_item_text_long', 'plan_item_bad_kind', 'plan_item_bad_slice', 'plan_items_full', 'plan_item_bad_direction', 'plan_item_is_dropped', 'plan_item_drop_owner_only'] as const satisfies readonly WordCode[];
 
 /** The four reasons the preferences route refuses a change. */
 export const PREFS_REFUSAL_CODES = ['prefs_bad_body', 'prefs_unknown_key', 'prefs_bad_mode', 'prefs_bad_setup'] as const satisfies readonly WordCode[];

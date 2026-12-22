@@ -31,6 +31,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   9: '96dc041c1902ce4863bfdd9c2fba04a00396e064f650663a075eea9e1d6b1747',
   10: 'f34b7b0adc7280651b8d099ef5f30202efc39760b7a376c5701f5a8d54ee37e5',
   11: '43411753c0720962e569189bf4376f4569f275b18852732813021d7a886d8ac6',
+  12: '78f45b07f848f63c066e3222c0e105f3b5e6f22771e152c5f734604e6dd4a561',
 };
 
 interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
@@ -345,6 +346,39 @@ const UPGRADES: Record<number, UpgradeCase> = {
       db.exec("DELETE FROM loops WHERE id='l2'");
       assert.deepEqual(people().map((r) => r.loop_id), ['p1', null, null]);
       assert.deepEqual(attempts().map((r) => r.loop_id), ['p1', null, null]);
+    },
+  },
+  // Version 11: a project with a goal, an idea and a change in the undo log. Version 12 adds the plan items: what was there
+  // stays, the new table starts empty, takes only the stated values, and goes with its project.
+  11: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000);
+        INSERT INTO goals (id, project_id, rank, title, created_at) VALUES ('g1', 'p1', 1, 'Live board', 1000);
+        INSERT INTO ideas (id, project_id, text, created_at) VALUES ('i1', 'p1', 'Dark mode', 1000);
+        INSERT INTO changes (id, at, actor, via, table_name, row_id, before, after) VALUES ('c1', 1000, 'owner', 'login', 'goals', 'g1', NULL, '{}');
+      `);
+    },
+    check(db) {
+      const one = (sql: string) => ({ ...db.prepare(sql).get() as Record<string, unknown> });
+      assert.deepEqual(one('SELECT title, rank FROM goals'), { title: 'Live board', rank: 1 });
+      assert.deepEqual(one('SELECT text, state FROM ideas'), { text: 'Dark mode', state: 'new' });
+      assert.equal(one('SELECT table_name FROM changes').table_name, 'goals');
+      assert.equal(one('SELECT count(*) AS n FROM plan_items').n, 0);
+      const add = (id: string, kind: string, askedBy: string, slice: number | null, state = 'open', project = 'p1') =>
+        db.prepare("INSERT INTO plan_items (id, project_id, kind, text, asked_by, slice, state, rank, created_at) VALUES (?,?,?,'x',?,?,?,1,1)").run(id, project, kind, askedBy, slice, state);
+      add('a', 'part', 'owner', 1);
+      add('b', 'promise', 'ai', null, 'done');
+      add('c', 'not_included', 'ai', null, 'dropped');
+      assert.deepEqual(one("SELECT drop_suggested, state FROM plan_items WHERE id='a'"), { drop_suggested: null, state: 'open' });
+      for (const bad of [() => add('d', 'wish', 'owner', 1), () => add('d', 'part', 'model', 1), () => add('d', 'part', 'owner', null), () => add('d', 'part', 'owner', 0),
+        () => add('d', 'promise', 'owner', 1.5), () => add('d', 'not_included', 'owner', 1), () => add('d', 'part', 'owner', 1, 'gone')]) {
+        assert.throws(bad, /CHECK constraint failed/);
+      }
+      assert.throws(() => add('d', 'part', 'owner', 1, 'open', 'nobody'), /FOREIGN KEY constraint failed/);
+      db.exec("DELETE FROM projects WHERE id='p1'");
+      assert.equal(one('SELECT count(*) AS n FROM plan_items').n, 0);
     },
   },
 };

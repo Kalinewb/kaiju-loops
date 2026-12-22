@@ -1,4 +1,5 @@
-// What the Plan's routes answer (server/routes/plan.ts), shared so the web app never imports server code. Types only.
+// What the Plan's routes answer (server/routes/plan.ts and plan-items.ts), shared so the web app never imports server
+// code. Types and the limits of a plan item.
 import type { Words } from './api.ts';
 import type { Priority } from './pick.ts';
 
@@ -35,3 +36,31 @@ export interface Plan {
 }
 /** What every change answers. `changeId` names the undo log line, or is null when nothing had to change. */
 export interface Changed { changeId: string | null; note: Words & { code: string } }
+
+// ---------- a project's plan items ----------
+
+/** One line of a plan item is at most this long. */
+export const PLAN_ITEM_TEXT_MAX = 300;
+/** A project holds at most this many open items. */
+export const PLAN_ITEMS_OPEN_MAX = 200;
+
+/** 'part': something the app has. 'promise': a sentence that must stay true. 'not_included': left out on purpose. */
+export type PlanItemKind = 'part' | 'promise' | 'not_included';
+export type PlanItemState = 'open' | 'done' | 'dropped';
+export type AskedBy = 'owner' | 'ai';
+export interface PlanItem {
+  id: string; projectId: string; kind: PlanItemKind;
+  /** Typed by a person or written by a model: show it as text, never as markup. */
+  text: string;
+  askedBy: AskedBy;
+  /** The round of building, from 1. Null for a promise about the whole app and for 'not_included'. */
+  slice: number | null;
+  state: PlanItemState;
+  /** Why an agent suggests dropping it, or null. A model's words: show them as text. */
+  dropSuggested: string | null;
+  createdAt: number;
+}
+/** What a new item needs. A part needs its slice; 'not_included' takes none. */
+export interface NewPlanItem { kind: PlanItemKind; text: string; askedBy: AskedBy; slice?: number | null }
+/** GET /api/projects/:project/plan-items: by slice and place, the whole-app ones after the slices; dropped ones apart. */
+export interface PlanItems { items: PlanItem[]; dropped: PlanItem[] }

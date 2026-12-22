@@ -86,7 +86,32 @@ function seedIdea(s: Server): void {
   s.db.prepare("INSERT INTO ideas (id, project_id, text, created_at) VALUES ('i1','p1','Dark mode',1)").run();
 }
 
+/** A project with two whole-app promises, x1 then x2. */
+function seedItems(s: Server): void {
+  seedPlain(s);
+  const item = s.db.prepare("INSERT INTO plan_items (id, project_id, kind, text, asked_by, rank, created_at) VALUES (?,'p1','promise',?,'owner',?,1)");
+  item.run('x1', 'First promise', 1);
+  item.run('x2', 'Second promise', 2);
+}
+const itemTexts = (s: Server) => texts(s, 'SELECT text AS v FROM plan_items ORDER BY rank');
+
 const routes = [
+  {
+    name: 'POST /api/projects/:project/plan-items', method: 'POST', path: '/api/projects/p1/plan-items',
+    body: { kind: 'promise', text: 'Third promise' }, ok: 201,
+    seed: seedItems, state: itemTexts,
+    unchanged: 'First promise, Second promise', changed: 'First promise, Second promise, Third promise',
+  },
+  {
+    name: 'PATCH /api/plan-items/:id', method: 'PATCH', path: '/api/plan-items/x1', body: { text: 'Renamed promise' }, ok: 200,
+    seed: seedItems, state: itemTexts,
+    unchanged: 'First promise, Second promise', changed: 'Renamed promise, Second promise',
+  },
+  {
+    name: 'POST /api/plan-items/:id/move', method: 'POST', path: '/api/plan-items/x2/move', body: { dir: 'up' }, ok: 200,
+    seed: seedItems, state: itemTexts,
+    unchanged: 'First promise, Second promise', changed: 'Second promise, First promise',
+  },
   {
     name: 'POST /api/projects/:project/people', method: 'POST', path: '/api/projects/p1/people',
     body: { name: 'Ada', job_line: 'Builds things', template: 'engineer' }, ok: 201,
