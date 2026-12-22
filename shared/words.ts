@@ -48,6 +48,8 @@ const TASK_PLACE: Record<string, string> = {
   triage: 'an idea being shaped', ready: 'in Ready', building: 'in Building', tests: 'in Tests', review: 'in Review', merging: 'in Review',
   merged: 'in Merged', held: 'on hold', dropped: 'dropped',
 };
+/** The working stages the stuck detector names, said as the Now board's columns say them (merging is shown in Review). */
+const STUCK_STAGE_PLAIN: Record<string, string> = { building: 'building', tests: 'tests', review: 'review', merging: 'review' };
 /** Why a finished change waits for the owner's OK, by the kind of approval the project asked for: [technical, plain, after "because"]. */
 const OK_REASON: Record<string, [string, string]> = {
   every_change: ['the project asks for an OK on every change', 'you asked to approve every change'],
@@ -759,6 +761,17 @@ const T = {
   error: { tech: (p) => text(p.detail, 'error'), plain: () => 'Something on the computer went wrong while looking for the change that broke the tests. Nothing was taken back out.' },
   bisect_given_up: { tech: () => 'red main line: the bisect of this commit was lost or failed 3 times, no more jobs are made', plain: () => 'The main line is red. VibMngr tried three times to find the change that broke it and could not, so it has stopped trying. You can look at the machine that runs the work.' },
   bisect_no_command: { tech: () => 'red main line: the red run names no failing command and the project has no whole-suite commands, so no bisect job is made', plain: () => 'The main line is red, but VibMngr does not know which tests to run to find the change that broke it, so it is not looking. Add the whole-suite checks in the project\'s settings.' },
+  // The stuck detector's two verdicts (shared/stuck.ts). Neither is a wait: the task is not moving and will not move by itself.
+  // tech: times, fail (a failure code).  plain: times.
+  stuck_same_failure: {
+    tech: (p) => `stuck: same failure ${text(p.fail, 'unknown')} ${count(p.times) === undefined ? 'several' : Math.floor(count(p.times)!)} times in a row`,
+    plain: (p) => `Stuck: it failed the same way ${count(p.times) === undefined ? 'several' : Math.floor(count(p.times)!)} times in a row.`,
+  },
+  // tech: stage, hours.  plain: stage (by the Now board's column names), hours (whole, floored).
+  stuck_long_stage: {
+    tech: (p) => `stuck: ${count(p.hours) === undefined ? 'many' : Math.max(0, Math.floor(count(p.hours)!))} h in ${text(p.stage, 'unknown stage')}`,
+    plain: (p) => `Stuck: it has been in ${Object.hasOwn(STUCK_STAGE_PLAIN, text(p.stage, '')) ? STUCK_STAGE_PLAIN[text(p.stage, '')] : 'one stage'} for ${count(p.hours) === undefined ? 'hours' : plural(Math.max(0, Math.floor(count(p.hours)!)), 'hour', 'hours')}.`,
+  },
 } satisfies Record<string, Template>;
 
 export type WordCode = keyof typeof T;
