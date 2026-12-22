@@ -10,10 +10,12 @@ import type { NowFigures, RedMain, TeamMove, Waiting } from '../../shared/now-st
 import { compareTasks } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import type { ProjectStage } from '../../shared/runner-api.ts';
-import { DEFAULT_STUCK_LIMITS, detectStuck } from '../../shared/stuck.ts';
+import { detectStuck } from '../../shared/stuck.ts';
+import type { StuckLimits } from '../../shared/stuck.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { loopStuckLimits } from '../engine/stuck-limits.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 import { reasonOf } from './loops.ts';
@@ -150,14 +152,14 @@ function assigneeOf(t: TaskRow): Words | null {
   return t.stage === 'ready' ? say('assign_none') : null;
 }
 
-/** The stuck detector's verdict for a task, worded in both wordings; null when the task is moving or merged. */
-export function stuckOf(read: StatementSync, t: Pick<TaskRow, 'id' | 'stage' | 'stage_since'>, now: number): Words | null {
+/** The stuck detector's verdict for a task under its own loop's limits (loopStuckLimits), worded in both wordings; null when the task is moving or merged. */
+export function stuckOf(read: StatementSync, t: Pick<TaskRow, 'id' | 'stage' | 'stage_since'>, now: number, limits: StuckLimits): Words | null {
   if (t.stage === 'merged') return null;
   const rows = read.all(t.id) as unknown as { n: number; outcome: string | null; counted: number; fail_code: string | null }[];
   const verdict = detectStuck({
     now, stage: t.stage, stageSince: t.stage_since,
     attempts: rows.map((a) => ({ n: a.n, outcome: a.outcome, counted: a.counted === 1, failCode: a.fail_code })),
-  }, DEFAULT_STUCK_LIMITS);
+  }, limits);
   return verdict.stuck ? say(verdict.code, verdict.params) : null;
 }
 
@@ -252,9 +254,11 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
     const tasks = boardTasks(db, since, project);
     const ahead = placesAhead(tasks);
     const attempts = db.prepare('SELECT n, outcome, counted, fail_code FROM attempts WHERE task_id=? ORDER BY n');
+    const limitsOf = new Map<string, StuckLimits>();
+    const limits = (id: string) => { let l = limitsOf.get(id); if (!l) limitsOf.set(id, l = loopStuckLimits(db, id)); return l; };
     const answer: NowAnswer = {
       projects: (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n,
-      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id), stuckOf(attempts, t, now))), red: redLines(db, now, project), figures: figures(db, tasks), moves: moves(db, project),
+      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id), stuckOf(attempts, t, now, limits(t.project_id)))), red: redLines(db, now, project), figures: figures(db, tasks), moves: moves(db, project),
     };
     const stopped = stoppedTasks(db, project);
     if (stopped.length) answer.stopped = stopped;
