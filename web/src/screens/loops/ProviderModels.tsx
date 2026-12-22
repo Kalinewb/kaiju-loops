@@ -7,7 +7,7 @@ import { TIER_OPTIONS } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
-import { recorded, req } from '../../lib/api.ts';
+import { bothWords, recorded, req } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 
@@ -27,7 +27,7 @@ function entry({ name, tier, saved }: Line) {
 export function ProviderModels({ p, reload }: { p: ProviderEntry; reload: () => void }) {
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState<Line[] | null>(null); // null: not read yet
-  const [readError, setReadError] = useState<string | null>(null);
+  const [readError, setReadError] = useState<ReturnType<typeof bothWords> | null>(null);
   const [saving, setSaving] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [refused, setRefused] = useState(0);
@@ -66,7 +66,7 @@ export function ProviderModels({ p, reload }: { p: ProviderEntry; reload: () => 
       const next = models.length ? models.map((m) => ({ key: nextKey.current++, name: m.id, tier: m.tier, saved: m })) : [blank()];
       setLines(next);
       setMove({ to: next[0]!.key });
-    } catch (x) { if (mine === latestRead.current) setReadError((x as Error).message); }
+    } catch (x) { if (mine === latestRead.current) setReadError(bothWords(x)); }
   }
   function openForm() { setRefusal(null); setRefused(0); setOpen(true); void read(); }
   function close() { latestRead.current++; setOpen(false); setRefusal(null); }
@@ -107,7 +107,7 @@ export function ProviderModels({ p, reload }: { p: ProviderEntry; reload: () => 
     <div ref={placeRef} tabIndex={-1} className="space-y-2">
       {!lines ? (
         <>
-          <LoadState error={readError} onRetry={() => void read()} />
+          <LoadState error={readError?.plain ?? null} problem={readError} onRetry={() => void read()} />
           <div><Button onClick={close}>Cancel</Button></div>
         </>
       ) : (

@@ -74,11 +74,11 @@ function Panel({ q, since, scope, onClose }: { q: AskQuestion; since: number; sc
   const oneProject = scope !== ALL_PROJECTS;
   const project = oneProject ? `&project=${encodeURIComponent(scope)}` : '';
   const projectName = useProjectChoices().projects.find((p) => p.id === scope)?.name;
-  const { data, error, reload } = useResource<AskAnswer>(`/api/ask?q=${q}&since=${since}${project}`, TOPICS);
+  const { data, error, problem, reload } = useResource<AskAnswer>(`/api/ask?q=${q}&since=${since}${project}`, TOPICS);
   return (
     <div className="space-y-2">
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
-      {(error || !data) && <LoadState error={error} onRetry={reload} />}
+      {(error || !data) && <LoadState error={error} problem={problem} onRetry={reload} />}
       {data && data.q === q && <Answer answer={data} oneProject={oneProject} projectName={projectName} />}
       <Button variant="quiet" onClick={onClose}>Close</Button>
     </div>

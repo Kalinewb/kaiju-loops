@@ -53,7 +53,7 @@ export function Machines() {
   return (
     <section aria-labelledby="machines-heading" className="box space-y-3 p-5">
       <h2 id="machines-heading" className="text-lg">Where the loops run.</h2>
-      {machines.state === 'loading' || machines.state === 'error' ? <LoadState error={machines.error} onRetry={machines.reload} /> : list.length === 0 ? (
+      {machines.state === 'loading' || machines.state === 'error' ? <LoadState error={machines.error} problem={machines.problem} onRetry={machines.reload} /> : list.length === 0 ? (
         <p className="text-mut">No machine has joined yet.</p>
       ) : (
         <ul className="space-y-3">

@@ -30,7 +30,7 @@ export function Approvals({ project }: { project: string }) {
   const queue = useRef<Promise<void>>(Promise.resolve());
   // Nothing is being saved and the stored answer has been read again: the stored answer is the truth once more.
   if (pending.current === 0 && !answer.refreshing) newest.current = null;
-  if (!chosen) return <LoadState what="the approvals" error={answer.error} onRetry={answer.reload} />;
+  if (!chosen) return <LoadState what="the approvals" error={answer.error} problem={answer.problem} onRetry={answer.reload} />;
 
   // While a save runs (or its answer is not yet read again) the boxes show the newest list, so a tick shows at once.
   const shown = newest.current ?? chosen;
@@ -61,7 +61,7 @@ export function Approvals({ project }: { project: string }) {
 
   return (
     <>
-      {answer.error && <LoadState what="the approvals" error={answer.error} onRetry={answer.reload} />}
+      {answer.error && <LoadState what="the approvals" error={answer.error} problem={answer.problem} onRetry={answer.reload} />}
       <section aria-labelledby={heading} className="box space-y-3 p-4">
         <h2 id={heading} className="text-lg font-semibold">What waits for your OK</h2>
         <p className="text-sm text-mut">A change that waits is in Needs you until you say "Merge it".</p>

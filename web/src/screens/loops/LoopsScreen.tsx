@@ -102,7 +102,7 @@ export function LoopsScreen() {
   const firstStart = list.findIndex(canStart);
 
   if (loops.state === 'loading' || loops.state === 'error') {
-    return <Page title="Loops"><LoadState error={loops.error} onRetry={loops.reload} /></Page>;
+    return <Page title="Loops"><LoadState error={loops.error} problem={loops.problem} onRetry={loops.reload} /></Page>;
   }
   if (!list.length) {
     return (

@@ -51,7 +51,7 @@ export function InsightsScreen() {
   const query = new URLSearchParams({ since: String(range.since), tz });
   if (asleep) query.set('asleep', '1');
   if (scope !== ALL_PROJECTS) query.set('project', scope);
-  const { data, error, reload, refreshing } = useResource<InsightsAnswer>(`/api/insights?${query}`, TOPICS);
+  const { data, error, problem, reload, refreshing } = useResource<InsightsAnswer>(`/api/insights?${query}`, TOPICS);
   // The last figures that arrived, so a new range does not blank the page while it is read.
   const last = useRef<InsightsAnswer | undefined>(undefined);
   if (data) last.current = data;
@@ -93,7 +93,7 @@ export function InsightsScreen() {
         <Button variant="plain" aria-pressed={asleep} onClick={() => setAsleep(!asleep)}
           className={asleep ? 'underline decoration-2 underline-offset-8' : ''}>Count the hours a machine slept</Button>
       </div>
-      {error && <LoadState error={error} onRetry={reload} />}
+      {error && <LoadState error={error} problem={problem} onRetry={reload} />}
       {finding && (
         <section aria-label="What stands out" className="box space-y-1 p-4">
           <h2 className="text-lg">What stands out</h2>

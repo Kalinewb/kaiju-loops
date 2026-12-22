@@ -92,12 +92,12 @@ export function Checks({ project }: { project: string }) {
   const path = `/projects/${encodeURIComponent(project)}/checks`;
   const answer = useResource<Answer>(`/api${path}`, ['loops']);
   const data = answer.data;
-  if (!data) return <LoadState what="the checks" error={answer.error} onRetry={answer.reload} />;
+  if (!data) return <LoadState what="the checks" error={answer.error} problem={answer.problem} onRetry={answer.reload} />;
   const m = minutesOf(data.timeout_s);
 
   return (
     <>
-      {answer.error && <LoadState what="the checks" error={answer.error} onRetry={answer.reload} />}
+      {answer.error && <LoadState what="the checks" error={answer.error} problem={answer.problem} onRetry={answer.reload} />}
       <section aria-labelledby={heading} className="box space-y-3 p-4">
         <h2 id={heading} className="text-lg font-semibold">How it is tested</h2>
         <p>Quick checks on every change: {data.static.length}.</p>

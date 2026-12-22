@@ -56,7 +56,7 @@ export function StageRisk({ project }: { project: string }) {
   const queue = useRef<Promise<void>>(Promise.resolve());
   if (pending.current === 0 && !answer.refreshing) newest.current = null;
 
-  if (!answer.data) return <LoadState what="the stage" error={answer.error} onRetry={answer.reload} />;
+  if (!answer.data) return <LoadState what="the stage" error={answer.error} problem={answer.problem} onRetry={answer.reload} />;
   if (!stored) return null;
   const chosen = newest.current ?? stored;
 
@@ -86,7 +86,7 @@ export function StageRisk({ project }: { project: string }) {
 
   return (
     <>
-      {answer.error && <LoadState what="the stage" error={answer.error} onRetry={answer.reload} />}
+      {answer.error && <LoadState what="the stage" error={answer.error} problem={answer.problem} onRetry={answer.reload} />}
       <section aria-labelledby={heading} className="box space-y-3 p-4">
         <h2 id={heading} className="text-lg font-semibold">Stage and risk</h2>
         <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0">
