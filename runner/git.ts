@@ -2,10 +2,10 @@
 // discarded attempts under `refs/attempts/<task>/<time>` (kept for 14 days). Layout under the runner's home:
 //   repos/<project>/                      the clone (no files checked out; worktrees do the work)
 //   worktrees/<project>/<task>-a<n>/      one attempt's files
-// The runner only ever reads the user's git config; it never writes it. Commits it makes itself use the author and
+// The runner only ever reads the user's git config; it never writes it (a clone's own config is the runner's to write). Commits it makes itself use the author and
 // committer from the environment (GIT_AUTHOR_NAME and friends), with a plain default when none is set.
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { exec, gitEnv, serial } from './process.ts';
 
 export { gitEnv };
@@ -43,7 +43,11 @@ export const branchFor = (taskId: string, n: number) => `loop/${taskId}-a${n}`;
 /** The marker a merge sets in the clone while it works on an attempt (see mergeAttempt); it must not outlive the attempt. */
 export const mergeMarkRef = (taskId: string, n: number) => `refs/merging/${branchFor(taskId, n)}`;
 
-/** The clone of the project, made on first use and brought up to date. Serialised per repository. */
+/**
+ * The clone of the project, made on first use and brought up to date. Serialised per repository. When the project's
+ * address has changed since the clone was made, `origin` is pointed at the new one before the fetch, so that nothing is
+ * fetched from or pushed to the old repository. Only the clone's own config is written, never the user's git config.
+ */
 export function ensureClone(home: RunnerHome, p: ProjectRef): Promise<string> {
   const dir = home.repoDir(p);
   return serial(dir, async () => {
@@ -51,10 +55,20 @@ export function ensureClone(home: RunnerHome, p: ProjectRef): Promise<string> {
       if (!p.repo_url) throw new Error('This project has no repository address yet, so there is nothing to clone.');
       mkdirSync(join(dir, '..'), { recursive: true });
       await git(undefined, ['clone', '--no-checkout', '--', p.repo_url, dir]);
+    } else if (p.repo_url) {
+      await followAddress(dir, p.repo_url);
     }
     await git(dir, ['fetch', '--prune', 'origin', `+refs/heads/${p.main_branch}:refs/remotes/origin/${p.main_branch}`]);
     return dir;
   });
+}
+
+async function followAddress(dir: string, url: string) {
+  // `git clone` records a local folder by its full path; a relative one would otherwise be read from inside the clone.
+  const address = existsSync(url) ? resolve(url) : url;
+  // `config`, not `remote get-url`: the address as it was recorded, before any rewriting rule in the user's git config.
+  const now = await git(dir, ['config', '--local', '--get', 'remote.origin.url'], { allowFail: true });
+  if (now.out !== address) await git(dir, ['remote', 'set-url', 'origin', '--', address]);
 }
 
 export interface Worktree { dir: string; branch: string; baseSha: string }
