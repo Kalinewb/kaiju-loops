@@ -15,6 +15,7 @@ import { providerKey } from './keys.ts';
 import { listedModel } from './payload.ts';
 import { MAX_ANSWER, MAX_IDEA, MAX_ROUNDS, START_SCHEMA, readStartAnswer, startPrompt } from './roles/start.ts';
 import type { StartSummary } from './roles/start.ts';
+import { readSampleMarker } from './sample-projects.ts';
 
 /** The most one round of questions may take and cost. */
 export const START_MAX_SECONDS = 180;
@@ -42,11 +43,16 @@ export interface StartTalk {
 /** A job was queued, or none was because this is missing. */
 export type StartJobMade = { ok: true; jobId: string } | { ok: false; missing: 'machine' | 'provider' };
 
-/** The project's own machine when it can be used, else the first one that can. A sample machine does no real work. */
-function machineFor(db: DatabaseSync, own: string | null): string | undefined {
-  const m = db.prepare("SELECT id FROM machines WHERE state IN ('ready','running') AND id NOT LIKE 'sample-%' ORDER BY (id IS ?) DESC, rowid LIMIT 1")
-    .get(own) as { id: string } | undefined;
-  return m?.id;
+/**
+ * The machines a talk may go to: the project's own first, then in the order they joined. A sample machine does no real work,
+ * so none is ever in the list, not even the project's own: the one the sample data adds by name, and the live sample's,
+ * which joins like any machine and is known only from the sample marker.
+ */
+function machinesFor(db: DatabaseSync, own: string | null): string[] {
+  const sample = new Set(readSampleMarker(db)?.machines);
+  const rows = db.prepare("SELECT id FROM machines WHERE state IN ('ready','running') AND id NOT LIKE 'sample-%' ORDER BY (id IS ?) DESC, rowid")
+    .all(own) as { id: string }[];
+  return rows.map((m) => m.id).filter((id) => !sample.has(id));
 }
 
 interface Usable { id: string; kind: string; model: string | null }
@@ -69,6 +75,15 @@ function providerFor(ctx: EngineContext, machineId: string): Usable | undefined 
   });
   const holds = providerHolds(ctx.db, machineId, ctx.now());
   return usable.find((p) => !providerHold(holds, p)) ?? usable[0];
+}
+
+/** The first of these machines that has a provider which can answer, with that provider. */
+function placeFor(ctx: EngineContext, machineIds: string[]): { machineId: string; provider: Usable } | undefined {
+  for (const machineId of machineIds) {
+    const provider = providerFor(ctx, machineId);
+    if (provider) return { machineId, provider };
+  }
+  return undefined;
 }
 
 const newestJob = (db: DatabaseSync, projectId: string): JobRow | undefined =>
@@ -122,10 +137,11 @@ export function makeStartJob(ctx: EngineContext, ob: Outbox, projectId: string, 
     (StartPayload['project'] & { machine_id: string | null }) | undefined;
   if (!row) throw new Error('start talk: there is no such project');
   const { machine_id: own, ...project } = row;
-  const machineId = machineFor(db, own);
-  if (!machineId) return { ok: false, missing: 'machine' };
-  const provider = providerFor(ctx, machineId);
-  if (!provider) return { ok: false, missing: 'provider' };
+  const machines = machinesFor(db, own);
+  if (!machines.length) return { ok: false, missing: 'machine' };
+  const place = placeFor(ctx, machines);
+  if (!place) return { ok: false, missing: 'provider' };
+  const { machineId, provider } = place;
   const round = roundOf(newestJob(db, projectId), answered.length);
   const payload: Stored = {
     kind: 'role', role_name: 'start', person_id: null, provider_id: provider.id, project,
