@@ -172,3 +172,14 @@ export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [
     people: [{ template: 'architect', count: 1 }, { template: 'engineer', count: 2 }, { template: 'reviewer', count: 1 },
       { template: 'compatibility-tester', count: 1 }, { template: 'docs-writer', count: 1 }] },
 ];
+
+/** The people of a team in a few words: 'Product manager, 2 engineers'. Unknown templates and counts below 1 are left out. */
+export function presetPeopleLine(people: readonly TeamMember[]): string {
+  const parts: string[] = [];
+  for (const m of people) {
+    const t = Object.hasOwn(PERSON_TEMPLATES, m.template) ? PERSON_TEMPLATES[m.template] : undefined;
+    if (!t || !(m.count >= 1)) continue;
+    parts.push(m.count === 1 ? t.name : `${m.count} ${t.name.toLowerCase()}s`);
+  }
+  return parts.join(', ');
+}

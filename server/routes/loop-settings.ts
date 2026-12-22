@@ -5,7 +5,8 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import { SETUP, isShown, validateChange } from '../../shared/setup-schema.ts';
-import type { Option, SettingsChange } from '../../shared/setup-schema.ts';
+import type { Option, SettingsChange, TeamMember } from '../../shared/setup-schema.ts';
+import { presetPeopleLine } from '../../shared/presets.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
@@ -31,8 +32,20 @@ const FIELDS = ['preset_id', 'goal', 'finish_by', 'week_share', 'engineers_max',
 /** Its own undo table name: the loops table of server/routes/loops.ts undoes state, this one never does. */
 const UNDO_TABLE = 'loop_settings';
 
+/** The people column as a list; anything else counts as no people. */
+function peopleOf(raw: unknown): TeamMember[] {
+  try {
+    const list: unknown = JSON.parse(String(raw ?? ''));
+    return Array.isArray(list) ? list.filter((m): m is TeamMember => !!m && typeof m === 'object' && typeof (m as TeamMember).template === 'string' && typeof (m as TeamMember).count === 'number') : [];
+  } catch { return []; }
+}
+
 const presets = (db: DatabaseSync): Option[] =>
-  (db.prepare('SELECT id, name FROM presets ORDER BY builtin DESC, name, id').all() as { id: string; name: string }[]).map((p) => ({ value: p.id, label: p.name }));
+  (db.prepare('SELECT id, name, line, people FROM presets ORDER BY builtin DESC, name, id').all() as { id: string; name: string; line: string | null; people: string | null }[]).map((p) => {
+    const people = presetPeopleLine(peopleOf(p.people));
+    const help = [(p.line ?? '').trim(), people ? `People: ${people}.` : ''].filter(Boolean).join(' ');
+    return help ? { value: p.id, label: p.name, help } : { value: p.id, label: p.name };
+  });
 
 /** The ten stored values of a project's loop, or null when it has no loop. */
 function readSettings(db: DatabaseSync, project: string): Row | null {
