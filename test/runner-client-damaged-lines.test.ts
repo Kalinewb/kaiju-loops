@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RunnerClient } from '../runner/client.ts';
 import { tempDir } from './helpers/git.ts';
@@ -82,28 +82,34 @@ test('a time kept for a damaged line is forgotten', async (t) => {
   assert.equal(existsSync(state), false);
 });
 
-test('a report kept after a cut line arrives, and only the cut line is dropped', async (t) => {
-  const w = world(t);
+/**
+ * Keeps a finish report of j1 while its file still ends as `kept` leaves it. A flush rewrites every file it stops at, with
+ * a newline, so an older file of another job holds the flush up before it reaches j1's.
+ */
+async function keepBehind(w: ReturnType<typeof world>, kept: string) {
+  mkdirSync(w.dir, { recursive: true });
+  writeFileSync(w.file('j0'), `${log('j0', 'older')}\n`);
+  writeFileSync(w.file('j1'), kept);
+  utimesSync(w.file('j0'), 1_000, 1_000);
+  utimesSync(w.file('j1'), 2_000, 2_000);
   w.st.status = 503;
-  await w.client.log('j1', 0, 'first');
-  appendFileSync(w.file('j1'), '{"op":"log","job":"j1","offset":5,"text":"private cu');
   await w.client.finish('j1', passed);
   w.st.status = 200;
   assert.equal(await w.client.flush(), true);
-  assert.deepEqual(w.taken, ['log j1 first', 'finish j1']);
-  assert.deepEqual(w.lines(), [dropped(w.file('j1'))]);
   assert.equal(w.client.pending(), 0);
+}
+
+test('a report kept after a cut line arrives, and only the cut line is dropped', async (t) => {
+  const w = world(t);
+  await keepBehind(w, `${log('j1', 'first')}\n{"op":"log","job":"j1","offset":5,"text":"private cu`);
+  assert.deepEqual(w.taken.filter((c) => c.includes(' j1')), ['log j1 first', 'finish j1']);
+  assert.deepEqual(w.lines(), [dropped(w.file('j1'))]);
 });
 
 test('a whole last report without its newline is sent, and so is the next one, in order', async (t) => {
   const w = world(t);
-  mkdirSync(w.dir, { recursive: true });
-  writeFileSync(w.file('j1'), log('j1', 'whole'));
-  w.st.status = 503;
-  await w.client.finish('j1', passed);
-  w.st.status = 200;
-  assert.equal(await w.client.flush(), true);
-  assert.deepEqual(w.taken, ['log j1 whole', 'finish j1']);
+  await keepBehind(w, log('j1', 'whole'));
+  assert.deepEqual(w.taken.filter((c) => c.includes(' j1')), ['log j1 whole', 'finish j1']);
   assert.deepEqual(w.lines(), []);
 });
 
