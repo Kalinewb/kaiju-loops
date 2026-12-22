@@ -77,20 +77,25 @@ function uniqueKey(db: DatabaseSync, name: string, except: string | null): strin
   }
 }
 
-// ---------- what a task under way is tied to ----------
+// ---------- what work under way is tied to ----------
 
-/** The checks, review and merge of a started task are tied to the machine and the code it was built on. */
+/** A started task, a running test run and a running deploy are tied to the machine and the code they were given. */
 const TIED = ['machine_id', 'repo_url', 'main_branch'] as const;
 
 /**
  * Refuses a new machine, address or main line while a task of the project has an open attempt (one that waits for the
- * owner's OK is open too). A value that is already stored is no change. Call in the transaction that writes.
+ * owner's OK is open too), or while its tests or a deploy run: their result would be applied to the new code. Such a job
+ * is leased as soon as it is made and ends when its lease is lost. A value that is already stored is no change. Call in
+ * the transaction that writes.
  */
 function refuseMoveUnderWork(db: DatabaseSync, id: string, next: Record<string, unknown>): void {
   const stored = find(db, id);
   if (!TIED.some((k) => k in next && next[k] !== stored[k])) return;
   if (db.prepare('SELECT 1 FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE t.project_id=? AND a.ended_at IS NULL').get(id)) {
     throw refusal(409, 'project_move_busy');
+  }
+  if (db.prepare("SELECT 1 FROM jobs WHERE project_id=? AND kind IN ('batch','bisect','deploy') AND state='leased'").get(id)) {
+    throw refusal(409, 'project_move_testing');
   }
 }
 
@@ -131,10 +136,16 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
     return;
   }
   const values = COLUMNS.map((c) => (c === 'owner_only_paths' ? JSON.stringify(row[c]) : row[c]) as SQLInputValue);
+  /** The row is written back as it was, key included: another key would not match the undo log at the next Undo. */
+  const refuseTakenKey = () => {
+    if (db.prepare('SELECT 1 FROM projects WHERE key=? AND id<>?').get(String(row.key), id)) throw refusal(409, 'project_key_taken');
+  };
   if (db.prepare('SELECT 1 FROM projects WHERE id=?').get(id)) {
     refuseMoveUnderWork(db, id, row);
+    refuseTakenKey();
     db.prepare(`UPDATE projects SET ${COLUMNS.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
   } else {
+    refuseTakenKey();
     db.prepare(`INSERT INTO projects (id, ${COLUMNS.join(', ')}, created_at) VALUES (?,${COLUMNS.map(() => '?').join(',')},?)`).run(id, ...values, Date.now());
     if (row.loop !== null) db.prepare('INSERT INTO loops (project_id, state) VALUES (?,?)').run(id, String(row.loop));
   }

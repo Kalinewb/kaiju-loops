@@ -927,6 +927,8 @@ const T = {
   project_needs_repo: { tech: () => 'project finish refused: repo_url is empty', plain: () => 'Say where the code is before you finish: add the web address of the repository, or the folder on the machine. Nothing was changed.' },
   project_needs_name: { tech: () => 'project finish refused: name is empty or still the draft name', plain: () => 'Give the project a name before you finish. Nothing was changed.' },
   project_move_busy: { tech: () => 'project change refused: machine_id, repo_url or main_branch while an attempt is open', plain: () => 'A task of this project is being worked on, or waits for your OK. Stop the loop on Loops, let the started tasks finish and answer any question, then change this. Nothing was changed.' },
+  project_move_testing: { tech: () => 'project change refused: machine_id, repo_url or main_branch while a batch, bisect or deploy job is leased', plain: () => 'The tests of this project are running, or it is being deployed. Wait until that is done, then change this. Nothing was changed.' },
+  project_key_taken: { tech: () => 'project undo refused: another project holds the key of the row to write back', plain: () => 'Another project now uses the short name that this one had, so this cannot be undone. Nothing was changed.' },
   // ---------- how a bisect of a red main line ends (runner/bisect.ts) ----------
   // tech: detail.  plain: none.
   no_green: { tech: (p) => text(p.detail, 'no_green'), plain: () => 'There is no earlier point where all tests passed, so the change that broke them cannot be found automatically. Nothing was taken back out.' },
