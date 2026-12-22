@@ -239,6 +239,12 @@ const T = {
     tech: () => 'provider not ready: no machine reports it ok',
     plain: () => 'Not connected: no machine has it ready.',
   },
+  // Saving and removing an AI provider's key. No wording here takes a parameter, so none can ever quote a key.
+  provider_key_saved: { tech: () => 'provider key saved in the secrets file, not in the database', plain: () => 'Key saved. It is kept only on this server, never in the database.' },
+  provider_key_removed: { tech: () => 'no provider key is kept for this provider in the secrets file now', plain: () => 'Key removed.' },
+  provider_key_no_provider: { tech: () => 'provider key refused: no provider has this id', plain: () => 'This AI provider is not in VibMngr any more, so nothing was changed. Reload the page.' },
+  provider_key_not_needed: { tech: () => 'provider key refused: only an openai-compat provider takes a key; a command-line provider signs in on its machine', plain: () => 'This AI provider takes no key here: it signs in on the machine that runs it. Nothing was changed.' },
+  provider_key_empty: { tech: () => 'provider key refused: api_key is missing, not text, blank or longer than 4096 characters', plain: () => 'There is no usable key here, so nothing was changed. Paste the key from your AI provider: it can be up to 4096 characters long.' },
   // The product manager said it cannot be split.
   split_declined: {
     tech: () => 'split answer: can_split is false',
@@ -939,6 +945,9 @@ export const INSIGHTS_NOW_REFUSAL_CODES = ['insights_bad_since', 'insights_proje
 
 /** The notes the 'Who gets what' routes answer with when a rule is added, changed, moved or removed. */
 export const RULE_NOTE_CODES = ['rule_added', 'rule_same', 'rule_changed', 'rule_at_place', 'rule_moved', 'rule_removed'] as const satisfies readonly WordCode[];
+
+/** The reasons the routes that save and remove an AI provider's key refuse. */
+export const PROVIDER_KEY_REFUSAL_CODES = ['provider_key_no_provider', 'provider_key_not_needed', 'provider_key_empty'] as const satisfies readonly WordCode[];
 
 /** The notes the Plan routes answer with when a goal is added, renamed or moved, a task goes to the top, or an idea is shaped or dropped. */
 export const PLAN_NOTE_CODES = ['goal_added', 'goal_same_name', 'goal_renamed', 'goal_at_end', 'goal_moved', 'task_already_top', 'task_top', 'task_top_of_group', 'idea_shaping', 'idea_dropped', 'goal_finished', 'goal_dropped'] as const satisfies readonly WordCode[];

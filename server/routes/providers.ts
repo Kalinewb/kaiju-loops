@@ -1,11 +1,17 @@
 // GET /api/providers: the AI providers the server knows, how each connects, whether a machine has it ready and how many
-// people use it. Reads only. It never reads the secrets file; the address shown for an openai-compat provider is cut to
-// scheme, host and path, so a key in the address cannot reach the screen.
+// people use it. It never reads the secrets file; the address shown for an openai-compat provider is cut to scheme, host
+// and path, so a key in the address cannot reach the screen.
+// PUT and DELETE /api/providers/:id/key: the owner (or a full token) saves or removes an openai-compat provider's key in
+// the secrets file. No answer holds the key. No changes row is written: an Undo would have to keep the key in the
+// database, so DELETE is the way back.
 import type { Hono } from 'hono';
 import type { ProviderEntry, ProvidersAnswer } from '../../shared/providers.ts';
 import { words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { removeProviderKey, saveProviderKey } from '../engine/keys.ts';
+import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
+import { refusal } from '../http/refusal.ts';
 
 const HOW: Record<string, string> = {
   'claude-code': 'your Claude plan',
@@ -14,6 +20,14 @@ const HOW: Record<string, string> = {
   opencode: 'the OpenCode command on a machine',
 };
 const NO_ADDRESS = 'an address you give';
+const MAX_KEY_LENGTH = 4096;
+
+/** Refuses unless this provider exists and is one that is reached with a key. */
+function requireKeyProvider(ctx: EngineContext, id: string): void {
+  const row = ctx.db.prepare('SELECT kind FROM providers WHERE id = ?').get(id) as { kind: string } | undefined;
+  if (!row) throw refusal(404, 'provider_key_no_provider');
+  if (row.kind !== 'openai-compat') throw refusal(409, 'provider_key_not_needed');
+}
 
 function howText(kind: string, baseUrl: string | null): string {
   if (kind !== 'openai-compat') return HOW[kind] ?? NO_ADDRESS;
@@ -48,5 +62,22 @@ export function providerRoutes(app: Hono<Env>, ctx: EngineContext) {
     const people = (ctx.db.prepare('SELECT COUNT(*) AS n FROM people').get() as { n: number }).n;
     const answer: ProvidersAnswer = { providers, people };
     return c.json(answer);
+  });
+
+  app.put('/api/providers/:id/key', async (c) => {
+    const body = await jsonObject(c);
+    const id = c.req.param('id');
+    requireKeyProvider(ctx, id);
+    const key = typeof body.api_key === 'string' ? body.api_key.trim() : '';
+    if (key === '' || key.length > MAX_KEY_LENGTH) throw refusal(400, 'provider_key_empty');
+    saveProviderKey(ctx.dataDir, id, key);
+    return c.json({ ok: true, note: words('provider_key_saved') });
+  });
+
+  app.delete('/api/providers/:id/key', (c) => {
+    const id = c.req.param('id');
+    requireKeyProvider(ctx, id);
+    removeProviderKey(ctx.dataDir, id);
+    return c.json({ ok: true, note: words('provider_key_removed') });
   });
 }

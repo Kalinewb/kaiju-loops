@@ -1,13 +1,14 @@
 // A caller that is revoked or logged out while a route's JSON body is still arriving gets nothing from that route:
 // `jsonObject` asks the guard's re-check once the body is in, so no route has to remember to. Shown for the
 // preferences and for a rule; POST /api/tokens and change-password have their own cases in server-token-post-race.test.ts.
-// Also shown for a goal, a project, a question's answer, feedback and who does a task.
+// Also shown for a goal, a project, a question's answer, feedback, who does a task and an AI provider's key.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { heldBody } from './helpers/held-body.ts';
 import { setup } from './helpers/server.ts';
 import { all, joinMachine, one, seedProject } from './helpers/engine.ts';
 import { addTask } from './helpers/engine.ts';
+import { providerKey } from '../server/engine/keys.ts';
 
 type Server = ReturnType<typeof setup>;
 
@@ -113,6 +114,16 @@ const routes = [
     state: (s: Server) => texts(s, "SELECT coalesce(hint, 'none') AS v FROM tasks"),
     unchanged: 'none', changed: 'x',
   },
+  {
+    // The key lives in the secrets file, and saving it writes no undo line: an Undo would have to keep the key.
+    name: 'PUT /api/providers/:id/key',
+    method: 'PUT', path: () => '/api/providers/api1/key', body: { api_key: 'sk-test-first-not-a-real-key' },
+    ok: 200, again: { path: '/api/providers/api1/key', body: { api_key: 'sk-test-second-not-a-real-key' }, changed: 'sk-test-second-not-a-real-key' },
+    seed: (s: Server) => { s.db.prepare("INSERT INTO providers (id, kind, name, created_at) VALUES ('api1','openai-compat','Acme',0)").run(); },
+    state: (s: Server) => providerKey(s.dir, 'api1') ?? '',
+    unchanged: '', changed: 'sk-test-first-not-a-real-key',
+    undoLinesPerChange: 0,
+  },
 ];
 
 for (const r of routes) {
@@ -158,15 +169,16 @@ for (const r of routes) {
       r.seed(s);
       assert.equal(await r.state(s), r.unchanged);
       const lines = undoLines(s);
+      const perChange = ('undoLinesPerChange' in r ? r.undoLinesPerChange : undefined) ?? 1;
       const byToken = await heldBody(s, r.method, r.path(), { 'content-type': 'application/json', ...asToken(full) }).finish(JSON.stringify(r.body));
       assert.equal(byToken.status, r.ok);
       assert.equal(await r.state(s), r.changed);
-      assert.equal(undoLines(s), lines + 1);
+      assert.equal(undoLines(s), lines + perChange);
       const cookie = (await s.login()).headers.get('set-cookie')!.split(';')[0];
       const byLogin = await heldBody(s, r.method, again.path, { 'content-type': 'application/json', cookie }).finish(JSON.stringify(again.body));
       assert.equal(byLogin.status, r.ok);
       assert.equal(await r.state(s), again.changed);
-      assert.equal(undoLines(s), lines + 2);
+      assert.equal(undoLines(s), lines + 2 * perChange);
     });
     continue;
   }
