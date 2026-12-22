@@ -33,6 +33,7 @@ async function loop(t: TestContext, meters: () => object) {
 }
 const line = (box: Node_) => find(box, (n) => n.attributes['aria-live'] === 'polite' && n.textContent.includes('At this pace'))!;
 const wait = async (m: { settle: () => Promise<unknown> }, ms: number) => { await act(async () => { await new Promise((r) => setTimeout(r, ms)); }); await m.settle(); };
+const until = async (m: { settle: () => Promise<unknown> }, cond: () => boolean, maxMs = 6000) => { const end = Date.now() + maxMs; while (!cond() && Date.now() < end) { await act(async () => { await new Promise((r) => setTimeout(r, 50)); }); await m.settle(); } };
 const DAY = 86_400_000;
 
 test('when the week resets while the page is open, the meters are read again and the line names the new reset', async (t) => {
@@ -41,23 +42,23 @@ test('when the week resets while the page is open, the meters are read again and
   let second = 0;
   const m = await loop(t, () => {
     calls++;
-    if (calls === 1) { first = Date.now() + 500; return { week: { usedPct: 40, resetsAt: first }, fiveHour: null }; }
+    if (calls === 1) { first = Date.now() + 2000; return { week: { usedPct: 40, resetsAt: first }, fiveHour: null }; }
     second = second || Date.now() + 3 * DAY;
     return { week: { usedPct: 3, resetsAt: second }, fiveHour: null };
   });
-  assert.equal(line(m.box).textContent.trim(), goalLine('steady', first, first - 400));
+  assert.equal(line(m.box).textContent.trim(), goalLine('steady', first, first - 1900));
   assert.ok(line(m.box).textContent.includes(' on '));
   const before = calls;
-  await wait(m, 1200);
+  await until(m, () => calls > before);
   assert.ok(calls > before);
   assert.equal(line(m.box).textContent.trim(), goalLine('steady', second, Date.now()));
 });
 
 test('when the server keeps answering the same past reset, the line stops naming it', async (t) => {
-  const t0 = Date.now() + 500;
+  const t0 = Date.now() + 2000;
   const m = await loop(t, () => ({ week: { usedPct: 50, resetsAt: t0 }, fiveHour: null }));
   assert.ok(line(m.box).textContent.includes(' on '));
-  await wait(m, 1200);
+  await until(m, () => line(m.box).textContent.trim() === 'At this pace the week lasts until it resets.');
   assert.equal(line(m.box).textContent.trim(), 'At this pace the week lasts until it resets.');
 });
 

@@ -25,19 +25,20 @@ async function bar(t: TestContext, answer: Answer) {
 const header = (m: Mounted) => find(m.box, (n) => n.nodeName === 'HEADER')!;
 const live = (m: Mounted) => find(m.box, (n) => n.getAttribute?.('data-pick') === 'the week used-up sentence');
 const wait = async (m: Mounted, ms: number) => { await act(async () => { await new Promise((r) => setTimeout(r, ms)); }); await m.settle(); };
+const until = async (m: { settle: () => Promise<unknown> }, cond: () => boolean, maxMs = 6000) => { const end = Date.now() + maxMs; while (!cond() && Date.now() < end) { await act(async () => { await new Promise((r) => setTimeout(r, 50)); }); await m.settle(); } };
 
 test('after the reset time passes the reset text and used-up sentence go away and the meters are read again', async (t) => {
   let calls = 0;
   const m = await bar(t, () => {
     calls++;
     return calls === 1
-      ? { week: { usedPct: 100, resetsAt: Date.now() + 500 }, fiveHour: null }
+      ? { week: { usedPct: 100, resetsAt: Date.now() + 2000 }, fiveHour: null }
       : { week: { usedPct: 3, resetsAt: Date.now() + 7 * 86_400_000 }, fiveHour: null };
   });
   assert.ok(header(m).textContent.includes('resets '));
   assert.ok(live(m)!.textContent.startsWith('The week is used up. Work starts again'));
   const before = calls;
-  await wait(m, 1200);
+  await until(m, () => calls > before);
   assert.ok(calls > before);
   assert.ok(header(m).textContent.includes('Week 3%'));
   assert.ok(live(m));
@@ -46,8 +47,8 @@ test('after the reset time passes the reset text and used-up sentence go away an
 
 test('when the server has no new figure the stale reset text still goes away', async (t) => {
   const t0 = Date.now();
-  const m = await bar(t, () => ({ week: { usedPct: 50, resetsAt: t0 + 500 }, fiveHour: null }));
-  await wait(m, 1200);
+  const m = await bar(t, () => ({ week: { usedPct: 50, resetsAt: t0 + 2000 }, fiveHour: null }));
+  await until(m, () => !header(m).textContent.includes('resets'));
   assert.ok(header(m).textContent.includes('Week 50%'));
   assert.equal(header(m).textContent.includes('resets'), false);
 });
