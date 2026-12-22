@@ -169,6 +169,22 @@ export interface StartPayload {
   talk: { idea: string; answered: { question: string; answer: string }[] };
 }
 /**
+ * Reading a project for its setup: a model reads the main line and suggests how to set the project up. There is no task
+ * and no person yet. The runner adds measured facts to the prompt, and file text for an AI that cannot open files.
+ */
+export interface ReadPayload {
+  kind: 'role';
+  role_name: 'read';
+  person_id: null;
+  provider_id: string;
+  project: ProjectInfo;
+  prompt: string;
+  schema: object;
+  role: RoleInfo;
+  max_seconds: number;
+  max_usd: number | null;
+}
+/**
  * The whole test suite on one commit of a project's main line. It has no task, attempt or role, so it counts as a test run
  * for the job slots and needs no provider.
  */
@@ -255,7 +271,7 @@ export interface LookPayload {
   /** The paths changed since the person's last look; empty when there is none to go by. */
   files: string[];
 }
-export type JobPayload = LookPayload | BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | GoalsPayload | StartPayload | PlainPayload | BatchPayload | BisectPayload | DeployPayload;
+export type JobPayload = LookPayload | BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | GoalsPayload | StartPayload | ReadPayload | PlainPayload | BatchPayload | BisectPayload | DeployPayload;
 
 /**
  * Where a provider is and how to get in, for a build, review or role job whose provider needs it. Added when the job is
@@ -263,10 +279,10 @@ export type JobPayload = LookPayload | BuildPayload | ChecksPayload | ReviewPayl
  */
 export interface ProviderConnection { base_url?: string; api_key?: string }
 /**
- * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, goals, look-around, start, plain, batch, bisect and deploy jobs (the lead, the goals planning, the look-around, the start questions and the plain-words job have no task).
+ * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, goals, look-around, start, read, plain, batch, bisect and deploy jobs (the lead, the goals planning, the look-around, the start questions, the reading of a project and the plain-words job have no task).
  * Reading `payload.task` stays safe on the default. The runner reads it as ClaimedJob<JobPayload>, since it can be handed any kind.
  */
-export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload | GoalsPayload | LookPayload | StartPayload | PlainPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
+export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload | GoalsPayload | LookPayload | StartPayload | ReadPayload | PlainPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
 
 // ---------- results ----------
 export interface BuildResult {

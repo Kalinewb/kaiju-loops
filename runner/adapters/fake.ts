@@ -3,8 +3,8 @@
 // verdict when asked, and can report cost and tokens or simulate a limit, an error or a timeout.
 //
 // The script is JSON, found (first match wins) in the run's environment (`VIBMNGR_FAKE_SCRIPT`), then in the prompt
-// as a line `FAKE-SCRIPT: {...}`. It is either one script, or `{ "build": {...}, "review": {...}, "triage": {...}, "split": {...}, "lead": {...}, "goals": {...}, "start": {...}, "plain": {...}, "look": {...} }` to script the
-// roles. A triage run (recognised by the `decision` property of its schema), a split run (by `can_split`), a lead run (by `updates`), a goals run (by `new_tasks`), a start run (by `questions` and `summary`) and a plain-words run (by `plain`, its only property) and a look-around (by `findings_found`) answer without writing anything. With no script a build writes one file and commits it, and a review passes.
+// as a line `FAKE-SCRIPT: {...}`. It is either one script, or `{ "build": {...}, "review": {...}, "triage": {...}, "split": {...}, "lead": {...}, "goals": {...}, "start": {...}, "plain": {...}, "look": {...}, "read": {...} }` to script the
+// roles. A triage run (recognised by the `decision` property of its schema), a split run (by `can_split`), a lead run (by `updates`), a goals run (by `new_tasks`), a start run (by `questions` and `summary`) and a plain-words run (by `plain`, its only property) a look-around (by `findings_found`) and a reading of a project (by `how_to_test`) answer without writing anything. With no script a build writes one file and commits it, and a review passes.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import type { ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Usage } from './types.ts';
@@ -30,6 +30,8 @@ export interface FakeScript {
   plain?: Record<string, unknown>;
   /** What a look-around says. Without it, it answers with an empty list. */
   look?: Record<string, unknown>;
+  /** What a reading of a project says. Without it, it answers with a setup that passes the server's check. */
+  read?: Record<string, unknown>;
   /** A build that cannot go on without the owner. */
   needsYou?: string;
   /** End in this state instead of ok. `limit` uses `limit`. */
@@ -40,7 +42,7 @@ export interface FakeScript {
   /** Wait this long before answering. */
   delayMs?: number;
 }
-interface Scripts { build?: FakeScript; review?: FakeScript; triage?: FakeScript; split?: FakeScript; lead?: FakeScript; goals?: FakeScript; start?: FakeScript; plain?: FakeScript; look?: FakeScript }
+interface Scripts { build?: FakeScript; review?: FakeScript; triage?: FakeScript; split?: FakeScript; lead?: FakeScript; goals?: FakeScript; start?: FakeScript; plain?: FakeScript; look?: FakeScript; read?: FakeScript }
 
 const MARK = 'FAKE-SCRIPT:';
 const DEFAULT_USAGE: Usage = { tokensIn: 1200, tokensOut: 340, tokensCache: 80, costUsd: 0.0123, costEstimated: false };
@@ -81,6 +83,12 @@ function isLook(schema: unknown): boolean {
   return !!props && typeof props === 'object' && 'findings_found' in props;
 }
 
+/** The project reader's schema is the only one with a `how_to_test` property. */
+function isRead(schema: unknown): boolean {
+  const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  return !!props && typeof props === 'object' && 'how_to_test' in props;
+}
+
 /** The plain-words schema's only property is `plain`. */
 function isPlain(schema: unknown): boolean {
   const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
@@ -88,6 +96,14 @@ function isPlain(schema: unknown): boolean {
 }
 
 const DEFAULT_PLAIN = { plain: 'Something went wrong, so this is tried again.' };
+
+const DEFAULT_READ = {
+  tools: 'Plain files, as far as the practice provider can tell.',
+  how_to_test: 'No tests were looked for.',
+  release: 'No way of releasing was looked for.',
+  activity: 'The practice provider does not judge activity.',
+  checks: [{ cmd: 'true', expect: 'exit0' }], stage: 'development', sensitive_areas: [],
+};
 
 const DEFAULT_SPLIT = {
   can_split: true, reason: 'The fake provider cuts every task into two parts on different files.',
@@ -113,8 +129,8 @@ export function readScript(run: Pick<RoleRun, 'env' | 'prompt' | 'output'>): Fak
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { problem: 'The fake script must be a JSON object.' };
   const both = parsed as Scripts & FakeScript;
   const title = (run.output?.schema as { title?: string } | undefined)?.title;
-  const role: 'build' | 'review' | 'triage' | 'split' | 'lead' | 'goals' | 'start' | 'plain' | 'look' = isGoals(run.output?.schema) ? 'goals' : isLook(run.output?.schema) ? 'look' : isPlain(run.output?.schema) ? 'plain' : isStart(run.output?.schema) ? 'start' : isLead(run.output?.schema) ? 'lead' : isTriage(run.output?.schema) ? 'triage' : isSplit(run.output?.schema) ? 'split' : title === 'review' ? 'review' : 'build';
-  if (!both.build && !both.review) return both; // one script; its `triage`, `split`, `lead`, `goals`, `start`, `plain` and `look` fields are the answers
+  const role: 'build' | 'review' | 'triage' | 'split' | 'lead' | 'goals' | 'start' | 'plain' | 'look' | 'read' = isRead(run.output?.schema) ? 'read' : isGoals(run.output?.schema) ? 'goals' : isLook(run.output?.schema) ? 'look' : isPlain(run.output?.schema) ? 'plain' : isStart(run.output?.schema) ? 'start' : isLead(run.output?.schema) ? 'lead' : isTriage(run.output?.schema) ? 'triage' : isSplit(run.output?.schema) ? 'split' : title === 'review' ? 'review' : 'build';
+  if (!both.build && !both.review) return both; // one script; its `triage`, `split`, `lead`, `goals`, `start`, `plain`, `look` and `read` fields are the answers
   if (role === 'lead') { // the `lead` key is a script of its own, or the answer itself
     const ld = both.lead as (FakeScript & { updates?: unknown }) | undefined;
     return (ld && typeof ld === 'object' ? ('updates' in ld ? { lead: ld as Record<string, unknown> } : ld) : {}) as FakeScript;
@@ -126,6 +142,10 @@ export function readScript(run: Pick<RoleRun, 'env' | 'prompt' | 'output'>): Fak
   if (role === 'look') { // the `look` key is a script of its own, or the answer itself
     const lk = both.look as (FakeScript & { findings_found?: unknown }) | undefined;
     return (lk && typeof lk === 'object' ? ('findings_found' in lk ? { look: lk as Record<string, unknown> } : lk) : {}) as FakeScript;
+  }
+  if (role === 'read') { // the `read` key is a script of its own, or the answer itself
+    const rd = both.read as (FakeScript & { how_to_test?: unknown }) | undefined;
+    return (rd && typeof rd === 'object' ? ('how_to_test' in rd ? { read: rd as Record<string, unknown> } : rd) : {}) as FakeScript;
   }
   if (role === 'start') { // the `start` key is a script of its own, or the answer itself
     const st = both.start as (FakeScript & { questions?: unknown }) | undefined;
@@ -200,6 +220,12 @@ export const fakeAdapter: ProviderAdapter = {
       const structured = structuredClone(script.look ?? { findings_found: [] }); // a fresh copy: a caller may change it
       r.log('fake look-around: answered\n');
       return done('ok', { text: script.text ?? 'Nothing to report.', structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
+    }
+
+    if (isRead(r.output?.schema)) {
+      const structured = structuredClone(script.read ?? DEFAULT_READ); // a fresh copy: a caller may change it
+      r.log('fake read: answered\n');
+      return done('ok', { text: script.text ?? 'The project was read.', structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
     }
 
     if (isPlain(r.output?.schema)) {
