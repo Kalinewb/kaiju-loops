@@ -60,16 +60,34 @@ this document, `ARCHITECTURE.md` or `design/screens.md` that disagrees. The code
 - **When a slice is ready and the owner has not looked at it yet,** only safe work goes on by default. Each project can
   change this to waiting for the owner, or carrying on with the next slice.
 
-### Proposed, not decided (do not build these until the owner confirms them)
+### Confirmed by the owner later the same day
+
+The owner said yes to these five. Build them only through tasks that name them.
 
 - **What the project owns:** one product manager, the plan, the approvals, the review rules and one merge queue. All its
   loops share them, and no loop can loosen them.
 - **The lead** is mostly replaced by ordinary code (order, overlap, limits). An AI steps in only when something is stuck.
-- **A new project starts with two loops:** "Build", on, and "Look after", off until the first release.
+- **A new project starts with two loops:** "Build", on, and "Look after", off until the first release. A broken main line
+  and urgent security fixes are handled before that too.
 - **The confirmed mock becomes items in the plan.** Agents may suggest dropping an item, but only the owner can drop one.
-  This would replace "Everything in the confirmed mock must be built" below.
-- **Safe work means** fixing bugs in what is already built, adding missing tests, and security updates. No new features,
-  screens or data changes. When it runs out, the loop goes quiet.
+  Every item says whether the owner asked for it or the AI added it.
+- **Safe work means** fixing bugs in what is already built, adding missing tests, and security updates, with a limit on
+  package updates. No new features, screens or data changes. When it runs out, the loop goes quiet.
+
+### From idea to a working app (the plan the owner started, 2026-12-22)
+
+1. **Tell:** the idea and a few questions. "Decide for me" is always a choice, and the app lists what it assumed.
+2. **Choose a look:** three very different example screens. The owner points at what they like or do not like.
+3. **Try the mock:** clickable, in a locked frame with no scripts, no internet and no access to VibMngr. What the AI added
+   is marked "You didn't ask for this", with Keep or Remove.
+4. **Check the promises:** one page of plain sentences the app must keep, and what is not included.
+5. **Confirm:** the kept parts and the promises become plan items, with a rough usage estimate or a plain "not known yet".
+6. **Try the first part:** the smallest usable version, a link, and two to four things to try.
+7. **Answer:** Continue, Change something or Drop something. The next slice waits for this unless the project says otherwise.
+
+Steps 1 to 5 need no repository and no loop: that is the dry run, and a real person tests it before steps 6 and 7 are
+built. New code lives on the owner's own machine first, with "Copy to GitHub" as a choice. Web apps from one tested starter
+come first. Left out for now: voice, the sparring agent, publishing to the internet, and other people's data.
 
 ## Ideas to build (the owner's draft, 2026-12-22; they join the build order, they do not reorder it)
 
@@ -77,10 +95,10 @@ this document, `ARCHITECTURE.md` or `design/screens.md` that disagrees. The code
   building" or "Look around". Local network only by default. No config files, little terminal. MCP servers and custom
   tools sit under an advanced path. The installer warns and asks before it adds anything extra.
 - **Starting a project:** "What do you want to build?" (typed or spoken), questions that adapt to the answers,
-  inspiration, then a plain summary and a clickable mock to confirm. Everything in the confirmed mock must be built.
+  inspiration, then a plain summary and a clickable mock to confirm. What is confirmed becomes plan items, and only the owner can drop one.
   A sparring agent suggests without pushing (yes, no or later, with the cost stated). The planner flags projects that
   hold other people's data or have many users. Build one working slice at a time.
-- **Dry run:** the project start can run without starting loops or repos, spending nothing beyond the question agent.
+- **Dry run:** the project start can run without starting loops or repos, spending nothing beyond the agent that asks the questions and draws the looks and the mock.
   Used to test that flow once it is built.
 - **Pace and budget:** paces like steady, make the week last, leave room for me, full speed (the names still need
   rewording). A forecast of usage, daily and total credit limits, clean pause and resume. Add agents gradually and
