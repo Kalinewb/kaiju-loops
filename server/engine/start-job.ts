@@ -52,7 +52,7 @@ export type StartJobMade = { ok: true; jobId: string } | { ok: false; missing: '
  * Which machines do no real work, so never get a talk: the ones the sample data adds by name, and the live sample's, which
  * joins like any machine and is known only from the sample marker.
  */
-function sampleMachines(db: DatabaseSync): (id: string) => boolean {
+export function sampleMachines(db: DatabaseSync): (id: string) => boolean {
   const marked = new Set(readSampleMarker(db)?.machines);
   return (id) => id.startsWith('sample-') || marked.has(id);
 }
@@ -75,7 +75,7 @@ interface Usable { id: string; kind: string; model: string | null }
  * a saved key and a listed model (no machine checks those). One that is not waiting for its usage limit goes first, then the
  * oldest. The cheapest listed strength is used.
  */
-function providerFor(ctx: EngineContext, machineId: string): Usable | undefined {
+export function providerFor(ctx: EngineContext, machineId: string): Usable | undefined {
   const rows = ctx.db.prepare(`SELECT v.id, v.kind, v.base_url, v.models, m.ok FROM providers v
     LEFT JOIN machine_providers m ON m.provider_id = v.id AND m.machine_id = ?
     WHERE v.id NOT LIKE 'sample-%' ORDER BY v.created_at, v.id`).all(machineId) as { id: string; kind: string; base_url: string | null; models: string; ok: number | null }[];

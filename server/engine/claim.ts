@@ -3,9 +3,10 @@
 // whose time has come (lead-job.ts), the oldest task in triage for the product manager (triage.ts), the oldest task that used
 // up its tries to be split (split.ts), and the best ready task that overlaps nothing running, which becomes a new attempt
 // and its build job. When none of these can start, the product manager of a loop whose queue runs low plans the next tasks from
-// the goals (goals-job.ts). Last of all, an auditor, tester or designer whose time has come looks around (look-job.ts).
-// Builds, reviews, the lead, triage, splits, that planning and that looking wait while their provider's limit lasts, and a task
-// rests after a failure of the machine (hold.ts).
+// the goals (goals-job.ts). After that, an auditor, tester or designer whose time has come looks around (look-job.ts). Last of
+// all, a failed try gets its plain words (plain-job.ts).
+// Builds, reviews, the lead, triage, splits, that planning, that looking and those words wait while their provider's limit
+// lasts, and a task rests after a failure of the machine (hold.ts).
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
@@ -37,6 +38,7 @@ import { providerKey } from './keys.ts';
 import { leadDue, startLeadJob } from './lead-job.ts';
 import { dueLookers, openLookJobs, startLookJob } from './look-job.ts';
 import { editsKey } from './machines.ts';
+import { startPlainJob } from './plain-job.ts';
 import { reviewRoleNow } from './payload.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
 import { nextTriageTask, openTriageJobs, personOfTemplate, pmPerson, startTriageJob } from './triage.ts';
@@ -51,15 +53,15 @@ type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; f
 interface HandedProvider { id: string; kind: string; base_url: string | null }
 
 /**
- * The AI provider a build, review, triage, split, lead, goals, look-around or start job is run with: the provider of the person the job is for,
- * when it is the kind the job names. A review, triage, split, lead, goals or look-around job names that person in its payload; a start job has no
- * person and names the provider itself; a build, and a review queued before reviews named one, is for the task's assigned
- * person. Other jobs, and a job whose provider is not known, give undefined.
+ * The AI provider a build, review, triage, split, lead, goals, look-around, start or plain-words job is run with: the provider
+ * of the person the job is for, when it is the kind the job names. A review, triage, split, lead, goals or look-around job names
+ * that person in its payload; a start job and a plain-words job name the provider itself; a build, and a review queued before
+ * reviews named one, is for the task's assigned person. Other jobs, and a job whose provider is not known, give undefined.
  */
 function providerOfJob(db: DatabaseSync, job: JobRow, payload: JobPayload): HandedProvider | undefined {
   if (payload.kind === 'checks' || payload.kind === 'merge' || payload.kind === 'batch' || payload.kind === 'bisect' || payload.kind === 'deploy' || !payload.role.provider_kind) return undefined;
   const sql = `SELECT v.id, v.kind, v.base_url FROM people p JOIN providers v ON v.id = p.provider_id`;
-  const provider = (payload.kind === 'role' && payload.role_name === 'start'
+  const provider = (payload.kind === 'role' && (payload.role_name === 'start' || payload.role_name === 'plain')
     ? db.prepare('SELECT id, kind, base_url FROM providers WHERE id=?').get(payload.provider_id)
     : payload.kind === 'role' || (payload.kind === 'review' && payload.person_id !== undefined)
     ? payload.person_id ? db.prepare(`${sql} WHERE p.id=?`).get(payload.person_id) : undefined
@@ -519,7 +521,8 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
-      job = takeStart(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held);
+      job = takeStart(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held)
+        ?? startPlainJob(ctx, machineId, (projectId, work) => !!(providerHold(holds, work) ?? paceHold(ctx, projectId, work)));
     }
     // No engineer can start: the stored slots are used up (the owner lowered them) or the runner itself reports none free. The
     // ready tasks still say why they wait. A runner with no free slot has every one of the machine's slots busy.
