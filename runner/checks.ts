@@ -5,17 +5,20 @@
 // signal's number (the sandbox program passes that on) and no signal is seen here, so two such numbers are read as
 // stopped: 137 (killed at once, as for lack of memory) and 143 (asked to stop, as when the computer shuts down). Other
 // numbers stay failures, also 134 and 139: a program that crashes by itself is the change's fault.
+// Nor does one whose sandbox did not start, which only the sandbox can tell (sandboxStartFailure in runner/sandbox.ts).
 // Two settings save and steady test runs, both off unless asked for: `cacheDir` skips a command that already passed on
 // these files (the full suite always runs), and `rerun` runs a failed command again up to twice before it counts.
 // A check runs code that nobody has reviewed yet, so every command starts in the sandbox the caller gives
 // (runner/run-sandbox.ts) with a short environment. The runner's own git commands here stay outside it.
+import type { ChildProcess } from 'node:child_process';
 import type { CheckRunReport, CheckSpec, ChecksResult } from '../shared/runner-api.ts';
 import type { Spawner } from './adapters/types.ts';
 import { parseExpect } from '../shared/runner-api.ts';
 import { isCleanTree, openPassCache } from './pass-cache.ts';
 import { exec } from './process.ts';
 import type { ExecResult } from './process.ts';
-import type { SandboxStatus } from './sandbox.ts';
+import { sandboxStartFailure } from './sandbox.ts';
+import type { SandboxError, SandboxStatus, StartReportOptions } from './sandbox.ts';
 
 export interface CheckRun { report: CheckRunReport; output: string }
 export interface ChecksOutcome {
@@ -90,6 +93,12 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
   }
   if (sandbox.status) o.log?.(`${o.label ?? 'checks'}: ${sandbox.status.code}: ${sandbox.status.tech}\n`);
   if (sandbox.note) o.log?.(`${o.label ?? 'checks'}: ${sandbox.note}\n`);
+  // The last command's process, kept so that the sandbox can be asked whether the command in it started.
+  let child: ChildProcess | undefined;
+  const spawn: Spawner = (command, args, options) => {
+    const asking: StartReportOptions = { ...options, reportStart: true };
+    return (child = sandbox.spawn(command, args, asking));
+  };
   for (const spec of checks) {
     const expect = parseExpect(spec.expect);
     const base = { layer: o.layer ?? 'own', cmd: spec.cmd, tree_sha: o.treeSha ?? null, cached: false, flaky: false, queued_ms: null } as const;
@@ -108,14 +117,18 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
       continue;
     }
     const started = clock();
-    let r: ExecResult, output: string, couldNotRun: boolean, ok: boolean, tries = 0;
+    let r: ExecResult, output: string, couldNotRun: boolean, ok: boolean, notStarted: SandboxError | null, tries = 0;
     do {
       if (tries > 0) o.log?.(`failed; run again (${tries} of ${RERUNS})\n`);
-      r = await exec('sh', ['-c', spec.cmd], { cwd: o.cwd, env: checkEnv(), spawn: sandbox.spawn, timeoutMs: o.timeoutS * 1000, signal: o.signal });
+      child = undefined;
+      r = await exec('sh', ['-c', spec.cmd], { cwd: o.cwd, env: checkEnv(), spawn, timeoutMs: o.timeoutS * 1000, signal: o.signal });
       output = r.stdout + (r.stderr ? (r.stdout && !r.stdout.endsWith('\n') ? '\n' : '') + r.stderr : '');
       o.log?.(tail(output, 20000) + (output.endsWith('\n') || !output ? '' : '\n'));
       // A fast command can finish before the stop reaches it, so the stop itself is looked at too.
       couldNotRun = Boolean(r.error || r.timedOut || r.signal || o.signal?.aborted);
+      // 137 and 143 say more on their own (the system stopped it), so they keep their wording below.
+      notStarted = !couldNotRun && child && r.code !== 137 && r.code !== 143 ? sandboxStartFailure(child, r.code, r.stderr) : null;
+      couldNotRun ||= notStarted !== null;
       ok = !couldNotRun && (expect.kind === 'exit0' ? r.code === 0 : output.includes(expect.text));
       tries++;
       // Only now: a contains: check that found its text passed, whatever number the command ended with.
@@ -132,6 +145,10 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
       return { result: { outcome: 'failed', failed: { cmd: spec.cmd, exit: null, output_tail } }, runs };
     }
     runs.push({ report: { ...base, exit: r.code, ok, flaky: ok && tries > 1, duration_ms: duration }, output });
+    if (notStarted) {
+      o.log?.(`${notStarted.message}\n`);
+      return { result: { outcome: 'could_not_run', detail: notStarted.message.slice(0, 4000) }, runs };
+    }
     if (couldNotRun) {
       const why = r.timedOut ? `"${spec.cmd}" ran longer than ${o.timeoutS} seconds and was stopped` : r.error ? `"${spec.cmd}" could not start: ${r.error}` : r.signal ? `"${spec.cmd}" was stopped by a signal (${r.signal})` : o.signal?.aborted ? `"${spec.cmd}" was stopped because the job was stopped` : r.code === 137 ? `"${spec.cmd}" was stopped by the system (exit 137); the computer may have run out of memory.` : `"${spec.cmd}" was asked to stop by the system (exit 143), as happens when the computer shuts down.`;
       return { result: { outcome: 'could_not_run', detail: why }, runs };

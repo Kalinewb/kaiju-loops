@@ -7,7 +7,13 @@
 // network, start no process) and what is started directly (other systems, a reading run without network), and
 // sandboxStatus() says that there is no sandbox and, on Linux, what that refuses. Provider details do not belong here,
 // beyond the list of where secrets are kept: what a provider needs for its sign-in arrives in `placed`.
+//
+// bwrap can pass the check made here and still fail on a later, real call: a folder that cannot be mounted, a path that
+// vanished. It then ends with exit 1, like a command that failed, and what it prints says nothing certain, since a
+// command can print the same words. So a caller can ask for bwrap's own status report (--json-status-fd), which holds
+// an exit code only for a command that really started. It is relied on only where the check here got such a report.
 import { spawn, spawnSync } from 'node:child_process';
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, posix } from 'node:path';
@@ -70,7 +76,7 @@ export interface SandboxStatus extends Words { code: 'sandbox_on' | 'sandbox_off
 
 /** An error with both wordings. `message` holds both, so a log line or a crash report loses neither. */
 export class SandboxError extends Error implements Words {
-  readonly code: 'sandbox_folder_refused' | 'sandbox_missing';
+  readonly code: 'sandbox_folder_refused' | 'sandbox_missing' | 'sandbox_not_started';
   readonly tech: string;
   readonly plain: string;
   constructor(code: SandboxError['code'], tech: string, plain: string) {
@@ -80,6 +86,44 @@ export class SandboxError extends Error implements Words {
     this.tech = tech;
     this.plain = plain;
   }
+}
+
+/** Spawn options with which a caller asks to be told, through sandboxStartFailure, whether the command started. */
+export type StartReportOptions = SpawnOptions & { reportStart?: boolean };
+
+const EXIT_REPORT = /"exit-code"/;
+
+/** For each process whose start was asked about: whether bwrap has reported an exit code, and the home folder to hide. */
+const startReports = new WeakMap<ChildProcess, { started: boolean; home: string }>();
+
+/**
+ * Why the sandbox of this ended process did not start, or null when the command did start, or when nothing can tell
+ * (no sandbox, or a bwrap that does not report). `code` and `stderr` are what the process ended with.
+ */
+export function sandboxStartFailure(child: ChildProcess, code: number | null, stderr: string): SandboxError | null {
+  const report = startReports.get(child);
+  // Exit 0 comes only from a command that ran.
+  if (!report || report.started || !code) return null;
+  const line = stderr.trim().split('\n').at(-1);
+  return new SandboxError(
+    'sandbox_not_started',
+    `the sandbox did not start: ${pathFree(line || `bwrap ended with exit ${code}`, report.home)}`,
+    'The tests could not be run on this machine: the place they run in did not start.',
+  );
+}
+
+/** Starts bwrap with one more pipe, on which it writes its status. */
+function spawnReporting(program: string, bwrapArgs: string[], command: string[], options: SpawnOptions & { stdio: unknown[] }, home: string): ChildProcess {
+  const fd = options.stdio.length;
+  const child = spawn(program, [...bwrapArgs, '--json-status-fd', String(fd), '--', ...command], { ...options, stdio: [...options.stdio, 'pipe'] as SpawnOptions['stdio'] });
+  const report = { started: false, home };
+  startReports.set(child, report);
+  let said = '';
+  child.stdio?.[fd]?.on('data', (piece: Buffer) => {
+    said = (said + piece.toString('utf8')).slice(-4096);
+    report.started ||= EXIT_REPORT.test(said);
+  });
+  return child;
 }
 
 /**
@@ -244,26 +288,33 @@ function target(path: string): string {
 /**
  * The reason without any folder or program path: the log line and the screen must not carry the owner's home folder.
  * The home folder goes first, then every run of non-space characters that starts with / or ~/ and follows a space, a
- * quote, ( [ = , : or ; (a trailing colon or a quote is not part of it). Error codes and words stay.
+ * quote, ( [ = , : or ; (a trailing colon or a quote is not part of it). So does what follows the home folder, whose
+ * names would otherwise stay. Error codes and words stay.
  */
 function pathFree(reason: string, home: string): string {
   const folder = home.replace(/\/+$/, '');
   const named = folder.length > 1 ? reason.split(folder).join('<path>') : reason;
-  return named.replace(/(?<![^\s"'`(\[=,:;])(?:~\/|\/)[^\s"'`]*/g, (run) => {
+  return named.replace(/(?<![^\s"'`(\[=,:;])(?:<path>\/|~\/|\/)[^\s"'`]*/g, (run) => {
     const colons = run.match(/:+$/)?.[0] ?? '';
     return `<path>${colons}`;
   });
 }
 
+interface Probe { ok: boolean; why: string; /** bwrap was seen to report the exit code of a command it started. */ reports?: boolean }
+
 /** Whether a sandbox can be started here, and if not, why (technical). */
-function probe(check: SandboxCheck): { ok: boolean; why: string } {
+function probe(check: SandboxCheck): Probe {
   const platform = check.platform ?? process.platform;
   if (platform !== 'linux') return { ok: false, why: `no sandbox on ${platform}` };
   if (check.available) return check.available() ? { ok: true, why: '' } : { ok: false, why: 'bubblewrap (bwrap) is not available' };
   // Start a real one: the program can be installed on a machine that does not let it make a sandbox.
   // Nothing is hidden here. A hide that fails must stop a run, not count as "no sandbox" and let it start directly.
   const args = bwrapArgv({ mode: 'read', writable: [], tools: [], network: false }, { ...thisMachine(), hidden: [] });
-  const run = spawnSync(findProgram(check.bwrap ?? 'bwrap'), [...args, '--', process.execPath, '--version'], { encoding: 'utf8', timeout: 10_000 });
+  const start = (more: string[]) => spawnSync(findProgram(check.bwrap ?? 'bwrap'), [...args, ...more, '--', process.execPath, '--version'], { encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+  let run = start(['--json-status-fd', '3']);
+  if (run.status === 0) return { ok: true, why: '', reports: EXIT_REPORT.test(String(run.output?.[3] ?? '')) };
+  // A bwrap too old to know that option can still make a sandbox.
+  if (!run.error) run = start([]);
   if (run.status === 0) return { ok: true, why: '' };
   const reason = run.error?.message ?? run.stderr.trim().split('\n')[0];
   const home = check.home ?? homedir();
@@ -275,7 +326,7 @@ export function sandboxStatus(check: SandboxCheck = {}): SandboxStatus {
   return statusOf(probe(check), check);
 }
 
-function statusOf({ ok, why }: { ok: boolean; why: string }, check: SandboxCheck): SandboxStatus {
+function statusOf({ ok, why }: Probe, check: SandboxCheck): SandboxStatus {
   const linux = (check.platform ?? process.platform) === 'linux';
   return ok
     ? {
@@ -313,7 +364,7 @@ export function spawnerWithStatus(access: Access, options: SandboxOptions = {}):
   return { spawn: chooseSpawner(access, options, found), status };
 }
 
-function chooseSpawner(access: Access, options: SandboxOptions, found: { ok: boolean; why: string }): Spawner {
+function chooseSpawner(access: Access, options: SandboxOptions, found: Probe): Spawner {
   if (!found.ok) {
     if ((options.platform ?? process.platform) !== 'linux' || options.allowUnsandboxed) return passThroughSpawner;
     if (access.mode === 'write') {
@@ -345,8 +396,8 @@ function chooseSpawner(access: Access, options: SandboxOptions, found: { ok: boo
   const program = findProgram(options.bwrap ?? 'bwrap');
   const bound = [...(access.mode === 'write' ? access.writable : []), ...(machine.extraWritable ?? []), ...(machine.extraReadonly ?? [])].map(normal);
 
-  return (command, args, spawnOptions) => {
-    const { cwd } = spawnOptions;
+  return (command, args, spawnOptions: StartReportOptions) => {
+    const { cwd, stdio } = spawnOptions;
     const folder = normal(posix.resolve(typeof cwd === 'object' ? fileURLToPath(cwd.href) : (cwd ?? process.cwd())));
     // A working folder under /tmp is hidden by the private /tmp, so it is put back, read-only.
     const hidden = folder.startsWith('/tmp/') && !bound.some((path) => isInside(folder, path));
@@ -356,6 +407,8 @@ function chooseSpawner(access: Access, options: SandboxOptions, found: { ok: boo
       : argv;
     // shell: false, or Node would hand the whole line to a shell outside the sandbox.
     const env = { ...gitEnv(), ...(spawnOptions.env ?? process.env) };
-    return spawn(program, [...full, '--', command, ...args], { ...spawnOptions, env, shell: false });
+    const started = { ...spawnOptions, env, shell: false };
+    if (spawnOptions.reportStart && found.reports && Array.isArray(stdio)) return spawnReporting(program, full, [command, ...args], { ...started, stdio }, machine.home);
+    return spawn(program, [...full, '--', command, ...args], started);
   };
 }
