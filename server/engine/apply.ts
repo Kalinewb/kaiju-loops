@@ -15,6 +15,7 @@ import { createJob } from './jobs.ts';
 import { insertEvent } from './system-event.ts';
 import { createFollowUpTasks } from './review-followups.ts';
 import { assessAttempt, buildPayload, jobPriority } from './payload.ts';
+import { refreshTestWaits } from './queue.ts';
 import { canSplit } from './roles/split.ts';
 
 export interface TaskRow {
@@ -189,6 +190,8 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
       payload: buildPayload(db, j.kind, taskId, attemptRef),
     }, now);
   }
+  // The task that just built sees its place in line, and after a test run starts the ones behind it move up.
+  if (machineId && (event.type === 'checks_started' || t.jobs.some((j) => j.kind === 'checks') && attemptRef)) refreshTestWaits(db, machineId);
 
   const after = getTask(db, taskId)!;
   // The owner's Stop and Start write their own Undo lines (server/routes/task-stop.ts, task-start.ts).

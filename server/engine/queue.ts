@@ -1,7 +1,8 @@
 // The test queue of one machine: the order queued checks jobs run in, where each one stands, and how long it may wait
-// (docs/ARCHITECTURE.md section 5). Reads only; nothing here leases a job or writes a phase.
+// (docs/ARCHITECTURE.md section 5). The queue itself is read only; the one write is refreshTestWaits, which rewords a wait.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Words } from '../../shared/api.ts';
+import { words } from '../../shared/words.ts';
 
 export interface QueuedCheck {
   id: string;
@@ -101,4 +102,24 @@ export function testQueue(db: DatabaseSync, machineId: string): QueueEntry[] {
     const minutes = estimateMinutes(ahead, h.medianMs, slots);
     return { jobId: job.id, taskId: job.taskId, projectId: job.projectId, position: i + 1, ahead, minutes, samples: h.samples, cause: queueCause(ahead, minutes, { ...h, slots }) };
   });
+}
+
+/**
+ * Tells every task of the machine that waits for a test run where it stands: rewrites the open waiting_tests phase in
+ * place (same row, same start, so Insights time and the task's story do not change) with its place in line and the
+ * estimate. 'Next in line' names no number, and no minutes are named without history. Call inside the caller's transaction.
+ */
+export function refreshTestWaits(db: DatabaseSync, machineId: string): void {
+  const open = db.prepare("SELECT id FROM phases WHERE task_id=? AND phase='waiting_tests' AND ended_at IS NULL");
+  const update = db.prepare('UPDATE phases SET cause_code=?, cause_tech=?, cause_plain=?, cause_plain_by=? WHERE id=?');
+  for (const e of testQueue(db, machineId)) {
+    if (!e.taskId) continue;
+    const phases = open.all(e.taskId) as { id: string }[];
+    if (phases.length !== 1) continue;
+    const params: Record<string, number> = {};
+    if (e.ahead > 0) params.ahead = e.ahead;
+    if (e.minutes !== null) params.minutes = e.minutes;
+    const w = words('waiting_tests', params);
+    update.run(w.code, w.tech, w.plain, 'template', phases[0]!.id);
+  }
 }
