@@ -24,6 +24,7 @@ import type { TaskRow } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { limitHold, retryHold } from './hold.ts';
 import type { Hold } from './hold.ts';
+import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import { latestEndedJob, machineFailedInRow as sharedMachineFailedInRow, openJobs } from './machine-failed.ts';
 import type { JobRow } from './jobs.ts';
@@ -90,9 +91,11 @@ export function startSplitJob(ctx: EngineContext, ob: Outbox, task: TaskRow, mac
   if (prompt === null) return null;
   const project = db.prepare('SELECT id, key, name, repo_url, main_branch FROM projects WHERE id=?').get(task.project_id) as unknown as RolePayload['project'];
   const pm = pmPerson(db, task.project_id);
+  const instructions = personInstructions(db, pm.id);
   const payload: RolePayload = {
     kind: 'role', role_name: 'split', person_id: pm.id, project, task: { id: task.id, title: task.title },
     prompt, schema: SPLIT_SCHEMA, role: pm.role, max_seconds: PM_MAX_SECONDS, max_usd: PM_MAX_USD,
+    ...(instructions ? { instructions } : {}),
   };
   const now = ctx.now();
   const id = createJob(db, { kind: 'role', projectId: task.project_id, taskId: task.id, machineId, priority: jobPriority(task), payload }, now);

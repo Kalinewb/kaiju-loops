@@ -7,6 +7,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { LeadPayload, RoleJobResult } from '../../shared/runner-api.ts';
 import type { EngineContext, Outbox } from './context.ts';
+import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { LEAD_SCHEMA, applyLead } from './roles/lead.ts';
@@ -56,8 +57,10 @@ export function startLeadJob(ctx: EngineContext, ob: Outbox, projectId: string, 
   if (prompt === null) return null;
   const project = db.prepare('SELECT id, key, name, repo_url, main_branch FROM projects WHERE id=?').get(projectId) as unknown as LeadPayload['project'];
   const lead = personOfTemplate(db, projectId, 'lead');
+  const instructions = personInstructions(db, lead.id);
   const payload: LeadPayload = {
     kind: 'role', role_name: 'lead', person_id: lead.id, project, prompt, schema: LEAD_SCHEMA, role: lead.role, max_seconds: LEAD_MAX_SECONDS, max_usd: LEAD_MAX_USD,
+    ...(instructions ? { instructions } : {}),
   };
   const id = createJob(db, { kind: 'role', projectId, machineId, priority: LEAD_JOB_PRIORITY, payload }, now);
   leaseJob(db, id, now, ctx.leaseMs);
