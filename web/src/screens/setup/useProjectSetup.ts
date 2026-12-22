@@ -51,19 +51,30 @@ export function useProjectSetup() {
     markStale('loops');
   };
 
+  /** Makes the draft. Call only when there is none; later callers wait for `making`. */
+  async function make(c: SettingsChange): Promise<string> {
+    const p = call('POST', '/projects', c);
+    making.current = p;
+    try {
+      const { reply, changeId } = await p;
+      made.current = { id: reply.id, values: reply.values ?? {} };
+      saved(changeId, 'Started a new project.');
+      return reply.id;
+    } finally { making.current = null; }
+  }
+
+  /** The draft's id, making an empty draft when there is none. A failure is thrown, for the caller to show beside its own button. */
+  async function ensureDraft(): Promise<string> {
+    if (making.current) await making.current.catch(() => {});
+    return made.current?.id ?? draftId.current ?? make({});
+  }
+
   async function change(c: SettingsChange): Promise<boolean> {
     if (making.current) await making.current.catch(() => {}); // a second answer waits for the project the first one makes
     try {
       const id = made.current?.id ?? draftId.current; // not yet re-rendered after the first POST
-      if (!id) {
-        const p = call('POST', '/projects', c);
-        making.current = p;
-        try {
-          const { reply, changeId } = await p;
-          made.current = { id: reply.id, values: reply.values ?? {} };
-          saved(changeId, 'Started a new project.');
-        } finally { making.current = null; }
-      } else {
+      if (!id) await make(c);
+      else {
         const { reply, changeId } = await call('PATCH', `/projects/${encodeURIComponent(id)}`, c);
         if (made.current?.id === id) made.current = { id, values: reply.values ?? made.current.values };
         saved(changeId, 'Project details saved.');
@@ -91,6 +102,7 @@ export function useProjectSetup() {
     reload: list.reload,
     values: draft?.values ?? {},
     choices: { machines: list.data?.choices?.machines ?? [] },
-    error, change, finish,
+    draftId: draft?.id ?? null,
+    error, change, finish, ensureDraft,
   };
 }

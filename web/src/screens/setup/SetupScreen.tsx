@@ -12,6 +12,7 @@ import { SettingsForm } from '../../setup/SettingsForm.tsx';
 import { Wizard } from '../../setup/Wizard.tsx';
 import { Page } from '../Page.tsx';
 import { StartStep } from './StartStep.tsx';
+import { StartTalk } from './StartTalk.tsx';
 import { useProjectSetup } from './useProjectSetup.ts';
 
 export function SetupScreen() {
@@ -50,6 +51,7 @@ export function SetupScreen() {
         </div>
       ))}
       {s.error && <p role="alert" className="text-bad">{s.error}</p>}
+      {!s.waiting && <StartTalk draftId={s.draftId} ensureDraft={s.ensureDraft} />}
       {s.waiting
         ? <LoadState error={s.loadError} onRetry={s.reload} />
         : view === 'guided'
