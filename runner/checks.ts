@@ -23,7 +23,7 @@ export interface ChecksOutcome {
  * Makes what the commands in one folder are started with. Throws (a SandboxError where the machine cannot keep them in)
  * when none may run. Without a status the job log says nothing about it.
  */
-export type CheckSandbox = (cwd: string) => Promise<{ spawn: Spawner; status?: SandboxStatus }>;
+export type CheckSandbox = (cwd: string) => Promise<{ spawn: Spawner; status?: SandboxStatus; /** One more line for the job log, such as whether the internet is on. */ note?: string }>;
 
 export interface RunChecksOptions {
   cwd: string;
@@ -41,6 +41,8 @@ export interface RunChecksOptions {
   cacheDir?: string;
   /** Run a failed command again, up to twice. A pass then counts, and is reported as flaky. */
   rerun?: boolean;
+  /** What the job log calls these commands; 'checks' when left out. */
+  label?: string;
   /** The commit the files must stay on. When given, HEAD is read after each command that ran; a command that moved it fails the checks. */
   expectedCommit?: string;
 }
@@ -82,7 +84,8 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
     o.log?.(`${detail}\n`);
     return { result: { outcome: 'could_not_run', detail }, runs };
   }
-  if (sandbox.status) o.log?.(`checks: ${sandbox.status.code}: ${sandbox.status.tech}\n`);
+  if (sandbox.status) o.log?.(`${o.label ?? 'checks'}: ${sandbox.status.code}: ${sandbox.status.tech}\n`);
+  if (sandbox.note) o.log?.(`${o.label ?? 'checks'}: ${sandbox.note}\n`);
   for (const spec of checks) {
     const expect = parseExpect(spec.expect);
     const base = { layer: o.layer ?? 'own', cmd: spec.cmd, tree_sha: o.treeSha ?? null, cached: false, flaky: false, queued_ms: null } as const;

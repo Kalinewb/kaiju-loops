@@ -7,6 +7,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { runChecks } from './checks.ts';
 import { ensureClone, git, safeName } from './git.ts';
+import { installPackages } from './install.ts';
 import type { ProjectRef } from './git.ts';
 import type { JobEnv } from './jobs.ts';
 import { serial } from './process.ts';
@@ -67,7 +68,9 @@ export async function runBatchJob(env: JobEnv, p: BatchPayload): Promise<BatchRe
     env.log(`batch ${p.batch_id} on ${commit.slice(0, 12)}\n`);
     const tree = (await git(dir, ['rev-parse', 'HEAD^{tree}'])).out;
     const failures: BatchFailure[] = [];
-    const sandbox = checkSandbox(env);
+    const notInstalled = p.install ? await installPackages(env, dir, ref.main_branch, p.install) : null;
+    if (notInstalled) return notRun(notInstalled);
+    const sandbox = checkSandbox(env, p.install);
     for (const spec of p.checks) {
       // One command at a time, the whole suite layer, nothing skipped: a pass that was kept would hide a break.
       const { result, runs } = await runChecks([spec], { cwd: dir, sandbox, timeoutS: p.timeout_s, treeSha: tree, expectedCommit: commit, layer: 'full', signal: env.signal, log: env.log, clock: env.now });

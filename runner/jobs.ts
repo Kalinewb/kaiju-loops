@@ -12,6 +12,7 @@ import { runChecks } from './checks.ts';
 import { RunnerHome, changedFiles, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, safeName } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
+import { installPackages } from './install.ts';
 import { runBatchJob } from './batch.ts';
 import { runBisectJob } from './bisect-job.ts';
 import { runDeployJob } from './deploy-job.ts';
@@ -23,6 +24,7 @@ import { SandboxError, spawnerWithStatus } from './sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { layersToRun } from '../shared/check-layers.ts';
 import { checkGuard } from '../shared/guard.ts';
+import { isPackageFile } from '../shared/package-files.ts';
 import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
 import type {
   BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, GoalsPayload, LeadPayload, LookPayload, RoleJobResult, RolePayload, RunnerEvent, StartPayload, PlainPayload, ReadPayload,
@@ -161,6 +163,12 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
   const ref = project(p);
   const wt = await createWorktree(env.home, ref, p.task.id, p.attempt.n);
   env.log(`worktree ${p.attempt.branch} from ${wt.baseSha.slice(0, 12)}\n`);
+  // Before the engineer starts: it may not install packages itself.
+  const notInstalled = p.install ? await installPackages(env, wt.dir, ref.main_branch, p.install) : null;
+  if (notInstalled) {
+    await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+    return { outcome: 'env_failed', files_changed: [], detail: notInstalled };
+  }
   const res = await runRole(env, 'build', chosen.adapter, {
     cwd: wt.dir, system: systemText(ENGINEER, p.instructions), prompt: buildPrompt(p), model: chosen.model, effort: p.role.effort,
     access: { mode: 'write', writable: [wt.dir], tools: ['read', 'edit', 'shell'], network: false }, output: { schema: BUILD_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
@@ -205,9 +213,14 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
     await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
     return refused;
   }
+  const notInstalled = p.install ? await installPackages(env, wt.dir, ref.main_branch, p.install) : null;
+  if (notInstalled) {
+    await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+    return { outcome: 'could_not_run', detail: notInstalled };
+  }
   const tree = (await git(wt.dir, ['rev-parse', 'HEAD^{tree}'])).out;
   const cacheDir = join(env.home.root, 'cache', 'pass', safeName(p.project.id));
-  const opts = { cwd: wt.dir, sandbox: checkSandbox(env), timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now, cacheDir, rerun: true };
+  const opts = { cwd: wt.dir, sandbox: checkSandbox(env, p.install), timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now, cacheDir, rerun: true };
   let result: ChecksResult;
   if (!p.layers) {
     const ran = await runChecks(p.task.checks, opts);
@@ -241,9 +254,14 @@ function tooBig(size: number): ReviewResult {
   return { outcome: 'ok', verdict: { pass: false, blocking: 1, findings: [{ severity: 'blocking', text }], summary: 'This change is too big for the reviewer to read in full, so it was not passed.' } };
 }
 
-/** What the reviewer is asked: the task, the owner's lessons and the diff. */
-export function reviewPrompt(p: ReviewPayload, diff: string): string {
-  return [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), ...lessonLines(p.lessons), '', 'The change:', '```diff', diff, '```'].join('\n');
+/** What the reviewer is told when the change touches package files. */
+const packageLines = (files: string[]) => (files.length
+  ? ['', `This change adds or changes packages (${files.map(shownPath).join(', ')}). Check what they bring in and that the task asks for them: they are installed with the internet on.`]
+  : []);
+
+/** What the reviewer is asked: the task, the owner's lessons, any change to the packages and the diff. */
+export function reviewPrompt(p: ReviewPayload, diff: string, packages: string[] = []): string {
+  return [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), ...lessonLines(p.lessons), ...packageLines(packages), '', 'The change:', '```diff', diff, '```'].join('\n');
 }
 
 export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewResult> {
@@ -257,7 +275,7 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
     await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
     return tooBig(diff.length);
   }
-  const prompt = reviewPrompt(p, diff);
+  const prompt = reviewPrompt(p, diff, p.install ? (await changedFiles(wt.dir, base, p.head_sha)).filter(isPackageFile).slice(0, 20) : []);
   const res = await runRole(env, 'review', chosen.adapter, {
     cwd: wt.dir, system: systemText(REVIEWER, p.instructions), prompt, model: chosen.model, effort: p.role.effort,
     access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: REVIEW_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
@@ -283,7 +301,8 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
 }
 
 export async function runMerge(env: JobEnv, p: MergePayload): Promise<MergeResult> {
-  const result = await mergeAttempt(env.home, p, env.log, checkSandbox(env));
+  const install = p.install;
+  const result = await mergeAttempt(env.home, p, env.log, checkSandbox(env, install), install ? (dir) => installPackages(env, dir, p.project.main_branch, install) : undefined);
   if (result.outcome !== 'merged') await discardAttempt(env.home, project(p), p.task.id, p.attempt.n, env.now());
   return result;
 }

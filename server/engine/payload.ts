@@ -2,7 +2,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { assessChange } from '../../shared/risk.ts';
 import type { Area, Assessment, Risk } from '../../shared/risk.ts';
-import type { BuildPayload, CheckSpec, ChecksPayload, ChecksResult, Effort, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
+import type { BuildPayload, CheckSpec, ChecksPayload, ChecksResult, Effort, InstallSpec, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
 import { readProjectChecks, selectChecks } from '../../shared/check-layers.ts';
 import { refusal } from '../http/refusal.ts';
 import { personInstructions } from './instructions.ts';
@@ -29,6 +29,23 @@ export function readCheckConfig(json: string): { full: CheckSpec[]; timeout_s: n
   const full = readProjectChecks(json).full;
   return { full, timeout_s: typeof config.timeout_s === 'number' && config.timeout_s > 0 ? config.timeout_s : DEFAULT_CHECK_TIMEOUT_S };
 }
+/** The longest install command that is kept. */
+export const MAX_INSTALL_CHARS = 300;
+
+/** A project's install command as stored in its check_config, or '' when it has none or what is there is not one line. */
+export function readInstallCommand(json: string): string {
+  let value: unknown;
+  try { value = (JSON.parse(json) as { install?: unknown } | null)?.install; } catch { return ''; }
+  const cmd = typeof value === 'string' ? value.trim() : '';
+  return cmd.length <= MAX_INSTALL_CHARS && !/[\r\n]/.test(cmd) ? cmd : '';
+}
+
+/** The `install` key of a payload of a project with an install command, or no key. */
+export function withInstall(checkConfig: string): { install?: InstallSpec } {
+  const cmd = readInstallCommand(checkConfig);
+  return cmd ? { install: { cmd, timeout_s: readCheckConfig(checkConfig).timeout_s } } : {};
+}
+
 /** Where a project's tests are, in the globs of shared/guard.ts (`*` crosses folders). */
 export const DEFAULT_TEST_GLOBS = ['test/*', 'tests/*', '*/test/*', '*/tests/*', 'dev/tests/*', '*.test.*', '*.spec.*', '*_test.*'];
 /** How much of the last failure the next engineer is told, and how much when broken change rules are part of it. */
@@ -225,6 +242,7 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
     project: { id: project.id, key: project.key, name: project.name, repo_url: project.repo_url, main_branch: project.main_branch },
     task: { id: task.id, title: task.title, body: task.body, hint: task.hint, checks: storedChecks(task.checks), files: storedList(task.files), allow_test_edits: task.allow_test_edits === 1 },
     attempt: { id: attempt.id, n: attempt.n, branch: attempt.branch ?? `loop/${task.id}-a${attempt.n}` },
+    ...withInstall(project.check_config),
   };
   const tier = attempt.tier ?? task.model_tier ?? 'standard';
   const lessons = kind === 'build' || kind === 'review' ? lessonsFor(db, project.id) : [];

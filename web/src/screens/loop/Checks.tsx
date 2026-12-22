@@ -13,7 +13,7 @@ import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 
-interface Answer { static: CheckSpec[]; full: CheckSpec[]; timeout_s: number }
+interface Answer { static: CheckSpec[]; full: CheckSpec[]; timeout_s: number; install?: string }
 
 const BAD_MINUTES = 'The time limit must be a whole number of minutes from 1 to 360. Nothing was changed.';
 const minutesOf = (s: number) => Math.max(1, Math.round(s / 60));
@@ -27,6 +27,7 @@ function Form({ stored, path, onClose, onSaved }: { stored: Answer; path: string
   const [quick, setQuick] = useState(stored.static.map((c) => c.cmd).join('\n'));
   const [whole, setWhole] = useState(stored.full.map((c) => c.cmd).join('\n'));
   const [minutes, setMinutes] = useState(String(minutesOf(stored.timeout_s)));
+  const [install, setInstall] = useState(stored.install ?? '');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<ReturnType<typeof bothWords> | null>(null);
 
@@ -40,6 +41,7 @@ function Form({ stored, path, onClose, onSaved }: { stored: Answer; path: string
     if (!same(nextQuick, stored.static)) body.static = nextQuick;
     if (!same(nextWhole, stored.full)) body.full = nextWhole;
     if (n !== minutesOf(stored.timeout_s)) body.timeout_s = n * 60;
+    if (install.trim() !== (stored.install ?? '')) body.install = install.trim();
     setProblem(null);
     if (Object.keys(body).length === 0) { toast('Nothing was changed.'); onClose(); return; }
     setBusy(true);
@@ -65,6 +67,9 @@ function Form({ stored, path, onClose, onSaved }: { stored: Answer; path: string
       </Field>
       <Field label="A test run stops after (minutes)">
         {(c) => <input {...c} type="number" min={1} max={360} step={1} className="min-h-target w-full rounded-ui border border-field bg-panel px-3" value={minutes} onChange={(e) => setMinutes(e.target.value)} />}
+      </Field>
+      <Field label="How are its packages installed?" hint="Runs with internet, before the work starts and again when a change adds or alters packages. Everything else runs without.">
+        {(c) => <input {...c} type="text" spellCheck={false} autoCapitalize="none" autoCorrect="off" className="mono min-h-target w-full rounded-ui border border-field bg-panel px-3" value={install} onChange={(e) => setInstall(e.target.value)} />}
       </Field>
       {problem && <p role="alert" className="text-sm text-bad"><Said {...problem} /></p>}
       <div className="flex flex-wrap gap-2">
@@ -104,11 +109,13 @@ export function Checks({ project }: { project: string }) {
         <p>Quick checks on every change: {data.static.length}.</p>
         <p>Whole-project checks before changes merge together: {data.full.length}.</p>
         <p>A test run stops after {m === 1 ? '1 minute' : `${m} minutes`}.</p>
+        {data.install && <p>Its packages are installed before the work starts.</p>}
         <p className="text-sm text-mut">Each task's own checks run too.</p>
         {advanced && (
           <>
             <Commands title="Quick checks" rows={data.static} />
             <Commands title="Whole-project checks" rows={data.full} />
+            {data.install && <Commands title="How its packages are installed" rows={[{ cmd: data.install, expect: 'exit0' }]} />}
             {open
               ? <Form stored={data} path={path} onClose={() => setOpen(false)} onSaved={answer.reload} />
               : <Button aria-label="Change how it is tested" onClick={() => setOpen(true)}>Change</Button>}

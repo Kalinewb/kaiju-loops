@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { runChecks } from './checks.ts';
 import type { CheckSandbox } from './checks.ts';
+import { installPackages } from './install.ts';
 import { RunnerHome, branchFor, ensureClone, mergeMarkRef, ensureWorktree, git, gitEnv, removeAttempt } from './git.ts';
 import { serial } from './process.ts';
 import { checkSandbox } from './run-sandbox.ts';
@@ -50,7 +51,11 @@ async function recheck(dir: string, sha: string, checks: CheckSpec[], sandbox: C
   return { outcome: 'passed' };
 }
 
-export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: string) => void = () => {}, sandbox: CheckSandbox = checkSandbox({ home })): Promise<MergeResult> {
+export async function mergeAttempt(
+  home: RunnerHome, p: MergePayload, log: (t: string) => void = () => {}, sandbox: CheckSandbox = checkSandbox({ home }, p.install),
+  /** Installs the project's packages in the worktree before a recheck; says why when it could not. */
+  install: (dir: string) => Promise<string | null> = async (dir) => (p.install ? installPackages({ home, log }, dir, p.project.main_branch, p.install) : null),
+): Promise<MergeResult> {
   const main = p.project.main_branch;
   const remoteMain = `refs/remotes/origin/${main}`;
   let repo: string;
@@ -110,6 +115,8 @@ export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: s
           const near = nearby(await pathsChanged(repo, base, tip), await pathsChanged(repo, base, p.head_sha));
           if (near.length > 0) {
             log(`${main} changed files near this change (${near.slice(0, 20).join(', ')}): running the checks again\n`);
+            const notInstalled = await install(wt.dir);
+            if (notInstalled) return { outcome: 'error', detail: notInstalled };
             const result = await recheck(wt.dir, sha, p.task.checks, sandbox, log);
             if (result.outcome === 'failed') {
               const detail = `"${result.failed!.cmd}" failed once the change was combined with the newer work on ${main}, so nothing was pushed.`;

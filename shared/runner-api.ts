@@ -84,7 +84,9 @@ export interface AttemptInfo { id: string; n: number; branch: string }
 /** Which provider and strength to use. `kind` is null when the person has none: the runner then uses its own default. */
 export interface RoleInfo { provider_kind: string | null; model: string | null; tier: Tier; effort: Effort }
 
-interface PayloadBase { project: ProjectInfo; task: TaskInfo; attempt: AttemptInfo }
+/** How a project's packages are installed (runner/install.ts). The owner sets it; a project without one sends none. */
+export interface InstallSpec { cmd: string; /** The longest the command may run: the project's time limit for a check. */ timeout_s: number }
+interface PayloadBase { project: ProjectInfo; task: TaskInfo; attempt: AttemptInfo; install?: InstallSpec }
 export interface BuildPayload extends PayloadBase { kind: 'build'; role: RoleInfo; last_failure: string | null; max_seconds: number; max_usd: number | null;
   /** The texts of the project's active lessons, newest first. */
   lessons?: string[];
@@ -212,6 +214,7 @@ export interface BatchPayload {
   project: ProjectInfo;
   /** The main-line commit to test. */
   sha: string;
+  install?: InstallSpec;
   /** Every one of these is run on its own, so one that fails does not hide the others. */
   checks: CheckSpec[];
   /** The longest one command may run. */
@@ -232,6 +235,7 @@ export interface BisectPayload {
   merged: { task_id: string | null; from: string; sha: string }[];
   /** The commands that failed on the red commit. */
   checks: CheckSpec[];
+  install?: InstallSpec;
   /** The longest one command may run. */
   timeout_s: number;
 }

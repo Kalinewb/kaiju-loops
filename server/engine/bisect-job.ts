@@ -7,7 +7,7 @@ import { bisectMoves } from './bisect-moves.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
-import { readCheckConfig } from './payload.ts';
+import { readCheckConfig, withInstall } from './payload.ts';
 import { systemEventOnce } from './system-event.ts';
 
 /** The most bisect jobs one red commit gets, in any state: a job that was lost is offered again, up to here. */
@@ -53,7 +53,7 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
     const payload: BisectPayload = {
       kind: 'bisect', project: { id: p.id, key: p.key, name: p.name, repo_url: p.repo_url, main_branch: p.main_branch },
       green: batch.from_sha, red: batch.sha, merged: (moves ?? []).map((m) => ({ task_id: m.taskId, from: m.from, sha: m.sha })),
-      checks, timeout_s: config.timeout_s,
+      checks, timeout_s: config.timeout_s, ...withInstall(p.check_config),
     };
     const id = createJob(db, { kind: 'bisect', projectId: p.id, machineId: machine.id, payload }, now);
     leaseJob(db, id, now, ctx.leaseMs);

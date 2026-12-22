@@ -8,7 +8,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { readCheckConfig } from '../engine/payload.ts';
+import { MAX_INSTALL_CHARS, readCheckConfig, readInstallCommand } from '../engine/payload.ts';
 import type { Env } from '../http/guard.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
@@ -49,11 +49,22 @@ function checkList(value: unknown): CheckSpec[] {
   });
 }
 
+/** One line of at most 300 characters; '' takes the command away. */
+function installCommand(value: unknown): string {
+  if (typeof value !== 'string') throw refusal(400, 'install_bad');
+  const cmd = value.trim();
+  if (cmd.length > MAX_INSTALL_CHARS || /[\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/.test(cmd)) throw refusal(400, 'install_bad');
+  return cmd;
+}
+
 function parsedConfig(json: string): Record<string, unknown> {
   try { const v = JSON.parse(json) as unknown; return isRecord(v) ? v : {}; } catch { return {}; }
 }
 
-const view = (json: string) => ({ static: readProjectChecks(json).static, full: readCheckConfig(json).full, timeout_s: readCheckConfig(json).timeout_s });
+const view = (json: string) => {
+  const install = readInstallCommand(json);
+  return { static: readProjectChecks(json).static, full: readCheckConfig(json).full, timeout_s: readCheckConfig(json).timeout_s, ...(install ? { install } : {}) };
+};
 
 export function projectCheckRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publish'>): void {
   const { db } = ctx;
@@ -65,7 +76,7 @@ export function projectCheckRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db'
     const body = await jsonObject(c);
     const id = projectOf(db, c.req.param('project'));
     const keys = Object.keys(body);
-    if (keys.length === 0 || keys.some((k) => k !== 'static' && k !== 'full' && k !== 'timeout_s')) throw refusal(400, 'checks_bad');
+    if (keys.length === 0 || keys.some((k) => k !== 'static' && k !== 'full' && k !== 'timeout_s' && k !== 'install')) throw refusal(400, 'checks_bad');
     const changes: Record<string, unknown> = {};
     if ('static' in body) changes.static = checkList(body.static);
     if ('full' in body) changes.full = checkList(body.full);
@@ -74,11 +85,14 @@ export function projectCheckRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db'
       if (typeof t !== 'number' || !Number.isInteger(t) || t < MIN_TIMEOUT_S || t > MAX_TIMEOUT_S) throw refusal(400, 'checks_bad');
       changes.timeout_s = t;
     }
+    if ('install' in body) changes.install = installCommand(body.install);
     const done = transaction(db, () => {
       const before = readRow(db, id);
       if (!before) throw refusal(409, 'restore_need_gone');
       const current = parsedConfig(String(before.check_config));
-      const next = JSON.stringify({ ...current, ...changes });
+      const merged: Record<string, unknown> = { ...current, ...changes };
+      if (merged.install === '') delete merged.install;
+      const next = JSON.stringify(merged);
       if (next === JSON.stringify(current)) return { changeId: null as string | null, json: String(before.check_config) };
       db.prepare('UPDATE projects SET check_config=? WHERE id=?').run(next, id);
       const changeId = record(db, { actor: c.get('actor'), via: c.get('via'), table: 'project_checks', rowId: id, before, after: readRow(db, id) });

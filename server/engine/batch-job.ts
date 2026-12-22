@@ -7,7 +7,7 @@ import type { BatchOutcome } from './batch.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
-import { readCheckConfig } from './payload.ts';
+import { readCheckConfig, withInstall } from './payload.ts';
 
 /**
  * A run whose job is gone (the lease ran out: the machine stopped or crashed) has no one to report it. It is closed with
@@ -42,7 +42,7 @@ export function takeBatch(ctx: EngineContext, _ob: Outbox, machine: { id: string
     if (!batchId) continue;
     const payload: BatchPayload = {
       kind: 'batch', batch_id: batchId, project: { id: p.id, key: p.key, name: p.name, repo_url: p.repo_url, main_branch: p.main_branch },
-      sha, checks, timeout_s,
+      sha, checks, timeout_s, ...withInstall(p.check_config),
     };
     const id = createJob(db, { kind: 'batch', projectId: p.id, machineId: machine.id, payload }, now);
     leaseJob(db, id, now, ctx.leaseMs);

@@ -12,6 +12,7 @@ import { mkdirSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Access, Spawner } from './adapters/types.ts';
+import type { InstallSpec } from '../shared/runner-api.ts';
 import type { CheckSandbox } from './checks.ts';
 import { git } from './git.ts';
 import type { RunnerHome } from './git.ts';
@@ -97,21 +98,37 @@ const CHECK_CACHES: Record<string, string> = {
   UV_CACHE_DIR: '/tmp/cache/uv',
 };
 
-/**
- * The sandbox of a task's checks. A check may write in its worktree and in its private /tmp, and may read the clone.
- * It may not write the clone (its config and hooks, and the worktree's own git folder, are in it) or the worktree's .git
- * file. It gets no provider's sign-in. On Linux without a sandbox nothing runs, unless allowUnsandboxed says otherwise.
- */
-export function checkSandbox({ home, secretFiles = [], serverData, sandbox: options = {} }: { home: RunnerHome; secretFiles?: string[]; serverData?: string; sandbox?: SandboxOptions }): CheckSandbox {
+/** What a command that runs in a task's folder is started with: a check, or the project's install command. */
+function commandSandbox({ home, secretFiles = [], serverData, sandbox: options = {} }: SandboxFacts, network: boolean, note: (sandboxed: boolean) => string | undefined): CheckSandbox {
   return async (cwd) => {
     const { worktree, clone } = await gitFolders(cwd);
-    // The network stays open for now, because a check may install packages. A later task closes it.
-    const { spawn, status } = spawnerWithStatus({ mode: 'write', writable: [worktree], tools: [], network: true }, {
+    const { spawn, status } = spawnerWithStatus({ mode: 'write', writable: [worktree], tools: [], network }, {
       ...options,
       extraReadonly: [clone, join(worktree, '.git'), ...(options.extraReadonly ?? [])],
       extraSecrets: hiding(home, secretFiles, options, serverData),
     });
-    if (!status.sandboxed) return { spawn, status };
-    return { spawn: (command, args, o) => spawn(command, args, { ...o, env: { ...o.env, ...CHECK_CACHES } }), status };
+    const said = note(status.sandboxed);
+    if (!status.sandboxed) return { spawn, status, note: said };
+    return { spawn: (command, args, o) => spawn(command, args, { ...o, env: { ...o.env, ...CHECK_CACHES } }), status, note: said };
   };
 }
+
+export interface SandboxFacts { home: RunnerHome; secretFiles?: string[]; serverData?: string; sandbox?: SandboxOptions }
+
+/**
+ * The sandbox of a task's checks. A check may write in its worktree and in its private /tmp, and may read the clone.
+ * It may not write the clone (its config and hooks, and the worktree's own git folder, are in it) or the worktree's .git
+ * file. It gets no provider's sign-in. On Linux without a sandbox nothing runs, unless allowUnsandboxed says otherwise.
+ * With an install command the packages are there before the checks run, so they get no network (the loopback address
+ * still works). Without one a check may have to install them, so the network stays on.
+ */
+export function checkSandbox(facts: SandboxFacts, install?: InstallSpec): CheckSandbox {
+  return commandSandbox(facts, !install, (sandboxed) => {
+    if (!install) return 'the internet is on: this project does not say how its packages are installed, so a check may have to install them';
+    if (!sandboxed) return 'the internet is on: this machine has no sandbox, so nothing can close it';
+    return 'no internet: the project\'s packages are installed before the checks';
+  });
+}
+
+/** The sandbox of the project's install command (runner/install.ts): a check's, with the network on. */
+export const installSandbox = (facts: SandboxFacts): CheckSandbox => commandSandbox(facts, true, () => undefined);

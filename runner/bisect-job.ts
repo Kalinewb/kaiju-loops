@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { bisectAndRevert } from './bisect.ts';
 import { runChecks } from './checks.ts';
 import { ensureClone, safeName } from './git.ts';
+import { installPackages } from './install.ts';
 import type { ProjectRef } from './git.ts';
 import type { JobEnv } from './jobs.ts';
 import { checkSandbox } from './run-sandbox.ts';
@@ -32,14 +33,18 @@ export async function runBisectJob(env: JobEnv, p: BisectPayload): Promise<Bisec
     env.log(`${(e as Error).message}\n`);
     return notRun('The project\'s repository could not be reached, so nothing was looked at.');
   }
-  const sandbox = checkSandbox(env);
+  const sandbox = checkSandbox(env, p.install);
   const r = await bisectAndRevert({
     repo,
     mainBranch: ref.main_branch,
     green: p.green,
     red: p.red,
     merged: p.merged.map((m) => ({ taskId: m.task_id, from: m.from, sha: m.sha })),
-    suite: async (dir) => (await runChecks(p.checks, { cwd: dir, sandbox, timeoutS: p.timeout_s, layer: 'full', signal: env.signal, log: env.log })).result,
+    suite: async (dir) => {
+      const notInstalled = p.install ? await installPackages(env, dir, ref.main_branch, p.install) : null;
+      if (notInstalled) return { outcome: 'could_not_run', detail: notInstalled };
+      return (await runChecks(p.checks, { cwd: dir, sandbox, timeoutS: p.timeout_s, layer: 'full', signal: env.signal, log: env.log })).result;
+    },
     workDir,
     log: env.log,
     signal: env.signal,
