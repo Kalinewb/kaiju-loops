@@ -44,3 +44,9 @@ test('an unknown name is a 404 refusal with the plain wording', () => {
   assert.throws(() => projectOf(db, 'nope'), (e: unknown) =>
     e instanceof HttpError && e.status === 404 && e.message === words('refusal_project_gone').plain);
 });
+
+test('a caller can name its own refusal code for an unknown name', () => {
+  const { db } = setupDb();
+  assert.throws(() => projectOf(db, 'nope', 'insights_project_gone'), (e: unknown) =>
+    e instanceof HttpError && e.status === 404 && e.message === words('insights_project_gone').plain);
+});

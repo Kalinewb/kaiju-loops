@@ -12,6 +12,7 @@ import { checkDurations, median } from '../engine/queue.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { EngineContext } from '../engine/context.ts';
 import { refusal } from '../http/refusal.ts';
+import { projectOf } from './project-of.ts';
 import type { Env } from '../http/guard.ts';
 
 const WEEK = 7 * 86_400_000;
@@ -51,10 +52,7 @@ export function insightsRoutes(app: Hono<Env>, ctx: EngineContext) {
     const rawProject = c.req.query('project');
     const range: InsightsRange = { since, until };
     if (rawProject !== undefined && rawProject !== '' && rawProject !== 'all') {
-      const row = (db.prepare('SELECT id FROM projects WHERE id = ?1').get(rawProject)
-        ?? db.prepare('SELECT id FROM projects WHERE key = ?1').get(rawProject)) as { id: string } | undefined;
-      if (!row) throw refusal(404, 'insights_project_gone');
-      range.projectId = row.id;
+      range.projectId = projectOf(db, rawProject, 'insights_project_gone');
     }
 
     const timeZone = c.req.query('tz') || 'UTC';
