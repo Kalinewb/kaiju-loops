@@ -2,7 +2,8 @@
 // figures written out beside the drawing. UX: a chart's title is the question and it says how much it rests on
 // (Cognitive Bias); figures come in groups of four or fewer (Chunking); never state by colour alone (Von Restorff), so
 // every group has its word, its figure and a line style of its own; Simple mode has no ids or technical wording.
-// With one project shown, a title also names it (and the spend chart its total), except "Why do attempts fail?".
+// With one project shown, a title also names it (and the spend chart its total), except "Why do attempts fail?"; Simple
+// mode then leaves the name out below that title, where Advanced mode keeps it for the project id.
 // The data comes in as props (no fetch) and InsightsScreen mounts it with the data as props.
 import { useId } from 'react';
 import type { ReactNode } from 'react';
@@ -40,6 +41,9 @@ function titled(question: string, projects: readonly ProjectRef[], figure?: stri
   return `${question} (${projects[0].name}${figure ? `, ${figure}` : ''})`;
 }
 
+/** Whether a name under a titled() title would only repeat it: one project, and in Simple mode no id to add to it. */
+const repeatsTitle = (projects: readonly ProjectRef[], simple: boolean): boolean => simple && projects.length === 1;
+
 function Chart({ title, intro, children }: { title: string; intro?: ReactNode; children: ReactNode }) {
   const heading = useId();
   return (
@@ -52,11 +56,11 @@ function Chart({ title, intro, children }: { title: string; intro?: ReactNode; c
 }
 
 /** A project's part of a chart: its name, how much it rests on, then the drawing, or the note's words with nothing to rest on. */
-function ForProject({ project, basis, children }: { project: ProjectRef & Figure; basis: ReactNode; children: ReactNode }) {
+function ForProject({ project, unnamed, basis, children }: { project: ProjectRef & Figure; unnamed: boolean; basis: ReactNode; children: ReactNode }) {
   const { simple } = useSay();
   return (
     <div className="min-w-0 space-y-2" data-project={simple ? undefined : project.projectId}>
-      <h3 className="font-medium">{project.name}{!simple && <span className="mono text-sm text-mut"> · {project.projectId}</span>}</h3>
+      {!unnamed && <h3 className="font-medium">{project.name}{!simple && <span className="mono text-sm text-mut"> · {project.projectId}</span>}</h3>}
       {project.note ? <Nothing note={project.note} /> : (
         <>
           <p className="figures text-sm text-mut">{basis}</p>
@@ -67,10 +71,12 @@ function ForProject({ project, basis, children }: { project: ProjectRef & Figure
   );
 }
 
-/** All projects of a chart, or the words for there being none. */
-function PerProject<P extends ProjectRef & Figure>({ projects, basis, children }: { projects: readonly P[]; basis: (p: P) => ReactNode; children: (p: P) => ReactNode }) {
+/** All projects of a chart, or the words for there being none. `inTitle` says the chart's title is a titled() one. */
+function PerProject<P extends ProjectRef & Figure>({ projects, inTitle = false, basis, children }: { projects: readonly P[]; inTitle?: boolean; basis: (p: P) => ReactNode; children: (p: P) => ReactNode }) {
+  const { simple } = useSay();
+  const unnamed = inTitle && repeatsTitle(projects, simple);
   if (projects.length === 0) return <Nothing note={NO_PROJECTS} />;
-  return <div className="space-y-5">{projects.map((p) => <ForProject key={p.projectId} project={p} basis={basis(p)}>{children(p)}</ForProject>)}</div>;
+  return <div className="space-y-5">{projects.map((p) => <ForProject key={p.projectId} project={p} unnamed={unnamed} basis={basis(p)}>{children(p)}</ForProject>)}</div>;
 }
 
 // ---- The four tiles -------------------------------------------------------------------------------------------
@@ -167,7 +173,7 @@ function TimeChart({ data }: { data: InsightsData['time'] }) {
       intro={data.includesAsleep
         ? say('The time includes hours a machine was asleep.', 'includesAsleep: true')
         : say('Time a machine was asleep is left out.', 'includesAsleep: false')}>
-      <PerProject projects={data.projects}
+      <PerProject projects={data.projects} inTitle
         basis={(p) => say(`Rests on ${count(p.basis)} recorded stretches of time, ${duration(p.totalMs)} in all.`, `basis: ${p.basis} phases rows, ${duration(p.totalMs)}`)}>
         {(p) => {
           const parts = TIME_GROUPS
@@ -208,7 +214,7 @@ function PerDayChart({ data }: { data: InsightsData['perDay'] }) {
   const { say } = useSay();
   return (
     <Chart title={titled('How many merged each day?', data.projects)}>
-      <PerProject projects={data.projects}
+      <PerProject projects={data.projects} inTitle
         basis={(p) => say(`Rests on ${count(p.basis)} merged ${p.basis === 1 ? 'task' : 'tasks'} over ${count(p.days.length)} ${p.days.length === 1 ? 'day' : 'days'}.`, `basis: ${p.basis} tasks with merged_at, ${p.days.length} days`)}>
         {(p) => {
           const most = Math.max(1, ...p.days.map((d) => d.merged));
@@ -278,7 +284,7 @@ function SpendChart({ data, jobNames }: { data: InsightsData['spend']; jobNames:
   const [first] = data.projects;
   return (
     <Chart title={titled('Who spends the money?', data.projects, first && !first.note ? usd(first.totalUsd) : undefined)}>
-      <PerProject projects={data.projects}
+      <PerProject projects={data.projects} inTitle
         basis={(p) => say(`${usd(p.totalUsd)} in all, from ${count(p.basis)} priced pieces of work.`, `basis: ${usd(p.totalUsd)}, ${p.basis} priced model_runs`)}>
         {(p) => (
           <ul aria-label={`${p.name}: who spends the money`} className="space-y-2">
