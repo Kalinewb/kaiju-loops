@@ -7,7 +7,7 @@ import { usd } from '../../../../shared/insights.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Words } from '../../components/Words.tsx';
-import { ApiError, req } from '../../lib/api.ts';
+import { bothWords, req } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
@@ -32,6 +32,8 @@ type Message = { idea: string } | { answers: string[] } | { again: true };
 
 /** The waits that no computer is working through, so the page must not say one is thinking. */
 const HELD = ['start_wait_machine', 'start_wait_slots'];
+/** What a waited-for talk turns into. */
+const ARRIVED = ['questions', 'summary', 'failed'];
 
 const BOX = 'w-full min-h-target rounded-ui border border-field bg-panel px-3 py-2';
 
@@ -47,10 +49,7 @@ function Reasoned({ why, onPress, children }: { why: string | null; onPress: () 
 }
 
 /** The server's words for a refusal: the technical ones in Advanced mode, when it gave some. */
-function said(x: unknown, advanced: boolean): string {
-  const tech = x instanceof ApiError ? (x.body as { tech?: string } | undefined)?.tech : undefined;
-  return advanced && tech ? tech : (x as Error).message;
-}
+const said = (x: unknown, advanced: boolean): string => bothWords(x)[advanced ? 'tech' : 'plain'];
 
 /** Fills the project in from the summary. The refusal line belongs to the caller, so it stays when the talk is read again. */
 function UseSummary({ draftId, advanced, onRefused }: { draftId: string; advanced: boolean; onRefused: (why: string | null) => void }) {
@@ -92,7 +91,8 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   const [busy, once] = useOnce();
   const [typed, setTyped] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [refused, setRefused] = useState<string | null>(null);
+  // The line under the idea. `stop`: it refused "Take it back", so it is only true until the reply arrives.
+  const [refused, setRefused] = useState<{ why: string; stop?: boolean } | null>(null);
   // Why "Use this summary" was refused. A new object each time, so the same words take the keyboard again.
   const [notUsed, setNotUsed] = useState<{ why: string } | null>(null);
   const notUsedLine = useRef<HTMLParagraphElement>(null);
@@ -130,6 +130,12 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   useEffect(() => {
     if (back) ({ idea: ideaBox, question: first, refusal: refusedLine })[back.to].current?.focus();
   }, [back]);
+  // After the effect above, so a line that has the keyboard hands it on before it goes.
+  useEffect(() => {
+    if (!refused?.stop || !ARRIVED.includes(state)) return;
+    if (document.activeElement === refusedLine.current) (first.current ?? summaryHeading.current ?? ideaBox.current)?.focus();
+    setRefused(null);
+  }, [refused, state]);
 
   const takeBack = (waiting: Talk) => once(async () => {
     setRefused(null);
@@ -148,7 +154,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       } else if (!waiting.answered.length) setTyped((now) => now || waiting.idea);
       setBack({ to: answered ? 'question' : 'idea' });
     } catch (x) {
-      setRefused(said(x, advanced));
+      setRefused({ why: said(x, advanced), stop: true });
       setBack({ to: 'refusal' });
       read.reload();
     }
@@ -165,7 +171,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       setSent({ id, talk: reply, over: latest.current });
       if ('answers' in message) setAnswers({});
     } catch (x) {
-      setRefused(said(x, advanced));
+      setRefused({ why: said(x, advanced) });
     }
   });
 
@@ -182,7 +188,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       <textarea ref={ideaBox} aria-labelledby="start-talk" aria-describedby="start-talk-only" rows={3} className={BOX} value={idea} onChange={(e) => setTyped(e.target.value)} />
       <p id="start-talk-only" className="text-sm text-mut">Only the question agent runs, on a small model. Nothing else is started.</p>
       <Reasoned why={whyNoAsk} onPress={() => send({ idea })}>Ask me questions</Reasoned>
-      {refused && <p ref={refusedLine} role="alert" tabIndex={-1} className="text-bad">{refused}</p>}
+      {refused && <p ref={refusedLine} role="alert" tabIndex={-1} className="text-bad">{refused.why}</p>}
       {url && !talk && read.state === 'error' && (
         <div className="flex flex-wrap items-center gap-3">
           <p role="status">The questions about your idea could not be loaded. {read.error}</p>

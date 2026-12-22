@@ -1,6 +1,6 @@
 // Add a project: the guided steps or the one-page settings, on the same draft. Opening the page makes nothing; the
 // first answer does. A draft left half-way is picked up again (UX: Zeigarnik effect).
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -27,6 +27,8 @@ export function SetupScreen() {
   const loops = useResource<LoopsAnswer>('/api/loops', ['loops']);
   const unstarted = (loops.data?.loops ?? []).filter((l) => l.setup_state === 'ready' && l.state === 'setting_up' && l.machine);
   const hasDraft = Object.keys(s.values).length > 0; // nothing saved yet: nothing to finish
+  const needs = useId();
+  const sayNeeds = !hasDraft && !busy; // why Finish is off, on the one-page view
   const done = async () => {
     const name = typeof s.values.name === 'string' && s.values.name.trim() ? s.values.name.trim() : 'The project';
     const id = await s.finish();
@@ -57,13 +59,16 @@ export function SetupScreen() {
       )}
       {!s.waiting && <StartTalk draftId={s.draftId} ensureDraft={s.ensureDraft} />}
       {s.waiting
-        ? <LoadState error={s.loadError} onRetry={s.reload} />
+        ? <LoadState error={s.loadError} problem={s.loadProblem} onRetry={s.reload} />
         : view === 'guided'
           ? <Wizard {...props} onDone={done} />
           : (
             <>
               <SettingsForm {...props} />
-              <Button variant="filled" disabled={!hasDraft || busy} onClick={finishHere}>Finish</Button>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button variant="filled" disabled={!hasDraft || busy} aria-describedby={sayNeeds ? needs : undefined} onClick={finishHere}>Finish</Button>
+                {sayNeeds && <span id={needs} className="text-sm text-mut">To finish, first fill in where the code is and a name.</span>}
+              </div>
             </>
           )}
     </Page>

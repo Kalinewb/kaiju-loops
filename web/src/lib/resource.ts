@@ -2,13 +2,15 @@
 // topic stale, and the ones on screen read again at once, keeping the old data meanwhile so nothing flashes empty.
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { StreamMessage } from '../../../shared/api.ts';
-import { getUrl, mutations } from './api.ts';
+import { bothWords, getUrl, mutations } from './api.ts';
 import { onStream } from './stream.ts';
 
 type Topic = StreamMessage['topic'];
-interface Entry { data?: unknown; error?: string; loaded: boolean; loading: boolean; stale: boolean; at: number; topics: Set<Topic>; views: number; seq: number; snap: Snapshot<unknown> }
+/** Both wordings of a failed read. */
+type Problem = ReturnType<typeof bothWords>;
+interface Entry { data?: unknown; error?: string; problem?: Problem; loaded: boolean; loading: boolean; stale: boolean; at: number; topics: Set<Topic>; views: number; seq: number; snap: Snapshot<unknown> }
 export type ResourceState = 'loading' | 'error' | 'empty' | 'ready';
-export interface Snapshot<T> { state: ResourceState; data: T | undefined; error: string | null; refreshing: boolean; updatedAt: number | null }
+export interface Snapshot<T> { state: ResourceState; data: T | undefined; error: string | null; problem: Problem | null; refreshing: boolean; updatedAt: number | null }
 
 const entries = new Map<string, Entry>();
 const subs = new Set<() => void>();
@@ -21,12 +23,12 @@ export const isEmptyData = (d: unknown) => d == null || (Array.isArray(d) ? d.le
 function snapshot(e: Entry): Snapshot<unknown> {
   const state: ResourceState = !e.loaded ? (e.error ? 'error' : 'loading') : isEmptyData(e.data) ? 'empty' : 'ready';
   const s = e.snap;
-  if (s.state === state && s.data === e.data && s.error === (e.error ?? null) && s.refreshing === e.loading && s.updatedAt === (e.loaded ? e.at : null)) return s;
-  return (e.snap = { state, data: e.data, error: e.error ?? null, refreshing: e.loading, updatedAt: e.loaded ? e.at : null });
+  if (s.state === state && s.data === e.data && s.error === (e.error ?? null) && s.problem === (e.problem ?? null) && s.refreshing === e.loading && s.updatedAt === (e.loaded ? e.at : null)) return s;
+  return (e.snap = { state, data: e.data, error: e.error ?? null, problem: e.problem ?? null, refreshing: e.loading, updatedAt: e.loaded ? e.at : null });
 }
 const entry = (url: string): Entry => {
   let e = entries.get(url);
-  if (!e) { e = { loaded: false, loading: false, stale: true, at: 0, topics: new Set(), views: 0, seq: 0, snap: { state: 'loading', data: undefined, error: null, refreshing: false, updatedAt: null } }; entries.set(url, e); }
+  if (!e) { e = { loaded: false, loading: false, stale: true, at: 0, topics: new Set(), views: 0, seq: 0, snap: { state: 'loading', data: undefined, error: null, problem: null, refreshing: false, updatedAt: null } }; entries.set(url, e); }
   return e;
 };
 
@@ -34,8 +36,15 @@ async function load(url: string) {
   const e = entry(url);
   const mine = ++e.seq;
   e.loading = true; e.stale = false; emit();
-  try { const data = await getUrl(url); if (mine === e.seq) { e.data = data; e.error = undefined; e.loaded = true; e.at = Date.now(); } }
-  catch (x) { if (mine === e.seq) { e.error = (x as Error).message; if (!e.loaded) e.data = undefined; } }
+  try { const data = await getUrl(url); if (mine === e.seq) { e.data = data; e.error = undefined; e.problem = undefined; e.loaded = true; e.at = Date.now(); } }
+  catch (x) {
+    if (mine === e.seq) {
+      e.error = (x as Error).message;
+      const words = bothWords(x); // the same two texts keep the same object, so the snapshot does not change for them
+      if (words.plain !== e.problem?.plain || words.tech !== e.problem.tech) e.problem = words;
+      if (!e.loaded) e.data = undefined;
+    }
+  }
   if (mine === e.seq) { e.loading = false; snapshot(e); emit(); }
 }
 
@@ -68,7 +77,7 @@ export function useResource<T>(url: string | null, topics: readonly Topic[] = []
   const reload = useCallback(() => { if (url) void load(url); }, [url]);
   return { ...snap, reload };
 }
-const IDLE: Snapshot<unknown> = { state: 'loading', data: undefined, error: null, refreshing: false, updatedAt: null };
+const IDLE: Snapshot<unknown> = { state: 'loading', data: undefined, error: null, problem: null, refreshing: false, updatedAt: null };
 
 /** For tests: forget everything that was read. */
 export function clearResources() { entries.clear(); emit(); }

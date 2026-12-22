@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import type { SettingsChange } from '../../../../shared/setup-schema.ts';
-import { ApiError, BAD_ANSWER, recorded } from '../../lib/api.ts';
+import { BAD_ANSWER, bothWords, recorded } from '../../lib/api.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 
@@ -28,11 +28,8 @@ export function useProjectSetup() {
   const draftId = useRef<string | null>(null);
   draftId.current = draft?.id ?? null;
 
-  /** A request's failure carries the server's own words, or the shared ones. Anything else is a reply that made no sense. */
   const fail = (x: unknown) => {
-    const plain = x instanceof ApiError ? x.message : BAD_ANSWER;
-    const tech = x instanceof ApiError ? (x.body as { tech?: string } | undefined)?.tech : undefined;
-    setError({ plain, tech: tech || plain });
+    setError(bothWords(x));
     return false;
   };
   const saved = (changeId: string | undefined, text: string) => {
@@ -98,6 +95,7 @@ export function useProjectSetup() {
   return {
     waiting: list.state === 'loading' || list.state === 'error',
     loadError: list.error,
+    loadProblem: list.problem,
     reload: list.reload,
     values: draft?.values ?? {},
     choices: { machines: list.data?.choices?.machines ?? [] },

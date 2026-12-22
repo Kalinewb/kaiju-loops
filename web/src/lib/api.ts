@@ -17,6 +17,14 @@ export class ApiError extends Error {
   }
 }
 
+/** Both wordings of a failed request. The technical one is the server's `tech`, or the plain sentence when it sent none.
+ *  Anything that is not an ApiError is a reply that made no sense. */
+export function bothWords(x: unknown): Pick<Words, 'plain' | 'tech'> {
+  if (!(x instanceof ApiError)) return { plain: BAD_ANSWER, tech: BAD_ANSWER };
+  const tech: unknown = (x.body as { tech?: unknown } | null | undefined)?.tech;
+  return { plain: x.message, tech: typeof tech === 'string' && tech ? tech : x.message };
+}
+
 let onUnauthorized: () => void = () => {};
 export const setUnauthorizedHandler = (f: () => void) => { onUnauthorized = f; };
 
