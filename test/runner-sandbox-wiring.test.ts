@@ -191,8 +191,10 @@ for (const [where, parent] of [['under /tmp', '/tmp'], ['elsewhere', REPOSITORY]
       const w = await world(t, { parent, adapter: createClaudeCodeAdapter({ command: claudeStandIn(dir) }), sandbox: { platform: 'linux', available: () => true, bwrap, home } });
       await w.runAll();
 
-      const [build, review, ...more] = calls();
-      assert.ok(build && review && !more.length, 'one process for each');
+      const [build, checks, review, ...more] = calls();
+      assert.ok(build && checks && review && !more.length, 'one process for each');
+      assert.deepEqual(checks.command, ['sh', '-c', CHECKS[0]!.cmd]);
+      assert.deepEqual(writableBinds(checks.args), [w.worktree], 'a check changes its worktree only, and gets no sign-in');
       const signIn = [join(login, '.credentials.json'), join(home, '.claude.json')];
       assert.deepEqual(writableBinds(build.args), [...gitFolders(w), ...signIn].sort());
       assert.deepEqual(writableBinds(review.args), [...signIn].sort(), 'a review changes no files of the project');

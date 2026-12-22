@@ -3,11 +3,15 @@
 // "Could not run" is not "failed": a command that cannot start, or that runs past its time, says nothing about the change.
 // Two settings save and steady test runs, both off unless asked for: `cacheDir` skips a command that already passed on
 // these files (the full suite always runs), and `rerun` runs a failed command again up to twice before it counts.
+// A check runs code that nobody has reviewed yet, so every command starts in the sandbox the caller gives
+// (runner/run-sandbox.ts) with a short environment. The runner's own git commands here stay outside it.
 import type { CheckRunReport, CheckSpec, ChecksResult } from '../shared/runner-api.ts';
+import type { Spawner } from './adapters/types.ts';
 import { parseExpect } from '../shared/runner-api.ts';
 import { isCleanTree, openPassCache } from './pass-cache.ts';
 import { exec } from './process.ts';
 import type { ExecResult } from './process.ts';
+import type { SandboxStatus } from './sandbox.ts';
 
 export interface CheckRun { report: CheckRunReport; output: string }
 export interface ChecksOutcome {
@@ -15,8 +19,15 @@ export interface ChecksOutcome {
   runs: CheckRun[];
 }
 
+/**
+ * Makes what the commands in one folder are started with. Throws (a SandboxError where the machine cannot keep them in)
+ * when none may run. Without a status the job log says nothing about it.
+ */
+export type CheckSandbox = (cwd: string) => Promise<{ spawn: Spawner; status?: SandboxStatus }>;
+
 export interface RunChecksOptions {
   cwd: string;
+  sandbox: CheckSandbox;
   /** The longest one command may run. */
   timeoutS: number;
   treeSha?: string | null;
@@ -36,6 +47,18 @@ export interface RunChecksOptions {
 
 const RERUNS = 2;
 
+const KEPT_VARIABLES = ['PATH', 'HOME', 'USER', 'LANG', 'TZ', 'TERM'];
+
+/** The whole environment of a check: a short list from the runner's own, so that no key or setting of the runner goes in. */
+function checkEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of [...KEPT_VARIABLES, ...Object.keys(process.env).filter((k) => k.startsWith('LC_'))]) {
+    const value = process.env[name];
+    if (value !== undefined) env[name] = value;
+  }
+  return { ...env, CI: '1' };
+}
+
 const tail = (s: string, n = 4000) => (s.length > n ? s.slice(s.length - n) : s);
 
 /** Says what HEAD is now when it is not `expected`, or null when it still is. */
@@ -52,6 +75,14 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
   const runs: CheckRun[] = [];
   const cache = o.cacheDir ? openPassCache(o.cacheDir, clock) : null;
   if (checks.length === 0) return { result: { outcome: 'could_not_run', detail: 'There are no checks to run.' }, runs };
+  let sandbox: Awaited<ReturnType<CheckSandbox>>;
+  try { sandbox = await o.sandbox(o.cwd); } catch (e) {
+    // Nothing ran, so this says nothing about the change. A SandboxError's message holds both of its wordings.
+    const detail = (e as Error).message.slice(0, 4000);
+    o.log?.(`${detail}\n`);
+    return { result: { outcome: 'could_not_run', detail }, runs };
+  }
+  if (sandbox.status) o.log?.(`checks: ${sandbox.status.code}: ${sandbox.status.tech}\n`);
   for (const spec of checks) {
     const expect = parseExpect(spec.expect);
     const base = { layer: o.layer ?? 'own', cmd: spec.cmd, tree_sha: o.treeSha ?? null, cached: false, flaky: false, queued_ms: null } as const;
@@ -73,7 +104,7 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
     let r: ExecResult, output: string, couldNotRun: boolean, ok: boolean, tries = 0;
     do {
       if (tries > 0) o.log?.(`failed; run again (${tries} of ${RERUNS})\n`);
-      r = await exec('sh', ['-c', spec.cmd], { cwd: o.cwd, timeoutMs: o.timeoutS * 1000, signal: o.signal });
+      r = await exec('sh', ['-c', spec.cmd], { cwd: o.cwd, env: checkEnv(), spawn: sandbox.spawn, timeoutMs: o.timeoutS * 1000, signal: o.signal });
       output = r.stdout + (r.stderr ? (r.stdout && !r.stdout.endsWith('\n') ? '\n' : '') + r.stderr : '');
       o.log?.(tail(output, 20000) + (output.endsWith('\n') || !output ? '' : '\n'));
       // A fast command can finish before the stop reaches it, so the stop itself is looked at too.

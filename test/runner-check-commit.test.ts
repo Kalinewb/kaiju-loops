@@ -14,6 +14,7 @@ import type { BuildPayload, ChecksPayload, CheckSpec, ClaimedJob, JobResult, Run
 import { clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 import { makeRemote, sh, tempDir } from './helpers/git.ts';
 import { setup } from './helpers/server.ts';
+import { unsandboxed } from './helpers/checks.ts';
 
 const COMMIT = "echo more > extra.txt && git add extra.txt && git -c user.name=a -c user.email=a@test.invalid commit -q -m sneaky";
 const exit0 = (cmd: string): CheckSpec => ({ cmd, expect: 'exit0' });
@@ -35,7 +36,7 @@ async function attempt(t: { after(fn: () => void): void }) {
   });
   const events: RunnerEvent[] = [];
   const job = (checks: CheckSpec[]) => runChecksJob({
-    home, adapters: registryOf([]), defaultAdapter: null, secrets: {}, emit: (e) => events.push(e), log: () => {}, signal: new AbortController().signal, now: Date.now,
+    home, adapters: registryOf([]), defaultAdapter: null, secrets: {}, emit: (e) => events.push(e), log: () => {}, signal: new AbortController().signal, now: Date.now, sandbox: { available: () => false, allowUnsandboxed: true },
   }, payload(checks));
   return { wt, head, later, marker, job, events, root };
 }
@@ -59,7 +60,7 @@ test('a command that commits and then fails or times out gives the same failure,
   assert.match(r.failed!.output_tail, /moved the commit/);
   assert.match(r.failed!.output_tail.trimEnd(), /own-words-here$/);
   const b = await attempt(t);
-  const slow = await runChecks([exit0(`${COMMIT} && sleep 5`), b.later], { cwd: b.wt.dir, timeoutS: 1, expectedCommit: b.head });
+  const slow = await runChecks([exit0(`${COMMIT} && sleep 5`), b.later], { cwd: b.wt.dir, sandbox: unsandboxed, timeoutS: 1, expectedCommit: b.head });
   assert.equal(slow.result.outcome, 'failed'); assert.equal(slow.result.failed!.exit, null);
   assert.equal(slow.runs[0]!.report.ok, false);
   assert.equal(existsSync(b.marker), false);
@@ -67,7 +68,7 @@ test('a command that commits and then fails or times out gives the same failure,
 
 test('a command that resets HEAD is caught', async (t) => {
   const a = await attempt(t);
-  const r = await runChecks([exit0('git reset -q --hard HEAD~1'), a.later], { cwd: a.wt.dir, timeoutS: 20, expectedCommit: a.head });
+  const r = await runChecks([exit0('git reset -q --hard HEAD~1'), a.later], { cwd: a.wt.dir, sandbox: unsandboxed, timeoutS: 20, expectedCommit: a.head });
   assert.equal(r.result.outcome, 'failed'); assert.equal(r.result.failed!.exit, null);
   assert.equal(existsSync(a.marker), false);
 });
@@ -76,7 +77,7 @@ test('a command that only writes files still passes, and without the option noth
   const a = await attempt(t);
   const r = await a.job([exit0('echo hi > scratch.txt'), a.later]);
   assert.equal(r.outcome, 'passed'); assert.equal(existsSync(a.marker), true);
-  const plain = await runChecks([exit0(COMMIT)], { cwd: a.wt.dir, timeoutS: 20 });
+  const plain = await runChecks([exit0(COMMIT)], { cwd: a.wt.dir, sandbox: unsandboxed, timeoutS: 20 });
   assert.equal(plain.result.outcome, 'passed', 'without an expected commit it behaves as before');
 });
 

@@ -8,6 +8,7 @@ import { RunnerHome, createWorktree } from '../runner/git.ts';
 import { mergeAttempt } from '../runner/merge.ts';
 import type { CheckSpec, MergePayload } from '../shared/runner-api.ts';
 import { makeRemote, pushCommit, remoteMain, sh, tempDir } from './helpers/git.ts';
+import { unsandboxed } from './helpers/checks.ts';
 
 /** Passes while at most one of the two files is there: each change is fine alone, the two together are not. */
 const NOT_BOTH = '! { test -f src/mine.txt && test -f src/theirs.txt; }';
@@ -32,7 +33,7 @@ function world() {
   };
   const merge = async (head: string, checks: CheckSpec[]) => {
     let log = '';
-    const result = await mergeAttempt(home, payload(head, checks), (t) => { log += t; });
+    const result = await mergeAttempt(home, payload(head, checks), (t) => { log += t; }, unsandboxed);
     return { result, log };
   };
   return { remote, home, project, root, attempt, merge, close() { remote.close(); rmSync(root, { recursive: true, force: true }); } };
@@ -41,7 +42,7 @@ function world() {
 test('a check that passes on the branch alone but fails with a newer nearby commit leaves the main line untouched', async (t) => {
   const w = world(); t.after(w.close);
   const { wt, head } = await w.attempt({ 'src/mine.txt': 'mine\n' });
-  assert.equal((await runChecks([exit0(NOT_BOTH)], { cwd: wt.dir, timeoutS: 60 })).result.outcome, 'passed', 'alone it passes');
+  assert.equal((await runChecks([exit0(NOT_BOTH)], { cwd: wt.dir, sandbox: unsandboxed, timeoutS: 60 })).result.outcome, 'passed', 'alone it passes');
   const theirs = pushCommit(w.remote.remote, { 'src/theirs.txt': 'theirs\n' }, 'newer work');
   const { result, log } = await w.merge(head, [exit0('echo from-the-check'), exit0(NOT_BOTH)]);
   assert.equal(result.outcome, 'conflict');

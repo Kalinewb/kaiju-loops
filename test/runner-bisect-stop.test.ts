@@ -66,7 +66,7 @@ function jobWorld(t: TestContext) {
   const remote = makeRemote(); const root = tempDir('vibmngr-bisect-home-');
   t.after(() => { remote.close(); rmSync(root, { recursive: true, force: true }); });
   const ctl = new AbortController();
-  const env = (log: (s: string) => void): JobEnv => ({ home: new RunnerHome(root), adapters: registryOf([fakeAdapter]), defaultAdapter: 'fake', secrets: {}, emit: () => {}, log, signal: ctl.signal, now: Date.now });
+  const env = (log: (s: string) => void): JobEnv => ({ home: new RunnerHome(root), adapters: registryOf([fakeAdapter]), defaultAdapter: 'fake', secrets: {}, emit: () => {}, log, signal: ctl.signal, now: Date.now, sandbox: { available: () => false, allowUnsandboxed: true } });
   const green = pushCommit(remote.remote, { v: 'ok\n' }, 'Green');
   const c1 = pushCommit(remote.remote, { 'a.txt': 'a\n' }, 'T-1');
   const c2 = pushCommit(remote.remote, { v: 'bad\n' }, 'T-2');

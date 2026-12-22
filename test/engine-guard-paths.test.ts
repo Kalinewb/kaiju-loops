@@ -63,7 +63,7 @@ async function attempt(t: TestContext, stored: Stored, edit: Record<string, stri
   const job = w.claim();
   const events: RunnerEvent[] = [];
   const result = await runChecksJob({
-    home, adapters: registryOf([]), defaultAdapter: null, secrets: {}, emit: (e) => events.push(e), log: () => {}, signal: new AbortController().signal, now: Date.now,
+    home, adapters: registryOf([]), defaultAdapter: null, secrets: {}, emit: (e) => events.push(e), log: () => {}, signal: new AbortController().signal, now: Date.now, sandbox: { available: () => false, allowUnsandboxed: true },
   }, job.payload as ChecksPayload);
   return { ...w, job, payload: job.payload as ChecksPayload, result, checked: events.length > 0 };
 }

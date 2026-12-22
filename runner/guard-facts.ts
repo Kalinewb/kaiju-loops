@@ -65,7 +65,8 @@ export async function readGuardInput(dir: string, head: string, p: ChecksPayload
       });
     }
   }
-  const left = await read(dir, ['status', '--porcelain', '--untracked-files=no'], signal);
+  // A submodule's commit counts, its files are not looked into: git would run there, and obey the config found there.
+  const left = await read(dir, ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty'], signal);
   return { changes, versions, uncommitted: left.length > 0, task, config };
 }
 

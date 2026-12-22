@@ -18,7 +18,7 @@ function setup(t: { after(fn: () => void): void }) {
   t.after(() => { remote.close(); rmSync(root, { recursive: true, force: true }); });
   const events: RunnerEvent[] = [];
   const ctl = new AbortController();
-  const env: JobEnv = { home: new RunnerHome(root), adapters: registryOf([fakeAdapter]), defaultAdapter: 'fake', secrets: {}, emit: (e) => { events.push(e); }, log: () => {}, signal: ctl.signal, now: Date.now };
+  const env: JobEnv = { home: new RunnerHome(root), adapters: registryOf([fakeAdapter]), defaultAdapter: 'fake', secrets: {}, emit: (e) => { events.push(e); }, log: () => {}, signal: ctl.signal, now: Date.now, sandbox: { available: () => false, allowUnsandboxed: true } };
   const payload = (sha: string, checks: CheckSpec[], timeout_s = 20): BatchPayload => ({
     kind: 'batch', batch_id: 'b1', project: { id: 'p1', key: 'N', name: 'Project', repo_url: remote.remote, main_branch: 'main' }, sha, checks, timeout_s,
   });

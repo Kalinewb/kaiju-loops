@@ -1,12 +1,12 @@
-// The runner's Spawner: every provider process is started through it (runner/adapters/types.ts). On Linux it runs
-// the process under bubblewrap: the system is read-only, only the folders the run was given are writable, /tmp is
-// private, the desktop's and the system's message sockets, the container sockets and the owner's keys and sign-ins are
-// hidden, there is no network unless the run may use it, and nothing outlives it. The behaviour is ported from
-// sandbox_wrap in the loop scripts. Where bubblewrap cannot start, createSandboxSpawner says what is refused (on Linux,
-// unless allowed: a build, and a reading run with network, start no process) and what is started directly (other
-// systems, a reading run without network), and sandboxStatus() says that there is no sandbox and, on Linux, what that
-// refuses. Provider details do
-// not belong here, beyond the list of where secrets are kept: what a provider needs for its sign-in arrives in `placed`.
+// The runner's Spawner: every provider process is started through it (runner/adapters/types.ts), and so is every command
+// of a task's checks (runner/run-sandbox.ts). On Linux it runs the process under bubblewrap: the system is read-only,
+// only the folders the run was given are writable, /tmp is private, the desktop's and the system's message sockets, the
+// container sockets and the owner's keys and sign-ins are hidden, there is no network unless the run may use it, and
+// nothing outlives it. The behaviour is ported from sandbox_wrap in the loop scripts. Where bubblewrap cannot start,
+// createSandboxSpawner says what is refused (on Linux, unless allowed: a build, the checks, and a reading run with
+// network, start no process) and what is started directly (other systems, a reading run without network), and
+// sandboxStatus() says that there is no sandbox and, on Linux, what that refuses. Provider details do not belong here,
+// beyond the list of where secrets are kept: what a provider needs for its sign-in arrives in `placed`.
 import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -61,6 +61,8 @@ export interface SandboxCheck {
 export interface SandboxOptions extends Partial<SandboxMachine>, SandboxCheck {
   /** Lets a run that changes files, or one with network, go ahead on Linux without a sandbox. */
   allowUnsandboxed?: boolean;
+  /** More read-only folders, looked up again at each start, for what is written after the Spawner was made. */
+  lateReadonly?: () => string[];
 }
 
 export interface SandboxStatus extends Words { code: 'sandbox_on' | 'sandbox_off'; sandboxed: boolean }
@@ -323,8 +325,9 @@ function chooseSpawner(access: Access, options: SandboxOptions, found: { ok: boo
     const folder = normal(posix.resolve(typeof cwd === 'object' ? fileURLToPath(cwd.href) : (cwd ?? process.cwd())));
     // A working folder under /tmp is hidden by the private /tmp, so it is put back, read-only.
     const hidden = folder.startsWith('/tmp/') && !bound.some((path) => isInside(folder, path));
-    const full = hidden
-      ? bwrapArgv(access, { ...machine, extraReadonly: [...(machine.extraReadonly ?? []), folder], found: { ...look([folder]), ...machine.found } })
+    const late = [...(hidden ? [folder] : []), ...(options.lateReadonly?.() ?? [])];
+    const full = late.length
+      ? bwrapArgv(access, { ...machine, extraReadonly: [...(machine.extraReadonly ?? []), ...late], found: { ...look(late), ...machine.found } })
       : argv;
     // shell: false, or Node would hand the whole line to a shell outside the sandbox.
     const env = { ...gitEnv(), ...(spawnOptions.env ?? process.env) };

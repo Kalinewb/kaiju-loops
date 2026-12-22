@@ -7,6 +7,7 @@ import { RunnerHome, createWorktree } from '../runner/git.ts';
 import { mergeAttempt } from '../runner/merge.ts';
 import type { CheckSpec, MergePayload } from '../shared/runner-api.ts';
 import { makeRemote, pushCommit, remoteMain, sh, tempDir } from './helpers/git.ts';
+import { unsandboxed } from './helpers/checks.ts';
 
 const exit0 = (cmd: string): CheckSpec => ({ cmd, expect: 'exit0' });
 
@@ -28,7 +29,7 @@ function world() {
     const wt = await createWorktree(home, project, 'N-1', 1);
     return { wt, head: commit(wt.dir, 'src/mine.txt', 'mine\n') };
   };
-  const merge = (head: string, checks: CheckSpec[] = [], log?: (t: string) => void) => mergeAttempt(home, payload(head, checks), log);
+  const merge = (head: string, checks: CheckSpec[] = [], log?: (t: string) => void) => mergeAttempt(home, payload(head, checks), log, unsandboxed);
   const onMain = () => sh(remote.remote, 'ls-tree', '-r', '--name-only', 'refs/heads/main').split('\n');
   const newer = () => pushCommit(remote.remote, { 'src/theirs.txt': 'theirs\n' }, 'newer work');
   const refuseAll = join(remote.remote, 'hooks', 'pre-receive');

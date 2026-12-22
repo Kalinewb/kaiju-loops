@@ -17,7 +17,7 @@ import { runBisectJob } from './bisect-job.ts';
 import { runDeployJob } from './deploy-job.ts';
 import { mergeAttempt } from './merge.ts';
 import { serial } from './process.ts';
-import { spawnerForRun } from './run-sandbox.ts';
+import { checkSandbox, hiding, spawnerForRun } from './run-sandbox.ts';
 import type { RunSandbox } from './run-sandbox.ts';
 import { SandboxError, spawnerWithStatus } from './sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
@@ -40,9 +40,9 @@ export interface JobEnv {
   log: (text: string) => void;
   signal: AbortSignal;
   now: () => number;
-  /** The files that hold the runner's own credentials: no provider process can read them. */
+  /** The files that hold the runner's own credentials: no provider process and no check can read them. */
   secretFiles?: string[];
-  /** For tests only: replaces parts of how provider processes are kept in. */
+  /** For tests only: replaces parts of how provider processes and checks are kept in. */
   sandbox?: SandboxOptions;
 }
 
@@ -133,7 +133,7 @@ async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vibmngr-run-')));
   try {
     const { spawn, status } = await open({
-      cwd: work.cwd, access: work.access, secretFiles: env.secretFiles ?? [],
+      cwd: work.cwd, runnerHome: env.home, access: work.access, secretFiles: env.secretFiles ?? [],
       signIn: signInFor(adapter.kind, env.sandbox?.home ?? homedir(), scratch), options: env.sandbox,
     });
     env.log(`${role}: ${status.code}: ${status.tech}\n`);
@@ -205,7 +205,7 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
   }
   const tree = (await git(wt.dir, ['rev-parse', 'HEAD^{tree}'])).out;
   const cacheDir = join(env.home.root, 'cache', 'pass', safeName(p.project.id));
-  const opts = { cwd: wt.dir, timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now, cacheDir, rerun: true };
+  const opts = { cwd: wt.dir, sandbox: checkSandbox(env), timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now, cacheDir, rerun: true };
   let result: ChecksResult;
   if (!p.layers) {
     const ran = await runChecks(p.task.checks, opts);
@@ -279,7 +279,7 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
 }
 
 export async function runMerge(env: JobEnv, p: MergePayload): Promise<MergeResult> {
-  const result = await mergeAttempt(env.home, p, env.log);
+  const result = await mergeAttempt(env.home, p, env.log, checkSandbox(env));
   if (result.outcome !== 'merged') await discardAttempt(env.home, project(p), p.task.id, p.attempt.n, env.now());
   return result;
 }
@@ -308,11 +308,11 @@ async function withCheckout<T>(env: JobEnv, ref: ProjectRef, work: (dir: string)
  * The sandbox of a run in a plain folder, which is no git checkout: the folder and the one around it (an adapter may write
  * its settings file there) are read-only. As in spawnerForRun, the provider's process has the network to reach its model.
  */
-async function openPlainFolder({ cwd, access, secretFiles, signIn, options = {} }: RunSandbox): ReturnType<typeof spawnerForRun> {
+async function openPlainFolder({ cwd, runnerHome, access, secretFiles, signIn, options = {} }: RunSandbox): ReturnType<typeof spawnerForRun> {
   return spawnerWithStatus({ ...access, writable: [], network: true }, {
     ...options,
     extraReadonly: [dirname(cwd), cwd, ...(options.extraReadonly ?? [])],
-    extraSecrets: [...secretFiles, ...(options.extraSecrets ?? [])],
+    extraSecrets: hiding(runnerHome, secretFiles, options),
     placed: [...signIn, ...(options.placed ?? [])],
   });
 }

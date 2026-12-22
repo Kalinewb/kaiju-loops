@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { runChecks, type RunChecksOptions } from '../runner/checks.ts';
 import { openPassCache, PASS_TTL_MS } from '../runner/pass-cache.ts';
 import { tempDir } from './helpers/git.ts';
+import { unsandboxed } from './helpers/checks.ts';
 
 const root = tempDir('vibmngr-cache-');
 test.after(() => rmSync(root, { recursive: true, force: true }));
@@ -26,7 +27,7 @@ function setup() {
   const ran = () => readFileSync(count, 'utf8').split('\n').filter(Boolean).length;
   let now = 1_000_000;
   const run = (cmd: string, o: Partial<RunChecksOptions> = {}, expect = 'exit0') =>
-    runChecks([{ cmd, expect }], { cwd: repo, timeoutS: 20, treeSha: tree, cacheDir, clock: () => now, ...o });
+    runChecks([{ cmd, expect }], { cwd: repo, sandbox: unsandboxed, timeoutS: 20, treeSha: tree, cacheDir, clock: () => now, ...o });
   return { base, repo, tree, cacheDir, counting, ran, run, commit, later: (ms: number) => { now += ms; } };
 }
 

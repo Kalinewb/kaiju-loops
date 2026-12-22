@@ -1,19 +1,28 @@
-// What the sandbox of one run opens and hides: the run's worktree, the parts of the clone that a commit writes to, the
-// provider's sign-in and the runner's own credentials. How a sandbox is made is in runner/sandbox.ts.
+// What the sandbox of one run or one check opens and hides: the run's worktree, the parts of the clone that a commit
+// writes to, the provider's sign-in, the runner's own credentials and folders, and the server's data. How a sandbox is
+// made is in runner/sandbox.ts.
 //
-// The runner runs git on these folders later, outside the sandbox. So a run may not change what makes git start a
-// program or look somewhere else: the clone's config and hooks, the worktree's .git file, and the commondir and gitdir
-// files that belong to the worktree.
-import { mkdirSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+// The runner runs git on these folders later, outside the sandbox. So nothing that runs inside may change what makes git
+// start a program or look somewhere else: the clone's config and hooks, the worktree's .git file, and the commondir and
+// gitdir files that belong to the worktree.
+//
+// The runner's folders hold other projects' clones and files, and the server's data folder can be on the same computer.
+// They are all hidden, and only what the run or check works on is put back.
+import { mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Access, Spawner } from './adapters/types.ts';
+import type { CheckSandbox } from './checks.ts';
 import { git } from './git.ts';
+import type { RunnerHome } from './git.ts';
 import { spawnerWithStatus } from './sandbox.ts';
 import type { Placed, SandboxOptions, SandboxStatus } from './sandbox.ts';
 
 export interface RunSandbox {
   /** The run's worktree. */
   cwd: string;
+  /** The runner's folder, whose clones and worktrees are not this run's to see. */
+  runnerHome: RunnerHome;
   access: Access;
   /** The files that hold the runner's own credentials. */
   secretFiles: string[];
@@ -23,27 +32,83 @@ export interface RunSandbox {
   options?: SandboxOptions;
 }
 
-/** The Spawner for one run, and the status of the check that chose it. Throws a SandboxError when the run may not start on this machine. */
-export async function spawnerForRun({ cwd, access, secretFiles, signIn, options = {} }: RunSandbox): Promise<{ spawn: Spawner; status: SandboxStatus }> {
+/** Where server/index.ts keeps its data when VIBMNGR_DATA does not say. */
+const DEFAULT_SERVER_DATA = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'data');
+
+/** Everything kept from a run or a check besides the keys and sign-ins that runner/sandbox.ts hides by itself. */
+export function hiding(home: RunnerHome, secretFiles: string[], options: SandboxOptions): string[] {
+  // The first two are there as soon as any task has files. The others are made now: a folder that appears after the
+  // sandbox was set up would not be hidden from it.
+  const scratch = ['talks', 'spool', 'cache'].map((name) => resolve(home.root, name));
+  for (const path of scratch) mkdirSync(path, { recursive: true });
+  const own = [resolve(home.root, 'repos'), resolve(home.root, 'worktrees'), ...scratch];
+  const data = [process.env.VIBMNGR_DATA, DEFAULT_SERVER_DATA].flatMap((path) => (path ? [resolve(path)] : []));
+  return [...secretFiles, ...own, ...data, ...(options.extraSecrets ?? [])];
+}
+
+/** The worktree at `cwd`, the clone it belongs to and the worktree's own git folder. */
+async function gitFolders(cwd: string): Promise<{ worktree: string; clone: string; own: string }> {
   const worktree = realpathSync(cwd);
   const gitFolder = async (which: string) => realpathSync((await git(worktree, ['rev-parse', '--path-format=absolute', which])).out);
-  const clone = await gitFolder('--git-common-dir');
-  const own = await gitFolder('--git-dir'); // <clone>/worktrees/<name>
+  return { worktree, clone: await gitFolder('--git-common-dir'), own: await gitFolder('--git-dir') }; // <clone>/worktrees/<name>
+}
+
+/**
+ * The files and folders beside a worktree whose names start with a dot. An adapter writes the settings file of its run in
+ * one; no worktree has such a name (safeName in runner/git.ts), so no other task's files come with them.
+ */
+const beside = (worktree: string) => readdirSync(dirname(worktree)).filter((name) => name.startsWith('.')).map((name) => join(dirname(worktree), name));
+
+/** The Spawner for one run, and the status of the check that chose it. Throws a SandboxError when the run may not start on this machine. */
+export async function spawnerForRun({ cwd, runnerHome, access, secretFiles, signIn, options = {} }: RunSandbox): Promise<{ spawn: Spawner; status: SandboxStatus }> {
+  const { worktree, clone, own } = await gitFolders(cwd);
   const changes = access.mode === 'write';
 
   // git makes the log folder with its first entry, and a bind needs the path to exist.
   if (changes) mkdirSync(join(clone, 'logs'), { recursive: true });
   const writable = changes ? [worktree, join(clone, 'objects'), join(clone, 'refs'), join(clone, 'logs'), own] : [];
-  // The first two are named because the runner's folder can be under /tmp, which is private to the run. The folder
-  // around the worktree also has the settings file that an adapter may write for the run.
-  const readonly = [dirname(worktree), clone, ...(changes ? [join(worktree, '.git'), join(own, 'commondir'), join(own, 'gitdir')] : [])];
+  // The clone is named because the runner's folders are hidden, and so is the worktree when the run may not write there.
+  const readonly = [clone, ...(changes ? [join(worktree, '.git'), join(own, 'commondir'), join(own, 'gitdir')] : [worktree])];
 
   // The provider's process has to reach its model, so it always has the network. RoleRun.access.network still says what
   // the agent's tools may reach, and the adapter holds them to it: the sandbox does not.
   return spawnerWithStatus({ ...access, writable, network: true }, {
     ...options,
     extraReadonly: [...readonly, ...(options.extraReadonly ?? [])],
-    extraSecrets: [...secretFiles, ...(options.extraSecrets ?? [])],
+    extraSecrets: hiding(runnerHome, secretFiles, options),
     placed: [...signIn, ...(options.placed ?? [])],
+    lateReadonly: () => beside(worktree),
   });
+}
+
+/**
+ * The home folder is read-only in the sandbox, so a check that installs packages gets its cache in the private /tmp.
+ * Each command has its own /tmp, so nothing is kept from one to the next.
+ */
+const CHECK_CACHES: Record<string, string> = {
+  npm_config_cache: '/tmp/cache/npm',
+  npm_config_store_dir: '/tmp/cache/pnpm', // pnpm
+  YARN_CACHE_FOLDER: '/tmp/cache/yarn',
+  BUN_INSTALL_CACHE_DIR: '/tmp/cache/bun',
+  PIP_CACHE_DIR: '/tmp/cache/pip',
+  UV_CACHE_DIR: '/tmp/cache/uv',
+};
+
+/**
+ * The sandbox of a task's checks. A check may write in its worktree and in its private /tmp, and may read the clone.
+ * It may not write the clone (its config and hooks, and the worktree's own git folder, are in it) or the worktree's .git
+ * file. It gets no provider's sign-in. On Linux without a sandbox nothing runs, unless allowUnsandboxed says otherwise.
+ */
+export function checkSandbox({ home, secretFiles = [], sandbox: options = {} }: { home: RunnerHome; secretFiles?: string[]; sandbox?: SandboxOptions }): CheckSandbox {
+  return async (cwd) => {
+    const { worktree, clone } = await gitFolders(cwd);
+    // The network stays open for now, because a check may install packages. A later task closes it.
+    const { spawn, status } = spawnerWithStatus({ mode: 'write', writable: [worktree], tools: [], network: true }, {
+      ...options,
+      extraReadonly: [clone, join(worktree, '.git'), ...(options.extraReadonly ?? [])],
+      extraSecrets: hiding(home, secretFiles, options),
+    });
+    if (!status.sandboxed) return { spawn, status };
+    return { spawn: (command, args, o) => spawn(command, args, { ...o, env: { ...o.env, ...CHECK_CACHES } }), status };
+  };
 }

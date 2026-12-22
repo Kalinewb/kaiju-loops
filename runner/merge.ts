@@ -9,8 +9,10 @@ import { posix } from 'node:path';
 import { promisify } from 'node:util';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { runChecks } from './checks.ts';
+import type { CheckSandbox } from './checks.ts';
 import { RunnerHome, branchFor, ensureClone, mergeMarkRef, ensureWorktree, git, gitEnv, removeAttempt } from './git.ts';
 import { serial } from './process.ts';
+import { checkSandbox } from './run-sandbox.ts';
 
 const PUSH_TRIES = 3;
 const CHECK_TIMEOUT_S = 600;
@@ -39,16 +41,16 @@ async function restore(dir: string, sha: string) {
  * The task's checks on `sha`, one at a time: a command may commit, and the next one must still judge the commit that
  * will be pushed.
  */
-async function recheck(dir: string, sha: string, checks: CheckSpec[], log: (t: string) => void): Promise<ChecksResult> {
+async function recheck(dir: string, sha: string, checks: CheckSpec[], sandbox: CheckSandbox, log: (t: string) => void): Promise<ChecksResult> {
   for (const check of checks) {
-    const { result } = await runChecks([check], { cwd: dir, timeoutS: CHECK_TIMEOUT_S, log });
+    const { result } = await runChecks([check], { cwd: dir, sandbox, timeoutS: CHECK_TIMEOUT_S, log });
     if (result.outcome !== 'passed') return result;
     if ((await git(dir, ['rev-parse', 'HEAD'])).out !== sha) await git(dir, ['reset', '--hard', '--quiet', sha]);
   }
   return { outcome: 'passed' };
 }
 
-export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: string) => void = () => {}): Promise<MergeResult> {
+export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: string) => void = () => {}, sandbox: CheckSandbox = checkSandbox({ home })): Promise<MergeResult> {
   const main = p.project.main_branch;
   const remoteMain = `refs/remotes/origin/${main}`;
   let repo: string;
@@ -95,7 +97,7 @@ export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: s
           log(`${main} moved: rebasing ${branchFor(p.task.id, p.attempt.n)} onto it\n`);
           const rebase = await git(wt.dir, ['rebase', tip], { allowFail: true });
           if (rebase.code !== 0) {
-            const files = (await git(wt.dir, ['diff', '--name-only', '--diff-filter=U'], { allowFail: true })).out.split('\n').filter(Boolean);
+            const files = (await git(wt.dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U'], { allowFail: true })).out.split('\n').filter(Boolean);
             await git(wt.dir, ['rebase', '--abort'], { allowFail: true });
             log(`conflict in ${files.join(', ') || 'some files'}\n`);
             return { outcome: 'conflict', files, base: `origin/${main}` };
@@ -108,7 +110,7 @@ export async function mergeAttempt(home: RunnerHome, p: MergePayload, log: (t: s
           const near = nearby(await pathsChanged(repo, base, tip), await pathsChanged(repo, base, p.head_sha));
           if (near.length > 0) {
             log(`${main} changed files near this change (${near.slice(0, 20).join(', ')}): running the checks again\n`);
-            const result = await recheck(wt.dir, sha, p.task.checks, log);
+            const result = await recheck(wt.dir, sha, p.task.checks, sandbox, log);
             if (result.outcome === 'failed') {
               const detail = `"${result.failed!.cmd}" failed once the change was combined with the newer work on ${main}, so nothing was pushed.`;
               log(`${detail}\n`);

@@ -22,7 +22,7 @@ async function attempt(t: { after(fn: () => void): void }) {
   const head = sh(wt.dir, 'rev-parse', 'HEAD');
   const events: RunnerEvent[] = [];
   const job = (checks: CheckSpec[]) => runChecksJob({
-    home, adapters: registryOf([]), defaultAdapter: null, secrets: {}, emit: (e) => events.push(e), log: () => {}, signal: new AbortController().signal, now: Date.now,
+    home, adapters: registryOf([]), defaultAdapter: null, secrets: {}, emit: (e) => events.push(e), log: () => {}, signal: new AbortController().signal, now: Date.now, sandbox: { available: () => false, allowUnsandboxed: true },
   }, {
     kind: 'checks', project, attempt: { id: 'a1', n: 1, branch: 'loop/N-1-a1' }, base_sha: remote.seed, head_sha: head, timeout_s: 20,
     task: { id: 'N-1', title: 't', body: '', hint: null, checks, files: [], allow_test_edits: false },

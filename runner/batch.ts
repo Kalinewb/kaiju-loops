@@ -10,6 +10,7 @@ import { ensureClone, git, safeName } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import type { JobEnv } from './jobs.ts';
 import { serial } from './process.ts';
+import { checkSandbox } from './run-sandbox.ts';
 import type { BatchFailure, BatchPayload, BatchResult } from '../shared/runner-api.ts';
 
 const SHA = /^[0-9a-f]{7,64}$/;
@@ -66,9 +67,10 @@ export async function runBatchJob(env: JobEnv, p: BatchPayload): Promise<BatchRe
     env.log(`batch ${p.batch_id} on ${commit.slice(0, 12)}\n`);
     const tree = (await git(dir, ['rev-parse', 'HEAD^{tree}'])).out;
     const failures: BatchFailure[] = [];
+    const sandbox = checkSandbox(env);
     for (const spec of p.checks) {
       // One command at a time, the whole suite layer, nothing skipped: a pass that was kept would hide a break.
-      const { result, runs } = await runChecks([spec], { cwd: dir, timeoutS: p.timeout_s, treeSha: tree, expectedCommit: commit, layer: 'full', signal: env.signal, log: env.log, clock: env.now });
+      const { result, runs } = await runChecks([spec], { cwd: dir, sandbox, timeoutS: p.timeout_s, treeSha: tree, expectedCommit: commit, layer: 'full', signal: env.signal, log: env.log, clock: env.now });
       for (const r of runs) env.emit({ id: randomUUID(), kind: 'check_run', data: r.report });
       if (result.outcome === 'could_not_run') return notRun(result.detail ?? 'A test command could not be run, so nothing can be said about the code.');
       if (result.outcome === 'failed') failures.push({ cmd: spec.cmd, expect: spec.expect, exit: result.failed?.exit ?? null });

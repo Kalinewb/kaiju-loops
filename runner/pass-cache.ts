@@ -22,7 +22,8 @@ export interface PassCache {
 export async function isCleanTree(cwd: string, tree: string): Promise<boolean> {
   const head = await exec('git', ['rev-parse', '-q', '--verify', 'HEAD^{tree}'], { cwd, env: gitEnv() });
   if (head.code !== 0 || head.stdout.trim() !== tree) return false;
-  const status = await exec('git', ['status', '--porcelain', '--untracked-files=normal'], { cwd, env: gitEnv() });
+  // Not looked into: git would run `status` inside a submodule, and obey the config a check could have put there.
+  const status = await exec('git', ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=dirty'], { cwd, env: gitEnv() });
   return status.code === 0 && status.stdout === '';
 }
 

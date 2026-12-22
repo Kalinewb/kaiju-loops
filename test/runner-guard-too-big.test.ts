@@ -42,7 +42,7 @@ async function attempt(t: { after(fn: () => void): void }, edit: (dir: string) =
   };
   const events: RunnerEvent[] = []; const log: string[] = [];
   const run = (p: ChecksPayload = payload) => runChecksJob({
-    home, adapters: registryOf([]), defaultAdapter: null, secrets: {}, emit: (e) => events.push(e), log: (s) => log.push(s), signal: new AbortController().signal, now: Date.now,
+    home, adapters: registryOf([]), defaultAdapter: null, secrets: {}, emit: (e) => events.push(e), log: (s) => log.push(s), signal: new AbortController().signal, now: Date.now, sandbox: { available: () => false, allowUnsandboxed: true },
   }, p);
   /** Runs the job and says whether a check command ran, by what it left behind and by what was reported. */
   const outcome = async (p?: ChecksPayload) => { const result = await run(p); assert.equal(events.length > 0, existsSync(ran)); return { result, checked: existsSync(ran) }; };

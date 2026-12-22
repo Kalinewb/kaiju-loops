@@ -5,10 +5,11 @@ import { join } from 'node:path';
 import { runChecks } from '../runner/checks.ts';
 import { parseExpect } from '../shared/runner-api.ts';
 import { tempDir } from './helpers/git.ts';
+import { unsandboxed } from './helpers/checks.ts';
 
 const dir = tempDir('vibmngr-checks-');
 test.after(() => rmSync(dir, { recursive: true, force: true }));
-const run = (checks: { cmd: string; expect: string }[], timeoutS = 20) => runChecks(checks, { cwd: dir, timeoutS });
+const run = (checks: { cmd: string; expect: string }[], timeoutS = 20) => runChecks(checks, { cwd: dir, sandbox: unsandboxed, timeoutS });
 
 test('exit0 passes on exit 0 and fails on any other exit, with the end of the output kept', async () => {
   const pass = await run([{ cmd: 'echo fine', expect: 'exit0' }]);
@@ -37,14 +38,14 @@ test('the checks run in order, in the working folder, and stop at the first one 
 
 test('a command that runs too long is "could not run", not "failed", and it is stopped', async () => {
   const started = Date.now();
-  const r = await runChecks([{ cmd: 'sleep 30', expect: 'exit0' }], { cwd: dir, timeoutS: 0.3 });
+  const r = await runChecks([{ cmd: 'sleep 30', expect: 'exit0' }], { cwd: dir, sandbox: unsandboxed, timeoutS: 0.3 });
   assert.equal(r.result.outcome, 'could_not_run'); assert.match(r.result.detail!, /longer than/);
   assert.ok(Date.now() - started < 5000, 'the process was killed, not waited for');
   assert.equal(r.result.failed, undefined);
 });
 
 test('a command that cannot start is "could not run"; a missing folder too; an expectation nobody understands too', async () => {
-  const gone = await runChecks([{ cmd: 'echo x', expect: 'exit0' }], { cwd: join(dir, 'missing'), timeoutS: 5 });
+  const gone = await runChecks([{ cmd: 'echo x', expect: 'exit0' }], { cwd: join(dir, 'missing'), sandbox: unsandboxed, timeoutS: 5 });
   assert.equal(gone.result.outcome, 'could_not_run'); assert.match(gone.result.detail!, /could not start/);
   const odd = await run([{ cmd: 'echo x', expect: 'maybe' }]);
   assert.equal(odd.result.outcome, 'could_not_run'); assert.match(odd.result.detail!, /not understood/);
@@ -55,7 +56,7 @@ test('a command that cannot start is "could not run"; a missing folder too; an e
 
 test('the log gets what ran, and a fixed clock gives the duration', async () => {
   let t = 1000; const lines: string[] = [];
-  const r = await runChecks([{ cmd: 'echo hi', expect: 'exit0' }], { cwd: dir, timeoutS: 5, clock: () => (t += 250), log: (s) => lines.push(s), treeSha: 'tree123', layer: 'static' });
+  const r = await runChecks([{ cmd: 'echo hi', expect: 'exit0' }], { cwd: dir, sandbox: unsandboxed, timeoutS: 5, clock: () => (t += 250), log: (s) => lines.push(s), treeSha: 'tree123', layer: 'static' });
   assert.equal(r.runs[0].report.duration_ms, 250); assert.equal(r.runs[0].report.tree_sha, 'tree123'); assert.equal(r.runs[0].report.layer, 'static');
   assert.ok(lines.join('').includes('$ echo hi') && lines.join('').includes('hi'));
 });

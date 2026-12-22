@@ -1,5 +1,6 @@
-// Running programs for the runner itself (git, the task's check commands), and the small tools around that.
-// Provider adapters never use this: they start their processes through the Spawner they are given.
+// Running programs for the runner (git, the task's check commands), and the small tools around that. Git runs on this
+// machine as it is; a check command is started through the spawner that runner/checks.ts is given. Provider adapters
+// never use this: they start their processes through the Spawner they are given.
 import { spawn } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import type { Spawner } from './adapters/types.ts';
@@ -19,7 +20,11 @@ export function gitEnv(extra: Record<string, string> = {}): Record<string, strin
 const EXIT_GRACE_MS = 1000;
 
 export interface ExecResult { code: number | null; signal: string | null; stdout: string; stderr: string; timedOut: boolean; error?: string }
-export interface ExecOptions { cwd?: string; env?: Record<string, string>; timeoutMs?: number; input?: string; signal?: AbortSignal; maxBytes?: number }
+export interface ExecOptions {
+  cwd?: string; env?: Record<string, string>; timeoutMs?: number; input?: string; signal?: AbortSignal; maxBytes?: number;
+  /** Starts the program in place of node's own spawn. `env` is then the whole environment: nothing of the runner's is added. */
+  spawn?: Spawner;
+}
 
 /**
  * Runs a program and collects its output (the end of it when it is long). Never rejects: a program that could not start
@@ -31,7 +36,8 @@ export function exec(command: string, args: string[], o: ExecOptions = {}): Prom
     let child: ChildProcess;
     try {
       // A new process group, so a timeout can stop the whole tree a shell started.
-      child = spawn(command, args, { cwd: o.cwd, env: { ...process.env, ...o.env }, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+      const env = o.spawn ? { ...o.env } : { ...process.env, ...o.env };
+      child = (o.spawn ?? spawn)(command, args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     } catch (e) { resolve({ code: null, signal: null, stdout: '', stderr: '', timedOut: false, error: (e as Error).message }); return; }
     let stdout = '', stderr = '', timedOut = false, error: string | undefined, done = false;
     const keep = (s: string, add: Buffer) => { const t = s + add.toString('utf8'); return t.length > max ? t.slice(t.length - max) : t; };

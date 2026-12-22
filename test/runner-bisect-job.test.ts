@@ -19,7 +19,7 @@ function setup(t: { after(fn: () => void): void }) {
   const remote = makeRemote(); const root = tempDir('vibmngr-bisect-home-');
   t.after(() => { remote.close(); rmSync(root, { recursive: true, force: true }); });
   const ctl = new AbortController();
-  const env: JobEnv = { home: new RunnerHome(root), adapters: registryOf([fakeAdapter]), defaultAdapter: 'fake', secrets: {}, emit: () => {}, log: () => {}, signal: ctl.signal, now: Date.now };
+  const env: JobEnv = { home: new RunnerHome(root), adapters: registryOf([fakeAdapter]), defaultAdapter: 'fake', secrets: {}, emit: () => {}, log: () => {}, signal: ctl.signal, now: Date.now, sandbox: { available: () => false, allowUnsandboxed: true } };
   const project = (repo_url: string = remote.remote) => ({ id: 'p1', key: 'N', name: 'Project', repo_url, main_branch: 'main' });
   /** green (v is ok), then T-1 (adds a file), then T-2 (breaks v). */
   const line = () => {

@@ -149,8 +149,9 @@ test('a Claude Code task commits in its worktree under both sandboxes and is mer
   assert.equal(sh(remote.remote, 'show', 'refs/heads/main:built.txt'), 'built by the stand-in');
 
   const [build, review, ...moreRuns] = claude.runs();
-  const [buildArgs, reviewArgs, ...moreCalls] = calls();
-  assert.ok(build && review && buildArgs && reviewArgs && !moreRuns.length && !moreCalls.length, 'one process for the build, one for the review');
+  const [buildArgs, checkArgs, reviewArgs, ...moreCalls] = calls();
+  assert.ok(build && review && buildArgs && checkArgs && reviewArgs && !moreRuns.length && !moreCalls.length, 'one process for the build, one for the check, one for the review');
+  assert.deepEqual(writableBinds(checkArgs), [worktree], 'the check changes its worktree only');
   assert.deepEqual([build.role, review.role], ['build', 'review']);
 
   // The build: both sandboxes open the worktree and what a commit writes to.

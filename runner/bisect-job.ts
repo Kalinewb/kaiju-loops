@@ -9,6 +9,7 @@ import { runChecks } from './checks.ts';
 import { ensureClone, safeName } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import type { JobEnv } from './jobs.ts';
+import { checkSandbox } from './run-sandbox.ts';
 import type { BisectJobResult, BisectPayload } from '../shared/runner-api.ts';
 
 const SHA = /^[0-9a-f]{7,64}$/;
@@ -31,13 +32,14 @@ export async function runBisectJob(env: JobEnv, p: BisectPayload): Promise<Bisec
     env.log(`${(e as Error).message}\n`);
     return notRun('The project\'s repository could not be reached, so nothing was looked at.');
   }
+  const sandbox = checkSandbox(env);
   const r = await bisectAndRevert({
     repo,
     mainBranch: ref.main_branch,
     green: p.green,
     red: p.red,
     merged: p.merged.map((m) => ({ taskId: m.task_id, from: m.from, sha: m.sha })),
-    suite: async (dir) => (await runChecks(p.checks, { cwd: dir, timeoutS: p.timeout_s, layer: 'full', signal: env.signal, log: env.log })).result,
+    suite: async (dir) => (await runChecks(p.checks, { cwd: dir, sandbox, timeoutS: p.timeout_s, layer: 'full', signal: env.signal, log: env.log })).result,
     workDir,
     log: env.log,
     signal: env.signal,
