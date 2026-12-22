@@ -4,6 +4,8 @@
 // Pure: no I/O. Times and counts arrive already formatted by the caller ("01:22", 3), so this file never reads a clock.
 import type { Words } from './api.ts';
 import { JOIN_CODE_MINUTES } from './machines.ts';
+import { boardColumnName } from './board.ts';
+import { STUCK_STAGES } from './stuck.ts';
 
 /** What a template may read. Plain texts use only the names and figures marked (plain) in each code's comment. */
 export type WordParams = Record<string, string | number | boolean | undefined>;
@@ -48,8 +50,10 @@ const TASK_PLACE: Record<string, string> = {
   triage: 'an idea being shaped', ready: 'in Ready', building: 'in Building', tests: 'in Tests', review: 'in Review', merging: 'in Review',
   merged: 'in Merged', held: 'on hold', dropped: 'dropped',
 };
-/** The working stages the stuck detector names, said as the Now board's columns say them (merging is shown in Review). */
-const STUCK_STAGE_PLAIN: Record<string, string> = { building: 'building', tests: 'tests', review: 'review', merging: 'review' };
+/** A working stage said as the Now board's column says it; any other stage is 'one stage'. */
+function stuckStagePlain(stage: string): string {
+  return (STUCK_STAGES as readonly string[]).includes(stage) ? (boardColumnName(stage) ?? 'one stage').toLowerCase() : 'one stage';
+}
 /** Why a finished change waits for the owner's OK, by the kind of approval the project asked for: [technical, plain, after "because"]. */
 const OK_REASON: Record<string, [string, string]> = {
   every_change: ['the project asks for an OK on every change', 'you asked to approve every change'],
@@ -784,7 +788,7 @@ const T = {
   // tech: stage, hours.  plain: stage (by the Now board's column names), hours (whole, floored).
   stuck_long_stage: {
     tech: (p) => `stuck: ${count(p.hours) === undefined ? 'many' : Math.max(0, Math.floor(count(p.hours)!))} h in ${text(p.stage, 'unknown stage')}`,
-    plain: (p) => `Stuck: it has been in ${Object.hasOwn(STUCK_STAGE_PLAIN, text(p.stage, '')) ? STUCK_STAGE_PLAIN[text(p.stage, '')] : 'one stage'} for ${count(p.hours) === undefined ? 'hours' : plural(Math.max(0, Math.floor(count(p.hours)!)), 'hour', 'hours')}.`,
+    plain: (p) => `Stuck: it has been in ${stuckStagePlain(text(p.stage, ''))} for ${count(p.hours) === undefined ? 'hours' : plural(Math.max(0, Math.floor(count(p.hours)!)), 'hour', 'hours')}.`,
   },
 } satisfies Record<string, Template>;
 

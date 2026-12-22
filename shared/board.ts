@@ -38,6 +38,13 @@ const COLUMN_OF: Record<Stage, ColumnKey | null> = {
   triage: null, ready: 'ready', building: 'building', tests: 'tests', review: 'review', merging: 'review', merged: 'merged', held: null, dropped: null,
 };
 
+/** The name of the board column a stage is shown in, or null for a stage that is not on the board (or not a stage). */
+export function boardColumnName(stage: string): string | null {
+  if (!Object.hasOwn(COLUMN_OF, stage)) return null;
+  const key = COLUMN_OF[stage as Stage];
+  return key === null ? null : COLUMNS.find((c) => c.key === key)?.name ?? null;
+}
+
 /** All five columns, empty ones included. A merged card counts only if it merged at or after `startOfDay`. */
 export function boardColumns(cards: readonly BoardCard[], startOfDay: number): BoardColumn[] {
   const shown = cards.filter((c) => c.stage !== 'merged' || (c.mergedAt !== undefined && c.mergedAt >= startOfDay));
