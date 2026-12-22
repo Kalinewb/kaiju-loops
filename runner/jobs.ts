@@ -18,13 +18,14 @@ import { runDeployJob } from './deploy-job.ts';
 import { mergeAttempt } from './merge.ts';
 import { serial } from './process.ts';
 import { spawnerForRun } from './run-sandbox.ts';
-import { SandboxError } from './sandbox.ts';
+import type { RunSandbox } from './run-sandbox.ts';
+import { SandboxError, spawnerWithStatus } from './sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { layersToRun } from '../shared/check-layers.ts';
 import { checkGuard } from '../shared/guard.ts';
 import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
 import type {
-  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, LeadPayload, RoleJobResult, RolePayload, RunnerEvent,
+  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, LeadPayload, RoleJobResult, RolePayload, RunnerEvent, StartPayload,
 } from '../shared/runner-api.ts';
 
 /** What a job may use. The runner builds one per job. */
@@ -62,6 +63,7 @@ export const REVIEW_SCHEMA = {
 
 const PRODUCT_MANAGER = 'You are the product manager of a software project. You may read the files of your working folder, which holds the main line of the project, but you change nothing and run nothing. Answer only with the data that was asked for.';
 const LEAD = 'You are the lead of a software project. You may read the files of your working folder, which holds the main line of the project, but you change nothing and run nothing. Answer only with the data that was asked for.';
+const QUESTION_AGENT = 'You help a person work out what they want to build, before any code exists. Ask short, plain questions about what they want to build. Never write code, and never assume there is a repository or any files: your working folder is empty. Answer only with the data that was asked for.';
 const ENGINEER = 'You are an engineer on a software project. Make the change the task asks for in the files of your working folder, keep it small, and commit it with git. Do not touch anything outside the task. If you cannot go on without an answer from the owner, say so as "needs_you" and stop.';
 const REVIEWER = 'You are the reviewer of one change. Read the task and the diff. A finding is "blocking" only when the change is wrong, unsafe or does not do what the task says; everything else is "follow_up". Answer with the verdict as data.';
 
@@ -121,12 +123,13 @@ function reportRun(env: JobEnv, role: ModelRunRole, kind: string | null, r: Role
 
 /**
  * Has the provider do one piece of work inside the sandbox, and reports the run. When the run may not start on this
- * machine, nothing is started, and the result says why as a failure of the machine.
+ * machine, nothing is started, and the result says why as a failure of the machine. `open` makes the sandbox; the default
+ * one is for a git checkout.
  */
-async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter, work: Work): Promise<RoleResult> {
+async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter, work: Work, open: (run: RunSandbox) => ReturnType<typeof spawnerForRun> = spawnerForRun): Promise<RoleResult> {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vibmngr-run-')));
   try {
-    const { spawn, status } = await spawnerForRun({
+    const { spawn, status } = await open({
       cwd: work.cwd, access: work.access, secretFiles: env.secretFiles ?? [],
       signIn: signInFor(adapter.kind, env.sandbox?.home ?? homedir(), scratch), options: env.sandbox,
     });
@@ -299,19 +302,32 @@ async function withCheckout<T>(env: JobEnv, ref: ProjectRef, work: (dir: string)
 }
 
 /**
- * The product manager's triage of one task: reads the main line, with no network and no way to change anything, and answers as
- * data. It works with a provider that cannot edit: the prompt holds what it needs, and a checkout is there for those that read.
- * The answer is returned as it came; the server checks it.
+ * The sandbox of a run in a plain folder, which is no git checkout: the folder and the one around it (an adapter may write
+ * its settings file there) are read-only. As in spawnerForRun, the provider's process has the network to reach its model.
  */
-export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload): Promise<RoleJobResult> {
-  const lead = p.role_name === 'lead';
-  const who = lead ? 'lead' : 'product manager';
-  const chosen = pick(env, p.role);
-  if (typeof chosen === 'string') return { outcome: 'env_failed', detail: chosen };
-  const res = await withCheckout(env, project(p), (dir) => runRole(env, lead ? 'lead' : 'pm', chosen.adapter, {
-    cwd: dir, system: systemText(lead ? LEAD : PRODUCT_MANAGER, p.instructions), prompt: p.prompt, model: chosen.model, effort: p.role.effort,
-    access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: p.schema }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
-  }));
+async function openPlainFolder({ cwd, access, secretFiles, signIn, options = {} }: RunSandbox): ReturnType<typeof spawnerForRun> {
+  return spawnerWithStatus({ ...access, writable: [], network: true }, {
+    ...options,
+    extraReadonly: [dirname(cwd), cwd, ...(options.extraReadonly ?? [])],
+    extraSecrets: [...secretFiles, ...(options.extraSecrets ?? [])],
+    placed: [...signIn, ...(options.placed ?? [])],
+  });
+}
+
+/**
+ * An empty folder under the runner's own folder, for a role that has no repository. It is removed when `work` ends, however
+ * it ends. Not the system's temporary folder: the sandbox gives each run a private one.
+ */
+async function withEmptyFolder<T>(env: JobEnv, work: (dir: string) => Promise<T>): Promise<T> {
+  const own = join(env.home.root, 'talks', randomUUID());
+  try {
+    mkdirSync(join(own, 'work'), { recursive: true });
+    return await work(realpathSync(join(own, 'work')));
+  } finally { rmSync(own, { recursive: true, force: true }); }
+}
+
+/** What a role job reports for how its run ended. `who` names the role in the sentences. */
+function roleResult(res: RoleResult, who: string): RoleJobResult {
   if (res.state === 'limit') return { outcome: 'limit', limit: limitOf(res), detail: res.limit?.tech };
   if (res.state === 'env_failed') return { outcome: 'env_failed', detail: res.text.slice(0, 1000) || undefined };
   // Stopped (the owner, or this runner closing): nothing was answered, and it is not the answer's fault.
@@ -319,6 +335,28 @@ export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload): Pro
   if (res.state !== 'ok') return { outcome: 'error', detail: `The ${who}'s run ended in "${res.state}". ${res.text.slice(0, 500)}`.trim() };
   if (res.structured === undefined) return { outcome: 'error', detail: `The ${who} did not answer with the data that was asked for.` };
   return { outcome: 'ok', answer: res.structured };
+}
+
+/**
+ * The work of a role that changes nothing: it has no network for its tools and no way to change anything, and it answers as
+ * data. It works with a provider that cannot edit: the prompt holds what it needs. The product manager and the lead read a
+ * checkout of the main line; the question agent has no repository and runs in an empty folder. The answer is returned as it
+ * came; the server checks it.
+ */
+export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload | StartPayload): Promise<RoleJobResult> {
+  const chosen = pick(env, p.role);
+  if (typeof chosen === 'string') return { outcome: 'env_failed', detail: chosen };
+  const work = (cwd: string, system: string): Work => ({
+    cwd, system, prompt: p.prompt, model: chosen.model, effort: p.role.effort,
+    access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: p.schema }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
+  });
+  if (p.role_name === 'start') {
+    // Its cost is kept as the product manager's: the start questions are that role's work.
+    return roleResult(await withEmptyFolder(env, (dir) => runRole(env, 'pm', chosen.adapter, work(dir, QUESTION_AGENT), openPlainFolder)), 'question agent');
+  }
+  const lead = p.role_name === 'lead';
+  const res = await withCheckout(env, project(p), (dir) => runRole(env, lead ? 'lead' : 'pm', chosen.adapter, work(dir, systemText(lead ? LEAD : PRODUCT_MANAGER, p.instructions))));
+  return roleResult(res, lead ? 'lead' : 'product manager');
 }
 
 /** Does the job. Throws only when the runner itself failed (the caller reports that as the job failing, not as the change failing). */
