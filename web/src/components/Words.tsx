@@ -20,3 +20,8 @@ export function Words(p: Wording | { t: Wording }) {
     </span>
   );
 }
+
+/** One sentence, or both wordings: the sentence alone, with no button, when the two say the same. */
+export function Said({ tech, plain }: Pick<Wording, 'tech' | 'plain'>) {
+  return tech === plain ? <>{plain}</> : <Words tech={tech} plain={plain} />;
+}

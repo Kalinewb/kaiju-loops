@@ -11,8 +11,7 @@ import { SampleNote } from '../../components/SampleNote.tsx';
 import { Words } from '../../components/Words.tsx';
 import { recorded } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
-import { toast } from '../../lib/toast.ts';
-import { offerUndo, undoChange } from '../../lib/undo.ts';
+import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { Page } from '../Page.tsx';
 import { Machines } from './Machines.tsx';
 import { Providers } from './Providers.tsx';
@@ -21,15 +20,13 @@ const STAGE: Record<LoopEntry['stage'], string> = { prototype: 'Prototype', deve
 
 const canStart = (l: LoopEntry) => l.setup_state === 'ready' && !!l.machine && (l.state === 'setting_up' || l.state === 'stopped');
 
-/** One change: sent through `recorded`, so the connection, the sign-in and every list follow. A refusal is shown in the server's words. */
+/** One change: sent through `recorded`, so the connection, the sign-in and every list follow. A refusal is shown in the server's words, in both wordings. */
 async function change(method: string, path: string, body: unknown, saying: string | ((reply: LoopEntry | undefined) => string), setBusy: (b: boolean) => void) {
   setBusy(true);
   try {
     const { reply, changeId } = await recorded<LoopEntry | undefined>(method, path, body);
-    const said = typeof saying === 'function' ? saying(reply) : saying;
-    if (changeId) offerUndo(said, () => undoChange(changeId));
-    else toast(said);
-  } catch (x) { toast((x as Error).message, { tone: 'bad' }); }
+    tellChange(changeId, typeof saying === 'function' ? saying(reply) : saying);
+  } catch (x) { tellRefusal(x); }
   finally { setBusy(false); }
 }
 

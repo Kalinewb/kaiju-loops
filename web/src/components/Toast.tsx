@@ -1,5 +1,6 @@
 // The messages, with Undo. UX: no confirmation dialogs, do it and offer Undo (Flow). On a phone they sit above the bottom bar.
 import { dismiss, holdToast, releaseToast, useToasts } from '../lib/toast.ts';
+import { Said } from './Words.tsx';
 
 export { toast } from '../lib/toast.ts';
 
@@ -12,7 +13,7 @@ export function ToastHost() {
           onPointerEnter={() => holdToast(t.id, 'pointer')} onPointerLeave={() => releaseToast(t.id, 'pointer')}
           onFocus={() => holdToast(t.id, 'focus')} onBlur={(e) => { if (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget as Node)) releaseToast(t.id, 'focus'); }}
           className={`enter-toast pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-ui border-2 py-1 pl-4 pr-1 ${t.tone === 'bad' ? 'border-bad bg-bads text-bad' : 'border-line bg-panel text-fg'}`}>
-          <span className="min-w-0 flex-1 py-2 [overflow-wrap:anywhere]">{t.text}</span>
+          <span className="min-w-0 flex-1 py-2 [overflow-wrap:anywhere]">{t.words ? <Said {...t.words} /> : t.text}</span>
           {t.action && <button type="button" className="min-h-target shrink-0 rounded-ui px-3 font-semibold text-acc underline" onClick={async () => { dismiss(t.id); await t.action!.run(); }}>{t.action.label}</button>}
           <button type="button" className="flex min-h-target min-w-target shrink-0 items-center justify-center rounded-ui text-lg text-mut hover:text-fg" aria-label="Dismiss" onClick={() => dismiss(t.id)}>×</button>
         </div>

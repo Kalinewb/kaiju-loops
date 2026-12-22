@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Me, PrefsPatch } from '../../../shared/api.ts';
 import { api, recorded } from './api.ts';
-import { toast } from './toast.ts';
+import { tellRefusal } from './tell.ts';
 
 let me: Me | null = null;
 const subs = new Set<() => void>();
@@ -23,7 +23,7 @@ export async function patchPrefsRecorded(patch: PrefsPatch): Promise<{ saved: bo
   if (!before) return { saved: false };
   setMe({ ...before, ...patch });
   try { const { reply, changeId } = await recorded<Me>('PATCH', '/me/prefs', patch); setMe(reply); return { saved: true, changeId }; }
-  catch (x) { setMe(before); toast(`Not saved. ${(x as Error).message}`, { tone: 'bad' }); return { saved: false }; }
+  catch (x) { setMe(before); tellRefusal(x, 'Not saved.'); return { saved: false }; }
 }
 
 /** The same, for callers that only need to know whether it was saved. */
@@ -32,5 +32,5 @@ export async function patchPrefs(patch: PrefsPatch): Promise<boolean> {
   if (!before) return false;
   setMe({ ...before, ...patch });
   try { setMe(await api.patchPrefs(patch)); return true; }
-  catch (x) { setMe(before); toast(`Not saved. ${(x as Error).message}`, { tone: 'bad' }); return false; }
+  catch (x) { setMe(before); tellRefusal(x, 'Not saved.'); return false; }
 }

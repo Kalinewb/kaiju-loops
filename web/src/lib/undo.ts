@@ -1,6 +1,6 @@
 // No confirmation dialogs: a change is made at once and a message offers Undo (UX: Flow). The Undo steps are made by
 // whoever made the change, so each one restores exactly what it changed.
-import { ApiError, req } from './api.ts';
+import { ApiError, bothWords, req } from './api.ts';
 import { toast } from './toast.ts';
 
 /** Says what changed and offers Undo for ten seconds. A failed Undo says why and, when trying again could work, offers that. */
@@ -10,7 +10,8 @@ export function offerUndo(text: string, undo: () => Promise<unknown>, done = 'Un
     catch (x) {
       // A lost connection or a server fault may pass, so those can be tried again. A refusal would only be refused again.
       const retry = x instanceof ApiError && (x.status === 0 || x.status >= 500);
-      toast(`Could not undo. ${(x as Error).message}`, { tone: 'bad', action: retry ? { label: 'Try again', run } : undefined });
+      const { plain, tech } = bothWords(x);
+      toast({ plain: `Could not undo. ${plain}`, tech: `Could not undo. ${tech}` }, { tone: 'bad', action: retry ? { label: 'Try again', run } : undefined });
     }
   };
   return toast(text, { action: { label: 'Undo', run } });

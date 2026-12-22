@@ -1,8 +1,12 @@
 // The messages at the bottom of the screen (Toast.tsx draws them). Lifted from Kaiju Planner's toast.tsx: a message can
 // carry an action such as Undo, it closes by itself, and its clock waits while the pointer or the keyboard is on it.
 import { useSyncExternalStore } from 'react';
+import type { Words } from '../../../shared/api.ts';
 
-export interface ToastItem { id: number; text: string; action?: { label: string; run: () => void | Promise<void> }; tone: 'ok' | 'bad' }
+/** The two wordings of one sentence. */
+type Both = Pick<Words, 'plain' | 'tech'>;
+/** `text` is the plain sentence. `words` is there only when the technical wording differs from it. */
+export interface ToastItem { id: number; text: string; words?: Both; action?: { label: string; run: () => void | Promise<void> }; tone: 'ok' | 'bad' }
 let items: ToastItem[] = []; let seq = 0; const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 const subscribe = (cb: () => void) => { subs.add(cb); return () => { subs.delete(cb); }; };
@@ -20,9 +24,11 @@ export function holdToast(id: number, by: Hold = 'pointer') { clocks.get(id)?.he
 export function releaseToast(id: number, by: Hold = 'pointer') { const c = clocks.get(id); if (c?.held.delete(by) && !c.held.size) start(id); }
 
 /** A message with an optional action such as Undo. An error stays until it is closed, unless `ms` says otherwise. */
-export function toast(text: string, opts: { action?: ToastItem['action']; tone?: 'ok' | 'bad'; ms?: number } = {}) {
+export function toast(said: string | Both, opts: { action?: ToastItem['action']; tone?: 'ok' | 'bad'; ms?: number } = {}) {
   const id = ++seq;
-  items = [...items, { id, text, action: opts.action, tone: opts.tone ?? 'ok' }]; emit();
+  const text = typeof said === 'string' ? said : said.plain;
+  const words = typeof said === 'string' || said.tech === said.plain ? undefined : said;
+  items = [...items, { id, text, words, action: opts.action, tone: opts.tone ?? 'ok' }]; emit();
   const ms = opts.ms ?? (opts.tone === 'bad' ? undefined : opts.action ? 10000 : 4000);
   if (ms !== undefined) { clocks.set(id, { left: ms, since: 0, held: new Set() }); start(id); }
   return id;

@@ -10,8 +10,8 @@ import { recorded } from '../../lib/api.ts';
 import { useRedrawAt } from '../../lib/reset-timer.ts';
 import { useResource } from '../../lib/resource.ts';
 import { useSetupView } from '../../lib/setup-view.ts';
+import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
-import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { SettingsForm } from '../../setup/SettingsForm.tsx';
 import { Wizard } from '../../setup/Wizard.tsx';
 
@@ -60,13 +60,11 @@ export function LoopSettings({ project }: { project: string }) {
   const change = async (what: SettingsChange): Promise<boolean> => {
     try {
       const { changeId } = await recorded('PATCH', path, what);
-      const text = SAID[Object.keys(what)[0]] ?? 'Changed the loop.';
-      if (changeId) offerUndo(text, () => undoChange(changeId));
-      else toast('Nothing was changed.');
+      tellChange(changeId, SAID[Object.keys(what)[0]] ?? 'Changed the loop.', 'Nothing was changed.');
       settings.reload();
       return true;
     } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
+      tellRefusal(x);
       return false;
     }
   };

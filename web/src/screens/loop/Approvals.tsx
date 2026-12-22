@@ -7,8 +7,7 @@ import type { ApprovalKind } from '../../../../shared/approvals.ts';
 import { LoadState } from '../../components/LoadState.tsx';
 import { recorded } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
-import { toast } from '../../lib/toast.ts';
-import { offerUndo, undoChange } from '../../lib/undo.ts';
+import { tellChange, tellRefusal } from '../../lib/tell.ts';
 
 const LABELS: Record<ApprovalKind, string> = {
   every_change: 'Every change',
@@ -46,11 +45,10 @@ export function Approvals({ project }: { project: string }) {
     queue.current = queue.current.then(async () => {
       try {
         const { changeId } = await recorded('PATCH', path, { approvals });
-        if (changeId) offerUndo('Changed what waits for your OK.', () => undoChange(changeId));
-        else toast('Nothing was changed.');
+        tellChange(changeId, 'Changed what waits for your OK.', 'Nothing was changed.');
       } catch (x) {
         newest.current = null;
-        toast((x as Error).message, { tone: 'bad' });
+        tellRefusal(x);
       }
       pending.current--;
       setSaves(pending.current);

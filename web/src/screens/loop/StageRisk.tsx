@@ -11,9 +11,8 @@ import { SelectCard } from '../../components/SelectCard.tsx';
 import { recorded } from '../../lib/api.ts';
 import { useNarrow } from '../../lib/narrow.ts';
 import { useResource } from '../../lib/resource.ts';
-import { toast } from '../../lib/toast.ts';
+import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { cx } from '../../lib/ui.ts';
-import { offerUndo, undoChange } from '../../lib/undo.ts';
 
 // The same question, names and help lines as the setup page.
 const FIELD = SETUP.project.fields.find((f) => f.key === 'stage')!;
@@ -67,12 +66,11 @@ export function StageRisk({ project }: { project: string }) {
     queue.current = queue.current.then(async () => {
       try {
         const { changeId } = await recorded('PATCH', `/projects/${encodeURIComponent(project)}`, { stage });
-        if (changeId) offerUndo('Changed how careful the loop is.', () => undoChange(changeId));
-        else toast('Nothing was changed.');
+        tellChange(changeId, 'Changed how careful the loop is.', 'Nothing was changed.');
       } catch (x) {
         // A later choice that is still on its way stays shown.
         if (pending.current === 1) newest.current = null;
-        toast((x as Error).message, { tone: 'bad' });
+        tellRefusal(x);
       }
       pending.current--;
       setSaves(pending.current);
