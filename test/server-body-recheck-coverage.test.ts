@@ -117,6 +117,12 @@ const routes = [
     unchanged: 'Engineer 1', changed: 'Renamed',
   },
   {
+    name: 'PATCH /api/machines/:id', method: 'PATCH', path: '/api/machines/m1', body: { name: 'Renamed' }, ok: 200,
+    seed: (s: Server) => { const m = joinMachine(s.db, 'Laptop'); s.db.exec('PRAGMA foreign_keys=OFF'); s.db.prepare('UPDATE machines SET id=? WHERE id=?').run('m1', m.machine_id); s.db.exec('PRAGMA foreign_keys=ON'); },
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM machines'),
+    unchanged: 'Laptop', changed: 'Renamed',
+  },
+  {
     name: 'POST /api/projects/:project/rules', method: 'POST', path: '/api/projects/p1/rules',
     body: { personId: 'e1', labelTech: 'tech', labelPlain: 'Third rule' }, ok: 201,
     seed: seedRules,

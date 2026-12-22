@@ -2,11 +2,17 @@
 // The join code writes no undo line: it expires by itself after 10 minutes and works once, so there is nothing to put back.
 // Only the code's hash is stored (createJoinCode). Full tokens and the owner alone may make one (server/auth.ts, OWNER_ONLY).
 import type { Hono } from 'hono';
-import type { JoinCodeAnswer, MachineEntry, MachineState, MachinesAnswer } from '../../shared/machines.ts';
+import type { JoinCodeAnswer, MachineEntry, MachineSettings, MachineState, MachinesAnswer } from '../../shared/machines.ts';
 import { words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { createJoinCode } from '../engine/machines.ts';
 import type { Env } from '../http/guard.ts';
+import { jsonObject } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
+import { record, registerUndoable } from '../changes.ts';
+import type { Row as ChangeRow } from '../changes.ts';
+import { transaction } from '../db.ts';
+import type { DatabaseSync } from 'node:sqlite';
 
 interface Row { id: string; name: string; state: MachineState; cores: number | null; mem_mb: number | null; last_seen_at: number | null }
 
@@ -23,6 +29,23 @@ const SAFE_ADDRESS = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/;
 
 /** True only for a host name or IP address (or bracketed IPv6) with an optional port; a newline, even a trailing one, is refused. */
 export function isSafeAddress(host: string): boolean { return SAFE_ADDRESS.test(host); }
+
+const readMachine = (db: DatabaseSync, id: string): ChangeRow | null => {
+  const row = db.prepare('SELECT name, engineer_slots, test_slots FROM machines WHERE id=?').get(id) as ChangeRow | undefined;
+  return row ? { ...row } : null;
+};
+
+// A machine is never deleted by an Undo: writing back a machine that is gone is refused.
+registerUndoable('machines', {
+  topic: 'loops',
+  read: readMachine,
+  write(db, id, row) {
+    if (row === null || !readMachine(db, id)) throw refusal(409, 'restore_need_gone');
+    db.prepare('UPDATE machines SET name=?, engineer_slots=?, test_slots=? WHERE id=?').run(row.name as string, row.engineer_slots as number, row.test_slots as number, id);
+  },
+});
+
+const isSlot = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 16;
 
 export function machineRoutes(app: Hono<Env>, ctx: EngineContext): void {
   const { db } = ctx;
@@ -54,5 +77,41 @@ export function machineRoutes(app: Hono<Env>, ctx: EngineContext): void {
       note: words('machine_join_note').plain,
     };
     return c.json(answer, 201);
+  });
+
+  app.patch('/api/machines/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = await jsonObject(c);
+    if (!readMachine(db, id)) throw refusal(404, 'refusal_machine_gone');
+    const keys = ['name', 'engineer_slots', 'test_slots'].filter((k) => k in body);
+    if (!keys.length) throw refusal(400, 'machine_change_empty');
+    const given: Record<string, string | number> = {};
+    if ('name' in body) {
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!name) throw refusal(400, 'machine_name_empty');
+      if ([...name].length > 60) throw refusal(400, 'machine_name_long');
+      given.name = name;
+    }
+    for (const k of ['engineer_slots', 'test_slots']) {
+      if (!(k in body)) continue;
+      if (!isSlot(body[k])) throw refusal(400, 'machine_slots_invalid');
+      given[k] = body[k];
+    }
+    const { answer, changeId } = transaction(db, () => {
+      const before = readMachine(db, id);
+      if (!before) throw refusal(404, 'refusal_machine_gone');
+      const next = { ...before, ...given };
+      const view = (r: ChangeRow): MachineSettings => ({ id, name: r.name as string, engineerSlots: r.engineer_slots as number, testSlots: r.test_slots as number });
+      if (['name', 'engineer_slots', 'test_slots'].every((k) => next[k] === before[k])) return { answer: view(before), changeId: null };
+      db.prepare('UPDATE machines SET name=?, engineer_slots=?, test_slots=? WHERE id=?').run(next.name as string, next.engineer_slots as number, next.test_slots as number, id);
+      const after = readMachine(db, id);
+      const changeId = record(db, { actor: c.get('actor'), via: c.get('via'), table: 'machines', rowId: id, before, after });
+      return { answer: view(after as ChangeRow), changeId };
+    });
+    if (changeId) {
+      ctx.publish({ topic: 'loops' });
+      c.header('X-Change-Id', changeId);
+    }
+    return c.json(answer);
   });
 }

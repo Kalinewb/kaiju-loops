@@ -30,3 +30,6 @@ export interface JoinCodeAnswer {
   /** What to do with it, in plain words. */
   note: string;
 }
+
+/** What PATCH /api/machines/:id answers: the machine's name and slots as stored now. */
+export interface MachineSettings { id: string; name: string; engineerSlots: number; testSlots: number }

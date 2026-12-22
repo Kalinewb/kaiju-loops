@@ -41,6 +41,7 @@ const LEVELS: Record<string, TokenScope> = {
   'POST /api/loops/:project/stop': 'operate',
   'POST /api/projects/:project/people': 'operate',
   'PATCH /api/people/:id': 'operate',
+  'PATCH /api/machines/:id': 'operate',
   'POST /api/goals': 'operate',
   'PATCH /api/goals/:id': 'operate',
   'POST /api/goals/:id/move': 'operate',
