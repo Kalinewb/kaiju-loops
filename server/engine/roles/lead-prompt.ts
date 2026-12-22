@@ -4,6 +4,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { words } from '../../../shared/words.ts';
 import { SETTABLE } from './lead.ts';
+import { DEFAULT_STUCK_LIMITS, detectStuck, type StuckAttempt } from '../../../shared/stuck.ts';
 
 const SHOWN_TASKS = 100;
 
@@ -34,6 +35,14 @@ export function buildLeadPrompt(db: DatabaseSync, projectId: string, now = Date.
     const a = lastFail.get(id) as { n: number; fail_code: string; fail_plain: string | null } | undefined;
     return a ? { code: a.fail_code, why: a.fail_plain || words(a.fail_code).plain, attempt: a.n } : null;
   };
+  // Stuck: the pure rule of shared/stuck.ts over the task's attempts, with the default limits.
+  const attemptsOf = db.prepare('SELECT n, outcome, counted, fail_code FROM attempts WHERE task_id=? ORDER BY n');
+  const stuckOf = (t: TaskLine) => {
+    const attempts: StuckAttempt[] = (attemptsOf.all(t.id) as { n: number; outcome: string | null; counted: number; fail_code: string | null }[])
+      .map((a) => ({ n: a.n, outcome: a.outcome, counted: a.counted === 1, failCode: a.fail_code }));
+    const v = detectStuck({ now, stage: t.stage, stageSince: t.stage_since, attempts }, DEFAULT_STUCK_LIMITS);
+    return v.stuck ? { code: v.code, ...v.params } : null;
+  };
   // Read from the database, not from the shown list: a dependency that was cut still counts.
   const stateOf = db.prepare('SELECT stage FROM tasks WHERE id=?');
   const blockedDeps = (ids: string[]) => ids.filter((d) => {
@@ -51,7 +60,7 @@ export function buildLeadPrompt(db: DatabaseSync, projectId: string, now = Date.
     return {
     id: t.id, title: t.title, stage: t.stage, in_stage_minutes: minutes(t.stage_since), waiting: waitingOf(t.id), priority: t.priority, model_tier: t.model_tier, effort: t.effort,
     allow_test_edits: t.allow_test_edits === 1, waits_for: waitsFor,
-    last_failure: lastFailureOf(t.id), blocked_deps: blockedDeps(waitsFor),
+    last_failure: lastFailureOf(t.id), stuck: stuckOf(t), blocked_deps: blockedDeps(waitsFor),
     };
   });
 
@@ -65,6 +74,7 @@ export function buildLeadPrompt(db: DatabaseSync, projectId: string, now = Date.
     '- deps is the full list of task ids the task waits for. A list that makes a circle is refused.',
     '- waiting is what a task is blocked on now, and for how many minutes. Do not put a blocked task above work that can run.',
     '- last_failure is why the latest failed attempt of a task failed and which attempt it was, or null. blocked_deps are the tasks it waits for that are themselves blocked now. A task whose dependencies are blocked cannot run before them, so do not put it above work that can run.',
+    '- stuck is set when a task failed the same way several times in a row (times, fail), or has stayed hours in one working stage (stage, hours); otherwise it is null. For a stuck task, think about a stronger model_tier or a higher effort, or about putting other work first, and say why.',
     '- Stage, checks, files, attempts, assignee and risk are not settable. Anything you send for them is ignored.',
     '',
     `Project: ${JSON.stringify(project.name)}`,
