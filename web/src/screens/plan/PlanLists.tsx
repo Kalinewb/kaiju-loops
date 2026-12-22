@@ -2,9 +2,10 @@
 // in as props; every change is made at once and offers Undo (UX: Flow, no confirmation dialogs). The queue shows a
 // handful with "Show all" (Miller, Chunking), each list is one region (Common Region), a goal shows how far it is
 // (show progress towards an end) and only an idea's "Shape it" is filled (Von Restorff). E-ink has pages instead of
-// scrolling.
-import { useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+// scrolling. A closed goal or a dropped idea takes its button with it, so the keyboard moves to that list's heading
+// (Working Memory: keep the context on screen).
+import { useRef, useState } from 'react';
+import type { FormEvent, ReactNode, RefObject } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import { PRIORITY_LETTER } from '../../../../shared/board.ts';
 import type { Priority } from '../../../../shared/pick.ts';
@@ -47,10 +48,16 @@ export interface PlanListsProps {
 const QUEUE_SHOWN = 8;
 const TONE: Record<Priority, Tone> = { critical: 'bad', high: 'warn', medium: 'acc', low: 'neutral' };
 
-function Region({ title, empty, count, children, after }: { title: string; empty: string; count: number; children: ReactNode; after?: ReactNode }) {
+interface RegionProps {
+  title: string; empty: string; count: number; children: ReactNode; after?: ReactNode;
+  /** To move the keyboard to the heading. It is not a tab stop. */
+  headingRef?: RefObject<HTMLHeadingElement | null>;
+}
+
+function Region({ title, empty, count, children, after, headingRef }: RegionProps) {
   return (
     <section aria-label={title} data-pick={`the ${title} list`} className="box space-y-3 p-4">
-      <h2 className="text-lg">{title}</h2>
+      <h2 ref={headingRef} tabIndex={-1} className="text-lg">{title}</h2>
       {count === 0 ? <p className="text-mut">{empty}</p> : children}
       {after}
     </section>
@@ -98,14 +105,18 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, 
   const [all, setAll] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [chosen, setChosen] = useState<Record<string, string>>({});
+  const goalsHeading = useRef<HTMLHeadingElement>(null);
+  const ideasHeading = useRef<HTMLHeadingElement>(null);
   const say = (w: Words) => (simple ? w.plain : <span className="mono">{w.tech}</span>);
 
-  const change = (job: () => Promise<Changed>) => once(async () => {
+  // `focus`: where the keyboard goes once the server has made a change that removes the pressed button's row.
+  const change = (job: () => Promise<Changed>, focus?: RefObject<HTMLHeadingElement | null>) => once(async () => {
     try {
       const { changeId, note } = await job();
       const text = simple ? note.plain : note.tech;
       if (changeId) offerUndo(text, () => onUndo(changeId));
       else toast(text);
+      focus?.current?.focus();
     } catch (x) {
       toast((x as Error).message, { tone: 'bad' });
     }
@@ -113,7 +124,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, 
 
   return (
     <div className="space-y-4">
-      <Region title="Goals, in order" empty="No goals yet." count={goals.length}
+      <Region title="Goals, in order" empty="No goals yet." count={goals.length} headingRef={goalsHeading}
         after={onAddGoal && <AddGoal onAddGoal={onAddGoal} onUndo={onUndo} />}>
         <Paged items={goals.map((g, i) => ({ g, i }))} pageSize={5} label="Goals">
           {({ g, i }) => (
@@ -127,8 +138,8 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, 
               <Button disabled={busy || i === 0} aria-label={`Move up: ${g.title}`} onClick={() => change(() => onMove(g.id, 'up'))}>Move up</Button>
               <Button disabled={busy || i === goals.length - 1} aria-label={`Move down: ${g.title}`} onClick={() => change(() => onMove(g.id, 'down'))}>Move down</Button>
               {onRename && <Button aria-label={`Rename: ${g.title}`} aria-expanded={renaming === g.id} onClick={() => setRenaming(g.id)}>Rename</Button>}
-              {onClose && <Button disabled={busy} aria-label={`Mark done: ${g.title}`} onClick={() => change(() => onClose(g.id, 'done'))}>Mark done</Button>}
-              {onClose && <Button disabled={busy} aria-label={`Drop: ${g.title}`} onClick={() => change(() => onClose(g.id, 'dropped'))}>Drop goal</Button>}
+              {onClose && <Button disabled={busy} aria-label={`Mark done: ${g.title}`} onClick={() => change(() => onClose(g.id, 'done'), goalsHeading)}>Mark done</Button>}
+              {onClose && <Button disabled={busy} aria-label={`Drop: ${g.title}`} onClick={() => change(() => onClose(g.id, 'dropped'), goalsHeading)}>Drop goal</Button>}
               {onRename && renaming === g.id && (
                 <RenameGoal key={g.id} goalId={g.id} title={g.title} onRename={onRename} onUndo={onUndo} onClose={() => setRenaming((r) => (r === g.id ? null : r))} />
               )}
@@ -156,7 +167,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, 
         )}
       </Region>
 
-      <Region title="Ideas" empty="No ideas yet. Use “+ Idea” to add one." count={ideas.length}>
+      <Region title="Ideas" empty="No ideas yet. Use “+ Idea” to add one." count={ideas.length} headingRef={ideasHeading}>
         <Paged items={ideas} pageSize={4} label="Ideas">
           {(idea) => {
             const ask = !idea.projectId && projects.length > 1;
@@ -180,7 +191,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, 
                       </Field>
                     )}
                     <Button variant="filled" disabled={busy} onClick={() => change(() => onShape(idea.id, ask ? project : undefined))}>Shape it</Button>
-                    <Button disabled={busy} onClick={() => change(() => onDrop(idea.id))}>Drop</Button>
+                    <Button disabled={busy} onClick={() => change(() => onDrop(idea.id), ideasHeading)}>Drop</Button>
                   </>
                 )}
               </div>
