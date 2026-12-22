@@ -866,6 +866,11 @@ const T = {
     tech: (p) => `stuck: ${count(p.hours) === undefined ? 'many' : Math.max(0, Math.floor(count(p.hours)!))} h in ${text(p.stage, 'unknown stage')}`,
     plain: (p) => `Stuck: it has been in ${stuckStagePlain(text(p.stage, ''))} for ${count(p.hours) === undefined ? 'hours' : plural(Math.max(0, Math.floor(count(p.hours)!)), 'hour', 'hours')}.`,
   },
+  // ---------- start talk refusals (server/engine/roles/start.ts) ----------
+  // tech: none.  plain: none. Nothing the model wrote is ever put in.
+  start_unreadable: { tech: () => 'start talk answer refused: not an object with exactly the asked questions or summary', plain: () => 'The answer about your idea could not be read.' },
+  start_questions: { tech: () => 'start talk answer refused: questions are missing, more than 3, or not one line each', plain: () => 'The questions about your idea were missing, too many or badly written, so they were not used.' },
+  start_summary: { tech: () => 'start talk answer refused: the summary is missing or incomplete', plain: () => 'The summary of your idea was missing or incomplete, so it was not used.' },
 } satisfies Record<string, Template>;
 
 export type WordCode = keyof typeof T;
