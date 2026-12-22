@@ -47,7 +47,7 @@ for (const c of CASES) {
     const board = await s.call('GET', `/api/now?since=${T0 - 600 * MIN}`);
     assert.equal(board.status, 200, JSON.stringify(board.json));
     const card = (board.json as NowAnswer).cards.find((x) => x.id === 'N-1');
-    if (c.stage === 'held' && !card) return; // a held task is not on the board; its detail is the one place that says it
+    if (c.stage === 'held') { assert.equal(card, undefined, 'a held task is not on the board; its detail is the one place that says it'); return; }
     assert.ok(card, 'N-1 has a card on Now');
     assert.deepEqual(status, card.status);
   });
@@ -66,5 +66,5 @@ test('waiting_pm on a task in triage (where the engine records it): the card and
   assert.ok(status.plain.length > 0 && status.tech.length > 0);
   const board = await s.call('GET', `/api/now?since=${T0 - 600 * MIN}`);
   const card = (board.json as NowAnswer).cards.find((x) => x.id === 'N-1');
-  if (card) assert.deepEqual(status, card.status);
+  assert.equal(card, undefined, 'a task in triage has no card on Now; its detail says why it waits');
 });
