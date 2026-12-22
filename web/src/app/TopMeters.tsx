@@ -5,16 +5,30 @@ import { resetLine } from '../../../shared/meter-reset.ts';
 import { Meter } from '../components/Meter.tsx';
 import { useResource } from '../lib/resource.ts';
 
+// Under the meters, one calm sentence when the week is used up. The polite live region is always drawn (empty until then),
+// so a screen reader announces the sentence when its text appears. The reset text comes from the same helper as the meters.
+export function usedUpSentence(usedPct: number, resetsAt: number | null, now: number): string {
+  if (!(usedPct >= 100)) return '';
+  const reset = resetLine(resetsAt, now);
+  return reset ? `The week is used up. Work starts again ${reset.replace(/^resets /, '')}.` : 'The week is used up.';
+}
+
 export function TopMeters() {
   const { data } = useResource<MetersAnswer>('/api/meters', ['events', 'loops']);
   const week = data?.week ?? null;
   const five = data?.fiveHour ?? null;
-  if (!week && !five) return null;
   const now = Date.now();
   return (
-    <div data-pick="the usage meters" aria-label="Usage" className="flex flex-wrap items-center gap-x-4 gap-y-1">
-      {week && <Meter label="Week" value={week.usedPct} note={resetLine(week.resetsAt, now) ?? undefined} />}
-      {five && <Meter label="5-hour" value={five.usedPct} note={resetLine(five.resetsAt, now) ?? undefined} />}
+    <div className="flex flex-col">
+      {(week || five) && (
+        <div data-pick="the usage meters" aria-label="Usage" className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {week && <Meter label="Week" value={week.usedPct} note={resetLine(week.resetsAt, now) ?? undefined} />}
+          {five && <Meter label="5-hour" value={five.usedPct} note={resetLine(five.resetsAt, now) ?? undefined} />}
+        </div>
+      )}
+      <p aria-live="polite" data-pick="the week used-up sentence" className="text-xs text-mut">
+        {week ? usedUpSentence(week.usedPct, week.resetsAt, now) : ''}
+      </p>
     </div>
   );
 }
