@@ -153,8 +153,8 @@ test('Feedback without readable choices says so, offers a retry, and keeps "A ta
   assert.match(m.view(), /The list of tasks could not be read\./);
   assert.ok(byText(m.box, 'button', 'Try again'));
   await choose(find(m.box, (n) => n.nodeName === 'INPUT' && n.parentNode?.textContent === 'A task I pick'));
-  assert.deepEqual(options(m), ['No tasks yet']);
-  assert.ok(disabled(select(m, 'Task')));
+  assert.deepEqual(options(m), []);
+  assert.ok(!select(m, 'Task'), 'no list was read, so there is no select');
   await choose(find(m.box, (n) => n.nodeName === 'INPUT' && props(n)?.value === 'bad'));
   assert.ok(disabled(byText(m.box, 'button', 'Send')!));
   assert.match(m.view(), /There is no list to pick a task from\. Try again, or choose something else above\./);

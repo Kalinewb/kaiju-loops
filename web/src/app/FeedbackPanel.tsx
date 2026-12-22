@@ -1,6 +1,6 @@
 // "Feedback": send what is good or bad, and about what. UX: few choices, words never colour alone; no fake success while
 // the server cannot take it yet.
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
 import { SelectCard } from '../components/SelectCard.tsx';
@@ -30,6 +30,18 @@ const outcome = (reply: unknown, verdict: Verdict) => {
 /** A task as the owner reads it: the title in Simple mode, the task id before the title in Advanced. */
 const taskLabel = (task: ChoiceTask, advanced: boolean) => (advanced ? `${task.id} · ${task.title}` : task.title);
 
+/** "Try again" under the list that could not be read. It says when it leaves the page while it has the keyboard. */
+function TryAgain({ onPress, onLost }: { onPress: () => void; onLost: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const lost = useRef(onLost);
+  // A layout effect's cleanup runs while the button is still on the page, so the keyboard can still be seen on it.
+  useLayoutEffect(() => {
+    const own = button.current;
+    return () => { if (document.activeElement === own) lost.current(); };
+  }, []);
+  return <Button ref={button} variant="plain" onClick={onPress}>Try again</Button>;
+}
+
 export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   const { data: choices, error, refreshing, reload } = useResource<FeedbackChoices>(CHOICES_URL, ['tasks', 'plan']);
   const advanced = useMode() === 'advanced';
@@ -52,10 +64,17 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   const aboutRadio = useRef<HTMLInputElement>(null);
   // "Try again" leaves the page while the list is read, so the keyboard goes to the chosen subject first.
   const retry = () => { aboutRadio.current?.focus(); reload(); };
+  // The list is also read again by itself. If "Try again" had the keyboard then, it goes to the chosen subject too.
+  const lostKeyboard = useRef(false);
+  useLayoutEffect(() => {
+    if (!lostKeyboard.current) return;
+    lostKeyboard.current = false;
+    aboutRadio.current?.focus();
+  });
   const unread = loading ? <p className="pl-8 text-mut" role="status">Loading the tasks</p> : (
     <div className="space-y-1 pl-8">
       <p className="text-mut" role="alert">The list of tasks could not be read.</p>
-      <Button variant="plain" onClick={retry}>Try again</Button>
+      <TryAgain onPress={retry} onLost={() => { lostKeyboard.current = true; }} />
     </div>
   );
 
@@ -147,13 +166,13 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
                 {about === 'last' && (choices ? <p className="pl-8 text-mut">{choices.last ? taskLabel(choices.last, advanced) : 'Nothing has merged yet.'}</p> : unread)}
                 <label className="flex min-h-target items-center gap-3"><input type="radio" ref={about === 'task' ? aboutRadio : undefined} name={aboutName} checked={about === 'task'} onChange={() => setAbout('task')} />A task I pick</label>
                 {about === 'task' && !choices && unread}
-                {about === 'task' && !loading && (choices?.tasks.length ? (
+                {about === 'task' && choices && (choices.tasks.length ? (
                   <select aria-label="Task" value={taskId} onChange={(e) => setTaskId(e.target.value)} className="ml-8 w-auto max-w-full">
                     <option value="">Pick a task</option>
                     {choices.tasks.map((task) => <option key={task.id} value={task.id}>{taskLabel(task, advanced)}</option>)}
                   </select>
                 ) : <select aria-label="Task" disabled className="ml-8 w-auto"><option>No tasks yet</option></select>)}
-                <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'screen'} onChange={() => setAbout('screen')} />Something on the screen</label>
+                <label className="flex min-h-target items-center gap-3"><input type="radio" ref={about === 'screen' ? aboutRadio : undefined} name={aboutName} checked={about === 'screen'} onChange={() => setAbout('screen')} />Something on the screen</label>
               </>
             )}
             {about === 'screen' && (
