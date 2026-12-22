@@ -14,6 +14,7 @@ import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
 import { AddPerson } from './AddPerson.tsx';
 import { Approvals } from './Approvals.tsx';
+import { Checks } from './Checks.tsx';
 import { Areas } from './Areas.tsx';
 import type { AreaRow } from './Areas.tsx';
 import { LoopSettings } from './LoopSettings.tsx';
@@ -131,6 +132,7 @@ export function LoopScreen() {
           onSave={(body) => saveRule(editing?.id ?? null, body)} onClose={() => setForm(null)} />
       )}
       <Approvals project={project} />
+      <Checks project={project} />
       {(areas.error || !areas.data) && <LoadState error={areas.error} onRetry={areas.reload} />}
       {areas.data && <Areas rows={areas.data.areas} onRemove={removeArea} onAdd={addArea} />}
       {(people.error || !people.data) && <LoadState error={people.error} onRetry={people.reload} />}
