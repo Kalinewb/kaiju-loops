@@ -199,6 +199,17 @@ function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]
   return taken;
 }
 
+type RampLoop = { engineers_max: number; goal: string; started_at: number | null };
+const loopRamp = (ctx: EngineContext, loop: RampLoop) =>
+  rampEngineers({ max: loop.engineers_max, since: loop.started_at, now: ctx.now(), full: loop.goal === 'full' || loop.goal === 'fast' || loop.started_at === null });
+/**
+ * How many engineers a loop may have at work now: its own count, the machine's slots and, for a loop that has just started, the
+ * ramp (shared/ramp.ts: one more every few minutes). A loop with no stored start (started before schema 8), and the goals
+ * 'full' and 'fast', keep their whole count. Builds, triage, splits and the lead all measure against this one limit.
+ */
+const engineerLimit = (ctx: EngineContext, loop: RampLoop, machine: MachineRow): number =>
+  Math.min(loop.engineers_max, machine.engineer_slots, loopRamp(ctx, loop).allowed);
+
 /**
  * Gives the lead of a running loop on this machine its job when it is due (lead-job.ts), as a job that takes an engineer slot.
  * Not while the project's engineers are all busy, or while the lead's provider is held by a usage limit or by the pace (the
@@ -206,14 +217,14 @@ function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]
  */
 function takeLead(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max FROM loops l JOIN projects p ON p.id = l.project_id
-    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number }[];
+  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     if (!leadDue(db, loop.project_id, ctx.now())) continue;
     const kind = personOfTemplate(db, loop.project_id, 'lead').role.provider_kind;
     if (holds.some((h) => h.provider === kind) || paceHold(ctx, loop.project_id, kind)) continue;
     const building = busyEngineers(db, loop.project_id, held, 'lead');
-    if (building >= Math.min(loop.engineers_max, machine.engineer_slots)) continue;
+    if (building >= engineerLimit(ctx, loop, machine)) continue;
     const job = startLeadJob(ctx, ob, loop.project_id, machine.id);
     if (job) return job;
   }
@@ -227,14 +238,14 @@ function takeLead(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: Pr
  */
 function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max FROM loops l JOIN projects p ON p.id = l.project_id
-    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number }[];
+  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     if (openTriageJobs(db, loop.project_id) > 0) continue;
     const kind = pmPerson(db, loop.project_id).role.provider_kind;
     if (holds.some((h) => h.provider === kind) || paceHold(ctx, loop.project_id, kind)) continue;
     const building = busyEngineers(db, loop.project_id, held, 'triage');
-    if (building >= Math.min(loop.engineers_max, machine.engineer_slots)) continue;
+    if (building >= engineerLimit(ctx, loop, machine)) continue;
     const task = nextTriageTask(db, loop.project_id, ctx.now());
     const job = task && startTriageJob(ctx, ob, task, machine.id);
     if (job) return job;
@@ -249,14 +260,14 @@ function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: 
  */
 function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max FROM loops l JOIN projects p ON p.id = l.project_id
-    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number }[];
+  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     if (openSplitJobs(db, loop.project_id) > 0) continue;
     const kind = pmPerson(db, loop.project_id).role.provider_kind;
     if (holds.some((h) => h.provider === kind) || paceHold(ctx, loop.project_id, kind)) continue;
     const building = busyEngineers(db, loop.project_id, held, 'split');
-    if (building >= Math.min(loop.engineers_max, machine.engineer_slots)) continue;
+    if (building >= engineerLimit(ctx, loop, machine)) continue;
     const task = nextSplitTask(db, loop.project_id, ctx.now());
     const job = task && startSplitJob(ctx, ob, task, machine.id);
     if (job) return job;
@@ -309,7 +320,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     }
     // A loop that has just started adds engineers one at a time (shared/ramp.ts). A loop with no stored start (started before
     // schema 8), and the goals 'full' and 'fast', keep their whole count.
-    const ramp = rampEngineers({ max: loop.engineers_max, since: loop.started_at, now: ctx.now(), full: loop.goal === 'full' || loop.goal === 'fast' || loop.started_at === null });
+    const ramp = loopRamp(ctx, loop);
     if (building >= ramp.allowed && ramp.allowed < max) {
       for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'ramp_growing', params: { allowed: ramp.allowed, max: loop.engineers_max, step: RAMP_STEP_MIN, next: timeOfDay(ramp.nextAt!) } } }, ctx.now());
       continue;
