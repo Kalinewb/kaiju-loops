@@ -1,7 +1,7 @@
 // Loops, "Where the loops run.": the machines, what each runs, and "Add a machine", which makes the one line to paste on
 // the new computer. The line is shown on the page (no dialog) with Copy. Adding a machine is one command (loop.ceo);
 // the page shows only what the person needs and accepts what a browser can do (Jakob's Law, Postel's Law).
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SLOT_MAX, SLOT_REFUSAL_CODE, isSlotCount } from '../../../../shared/machines.ts';
 import type { JoinCodeAnswer, MachineEntry, MachinesAnswer } from '../../../../shared/machines.ts';
 import { Button } from '../../components/Button.tsx';
@@ -85,13 +85,26 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
   const [tests, setTests] = useState(String(m.testSlots));
   const [saving, setSaving] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // Keyboard place: opening goes to the name, closing goes back to Change, a refusal goes to its line.
+  const nameRef = useRef<HTMLInputElement>(null);
+  const changeRef = useRef<HTMLButtonElement>(null);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  const wasOpen = useRef(false);
+  const [refused, setRefused] = useState(0);
+  useEffect(() => {
+    if (open) nameRef.current?.focus();
+    else if (wasOpen.current) changeRef.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
+  useEffect(() => { if (refused > 0) alertRef.current?.focus(); }, [refused]);
+  const refuse = (text: string) => { setRefusal(text); setRefused((n) => n + 1); };
 
   function openForm() { setName(m.name); setTasks(String(m.engineerSlots)); setTests(String(m.testSlots)); setRefusal(null); setOpen(true); }
   const num = (v: string) => (v.trim() === '' ? NaN : Number(v));
 
   async function save() {
-    if (!isSlotCount(num(tasks))) { setRefusal(words(SLOT_REFUSAL_CODE.engineer_slots).plain); return; }
-    if (!isSlotCount(num(tests))) { setRefusal(words(SLOT_REFUSAL_CODE.test_slots).plain); return; }
+    if (!isSlotCount(num(tasks))) { refuse(words(SLOT_REFUSAL_CODE.engineer_slots).plain); return; }
+    if (!isSlotCount(num(tests))) { refuse(words(SLOT_REFUSAL_CODE.test_slots).plain); return; }
     const body: Record<string, string | number> = {};
     const trimmed = name.trim();
     if (trimmed !== m.name) body.name = trimmed;
@@ -105,7 +118,7 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
       if (changeId) offerUndo(`${trimmed || m.name} saved.`, () => undoChange(changeId));
       else toast('Nothing was changed.');
       reload();
-    } catch (x) { setRefusal((x as Error).message); }
+    } catch (x) { refuse((x as Error).message); }
     finally { setSaving(false); }
   }
 
@@ -116,12 +129,12 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
       {m.detail && <p className="text-mut">{m.detail}</p>}
       <p className="text-mut">{m.runs.length ? `Runs ${m.runs.join(', ')}` : 'Runs no project yet.'}</p>
       <p className="text-mut">{`Up to ${plural(m.engineerSlots, 'task')} and ${plural(m.testSlots, 'test run')} at once.`}</p>
-      {!open && <div><Button aria-label={`Change ${m.name}`} onClick={openForm}>Change</Button></div>}
+      {!open && <div><Button ref={changeRef} aria-label={`Change ${m.name}`} onClick={openForm}>Change</Button></div>}
       {open && (
         <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <div>
             <label htmlFor={`machine-name-${m.id}`}>Name</label>
-            <input id={`machine-name-${m.id}`} type="text" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} className={field} />
+            <input ref={nameRef} id={`machine-name-${m.id}`} type="text" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} className={field} />
           </div>
           <div>
             <label htmlFor={`machine-tasks-${m.id}`}>Tasks at once</label>
@@ -131,7 +144,7 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
             <label htmlFor={`machine-tests-${m.id}`}>Test runs at once</label>
             <input id={`machine-tests-${m.id}`} type="number" min={0} max={SLOT_MAX} value={tests} onChange={(e) => setTests(e.target.value)} className={field} />
           </div>
-          {refusal && <p role="alert" className="text-bad">{refusal}</p>}
+          {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad">{refusal}</p>}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="filled" disabled={saving} onClick={(e) => { e.preventDefault(); void save(); }}>Save</Button>
             <Button onClick={() => { setOpen(false); setRefusal(null); }}>Cancel</Button>
