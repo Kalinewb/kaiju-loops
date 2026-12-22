@@ -17,6 +17,7 @@ import type { Assignee } from './assign.ts';
 import { takeBisect } from './bisect-job.ts';
 import { busyEngineers } from './busy.ts';
 import { endLostBatches, takeBatch } from './batch-job.ts';
+import { takeDeploy } from './deploy-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { providerHolds, showsHold as showsLimitHold, taskHold } from './hold.ts';
 import type { Hold, ProviderHold } from './hold.ts';
@@ -322,12 +323,12 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     if (!machine) return null;
     endLostBatches(ctx);
     const engineerFree = req.free_engineer_slots > 0 && leasedCount(db, machineId, ['build', 'review', 'role']) < machine.engineer_slots;
-    const testFree = req.free_test_slots > 0 && leasedCount(db, machineId, ['checks', 'batch', 'bisect']) < machine.test_slots;
+    const testFree = req.free_test_slots > 0 && leasedCount(db, machineId, ['checks', 'batch', 'bisect', 'deploy']) < machine.test_slots;
     let job: JobRow | null = takeQueued(ctx, ob, machineId, ['merge']);
     if (!job && testFree) {
       job = takeQueued(ctx, ob, machineId, ['checks']);
       // The whole suite on the main line waits for the tests of tasks: it is offered only when no checks job is queued.
-      if (!job && !queuedChecks(ctx.db, machineId)) job = takeBisect(ctx, ob, machine) ?? takeBatch(ctx, ob, machine);
+      if (!job && !queuedChecks(ctx.db, machineId)) job = takeBisect(ctx, ob, machine) ?? takeBatch(ctx, ob, machine) ?? takeDeploy(ctx, ob, machine);
     }
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());

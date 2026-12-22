@@ -147,7 +147,7 @@ export class Runner {
 
   private free() {
     const used = (kinds: string[]) => [...this.active.values()].filter((a) => kinds.includes(a.kind)).length;
-    return { free_engineer_slots: Math.max(0, this.config.engineerSlots - used(['build', 'review', 'role'])), free_test_slots: Math.max(0, this.config.testSlots - used(['checks', 'batch', 'bisect'])) };
+    return { free_engineer_slots: Math.max(0, this.config.engineerSlots - used(['build', 'review', 'role'])), free_test_slots: Math.max(0, this.config.testSlots - used(['checks', 'batch', 'bisect', 'deploy'])) };
   }
 
   /** Asks for one job and starts it. Returns the job's promise, or null when there was nothing (or no room). */
