@@ -488,24 +488,26 @@ const T = {
 
   // ---------- the red main line (projects.red) ----------
   // tech: since, failing, checks, repair.  plain: project, since, failing, repair. repair is 'merged' when a repair
-  // merged during the run that found the failure, so no new one is being built.
+  // merged that the run which found the failure did not test, and 'none' when no repair is open or waiting for that
+  // test; without it one is being built.
   red_main_prototype: {
     tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · stage prototype: work continues`,
     plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. Work goes on, because this project is only a prototype.`,
   },
   red_main_development: {
-    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · only Critical and repair tasks run${p.repair === 'merged' ? ' · a repair merged during the run, the next run decides' : ''}`,
-    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}.${count(p.failing) === undefined ? '' : ` ${plural(count(p.failing)!, 'check fails', 'checks fail')}.`} Only Critical tasks run until it works again; ${p.repair === 'merged' ? 'a repair has just been merged and the next test run checks it' : 'a repair is being built'}.`,
+    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · only Critical and repair tasks run${p.repair === 'merged' ? ' · a repair merged during the run, the next run decides' : p.repair === 'none' ? ' · no open repair task' : ''}`,
+    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}.${count(p.failing) === undefined ? '' : ` ${plural(count(p.failing)!, 'check fails', 'checks fail')}.`} Only Critical tasks run until it works again; ${p.repair === 'merged' ? 'a repair has just been merged and the next test run checks it' : p.repair === 'none' ? 'no repair is being built yet' : 'a repair is being built'}.`,
   },
   red_main_maintained: {
     tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · new tasks wait except Critical and repair tasks · changes already being built may merge · the culprit is reverted if it can be found`,
     plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. New tasks wait, except Critical ones and repairs. Changes already being built can still be merged. The change that broke it is looked for, and taken out when it can be found.`,
   },
 
-  // Behind "Why?" on the red line. tech: minutes, other.  plain: minutes, otherTitle.
+  // Behind "Why?" on the red line. tech: minutes, other.  plain: minutes, otherTitle, stage. A maintained project gets
+  // no repair task from the test run, so with none it says what happens instead.
   red_main_why: {
     tech: (p) => `red for ${lastedTech(p.minutes) || 'an unknown time'} · ${p.other ? `repair ${text(p.other, '')}` : 'no open repair task'}`,
-    plain: (p) => `The tests on the main line have been failing${forPlain(p)}. ${p.otherTitle ? `The task "${text(p.otherTitle, '')}" is there to repair it.` : 'There is no task to repair it yet.'}`,
+    plain: (p) => `The tests on the main line have been failing${forPlain(p)}. ${p.otherTitle ? `The task "${text(p.otherTitle, '')}" is there to repair it.` : p.stage === 'maintained' ? 'The change that broke it is looked for, and taken out when it can be found.' : 'There is no task to repair it yet.'}`,
   },
 
   // ---------- why a loop is in its state (loops.state_reason) ----------

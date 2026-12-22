@@ -100,15 +100,39 @@ export function startBatch(db: DatabaseSync, projectId: string, sha: string, now
 }
 
 /**
+ * The red line of a project as things stand now, or null when it is not red or has no red run on record. The failing
+ * commands come from its newest red run. In development it also says where the repair is: being built while one is
+ * open; merged when one merged that the run did not test; otherwise there is none. What applyBatchResult stores is
+ * this, at the moment of the run; a repair that merges or is dropped later changes what it says.
+ */
+export function redMainWords(db: DatabaseSync, projectId: string): (Words & { code: string }) | null {
+  const project = projectRow(db, projectId);
+  if (!project || project.red_since === null) return null;
+  const run = db.prepare("SELECT sha, started_at, failures FROM batches WHERE project_id=? AND result='red' ORDER BY ended_at DESC, started_at DESC LIMIT 1").get(projectId) as
+    { sha: string; started_at: number; failures: string } | undefined;
+  if (!run) return null;
+  const failures = JSON.parse(run.failures) as BatchFailure[];
+  const repair = project.stage !== 'development' || openRepair(db, projectId) ? undefined : mergedRepair(db, projectId, run) ? 'merged' : 'none';
+  return words(`red_main_${project.stage}`, { project: project.name, since: timeOfDay(project.red_since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; '), repair });
+}
+
+const openRepair = (db: DatabaseSync, projectId: string) =>
+  db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND kind='repair' AND stage NOT IN ('merged','dropped')").get(projectId) !== undefined;
+
+/** A repair merged while this run was going, or after it: it is not in the commit the run tested. */
+const mergedRepair = (db: DatabaseSync, projectId: string, run: { sha: string; started_at: number }) =>
+  db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND kind='repair' AND stage='merged' AND merged_at >= ? AND merged_sha IS NOT ?")
+    .get(projectId, run.started_at, run.sha) !== undefined;
+
+/**
  * The one repair task for a red main line, unless one is still open or one merged during the run. Its checks are what
  * failed, so it is ready. When it makes none it says why.
  */
 function createRepair(db: DatabaseSync, project: ProjectRow, batch: BatchRow, failures: BatchFailure[], now: number): { id: string } | { skipped: 'open' | 'merged_during_run' } {
-  if (db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND kind='repair' AND stage NOT IN ('merged','dropped')").get(project.id)) return { skipped: 'open' };
+  if (openRepair(db, project.id)) return { skipped: 'open' };
   // A repair merged while this run was going is not in the commit it tested: its red may already be fixed, and the
   // next run, which includes the repair, decides. One defect, one task.
-  if (db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND kind='repair' AND stage='merged' AND merged_at >= ? AND merged_sha IS NOT ?")
-    .get(project.id, batch.started_at, batch.sha)) return { skipped: 'merged_during_run' };
+  if (mergedRepair(db, project.id, batch)) return { skipped: 'merged_during_run' };
   const batchId = batch.id;
   const checks: CheckSpec[] = [...new Map(failures.map((f) => [f.cmd, { cmd: f.cmd, expect: f.expect && parseExpect(f.expect) ? f.expect : 'exit0' }])).values()];
   const { seq } = db.prepare('SELECT coalesce(max(seq), 0) + 1 AS seq FROM tasks WHERE project_id=?').get(project.id) as { seq: number };
@@ -163,9 +187,11 @@ export function applyBatchResult(db: DatabaseSync, batchId: string, outcome: Bat
     const repair = project.stage === 'development' ? createRepair(db, project, batch, failures, now) : undefined;
     const repairTaskId = repair && 'id' in repair ? repair.id : undefined;
     const skipped = repair && 'skipped' in repair ? repair.skipped : undefined;
-    const text = words(`red_main_${project.stage}`, { project: project.name, since: timeOfDay(since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; '), repair: skipped === 'merged_during_run' ? 'merged' : undefined });
-    db.prepare("UPDATE projects SET red_since=?, red_code=?, red_tech=?, red_plain=?, red_plain_by='template' WHERE id=?")
-      .run(since, text.code, text.tech, text.plain, project.id);
+    db.prepare('UPDATE projects SET red_since=? WHERE id=?').run(since, project.id);
+    // Never null: the project is red and this run is on record.
+    const text = redMainWords(db, project.id)!;
+    db.prepare("UPDATE projects SET red_code=?, red_tech=?, red_plain=?, red_plain_by='template' WHERE id=?")
+      .run(text.code, text.tech, text.plain, project.id);
     const eventText = skipped === 'merged_during_run' ? batchWords('red_repair_merged') : skipped === 'open' ? batchWords('red_repair_open') : text;
     systemEvent(db, { at: now, projectId: project.id, taskId: repairTaskId ?? null, kind: 'red', text: eventText, data: { ...data, failing: failures.length } });
     return { outcome: 'red', ...(repairTaskId ? { repairTaskId } : {}) };

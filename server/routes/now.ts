@@ -15,6 +15,7 @@ import { detectStuck } from '../../shared/stuck.ts';
 import type { StuckLimits } from '../../shared/stuck.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
+import { redMainWords } from '../engine/batch.ts';
 import { localTime } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { checkDurations, median, queuedChecks } from '../engine/queue.ts';
@@ -203,16 +204,20 @@ function card(t: TaskRow, now: number, ahead = 0, stuck: Words | null = null): B
 }
 
 function redLines(db: DatabaseSync, now: number, project: string | null = null): RedMain[] {
-  const rows = db.prepare(`SELECT p.name, p.stage, p.red_since, p.red_code, p.red_tech, p.red_plain, r.id AS repair_id, r.title AS repair_title
+  const rows = db.prepare(`SELECT p.id, p.name, p.stage, p.red_since, p.red_code, p.red_tech, p.red_plain, r.id AS repair_id, r.title AS repair_title
     FROM projects p LEFT JOIN tasks r ON r.id=(SELECT id FROM tasks WHERE project_id=p.id AND kind='repair' AND stage NOT IN ('merged','dropped') ORDER BY created_at DESC, seq DESC LIMIT 1)
     WHERE p.red_since IS NOT NULL AND (? IS NULL OR p.id=?) ORDER BY p.red_since, p.key`).all(project, project) as unknown as {
-    name: string; stage: ProjectStage; red_since: number; red_code: string | null; red_tech: string | null; red_plain: string | null; repair_id: string | null; repair_title: string | null;
+    id: string; name: string; stage: ProjectStage; red_since: number; red_code: string | null; red_tech: string | null; red_plain: string | null; repair_id: string | null; repair_title: string | null;
   }[];
-  return rows.map((p) => ({
-    projectName: p.name,
-    status: recorded(p.red_code, p.red_tech, p.red_plain) ?? say(`red_main_${p.stage}`, { project: p.name }),
-    why: say('red_main_why', { minutes: minutesSince(p.red_since, now), other: p.repair_id ?? undefined, otherTitle: p.repair_title ?? undefined }),
-  }));
+  return rows.map((p) => {
+    // Worded from what is true now: the recorded text is as old as the last run. It stands when no red run is on record.
+    const live = redMainWords(db, p.id);
+    return {
+      projectName: p.name,
+      status: live ? { tech: live.tech, plain: live.plain } : recorded(p.red_code, p.red_tech, p.red_plain) ?? say(`red_main_${p.stage}`, { project: p.name }),
+      why: say('red_main_why', { minutes: minutesSince(p.red_since, now), stage: p.stage, other: p.repair_id ?? undefined, otherTitle: p.repair_title ?? undefined }),
+    };
+  });
 }
 
 /** How many tasks are in this wait, with the cause of the one that has waited longest, one whose computer answers first. */
