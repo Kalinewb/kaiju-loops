@@ -37,6 +37,7 @@ export function RedLine({ red }: { red: readonly RedMain[] }) {
 export function Figures({ figures }: { figures: NowFigures }) {
   const say = useSay();
   return (
+    <div className="space-y-2">
     <ul aria-label="Figures" className="box grid gap-3 p-3 grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))]">
       {nowFigures(figures).map((f) => (
         <li key={f.label} className="min-w-0 [overflow-wrap:anywhere]">
@@ -45,6 +46,8 @@ export function Figures({ figures }: { figures: NowFigures }) {
         </li>
       ))}
     </ul>
+    {figures.note && <p className="text-sm text-mut [overflow-wrap:anywhere]">{say(figures.note)}</p>}
+    </div>
   );
 }
 

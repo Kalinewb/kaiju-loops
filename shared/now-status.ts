@@ -22,6 +22,8 @@ export interface NowFigures {
   tests: Waiting;
   slot: Waiting;
   mergedToday: number;
+  /** Why so many wait for the tests. Left out when there is nothing to explain. */
+  note?: Words;
 }
 
 export interface TeamMove {
@@ -62,4 +64,20 @@ export const newestFirst = (moves: readonly TeamMove[]): TeamMove[] => [...moves
 export function moveTime(at: number, startOfDay: number): string {
   const time = timeOfDay(at);
   return at >= startOfDay ? time : `${dayMonth(at)} ${time}`;
+}
+
+/** "one test run takes about 43 minutes and only one runs at a time". Insights says the same, so it is one place. */
+export function testRunLine(minutes: number, slots: number): string {
+  const long = minutes === 1 ? 'about 1 minute' : `about ${minutes} minutes`;
+  return `one test run takes ${long} and only ${slots === 1 ? 'one runs' : `${slots} run`} at a time`;
+}
+
+/** The note under the figures. Null when fewer than two wait, no test slot exists or there is no history to tell from. */
+export function testWaitNote(o: { minutes: number | null; slots: number; waiting: number; samples: number; machine: string }): (Words & { code: 'tests_wait_note' }) | null {
+  if (o.waiting < 2 || o.slots < 1 || o.minutes === null) return null;
+  return {
+    code: 'tests_wait_note',
+    tech: `test queue on ${o.machine}: ${o.waiting} queued, median run ${o.minutes} min over ${o.samples} runs, test_slots ${o.slots}`,
+    plain: `Why so many wait: ${testRunLine(o.minutes, o.slots)}.`,
+  };
 }

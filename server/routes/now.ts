@@ -6,6 +6,7 @@ import type { Words } from '../../shared/api.ts';
 import type { LoopState } from '../../shared/loops.ts';
 import type { BoardCard } from '../../shared/board.ts';
 import type { NowAnswer, StoppedTask } from '../../shared/now.ts';
+import { testWaitNote } from '../../shared/now-status.ts';
 import type { NowFigures, RedMain, TeamMove, Waiting } from '../../shared/now-status.ts';
 import { compareTasks } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
@@ -15,6 +16,7 @@ import type { StuckLimits } from '../../shared/stuck.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { checkDurations, median, queuedChecks } from '../engine/queue.ts';
 import { loopStuckLimits } from '../engine/stuck-limits.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
@@ -206,13 +208,32 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[]): Words {
 export const atWorkOf = (tasks: TaskRow[]) =>
   tasks.filter((t) => (t.loop_state === 'running' || t.loop_state === 'stopping') && (t.stage === 'building' || t.stage === 'review') && !causeOf(t)).length;
 
-function figures(db: DatabaseSync, tasks: TaskRow[]): NowFigures {
+/** The machine of the projects in scope with the most queued test runs, and what its queue says. */
+function testNote(db: DatabaseSync, project: string | null) {
+  const machines = db.prepare(`SELECT DISTINCT m.id, m.name, m.test_slots FROM machines m JOIN projects p ON p.machine_id=m.id
+    WHERE (? IS NULL OR p.id=?) ORDER BY m.name, m.id`).all(project, project) as { id: string; name: string; test_slots: number }[];
+  let best: { m: (typeof machines)[number]; queued: string[] } | null = null;
+  for (const m of machines) {
+    const queued = queuedChecks(db, m.id).filter((j) => project === null || j.projectId === project).map((j) => j.projectId);
+    if (queued.length && (!best || queued.length > best.queued.length)) best = { m, queued };
+  }
+  if (!best) return null;
+  const durations = [...new Set(best.queued)].flatMap((id) => checkDurations(db, id));
+  const med = median(durations);
+  return testWaitNote({
+    minutes: med === null ? null : Math.max(1, Math.round(med / 60_000)), slots: best.m.test_slots,
+    waiting: best.queued.length, samples: durations.length, machine: best.m.name,
+  });
+}
+
+function figures(db: DatabaseSync, tasks: TaskRow[], project: string | null = null): NowFigures {
   const atWork = atWorkOf(tasks);
   // Loops on one machine share its places.
   const { engineers } = db.prepare(`SELECT coalesce(sum(n), 0) AS engineers FROM (SELECT min(sum(l.engineers_max), m.engineer_slots) AS n
     FROM loops l JOIN projects p ON p.id=l.project_id JOIN machines m ON m.id=p.machine_id WHERE l.state='running' GROUP BY m.id)`).get() as { engineers: number };
+  const note = testNote(db, project);
   return {
-    atWork, engineers,
+    atWork, engineers, ...(note && { note }),
     // With engineers at work only in loops that are stopping, idleWhy says they are stopping.
     idle: atWork && db.prepare("SELECT 1 FROM loops WHERE state='running'").get() ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks),
     tests: waiting(tasks, 'tests', 'waiting_tests'),
@@ -258,7 +279,7 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
     const limits = (id: string) => { let l = limitsOf.get(id); if (!l) limitsOf.set(id, l = loopStuckLimits(db, id)); return l; };
     const answer: NowAnswer = {
       projects: (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n,
-      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id), stuckOf(attempts, t, now, limits(t.project_id)))), red: redLines(db, now, project), figures: figures(db, tasks), moves: moves(db, project),
+      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id), stuckOf(attempts, t, now, limits(t.project_id)))), red: redLines(db, now, project), figures: figures(db, tasks, project), moves: moves(db, project),
     };
     const stopped = stoppedTasks(db, project);
     if (stopped.length) answer.stopped = stopped;
