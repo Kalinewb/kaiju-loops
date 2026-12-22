@@ -21,6 +21,8 @@ export interface TaskDetail extends Pick<BoardCard, 'id' | 'stage' | 'priority' 
   reason: Words;
   /** The id of the newest job of this task, the one GET /api/jobs/:id/log reads; left out when the task has no job yet. */
   logJob?: string;
+  /** Present only when the owner's Start can put the task back in the queue: it is held by the owner's Stop and by nothing else. */
+  canStart?: true;
 }
 
 export interface Step { key: ColumnKey; name: string; state: 'done' | 'current' | 'todo' }

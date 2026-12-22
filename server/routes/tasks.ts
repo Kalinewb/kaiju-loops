@@ -9,6 +9,7 @@ import { isWordCode, words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
+import { stoppedByOwner } from './task-start.ts';
 import { recorded, say, taskStatus } from './now.ts';
 
 export const NO_SUCH_TASK = words('refusal_task_gone').plain;
@@ -67,6 +68,7 @@ export function readTaskDetail(ctx: EngineContext, id: string): TaskDetail | nul
     assigned: t.assignee_owner ? 'owner' : t.assign_mode === 'manual' && t.assignee_person_id ? t.assignee_person_id : 'auto',
     reason,
     ...(logJob && { logJob }),
+    ...(stoppedByOwner(db, id) && { canStart: true as const }),
   };
 }
 

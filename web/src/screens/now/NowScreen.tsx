@@ -131,7 +131,7 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
       {...(data.stage === 'ready' ? { onTop: () => { void top(); } } : {})}
       {...(STOPPABLE.includes(data.stage) ? { onStop: () => { void stop(); } } : {})}
       {...(data.logJob ? { onLog: () => setLogOpen((n) => Math.abs(n) + 1), ...(logOpen > 0 ? { log: <JobLogView key={`${data.logJob}-${logOpen}`} jobId={data.logJob} onClose={() => setLogOpen(0)} /> } : {}) } : {})}
-      {...(data.stage === 'held' ? { onStart: () => { void start(); } } : {})} />
+      {...(data.canStart ? { onStart: () => { void start(); } } : {})} />
   );
 }
 

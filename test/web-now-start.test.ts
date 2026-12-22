@@ -40,7 +40,7 @@ async function open(t: TestContext, o: { mode?: Mode; stage?: Stage; start?: () 
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)));
   let stage: Stage = o.stage ?? 'held';
   m.net.on(`GET /api/now?since=${midnight()}`, () => board);
-  m.net.on('GET /api/tasks/N-1', () => detail({ stage }));
+  m.net.on('GET /api/tasks/N-1', () => detail({ stage, ...(stage === 'held' ? { canStart: true } : {}) }));
   m.net.on('POST /api/tasks/N-1/start', () => {
     if (o.start) return o.start();
     stage = 'ready';
@@ -107,4 +107,18 @@ test('Start is drawn for a held task and for no other stage', async (t) => {
       assert.equal(button(m, 'Start') !== undefined, stage === 'held');
     });
   }
+});
+
+test('a task held for its OK shows no Start', async (t) => {
+  const router = createMemoryRouter([{ path: '*', element: createElement(NowScreen) }], { initialEntries: ['/now'] });
+  const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)));
+  m.net.on(`GET /api/now?since=${midnight()}`, () => board);
+  m.net.on('GET /api/tasks/N-1', () => detail({ stage: 'held', status: w('held for the owner\'s OK', 'Waiting for your OK.') }));
+  await act(async () => setMe({ user: { id: 'u', name: 'O' }, mode: 'simple', setup: 'guided' }));
+  await m.settle();
+  await act(async () => { const { refreshAll } = await import('../web/src/lib/resource.ts'); refreshAll(); });
+  await m.settle();
+  await press(find(m.box, (n) => n.nodeName === 'BUTTON' && n.textContent.includes('Now playing'))!); await m.settle();
+  assert.equal(button(m, 'Start'), undefined);
+  assert.equal(posts(m).length, 0);
 });
