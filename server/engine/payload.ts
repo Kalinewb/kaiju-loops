@@ -62,6 +62,25 @@ export function listedModel(models: string | null | undefined, tier: Tier): stri
   return undefined;
 }
 
+const STRENGTHS: readonly Tier[] = ['small', 'standard', 'strong'];
+
+/**
+ * The listed model to send for a run of this strength; `listedModel`'s exact one first. An 'openai-compat' provider is
+ * asked for a model by name, so when it lists none of this strength the next stronger one is used, else the nearest weaker
+ * one (also for a run the risk rules raised to strong: it has none stronger). Other kinds pick their own model from the
+ * tier, so they get none.
+ */
+export function modelFor(kind: string | null | undefined, models: string | null | undefined, tier: Tier): string | undefined {
+  const exact = listedModel(models, tier);
+  if (exact !== undefined || kind !== 'openai-compat') return exact;
+  const at = STRENGTHS.indexOf(tier);
+  for (const near of [...STRENGTHS.slice(at + 1), ...STRENGTHS.slice(0, at).reverse()]) {
+    const id = listedModel(models, near);
+    if (id !== undefined) return id;
+  }
+  return undefined;
+}
+
 /** Higher goes first in the queues of jobs: repair, then Critical, then the rest by priority. */
 export function jobPriority(t: { kind: string; priority: string }): number {
   if (t.kind === 'repair') return 40;
@@ -128,7 +147,7 @@ const assignee = (db: DatabaseSync, task: TaskRow): PersonRow | undefined => tas
 /** With `strong`, the risk rules ask for the strong tier: a person's own fixed model is used only when it is a strong one. */
 function role(person: PersonRow | undefined, task: TaskRow, tier: Tier, strong = false): RoleInfo {
   const used: Tier = strong ? 'strong' : tier;
-  const listed = listedModel(person?.models, used);
+  const listed = modelFor(person?.kind, person?.models, used);
   const fixed = !strong || person?.model_tier === 'strong' ? person?.model_id : null;
   return { provider_kind: person?.kind ?? null, model: fixed ?? listed ?? null, tier: used, effort: task.effort ?? person?.effort ?? 'medium' };
 }
@@ -151,7 +170,7 @@ function reviewRole(db: DatabaseSync, task: TaskRow, tier: Tier, strong: boolean
   }
   const used: Tier = strong ? 'strong' : reviewer.model_tier;
   const fixed = !strong || reviewer.model_tier === 'strong' ? reviewer.model_id : null;
-  return { person_id: reviewer.id, role: { provider_kind: reviewer.kind ?? null, model: fixed ?? listedModel(reviewer.models, used) ?? null, tier: used, effort: reviewer.effort }, ...withInstructions(db, reviewer.id) };
+  return { person_id: reviewer.id, role: { provider_kind: reviewer.kind ?? null, model: fixed ?? modelFor(reviewer.kind, reviewer.models, used) ?? null, tier: used, effort: reviewer.effort }, ...withInstructions(db, reviewer.id) };
 }
 
 /** The `instructions` key of a payload for this person, or no key when there is nothing to say. */

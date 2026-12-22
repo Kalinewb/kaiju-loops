@@ -22,7 +22,7 @@ import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import { latestEndedJob, machineFailedInRow as sharedMachineFailedInRow, openJobs } from './machine-failed.ts';
 import type { JobRow } from './jobs.ts';
-import { jobPriority } from './payload.ts';
+import { jobPriority, modelFor } from './payload.ts';
 import { PM_SCHEMA, buildTriagePrompt, applyTriage, triageWords } from './roles/pm.ts';
 import type { TriageText } from './roles/pm.ts';
 import { PM_TEMPLATES } from './roles/split.ts';
@@ -52,7 +52,7 @@ function personOfAnyTemplate(db: DatabaseSync, projectId: string, templates: rea
     WHERE p.project_id=? AND p.template IN (${templates.map(() => '?').join(',')}) ORDER BY p.working DESC, p.sort, p.id LIMIT 1`).get(projectId, ...templates) as
     { id: string; model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null } | undefined;
   if (!p) return { id: null, role: { provider_kind: null, model: null, tier: 'standard', effort: 'medium' } };
-  const listed = p.models ? (JSON.parse(p.models) as { id: string; tier: Tier }[]).find((m) => m.tier === p.model_tier)?.id : undefined;
+  const listed = modelFor(p.kind, p.models, p.model_tier);
   return { id: p.id, role: { provider_kind: p.kind, model: p.model_id ?? listed ?? null, tier: p.model_tier, effort: p.effort } };
 }
 
