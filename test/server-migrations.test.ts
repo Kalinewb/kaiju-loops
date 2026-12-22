@@ -32,7 +32,12 @@ const SCHEMA_HASHES: Record<number, string> = {
   10: 'f34b7b0adc7280651b8d099ef5f30202efc39760b7a376c5701f5a8d54ee37e5',
   11: '43411753c0720962e569189bf4376f4569f275b18852732813021d7a886d8ac6',
   12: '78f45b07f848f63c066e3222c0e105f3b5e6f22771e152c5f734604e6dd4a561',
+  13: '1e64fc684047623bc50a1109050b7ccf36ab4d30b1f2ce0220b0859d060dca66',
 };
+
+/** What the case for version 12 wrote, to compare with after the upgrade. */
+const LOOP_TABLES = ['loops', 'people', 'tasks', 'attempts'];
+const before12: Record<string, Record<string, unknown>[]> = {};
 
 interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
 
@@ -379,6 +384,37 @@ const UPGRADES: Record<number, UpgradeCase> = {
       assert.throws(() => add('d', 'part', 'owner', 1, 'open', 'nobody'), /FOREIGN KEY constraint failed/);
       db.exec("DELETE FROM projects WHERE id='p1'");
       assert.equal(one('SELECT count(*) AS n FROM plan_items').n, 0);
+    },
+  },
+  // Version 12: two projects with a Build loop each and a second loop, and people and attempts whose loop is one of their
+  // own project, none, or one of the other project (nothing refused that yet). Version 13 takes only the last kind away.
+  12: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000), ('p2', 'V', 'Vibe', 'm1', 1000);
+        INSERT INTO loops (project_id) VALUES ('p1'), ('p2');
+        INSERT INTO loops (id, project_id, name, job, sort) VALUES ('l2', 'p1', 'Upkeep', 'maintain', 1);
+        INSERT INTO people (id, project_id, template, name, loop_id)
+          VALUES ('pe1', 'p1', 'engineer', 'Ada', 'p1'), ('pe2', 'p1', 'engineer', 'Bo', 'l2'), ('pe3', 'p2', 'engineer', 'Cy', 'p2'),
+                 ('pe4', 'p1', 'engineer', 'Di', NULL), ('pe5', 'p1', 'engineer', 'Ed', 'p2'), ('pe6', 'p2', 'engineer', 'Fay', 'l2');
+        INSERT INTO tasks (id, project_id, seq, title, stage_since, created_at, updated_at)
+          VALUES ('N-1', 'p1', 1, 'First task', 1000, 1000, 1000), ('V-1', 'p2', 1, 'Other task', 1000, 1000, 1000);
+        INSERT INTO attempts (id, task_id, n, person_id, started_at, loop_id)
+          VALUES ('a1', 'N-1', 1, 'pe1', 1000, 'p1'), ('a2', 'N-1', 2, 'pe2', 2000, 'l2'), ('a3', 'V-1', 1, 'pe3', 1000, 'p2'),
+                 ('a4', 'N-1', 3, 'pe4', 3000, NULL), ('a5', 'N-1', 4, 'pe5', 4000, 'p2'), ('a6', 'V-1', 2, 'pe6', 2000, 'l2');
+      `);
+      for (const table of LOOP_TABLES) before12[table] = db.prepare(`SELECT * FROM ${table} ORDER BY id`).all().map((r) => ({ ...r }));
+    },
+    check(db) {
+      const wrong = new Set(['pe5', 'pe6', 'a5', 'a6']);
+      for (const table of LOOP_TABLES) {
+        const columns = Object.keys(before12[table][0]).join(', ');
+        const expected = before12[table].map((r) => (wrong.has(String(r.id)) ? { ...r, loop_id: null } : r));
+        assert.deepEqual(db.prepare(`SELECT ${columns} FROM ${table} ORDER BY id`).all().map((r) => ({ ...r })), expected, table);
+      }
+      assert.deepEqual(db.prepare('SELECT loop_id FROM people ORDER BY id').all().map((r) => r.loop_id), ['p1', 'l2', 'p2', null, null, null]);
+      assert.deepEqual(db.prepare('SELECT loop_id FROM attempts ORDER BY id').all().map((r) => r.loop_id), ['p1', 'l2', 'p2', null, null, null]);
     },
   },
 };
