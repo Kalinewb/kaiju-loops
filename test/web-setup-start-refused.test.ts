@@ -36,7 +36,7 @@ test('a refused first idea says nothing was spent, offers Undo of the new projec
   await m.settle();
 
   const alerts = (m.box.all() as Node_[]).filter((n) => n.attributes.role === 'alert').map((n) => n.textContent);
-  assert.deepEqual(alerts, [refusal.plain]);
+  assert.deepEqual(alerts, [`${refusal.plain}Show technical detail`]);
   assert.doesNotMatch(m.box.textContent ?? '', /Nothing was changed/);
   assert.match(m.box.textContent ?? '', /Started a new project\./);
   assert.ok(byText(m.box, 'button', 'Undo'));

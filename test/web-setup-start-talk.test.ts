@@ -151,7 +151,7 @@ test('a refused send says why and keeps everything typed', async (t) => {
   await type(labelled(m, QUESTIONS[0]), 'Me.');
   await type(labelled(m, QUESTIONS[1]), 'A phone.');
   await click(m, 'Send answers');
-  assert.deepEqual(alerts(m), ['No computer is connected right now.']);
+  assert.deepEqual(alerts(m), ['No computer is connected right now.Show technical detail']);
   assert.equal(props(labelled(m, QUESTIONS[0])).value, 'Me.');
   assert.equal(props(labelled(m, QUESTIONS[1])).value, 'A phone.');
   await type(ideaBox(m), 'Something else');
@@ -165,7 +165,7 @@ test('a refused first send keeps the idea, and the next press uses the same draf
   await type(ideaBox(m), IDEA);
   await click(m, 'Ask me questions');
   assert.equal(props(ideaBox(m)).value, IDEA);
-  assert.deepEqual(alerts(m), ['No AI provider is ready on your computer.']);
+  assert.deepEqual(alerts(m), ['No AI provider is ready on your computer.Show technical detail']);
   m.server.refuse = null;
   await click(m, 'Ask me questions');
   assert.equal(posts(m, '/api/projects').length, 1);

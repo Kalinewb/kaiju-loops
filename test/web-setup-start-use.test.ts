@@ -150,7 +150,7 @@ for (const [mode, shown] of [['simple', 'There is no summary to use yet. Nothing
     const m = await page(t, { mode });
     m.server.use = () => json(409, { error: 'There is no summary to use yet. Nothing was changed.', tech: 'start talk use refused: the talk has no summary' });
     await click(m);
-    assert.deepEqual(alerts(m).map((n) => n.textContent), [shown]);
+    assert.deepEqual(alerts(m).map((n) => n.textContent), [`${shown}${mode === 'simple' ? 'Show technical detail' : 'Show plain wording'}`]);
     assert.ok(focused(m) === alerts(m)[0], 'the refusal has the keyboard');
     assert.ok(m.view().includes(SUMMARY.text));
     assert.equal(button(m, 'Undo'), undefined);

@@ -112,7 +112,7 @@ test('a refusal gives its plain sentence and reads the talk again', async (t) =>
   const before = reads();
   await click(m, 'Take it back');
   const alert = find(m.box, (n) => n.attributes.role === 'alert')!;
-  assert.equal(alert.textContent, REFUSAL.error);
+  assert.equal(alert.textContent, `${REFUSAL.error}Show technical detail`);
   assert.ok(focused(m) === alert, 'the refusal has the keyboard');
   assert.ok(reads() > before);
   assert.ok(!button(m, 'Take it back'), 'the talk now shows that a computer has it');

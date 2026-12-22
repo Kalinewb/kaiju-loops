@@ -48,11 +48,13 @@ function Reasoned({ why, onPress, children }: { why: string | null; onPress: () 
   );
 }
 
-/** The server's words for a refusal: the technical ones in Advanced mode, when it gave some. */
-const said = (x: unknown, advanced: boolean): string => bothWords(x)[advanced ? 'tech' : 'plain'];
+type Both = ReturnType<typeof bothWords>;
+
+/** The server's words for a failure: one sentence, or both wordings when it gave two. */
+const said = (t: Both) => (t.tech === t.plain ? t.plain : <Words t={t} />);
 
 /** Fills the project in from the summary. The refusal line belongs to the caller, so it stays when the talk is read again. */
-function UseSummary({ draftId, advanced, onRefused }: { draftId: string; advanced: boolean; onRefused: (why: string | null) => void }) {
+function UseSummary({ draftId, advanced, onRefused }: { draftId: string; advanced: boolean; onRefused: (why: Both | null) => void }) {
   const [busy, once] = useOnce();
   const note = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -74,7 +76,7 @@ function UseSummary({ draftId, advanced, onRefused }: { draftId: string; advance
       else toast(text);
       giveBack.current = true;
       markStale('loops'); // the name and stage below, at once
-    } catch (x) { onRefused(said(x, advanced)); }
+    } catch (x) { onRefused(bothWords(x)); }
   });
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -92,9 +94,9 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   const [typed, setTyped] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   // The line under the idea. `stop`: it refused "Take it back", so it is only true until the reply arrives.
-  const [refused, setRefused] = useState<{ why: string; stop?: boolean } | null>(null);
+  const [refused, setRefused] = useState<{ why: Both; stop?: boolean } | null>(null);
   // Why "Use this summary" was refused. A new object each time, so the same words take the keyboard again.
-  const [notUsed, setNotUsed] = useState<{ why: string } | null>(null);
+  const [notUsed, setNotUsed] = useState<{ why: Both } | null>(null);
   const notUsedLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (notUsed) notUsedLine.current?.focus(); }, [notUsed]);
   // What the last message was answered with, shown until the talk has been read again.
@@ -154,7 +156,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       } else if (!waiting.answered.length) setTyped((now) => now || waiting.idea);
       setBack({ to: answered ? 'question' : 'idea' });
     } catch (x) {
-      setRefused({ why: said(x, advanced), stop: true });
+      setRefused({ why: bothWords(x), stop: true });
       setBack({ to: 'refusal' });
       read.reload();
     }
@@ -171,7 +173,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       setSent({ id, talk: reply, over: latest.current });
       if ('answers' in message) setAnswers({});
     } catch (x) {
-      setRefused({ why: said(x, advanced) });
+      setRefused({ why: bothWords(x) });
     }
   });
 
@@ -188,10 +190,10 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       <textarea ref={ideaBox} aria-labelledby="start-talk" aria-describedby="start-talk-only" rows={3} className={BOX} value={idea} onChange={(e) => setTyped(e.target.value)} />
       <p id="start-talk-only" className="text-sm text-mut">Only the question agent runs, on a small model. Nothing else is started.</p>
       <Reasoned why={whyNoAsk} onPress={() => send({ idea })}>Ask me questions</Reasoned>
-      {refused && <p ref={refusedLine} role="alert" tabIndex={-1} className="text-bad">{refused.why}</p>}
+      {refused && <p ref={refusedLine} role="alert" tabIndex={-1} className="text-bad">{said(refused.why)}</p>}
       {url && !talk && read.state === 'error' && (
         <div className="flex flex-wrap items-center gap-3">
-          <p role="status">The questions about your idea could not be loaded. {read.error}</p>
+          <p role="status">The questions about your idea could not be loaded. {read.problem && said(read.problem)}</p>
           <Button onClick={read.reload}>Load again</Button>
         </div>
       )}
@@ -224,7 +226,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
           {draftId && <UseSummary key={draftId} draftId={draftId} advanced={advanced} onRefused={(why) => setNotUsed(why === null ? null : { why })} />}
         </div>
       )}
-      {notUsed && <p ref={notUsedLine} role="alert" tabIndex={-1} className="text-bad">{notUsed.why}</p>}
+      {notUsed && <p ref={notUsedLine} role="alert" tabIndex={-1} className="text-bad">{said(notUsed.why)}</p>}
       {state === 'failed' && talk?.failure && (
         <div className="space-y-2">
           <p role="status"><Words t={talk.failure} /></p>
