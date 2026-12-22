@@ -45,10 +45,11 @@ const since = (v: unknown) => { const s = text(v, ''); return s ? ` since ${s}` 
 const STAGE_NAMES: Record<string, string> = { prototype: 'Prototype', development: 'In development', maintained: 'Maintained' };
 /** "the Maintained stage", or "the project's stage" when it is not one of the three. */
 const theStage = (v: unknown) => { const s = text(v, ''); return Object.hasOwn(STAGE_NAMES, s) ? `the ${STAGE_NAMES[s]} stage` : 'the project\'s stage'; };
-/** Where a task is, by the names the Now board shows (Ready, Building, Tests, Review, Merged); the ones it does not show get plain names too. */
-const TASK_PLACE: Record<string, string> = {
-  triage: 'an idea being shaped', ready: 'in Ready', building: 'in Building', tests: 'in Tests', review: 'in Review', merging: 'in Review',
-  merged: 'in Merged', held: 'on hold', dropped: 'dropped',
+/** Where a task is, said by the Now board's own column names ("in Merged today"); the stages the board does not show get plain names. */
+const OFF_BOARD_PLACE: Record<string, string> = { triage: 'an idea being shaped', held: 'on hold', dropped: 'dropped' };
+const taskPlace = (stage: string): string | undefined => {
+  const column = boardColumnName(stage);
+  return column === null ? OFF_BOARD_PLACE[stage] : `in ${column}`;
 };
 /** A working stage said as the Now board's column says it; any other stage is 'one stage'. */
 function stuckStagePlain(stage: string): string {
@@ -361,7 +362,7 @@ const T = {
   task_stopped: {
     tech: (p) => `stopped by the owner while in stage ${text(p.from, 'unknown')}${count(p.n) === undefined ? '' : `; attempt ${count(p.n)} ended as stopped, not counted`}; held`,
     plain: (p) => {
-      const from = TASK_PLACE[text(p.from, '')];
+      const from = taskPlace(text(p.from, ''));
       return from ? `You stopped this task. It was ${from} and is now on hold.` : 'You stopped this task. It is now on hold.';
     },
   },
@@ -604,7 +605,7 @@ const T = {
   task_undone: {
     tech: (p) => `undo: change ${text(p.change, 'unknown')} to the task taken back, stage ${text(p.from, 'unknown')} -> ${text(p.to, 'unknown')}`,
     plain: (p) => {
-      const from = TASK_PLACE[text(p.from, '')], to = TASK_PLACE[text(p.to, '')];
+      const from = taskPlace(text(p.from, '')), to = taskPlace(text(p.to, ''));
       return from && to && from !== to ? `A change to this task was taken back. It was ${from} and is now ${to}.`
         : to ? `A change to this task was taken back. It is ${to}.` : 'A change to this task was taken back.';
     },
