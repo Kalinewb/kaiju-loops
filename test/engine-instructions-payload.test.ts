@@ -27,8 +27,8 @@ test('the build carries the engineer\'s instructions and the review the Reviewer
   const w = world(t);
   w.engineer({ instructions: '  Make the smallest change.\nAdd a test.\n', job_line: 'Writes the code.' });
   w.person({ id: 'rev', template: 'reviewer', instructions: 'Look for lost data.', job_line: 'Reads every change.' });
-  assert.equal(w.build().instructions, 'Make the smallest change.\nAdd a test.');
-  assert.equal(w.review().instructions, 'Look for lost data.');
+  assert.equal(w.build().instructions, 'Writes the code.\n\nMake the smallest change.\nAdd a test.');
+  assert.equal(w.review().instructions, 'Reads every change.\n\nLook for lost data.');
 });
 
 test('blank instructions give the job line, and with both blank there is no instructions key', (t) => {
