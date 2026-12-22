@@ -5,6 +5,8 @@
 // writes 'stopped' when the last one has left those stages (server/engine/apply.ts, settleStoppingLoop). Stop on a
 // 'stopping' loop writes 'stopped' at once, the owner's way out; Start on a 'stopping' loop moves it back to running.
 // A running loop whose machine is asleep answers that its computer is away; the stored reason is not changed.
+// A running loop of a sample project that stands still (server/engine/sample-projects.ts) answers that no team works on
+// it, with no gradual start, since its tasks never move; the stored reason is not changed either.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import type { Words } from '../../shared/api.ts';
@@ -17,6 +19,7 @@ import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import { localTime, loopRamp } from '../engine/claim.ts';
 import { hasStartedTask, settleStoppingLoop } from '../engine/apply.ts';
+import { standsStill } from '../engine/sample-projects.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
@@ -61,17 +64,18 @@ export function reasonOf(r: Capacity & Pick<LoopRow, 'setup_state' | 'code' | 't
 
 const GOALS = SETUP.loop.fields.find((f) => f.key === 'goal')?.options ?? [];
 
-function entry(r: LoopRow, ctx: Pick<EngineContext, 'now'>): LoopEntry {
+function entry(r: LoopRow, ctx: Pick<EngineContext, 'db' | 'now'>): LoopEntry {
   const state = r.state ?? 'setting_up';
   const goal = r.goal ? GOALS.find((o) => o.value === r.goal)?.label : undefined;
   const max = capacity(r).max ?? 0;
-  const away = state === 'running' && r.machine_state === 'asleep';
-  const decision = state === 'running' && !away ? loopRamp(ctx, { engineers_max: max, goal: r.goal ?? '', started_at: r.started_at ?? null }) : null;
+  const still = state === 'running' && standsStill(ctx.db, r.id);
+  const away = state === 'running' && !still && r.machine_state === 'asleep';
+  const decision = state === 'running' && !still && !away ? loopRamp(ctx, { engineers_max: max, goal: r.goal ?? '', started_at: r.started_at ?? null }) : null;
   const p = decision?.reason.params;
   const ramp = decision && decision.reason.code === 'ramp_growing' && decision.nextAt !== undefined && p
     ? words('ramp_growing', { allowed: p.allowed, max: p.max, step: p.step, next: timeOfDay(decision.nextAt) }) as Words & { code: 'ramp_growing' }
     : undefined;
-  const reason = away
+  const reason = still ? words('loop_sample_still') : away
     ? words('loop_machine_away', { machineName: r.machine ?? undefined, since: r.machine_seen_at == null ? undefined : localTime(r.machine_seen_at, ctx.now()) })
     : reasonOf(r, state);
   return {
