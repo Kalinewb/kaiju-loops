@@ -212,6 +212,20 @@ function target(path: string): string {
   try { return realpathSync(path); } catch { return path; }
 }
 
+/**
+ * The reason without any folder or program path: the log line and the screen must not carry the owner's home folder.
+ * The home folder goes first, then every run of non-space characters that starts with / or ~/ (a trailing colon or a
+ * quote is not part of it). Error codes and words stay.
+ */
+function pathFree(reason: string, home: string): string {
+  const folder = home.replace(/\/+$/, '');
+  const named = folder.length > 1 ? reason.split(folder).join('<path>') : reason;
+  return named.replace(/(?<![^\s"'`(\[=,])(?:~\/|\/)[^\s"'`]*/g, (run) => {
+    const colons = run.match(/:+$/)?.[0] ?? '';
+    return `<path>${colons}`;
+  });
+}
+
 /** Whether a sandbox can be started here, and if not, why (technical). */
 function probe(check: SandboxCheck): { ok: boolean; why: string } {
   const platform = check.platform ?? process.platform;
@@ -223,7 +237,8 @@ function probe(check: SandboxCheck): { ok: boolean; why: string } {
   const run = spawnSync(findProgram(check.bwrap ?? 'bwrap'), [...args, '--', process.execPath, '--version'], { encoding: 'utf8', timeout: 10_000 });
   if (run.status === 0) return { ok: true, why: '' };
   const reason = run.error?.message ?? run.stderr.trim().split('\n')[0];
-  return { ok: false, why: `bubblewrap (bwrap) cannot start a sandbox: ${reason || `ended by ${run.signal ?? run.status}`}` };
+  const home = (check as { home?: string }).home ?? homedir();
+  return { ok: false, why: `bubblewrap (bwrap) cannot start a sandbox: ${pathFree(reason || `ended by ${run.signal ?? run.status}`, home)}` };
 }
 
 export function sandboxAvailable(check: SandboxCheck = {}): boolean {
