@@ -1,7 +1,7 @@
 // The loop settings routes (the 'loop' kind of shared/setup-schema.ts): read and change a loop's preset, goal, finish
 // date, share of the week and pace. Built like server/routes/projects.ts: a change is checked with the schema, writes one
 // undo line and tells the open screens; sending what is stored changes nothing and leaves no line. Undo puts back
-// these eight columns only, never the loop's state or its reason, so undoing after a Stop does not start the loop again.
+// these ten columns only, never the loop's state or its reason, so undoing after a Stop does not start the loop again.
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import { SETUP, isShown, validateChange } from '../../shared/setup-schema.ts';
@@ -17,6 +17,7 @@ import { refusal } from '../http/refusal.ts';
 export interface LoopSettingsValues {
   preset_id: string | null; goal: string; finish_by: number | null; week_share: number;
   engineers_max: number; max_attempts: number; batch_merges: number; batch_age_s: number;
+  stuck_failures: number | null; stuck_hours: number | null;
 }
 export interface LoopSettingsView { values: LoopSettingsValues; choices: { presets: Option[] } }
 
@@ -25,7 +26,7 @@ export interface LoopSettingsView { values: LoopSettingsValues; choices: { prese
 /** The refusal for each value the chosen goal can hide. Only these two fields of the loop form have a `showIf`. */
 const HIDDEN = { finish_by: 'loop_finish_hidden', week_share: 'loop_share_hidden' } as const;
 
-const FIELDS = ['preset_id', 'goal', 'finish_by', 'week_share', 'engineers_max', 'max_attempts', 'batch_merges', 'batch_age_s'] as const;
+const FIELDS = ['preset_id', 'goal', 'finish_by', 'week_share', 'engineers_max', 'max_attempts', 'batch_merges', 'batch_age_s', 'stuck_failures', 'stuck_hours'] as const;
 
 /** Its own undo table name: the loops table of server/routes/loops.ts undoes state, this one never does. */
 const UNDO_TABLE = 'loop_settings';
@@ -33,7 +34,7 @@ const UNDO_TABLE = 'loop_settings';
 const presets = (db: DatabaseSync): Option[] =>
   (db.prepare('SELECT id, name FROM presets ORDER BY builtin DESC, name, id').all() as { id: string; name: string }[]).map((p) => ({ value: p.id, label: p.name }));
 
-/** The eight stored values of a project's loop, or null when it has no loop. */
+/** The ten stored values of a project's loop, or null when it has no loop. */
 function readSettings(db: DatabaseSync, project: string): Row | null {
   const row = db.prepare(`SELECT ${FIELDS.join(', ')} FROM loops WHERE project_id=?`).get(project) as Row | undefined;
   return row ? { ...row } : null;

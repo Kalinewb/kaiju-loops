@@ -53,7 +53,7 @@ test('reading: the defaults and the presets to choose from', async (t) => {
   const r = await s.call('GET', URL);
   assert.equal(r.status, 200);
   assert.deepEqual(r.json.values, {
-    preset_id: null, goal: 'steady', finish_by: null, week_share: 50, engineers_max: 2, max_attempts: 3, batch_merges: 5, batch_age_s: 21600,
+    preset_id: null, goal: 'steady', finish_by: null, week_share: 50, engineers_max: 2, max_attempts: 3, batch_merges: 5, batch_age_s: 21600, stuck_failures: null, stuck_hours: null,
   });
   assert.deepEqual(r.json.choices.presets.map((p: any) => p.label).sort(), ['Big team', 'Small team']);
   assert.ok(r.json.choices.presets.some((p: any) => p.value === 'small'));

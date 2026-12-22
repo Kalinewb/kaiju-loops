@@ -5,6 +5,8 @@
 // Keys are the column names of the data model (section 3). Values are stored values: times are epoch milliseconds and
 // durations are seconds; a view turns them into dates and hours.
 
+import { DEFAULT_STUCK_LIMITS, STUCK_LIMIT_RANGE } from './stuck.ts';
+
 export type SetupKind = 'project' | 'loop' | 'person' | 'preset';
 export const SETUP_KINDS: readonly SetupKind[] = ['project', 'loop', 'person', 'preset'];
 
@@ -133,6 +135,12 @@ const loop: KindSchema = {
       { advanced: true, validation: { required: true, min: 1, max: 100 } }),
     field('batch_age_s', 'number', 'Hours between full test runs', 'All tests also run when this much time has passed.', 21600, 'pace', 'pace',
       { advanced: true, scale: 3600, validation: { required: true, min: 3600, max: 30 * 24 * 3600 } }),
+    field('stuck_failures', 'number', 'Same failures before it counts as stuck', 'When this many attempts in a row fail the same way, the task is marked stuck and the lead is told.',
+      DEFAULT_STUCK_LIMITS.sameFailures, 'pace', 'pace',
+      { advanced: true, validation: { required: true, min: STUCK_LIMIT_RANGE.sameFailures[0], max: STUCK_LIMIT_RANGE.sameFailures[1] } }),
+    field('stuck_hours', 'number', 'Hours in one stage before it counts as stuck', 'A task that stays this many hours in building, tests or review is marked stuck.',
+      DEFAULT_STUCK_LIMITS.stageHours, 'pace', 'pace',
+      { advanced: true, validation: { required: true, min: STUCK_LIMIT_RANGE.stageHours[0], max: STUCK_LIMIT_RANGE.stageHours[1] } }),
   ],
 };
 
