@@ -133,6 +133,10 @@ function role(person: PersonRow | undefined, task: TaskRow, tier: Tier, strong =
   return { provider_kind: person?.kind ?? null, model: fixed ?? listed ?? null, tier: used, effort: task.effort ?? person?.effort ?? 'medium' };
 }
 
+/** The project's first working Reviewer, who runs its reviews; undefined when it has none. */
+export const firstReviewer = (db: DatabaseSync, projectId: string): PersonRow | undefined =>
+  db.prepare(`SELECT ${PERSON_COLUMNS} FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.project_id=? AND p.template='reviewer' AND p.working=1 ORDER BY p.sort, p.rowid LIMIT 1`).get(projectId) as PersonRow | undefined;
+
 /**
  * The role of a review: the project's first working Reviewer (their provider, model, strength and effort), the tier raised
  * to strong when the risk rules ask. With no working Reviewer the review is run as the task's assignee, as a build is.
@@ -140,7 +144,7 @@ function role(person: PersonRow | undefined, task: TaskRow, tier: Tier, strong =
  * wrote for an engineer is wrong for a review, so a review run as the assignee carries none.
  */
 function reviewRole(db: DatabaseSync, task: TaskRow, tier: Tier, strong: boolean): { person_id: string | null; role: RoleInfo; instructions?: string } {
-  const reviewer = db.prepare(`SELECT ${PERSON_COLUMNS} FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.project_id=? AND p.template='reviewer' AND p.working=1 ORDER BY p.sort, p.rowid LIMIT 1`).get(task.project_id) as PersonRow | undefined;
+  const reviewer = firstReviewer(db, task.project_id);
   if (!reviewer) {
     const person = assignee(db, task);
     return { person_id: person?.id ?? null, role: role(person, task, tier, strong) };

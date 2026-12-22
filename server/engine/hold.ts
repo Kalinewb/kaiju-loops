@@ -4,6 +4,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
+import { firstReviewer } from './payload.ts';
 
 /** How long a limit holds its provider when the provider did not say when it resets. */
 export const LIMIT_FALLBACK_MS = 15 * 60_000;
@@ -49,24 +50,35 @@ export function providerOfWork(db: DatabaseSync, personId: string | null | undef
   return { id: own.kind === kind ? own.id : null, kind };
 }
 
+/** What is kept about a job that hit a limit. `person_id` is the one its payload names, else the one of its attempt. */
+interface LimitedJob { job_id: string | null; kind: string | null; person_id: string | null; provider_id: string | null }
+
 /**
- * The providers this machine may not use at `now`: for each, the limit that lifts last. The provider of a limited job is
- * the one its payload names (a start job, which has no person), else that of the person it was for: the one its payload
- * names, else the one of its attempt.
+ * The provider a limited job really used, so that moving its person afterwards moves no limit: the one its payload names
+ * (a start job, which has no person), else that of its newest model run that has one, else the person's provider today
+ * when it is of the job's kind. Null when none of these tells.
  */
+function limitedProvider(db: DatabaseSync, job: LimitedJob): string | null {
+  if (job.provider_id !== null) return job.provider_id;
+  const run = db.prepare('SELECT provider_id FROM model_runs WHERE job_id=? AND provider_id IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1')
+    .get(job.job_id) as { provider_id: string } | undefined;
+  return run?.provider_id ?? providerOfWork(db, job.person_id, job.kind).id;
+}
+
+/** The providers this machine may not use at `now`: for each, the limit that lifts last. */
 export function providerHolds(db: DatabaseSync, machineId: string, now: number): ProviderHold[] {
-  const rows = db.prepare(`SELECT json_extract(j.payload,'$.role.provider_kind') AS provider, COALESCE(json_extract(j.payload,'$.person_id'), a.person_id) AS person_id,
+  const rows = db.prepare(`SELECT j.id AS job_id, json_extract(j.payload,'$.role.provider_kind') AS kind, COALESCE(json_extract(j.payload,'$.person_id'), a.person_id) AS person_id,
       json_extract(j.payload,'$.provider_id') AS provider_id, j.ended_at, json_extract(j.result,'$.limit.resets_at') AS resets_at, json_extract(j.result,'$.limit.window') AS window
     FROM jobs j LEFT JOIN attempts a ON a.id = j.attempt_id
     WHERE j.state='done' AND j.machine_id=? AND j.kind IN ('build','review','role') AND json_extract(j.result,'$.outcome')='limit' ORDER BY j.ended_at, j.id`)
-    .all(machineId) as { provider: string | null; person_id: string | null; provider_id: string | null; ended_at: number; resets_at: number | null; window: string | null }[];
+    .all(machineId) as unknown as (LimitedJob & { ended_at: number; resets_at: number | null; window: string | null })[];
   const holds = new Map<string, ProviderHold>();
   for (const r of rows) {
     const limit = limitHold(r.ended_at, r.resets_at, r.window);
     if (limit.until <= now) continue;
-    const providerId = r.provider_id ?? providerOfWork(db, r.person_id, r.provider).id;
-    const key = JSON.stringify([r.provider, providerId]);
-    holds.set(key, later(holds.get(key), { provider: r.provider, providerId, ...limit })!);
+    const providerId = limitedProvider(db, r);
+    const key = JSON.stringify([r.kind, providerId]);
+    holds.set(key, later(holds.get(key), { provider: r.kind, providerId, ...limit })!);
   }
   return [...holds.values()];
 }
@@ -81,22 +93,36 @@ export function providerHold(holds: ProviderHold[], work: WorkProvider): Hold | 
     .reduce<Hold | undefined>(later, undefined);
 }
 
-/** The hold the task's own latest attempt left behind, whichever provider or machine it would use next. */
-function attemptHold(db: DatabaseSync, taskId: string): Hold | undefined {
-  const a = db.prepare(`SELECT a.outcome, a.ended_at, json_extract(j.result,'$.limit.resets_at') AS resets_at, json_extract(j.result,'$.limit.window') AS window
-    FROM attempts a LEFT JOIN jobs j ON j.task_id=a.task_id AND j.attempt_id=a.id AND json_extract(j.result,'$.outcome')='limit'
-    WHERE a.task_id=? ORDER BY a.n DESC LIMIT 1`).get(taskId) as { outcome: string | null; ended_at: number | null; resets_at: number | null; window: string | null } | undefined;
+/**
+ * The hold the task's own latest attempt left behind, when the next build is on the provider `builderId`. A limit does not
+ * follow the task to another provider: it is dropped when the provider it was hit on and the provider of whoever would
+ * take that step next are both known and differ. For a limited review that is the project's first working Reviewer, else
+ * (and for every other step) the next builder. The rest after a failure of the machine holds whoever is next.
+ */
+function attemptHold(db: DatabaseSync, taskId: string, builderId: string | null): Hold | undefined {
+  const a = db.prepare(`SELECT a.outcome, a.ended_at, j.id AS job_id, j.kind AS step, t.project_id, json_extract(j.payload,'$.role.provider_kind') AS kind, COALESCE(json_extract(j.payload,'$.person_id'), a.person_id) AS person_id,
+      json_extract(j.payload,'$.provider_id') AS provider_id, json_extract(j.result,'$.limit.resets_at') AS resets_at, json_extract(j.result,'$.limit.window') AS window
+    FROM attempts a JOIN tasks t ON t.id = a.task_id LEFT JOIN jobs j ON j.task_id=a.task_id AND j.attempt_id=a.id AND json_extract(j.result,'$.outcome')='limit'
+    WHERE a.task_id=? ORDER BY a.n DESC, j.ended_at DESC LIMIT 1`).get(taskId) as (LimitedJob & { step: string | null; project_id: string; outcome: string | null; ended_at: number | null; resets_at: number | null; window: string | null }) | undefined;
   if (!a || a.ended_at === null) return undefined;
-  if (a.outcome === 'limit') return limitHold(a.ended_at, a.resets_at, a.window);
-  if (a.outcome !== 'env_failed') return undefined;
-  return retryHold(a.ended_at);
+  if (a.outcome === 'env_failed') return retryHold(a.ended_at);
+  if (a.outcome !== 'limit') return undefined;
+  const usedId = limitedProvider(db, a);
+  const reviewer = a.step === 'review' ? firstReviewer(db, a.project_id) : undefined;
+  const nextId = reviewer ? personProvider(db, reviewer.id).id : builderId;
+  if (usedId !== null && nextId !== null && usedId !== nextId) return undefined;
+  return limitHold(a.ended_at, a.resets_at, a.window);
 }
 
-/** Why a ready task may not be claimed at `now`: its own last attempt, or its provider's limit, whichever lasts longer. */
+/**
+ * Why a ready task may not be claimed at `now`: the limit of the provider it would be built on, or what its own last
+ * attempt left behind (which after a review goes by the Reviewer's provider), whichever lasts longer.
+ */
 export function taskHold(db: DatabaseSync, task: { id: string; assignee_person_id: string | null }, providers: ProviderHold[], now: number): Hold | undefined {
   // The same provider the build job's payload will name.
-  const limit = providers.length ? providerHold(providers, personProvider(db, task.assignee_person_id)) : undefined;
-  const hold = later(limit, attemptHold(db, task.id));
+  const next = personProvider(db, task.assignee_person_id);
+  const limit = providers.length ? providerHold(providers, next) : undefined;
+  const hold = later(limit, attemptHold(db, task.id, next.id));
   return hold && hold.until > now ? hold : undefined;
 }
 
