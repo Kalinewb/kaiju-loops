@@ -1,10 +1,11 @@
 // Loops, "AI providers": each provider with how it connects, its state in plain words and how many people use it.
-// Plain text rows (connecting a provider is a later task). Colour only for state, always with its word (Law of Common Region).
+// Plain text rows. Colour only for state, always with its word (Law of Common Region).
 import type { ProviderEntry, ProvidersAnswer } from '../../../../shared/providers.ts';
 import { Chip } from '../../components/Chip.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Words } from '../../components/Words.tsx';
 import { useResource } from '../../lib/resource.ts';
+import { ProviderKey } from './ProviderKey.tsx';
 
 export function usage(usedBy: number, people: number): string {
   if (usedBy === 0) return 'Nobody uses it yet';
@@ -12,7 +13,7 @@ export function usage(usedBy: number, people: number): string {
   return `Used by ${usedBy} of ${people} ${people === 1 ? 'person' : 'people'}`;
 }
 
-function Row({ p, people }: { p: ProviderEntry; people: number }) {
+function Row({ p, people, reload }: { p: ProviderEntry; people: number; reload: () => void }) {
   return (
     <li className="space-y-1">
       <p className="font-medium">{p.name}</p>
@@ -23,6 +24,7 @@ function Row({ p, people }: { p: ProviderEntry; people: number }) {
       </div>
       {p.note && <div className="text-mut"><Words t={p.note} /></div>}
       <p className="text-mut">{usage(p.usedBy, people)}</p>
+      {p.kind === 'openai-compat' && <ProviderKey p={p} reload={reload} />}
     </li>
   );
 }
@@ -38,7 +40,7 @@ export function Providers() {
       {res.state === 'loading' || res.state === 'error' ? <LoadState error={res.error} onRetry={res.reload} /> : list.length === 0 ? (
         <p className="text-mut">No AI provider is known yet. One shows here when a machine that has Claude Code installed joins.</p>
       ) : (
-        <ul className="space-y-4">{list.map((p) => <Row key={p.id} p={p} people={people} />)}</ul>
+        <ul className="space-y-4">{list.map((p) => <Row key={p.id} p={p} people={people} reload={res.reload} />)}</ul>
       )}
     </section>
   );
