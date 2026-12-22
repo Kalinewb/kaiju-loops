@@ -4,6 +4,7 @@
 // a draft exists, and a talk left half-way is picked up again (UX: Zeigarnik effect). A wait says what it is (Doherty).
 import { useEffect, useId, useRef, useState } from 'react';
 import { usd } from '../../../../shared/insights.ts';
+import { DECIDE_FOR_ME } from '../../../../shared/start-talk.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Words } from '../../components/Words.tsx';
@@ -20,7 +21,7 @@ interface Talk {
   idea: string;
   answered: { question: string; answer: string }[];
   questions: string[];
-  summary: { name: string; text: string; first_steps: string[] } | null;
+  summary: { name: string; text: string; first_steps: string[]; assumed?: string[] } | null;
   failure: { tech: string; plain: string } | null;
   /** Why the round has not been picked up yet; only while 'waiting'. */
   wait?: { code: string; tech: string; plain: string };
@@ -209,9 +210,15 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       {state === 'questions' && (
         <div className="space-y-3">
           {questions.map((q, i) => (
-            <Field key={q} label={q}>
-              {(c) => <textarea {...c} ref={i === 0 ? first : undefined} rows={2} className={BOX} value={answers[q] ?? ''} onChange={(e) => { const v = e.target.value; setAnswers((a) => ({ ...a, [q]: v })); }} />}
-            </Field>
+            <div key={q} className="space-y-1">
+              <Field label={q}>
+                {(c) => <textarea {...c} ref={i === 0 ? first : undefined} rows={2} className={BOX} value={answers[q] ?? ''} onChange={(e) => { const v = e.target.value; setAnswers((a) => ({ ...a, [q]: v })); }} />}
+              </Field>
+              {/* Off by aria alone: a disabled button would drop the keyboard. */}
+              <Button aria-label={`${DECIDE_FOR_ME}: ${q}`} aria-disabled={answers[q] === DECIDE_FOR_ME || undefined}
+                className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                onClick={() => setAnswers((a) => ({ ...a, [q]: DECIDE_FOR_ME }))}>{DECIDE_FOR_ME}</Button>
+            </div>
           ))}
           <Reasoned why={whyNoAnswers} onPress={() => send({ answers: questions.map((q) => answers[q]) })}>Send answers</Reasoned>
         </div>
@@ -222,6 +229,13 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
           <p>{talk.summary.text}</p>
           <p>First steps:</p>
           <ol className="list-decimal pl-6">{talk.summary.first_steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
+          {!!talk.summary.assumed?.length && (
+            <>
+              <p>You did not say these, so they were assumed:</p>
+              <ul className="list-disc pl-6">{talk.summary.assumed.map((line, i) => <li key={i}>{line}</li>)}</ul>
+              <p>If one is wrong, change your idea above and ask again.</p>
+            </>
+          )}
           <p>Nothing else was started. {talk.cost_usd > 0 ? `Cost: ${usd(talk.cost_usd, true)}.` : 'No cost was reported.'}</p>
           {draftId && <UseSummary key={draftId} draftId={draftId} advanced={advanced} onRefused={(why) => setNotUsed(why === null ? null : { why })} />}
         </div>

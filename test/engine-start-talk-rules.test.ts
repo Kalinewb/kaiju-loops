@@ -31,7 +31,7 @@ test('the schema is strict, with questions and summary at the top', () => {
   const s = START_SCHEMA.properties.summary as { type: string[]; additionalProperties: boolean; required: string[] };
   assert.deepEqual(s.type, ['object', 'null']);
   assert.equal(s.additionalProperties, false);
-  assert.deepEqual(s.required, ['name', 'text', 'first_steps', 'stage']);
+  assert.deepEqual(s.required, ['name', 'text', 'first_steps', 'stage', 'assumed']);
 });
 
 test('one to three one-line questions are read, trimmed, and a repeat is kept once', () => {
