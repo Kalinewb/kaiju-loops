@@ -12,6 +12,7 @@ import type { Mode } from '../shared/api.ts';
 const { Board } = await import('../web/src/screens/now/Board.tsx');
 const { Detail } = await import('../web/src/screens/now/Detail.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
+const { isEink, getAppearance } = await import('../web/src/lib/appearance.ts');
 
 const STUCK = { tech: 'stuck: 5 h in building', plain: 'Stuck: it has been in building for 5 hours.' };
 const stuckLine = (box: Node_) => find(box, (n) => n.attributes['data-pick'] === 'stuck');
@@ -32,6 +33,7 @@ test('phone: after pressing the Building row, the plain stuck text is shown in S
   assert.match(m.view(), /Stuck: it has been in building for 5 hours\./);
   assert.equal(m.view().includes('stuck: 5 h in building'), false);
   assert.ok(stuckLine(m.box));
+  assert.match(stuckLine(m.box)!.attributes.class, /\btext-warn\b/);
 });
 
 async function eink(t: TestContext, mode: Mode) {
@@ -43,6 +45,8 @@ async function eink(t: TestContext, mode: Mode) {
   };
   const m = await mount(t, () => createElement(Detail, { task, onClose: () => {} }), { me: null, saved: { 'vibmngr-appearance': 'eink' } });
   await act(async () => setMe({ user: { id: 'u', name: 'O' }, mode, setup: 'guided' }));
+  assert.equal(isEink(), true);
+  assert.equal(getAppearance(), 'eink');
   return m;
 }
 
@@ -59,6 +63,7 @@ test('E-ink detail: the stuck line carries no inline colour style', async (t) =>
   const m = await eink(t, 'simple');
   const line = stuckLine(m.box)!;
   assert.ok(line);
+  assert.match(line.attributes.class, /\btext-warn\b/);
   assert.equal(line.attributes.style, undefined);
   assert.equal((line.all() as Node_[]).some((n) => n.attributes.style !== undefined), false);
 });
