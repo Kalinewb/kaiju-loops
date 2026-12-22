@@ -2,6 +2,7 @@
 // same controls the project page uses: the steps when the setup view is Guided, one page otherwise. Each change is
 // one PATCH with only the changed key, acts at once and offers Undo. UX: related things share a box (Law of Common
 // Region); a half-set loop shows what is left (Zeigarnik effect).
+import type { MetersAnswer } from '../../../../shared/meters.ts';
 import type { Option, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { LoadState } from '../../components/LoadState.tsx';
 import { recorded } from '../../lib/api.ts';
@@ -15,6 +16,17 @@ import { Wizard } from '../../setup/Wizard.tsx';
 interface Answer { values: Record<string, unknown>; choices: { presets: Option[] } }
 
 const TOPICS = ['loops'] as const;
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** The one line under the settings: what the stored goal means for the week. */
+export function goalLine(goal: unknown, resetsAt: number | null | undefined, now: number): string {
+  if (goal === 'fast') return "At this pace the week's limit is reached before it resets. The loops then wait.";
+  if (typeof resetsAt !== 'number' || !(resetsAt > now)) return 'At this pace the week lasts until it resets.';
+  const at = new Date(resetsAt);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `At this pace the week lasts until it resets on ${DAY_NAMES[at.getDay()]} ${two(at.getHours())}:${two(at.getMinutes())}.`;
+}
 
 /** What was changed, in plain words, from the one key that was sent. */
 const SAID: Record<string, string> = {
@@ -34,6 +46,8 @@ export function LoopSettings({ project }: { project: string }) {
   const path = `/loops/${encodeURIComponent(project)}/settings`;
   const settings = useResource<Answer>(`/api/loops/${encodeURIComponent(project)}/settings`, TOPICS);
   const answer = settings.data;
+  // A failed or missing read of the meters only shortens the sentence; no error is drawn for it.
+  const meters = useResource<MetersAnswer>('/api/meters', ['events', 'loops']);
 
   if (!answer) return <LoadState error={settings.error} onRetry={settings.reload} />;
 
@@ -53,7 +67,14 @@ export function LoopSettings({ project }: { project: string }) {
   };
 
   const props = { kind: 'loop' as const, values: answer.values, choices: { presets: answer.choices.presets }, onChange: change };
-  return view === 'guided'
-    ? <Wizard key={project} {...props} onDone={() => toast('Everything is saved.')} />
-    : <SettingsForm key={project} {...props} />;
+  return (
+    <>
+      {view === 'guided'
+        ? <Wizard key={project} {...props} onDone={() => toast('Everything is saved.')} />
+        : <SettingsForm key={project} {...props} />}
+      <p aria-live="polite" data-pick="what the goal means for the week" className="text-sm text-mut">
+        {goalLine(answer.values.goal, meters.data?.week?.resetsAt, Date.now())}
+      </p>
+    </>
+  );
 }
