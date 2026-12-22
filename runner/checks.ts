@@ -15,7 +15,7 @@ import type { CheckRunReport, CheckSpec, ChecksResult } from '../shared/runner-a
 import type { Spawner } from './adapters/types.ts';
 import { parseExpect } from '../shared/runner-api.ts';
 import { isCleanTree, openPassCache } from './pass-cache.ts';
-import { exec } from './process.ts';
+import { exec, shortEnv } from './process.ts';
 import type { ExecResult } from './process.ts';
 import { sandboxStartFailure } from './sandbox.ts';
 import type { SandboxError, SandboxStatus, StartReportOptions } from './sandbox.ts';
@@ -60,12 +60,7 @@ const KEPT_VARIABLES = ['PATH', 'HOME', 'USER', 'LANG', 'TZ', 'TERM'];
 
 /** The whole environment of a check: a short list from the runner's own, so that no key or setting of the runner goes in. */
 function checkEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const name of [...KEPT_VARIABLES, ...Object.keys(process.env).filter((k) => k.startsWith('LC_'))]) {
-    const value = process.env[name];
-    if (value !== undefined) env[name] = value;
-  }
-  return { ...env, CI: '1' };
+  return { ...shortEnv(KEPT_VARIABLES), CI: '1' };
 }
 
 const tail = (s: string, n = 4000) => (s.length > n ? s.slice(s.length - n) : s);

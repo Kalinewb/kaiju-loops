@@ -8,13 +8,20 @@
 // The working folder belongs to the repository, so its Claude settings, hooks and MCP servers are not loaded: hooks run
 // outside Claude Code's sandbox, and an earlier change merged into the repository could add them.
 //
-// The environment of a run holds secrets: their values are taken out of every line before it is logged or read.
+// A run runs code an AI wrote, with the network, and every command it starts sees its environment. So neither a run nor
+// the version check gets the runner's own, which can hold registry, cloud and runner keys. Each gets a short list from it
+// (general settings, the proxy and certificate settings needed to reach the model, git's identity and config settings,
+// and every ANTHROPIC_ and CLAUDE_ variable, which are Claude Code's own), and then the run's variables on top. A machine
+// that signs in to Claude through another cloud's variables (such as AWS or Google ones) is not supported by this list.
+//
+// The environment of a run still holds secrets: the values of the run's variables, and of the Claude variables whose names
+// end in _KEY or _TOKEN, are taken out of every line before it is logged or read.
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { redact } from '../process.ts';
+import { redact, shortEnv } from '../process.ts';
 import type { Placed } from '../sandbox.ts';
 import type { Access, LimitSeen, ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Spawner, Usage } from './types.ts';
 
@@ -43,6 +50,26 @@ const STDERR_END = 2000;
 const LIMIT_TEXT = /hit your [^.\n]*limit|usage limit/i;
 /** The windows of a rate limit event, by the names used here. */
 const WINDOWS = [['five_hour', 'five_hour'], ['seven_day', 'week']] as const;
+
+/** What a run and the version check get from the runner's own environment, besides LC_ and Claude Code's variables. */
+const KEPT_VARIABLES = [
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TZ', 'TERM', 'TMPDIR',
+  // To reach the model on a network with a proxy or its own certificates.
+  'HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'no_proxy', 'ALL_PROXY', 'all_proxy',
+  'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+  // gitEnv() leaves out its default identity when the runner has one here, so without these a run could not commit.
+  'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
+];
+/** Claude Code's own settings. */
+const CLAUDE_VARIABLE = /^(ANTHROPIC|CLAUDE)_/;
+/** Of those, the ones whose value is a secret. */
+const SECRET_NAME = /_(KEY|TOKEN)$/;
+
+const claudeVariables = (): string[] => Object.keys(process.env).filter((name) => CLAUDE_VARIABLE.test(name));
+
+/** The whole environment of a process started here: the short list from the runner's own, and `own` on top. */
+const environmentWith = (own: Record<string, string>): Record<string, string> =>
+  ({ ...shortEnv([...KEPT_VARIABLES, ...claudeVariables()]), ...own });
 
 /** Never allowed, whatever the run may otherwise do. */
 const DENIED = [
@@ -275,9 +302,13 @@ function follow(child: ChildProcess, o: { seconds: number; graceMs: number; sign
 
 const firstLine = (text: string): string => text.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
 
-/** Takes the value of every variable of a run out of a text, also as it is written inside JSON. */
+/**
+ * Takes the value of every variable of a run, and of every secret Claude variable of the runner, out of a text, also as
+ * it is written inside JSON.
+ */
 function hider(env: Record<string, string>): (text: string) => string {
-  const secrets = Object.values(env).flatMap((v) => [v, JSON.stringify(v).slice(1, -1)]);
+  const keys = claudeVariables().filter((name) => SECRET_NAME.test(name)).map((name) => process.env[name]!);
+  const secrets = [...Object.values(env), ...keys].flatMap((v) => [v, JSON.stringify(v).slice(1, -1)]);
   return (text) => redact(text, secrets);
 }
 
@@ -354,7 +385,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
     let version = '';
     let ended: Ended;
     try {
-      const child = startCheck(command, ['--version'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      const child = startCheck(command, ['--version'], { env: environmentWith(env), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
       ended = await follow(child, { seconds: CHECK_SECONDS, graceMs, onLine: (line) => { version ||= line.trim(); } });
     } catch (e) {
       ended = { code: null, error: (e as NodeJS.ErrnoException).code ?? (e as Error).message, stderr: '' };
@@ -406,7 +437,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
       // A prompt that starts with a dash would be read as a flag.
       const onStdin = r.prompt.startsWith('-') || Buffer.byteLength(r.prompt) > LONGEST_ARGUMENT_BYTES;
       const child = r.spawn(command, argumentsFor(r, settingsFile, onStdin), {
-        cwd: r.cwd, env: { ...process.env, ...r.env }, stdio: [onStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'], detached: true,
+        cwd: r.cwd, env: environmentWith(r.env), stdio: [onStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'], detached: true,
       });
       if (onStdin) {
         child.stdin?.on('error', () => { /* it ended without reading its input */ });

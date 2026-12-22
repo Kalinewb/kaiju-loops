@@ -5,6 +5,19 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import type { Spawner } from './adapters/types.ts';
 
+/**
+ * A short environment for a program that must not see the runner's own: of these names the ones that are set now, and
+ * every LC_ variable. Nothing else of the runner's environment is in it.
+ */
+export function shortEnv(names: readonly string[]): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of [...names, ...Object.keys(process.env).filter((k) => k.startsWith('LC_'))]) {
+    const value = process.env[name];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
+}
+
 const DEFAULT_IDENTITY: Record<string, string> = {
   GIT_AUTHOR_NAME: 'VibMngr runner', GIT_AUTHOR_EMAIL: 'runner@vibmngr.invalid',
   GIT_COMMITTER_NAME: 'VibMngr runner', GIT_COMMITTER_EMAIL: 'runner@vibmngr.invalid',
