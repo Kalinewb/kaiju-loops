@@ -129,6 +129,15 @@ function role(db: DatabaseSync, task: TaskRow, tier: Tier, strong = false): Role
   return { provider_kind: person?.kind ?? null, model: fixed ?? listed ?? null, tier: used, effort: task.effort ?? person?.effort ?? 'medium' };
 }
 
+const LESSONS_MAX = 10;
+const LESSON_CHARS = 300;
+
+/** The owner's active lessons for a project (and those of no project), newest first: at most 10, each cut to 300 characters. */
+export function lessonsFor(db: DatabaseSync, projectId: string): string[] {
+  const rows = db.prepare("SELECT text FROM lessons WHERE active=1 AND (project_id=? OR project_id IS NULL) AND trim(text) <> '' ORDER BY rowid DESC LIMIT ?").all(projectId, LESSONS_MAX) as { text: string }[];
+  return rows.map((r) => r.text.slice(0, LESSON_CHARS));
+}
+
 /** The payload of a job of this kind for this attempt, from the rows as they are now. */
 export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: string, attemptId: string): JobPayload {
   const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId) as TaskRow | undefined;
@@ -141,8 +150,10 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
     attempt: { id: attempt.id, n: attempt.n, branch: attempt.branch ?? `loop/${task.id}-a${attempt.n}` },
   };
   const tier = attempt.tier ?? task.model_tier ?? 'standard';
+  const lessons = kind === 'build' || kind === 'review' ? lessonsFor(db, project.id) : [];
+  const withLessons = lessons.length ? { lessons } : {};
   if (kind === 'build') {
-    const p: BuildPayload = { kind, ...base, role: role(db, task, tier), last_failure: lastFailure(db, task.id), max_seconds: BUILD_MAX_SECONDS, max_usd: BUILD_MAX_USD };
+    const p: BuildPayload = { kind, ...base, role: role(db, task, tier), last_failure: lastFailure(db, task.id), max_seconds: BUILD_MAX_SECONDS, max_usd: BUILD_MAX_USD, ...withLessons };
     return p;
   }
   if (kind === 'checks') {
@@ -160,7 +171,7 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
   // The review and the merge go by the files the attempt really changed.
   const rules = () => assessAttempt(db, task.id, storedList(attempt.files_changed));
   if (kind === 'review') {
-    const p: ReviewPayload = { kind, ...base, role: role(db, task, tier, rules().rules.reviewTier === 'strong'), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD };
+    const p: ReviewPayload = { kind, ...base, role: role(db, task, tier, rules().rules.reviewTier === 'strong'), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD, ...withLessons };
     return p;
   }
   const p: MergePayload = { kind, ...base, head_sha: attempt.head_sha ?? '', project_stage: rules().effective };

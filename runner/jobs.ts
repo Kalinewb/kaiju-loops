@@ -64,9 +64,15 @@ const LEAD = 'You are the lead of a software project. You may read the files of 
 const ENGINEER = 'You are an engineer on a software project. Make the change the task asks for in the files of your working folder, keep it small, and commit it with git. Do not touch anything outside the task. If you cannot go on without an answer from the owner, say so as "needs_you" and stop.';
 const REVIEWER = 'You are the reviewer of one change. Read the task and the diff. A finding is "blocking" only when the change is wrong, unsafe or does not do what the task says; everything else is "follow_up". Answer with the verdict as data.';
 
-function buildPrompt(p: BuildPayload): string {
+/** The owner's lessons as prompt lines: a blank line, a heading and one line each; nothing when there are none. */
+function lessonLines(lessons: string[] | undefined): string[] {
+  return lessons?.length ? ['', 'The owner has asked for these in this project:', ...lessons.map((l) => `- ${l}`)] : [];
+}
+
+export function buildPrompt(p: BuildPayload): string {
   const parts = [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim()];
   if (p.task.hint) parts.push('', `A hint from the owner: ${p.task.hint}`);
+  parts.push(...lessonLines(p.lessons));
   if (p.task.files.length) parts.push('', `Files this task is expected to touch: ${p.task.files.join(', ')}`);
   parts.push('', 'The change is done when these commands pass:', ...p.task.checks.map((c) => `- ${c.cmd} (${c.expect})`));
   if (p.last_failure) parts.push('', `The last attempt failed. What happened:\n${p.last_failure}`);
@@ -214,6 +220,11 @@ function tooBig(size: number): ReviewResult {
   return { outcome: 'ok', verdict: { pass: false, blocking: 1, findings: [{ severity: 'blocking', text }], summary: 'This change is too big for the reviewer to read in full, so it was not passed.' } };
 }
 
+/** What the reviewer is asked: the task, the owner's lessons and the diff. */
+export function reviewPrompt(p: ReviewPayload, diff: string): string {
+  return [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), ...lessonLines(p.lessons), '', 'The change:', '```diff', diff, '```'].join('\n');
+}
+
 export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewResult> {
   const chosen = pick(env, p.role);
   if (typeof chosen === 'string') return { outcome: 'env_failed', detail: chosen };
@@ -225,7 +236,7 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
     await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
     return tooBig(diff.length);
   }
-  const prompt = [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), '', 'The change:', '```diff', diff, '```'].join('\n');
+  const prompt = reviewPrompt(p, diff);
   const res = await runRole(env, 'review', chosen.adapter, {
     cwd: wt.dir, system: REVIEWER, prompt, model: chosen.model, effort: p.role.effort,
     access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: REVIEW_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,

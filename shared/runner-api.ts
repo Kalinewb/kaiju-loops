@@ -67,7 +67,9 @@ export interface AttemptInfo { id: string; n: number; branch: string }
 export interface RoleInfo { provider_kind: string | null; model: string | null; tier: Tier; effort: Effort }
 
 interface PayloadBase { project: ProjectInfo; task: TaskInfo; attempt: AttemptInfo }
-export interface BuildPayload extends PayloadBase { kind: 'build'; role: RoleInfo; last_failure: string | null; max_seconds: number; max_usd: number | null }
+export interface BuildPayload extends PayloadBase { kind: 'build'; role: RoleInfo; last_failure: string | null; max_seconds: number; max_usd: number | null;
+  /** The texts of the project's active lessons, newest first. */
+  lessons?: string[] }
 export interface ChecksPayload extends PayloadBase {
   kind: 'checks';
   /** The commit the attempt started from; '' when it is not known. */
@@ -79,7 +81,11 @@ export interface ChecksPayload extends PayloadBase {
   /** The project's layers for this stage (shared/check-layers.ts). Absent: only the task's own checks run. */
   layers?: ProjectChecks;
 }
-export interface ReviewPayload extends PayloadBase { kind: 'review'; role: RoleInfo; base_sha: string; head_sha: string; max_seconds: number; max_usd: number | null }
+export interface ReviewPayload extends PayloadBase {
+  kind: 'review'; role: RoleInfo; base_sha: string; head_sha: string; max_seconds: number; max_usd: number | null;
+  /** The texts of the project's active lessons, newest first. */
+  lessons?: string[];
+}
 export interface MergePayload extends PayloadBase { kind: 'merge'; head_sha: string; project_stage: ProjectStage }
 /**
  * Work for one role outside any attempt: it reads the main line and answers as data. Today that is the product manager's
