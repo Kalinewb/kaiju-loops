@@ -26,7 +26,7 @@ function QuestionCard({ question: q, onAnswer, onDismiss }: { question: OpenQues
     .map((c) => ({ label: c.label, press: () => onAnswer(q.id, c.label) }));
   if (q.canDismiss && !q.choices.some((c) => c.action === 'dismiss')) buttons.push({ label: 'Dismiss', press: () => onDismiss(q.id) });
   return (
-    <article aria-labelledby={heading} className="box space-y-2 p-3 [overflow-wrap:anywhere]">
+    <article aria-labelledby={heading} data-state="needs" className="box space-y-2 p-3 [overflow-wrap:anywhere]">
       <h3 id={heading} className="text-sm text-mut">
         {KIND[q.kind]}{q.project && ` · ${q.project}`}{!simple && q.taskId && <span className="mono"> · {q.taskId}</span>}
       </h3>

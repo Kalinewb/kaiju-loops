@@ -1,5 +1,5 @@
 // One line saying a state in words, with "Why?" beside it. UX: every wait has a cause, and never state by colour alone
-// (Mental Model, Von Restorff). In E-ink the line style also tells the state: solid, dashed or double (data-state).
+// (Mental Model, Von Restorff). In E-ink the line style also tells the state: solid (moving), dashed (waiting), double (failed) or dotted (needs you) (data-state).
 import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button } from './Button.tsx';
