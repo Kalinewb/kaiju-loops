@@ -154,7 +154,7 @@ test('Insights has figures for every chart and a cost per merged task, and the m
     assert.match(usd(n), /^\$\d/);
   }
   assert.deepEqual((await s.call('GET', '/api/meters')).json, {
-    week: { usedPct: 66, resetsAt: NOW + 3 * DAY }, fiveHour: { usedPct: 42, resetsAt: NOW + 2 * HOUR },
+    week: { usedPct: 66, resetsAt: NOW + 3 * DAY, sample: true }, fiveHour: { usedPct: 42, resetsAt: NOW + 2 * HOUR, sample: true },
   });
 });
 
@@ -168,7 +168,7 @@ test('the meters answer a real provider over a higher sample figure', async (t) 
   // Once the real 5-hour window has ended there is no real figure for it, and only then is the sample one shown.
   s.db.prepare("UPDATE limit_samples SET resets_at=? WHERE provider_id='mine' AND \"window\"='five_hour'").run(NOW);
   assert.deepEqual((await s.call('GET', '/api/meters')).json, {
-    week: { usedPct: 7, resetsAt: NOW + DAY }, fiveHour: { usedPct: 42, resetsAt: NOW + 2 * HOUR },
+    week: { usedPct: 7, resetsAt: NOW + DAY }, fiveHour: { usedPct: 42, resetsAt: NOW + 2 * HOUR, sample: true },
   });
 });
 

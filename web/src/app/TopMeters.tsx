@@ -1,6 +1,6 @@
 // The two usage meters of the top bar ("Week 66%", "5-hour 42%"). A window nobody has reported yet is left out, and while
 // the read is loading or failed nothing is drawn at all: the bar never shows an error or a placeholder for missing figures.
-import type { MetersAnswer } from '../../../shared/meters.ts';
+import type { Meter as Reading, MetersAnswer } from '../../../shared/meters.ts';
 import { resetLine } from '../../../shared/meter-reset.ts';
 import { Meter } from '../components/Meter.tsx';
 import { useRedrawAt } from '../lib/reset-timer.ts';
@@ -14,6 +14,14 @@ export function usedUpSentence(usedPct: number, resetsAt: number | null, now: nu
   return reset ? `The week is used up. Work starts again ${reset.replace(/^resets /, '')}.` : 'The week is used up.';
 }
 
+// Made-up figures say so in words, so nobody reads them as their own use (Mental Model). Empty when all are real.
+function sampleSentence(week: Reading | null, five: Reading | null): string {
+  const shown = [week, five].filter((m) => m !== null);
+  if (!shown.some((m) => m.sample)) return '';
+  if (shown.every((m) => m.sample)) return 'Sample figures, not your own use.';
+  return `${week?.sample ? 'Week' : '5-hour'} is a sample figure, not your own use.`;
+}
+
 export function TopMeters() {
   const { data, reload } = useResource<MetersAnswer>('/api/meters', ['events', 'loops']);
   // When the earliest reset time passes, the meters are read again and drawn once more.
@@ -21,6 +29,7 @@ export function TopMeters() {
   const week = data?.week ?? null;
   const five = data?.fiveHour ?? null;
   const now = Date.now();
+  const madeUp = sampleSentence(week, five);
   return (
     <div className="flex flex-col">
       {(week || five) && (
@@ -29,8 +38,9 @@ export function TopMeters() {
           {five && <Meter label="5-hour" value={five.usedPct} note={resetLine(five.resetsAt, now) ?? undefined} />}
         </div>
       )}
+      {madeUp && <p data-pick="the sample figures line" className="text-xs text-mut">{madeUp}</p>}
       <p aria-live="polite" data-pick="the week used-up sentence" className="text-xs text-mut">
-        {week ? usedUpSentence(week.usedPct, week.resetsAt, now) : ''}
+        {week && !week.sample ? usedUpSentence(week.usedPct, week.resetsAt, now) : ''}
       </p>
     </div>
   );

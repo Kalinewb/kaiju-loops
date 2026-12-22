@@ -49,7 +49,7 @@ export function LoopSettings({ project }: { project: string }) {
   const path = `/loops/${encodeURIComponent(project)}/settings`;
   const settings = useResource<Answer>(`/api/loops/${encodeURIComponent(project)}/settings`, TOPICS);
   const answer = settings.data;
-  // A failed or missing read of the meters only shortens the sentence; no error is drawn for it.
+  // A failed or missing read of the meters only shortens the sentence; no error is drawn for it. So does a made-up week.
   const meters = useResource<MetersAnswer>('/api/meters', ['events', 'loops']);
   // When the week's reset passes, read the meters again so the goal line does not name a reset that has happened.
   useRedrawAt([meters.data?.week?.resetsAt], meters.reload);
@@ -78,7 +78,7 @@ export function LoopSettings({ project }: { project: string }) {
         ? <Wizard key={project} {...props} onDone={() => toast('Everything is saved.')} />
         : <SettingsForm key={project} {...props} />}
       <p aria-live="polite" data-pick="what the goal means for the week" className="text-sm text-mut">
-        {goalLine(answer.values.goal, meters.data?.week?.resetsAt, Date.now())}
+        {goalLine(answer.values.goal, meters.data?.week?.sample ? null : meters.data?.week?.resetsAt, Date.now())}
       </p>
     </>
   );
