@@ -74,4 +74,7 @@ test('the words for the ramp', () => {
   assert.equal(words('ramp_growing', { allowed: 2, max: 6, step: 10, next: '14:20' }).tech, 'ramp: 2/6 engineers, +1 every 10 min (next 14:20)');
   assert.equal(words('ramp_full', { max: 6 }).plain, 'All 6 engineers may work.');
   assert.equal(words('ramp_full', { max: 6 }).tech, 'ramp: full count 6');
+  assert.equal(words('ramp_full', { max: 1 }).plain, 'The one engineer may work.');
+  assert.equal(words('ramp_full', { max: 0 }).plain, 'This loop has no engineers, so none may work.');
+  assert.equal(words('ramp_full', {}).plain, 'All engineers may work.');
 });

@@ -313,7 +313,13 @@ const T = {
   },
   ramp_full: {
     tech: (p) => `ramp: full count ${text(p.max, '?')}`,
-    plain: (p) => `All ${text(p.max, '')} engineers may work.`.replace('All  engineers', 'All engineers'),
+    plain: (p) => {
+      const max = count(p.max);
+      if (max === undefined) return 'All engineers may work.';
+      if (max === 1) return 'The one engineer may work.';
+      if (max === 0) return 'This loop has no engineers, so none may work.';
+      return `All ${max} engineers may work.`;
+    },
   },
   // tech: used, share, next, window ('five_hour' paces by the 5-hour limit; without it, the weekly one).
   // plain: used (percent of the whole limit of that window), share (percent allowed by now), next.
