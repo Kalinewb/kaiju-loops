@@ -35,13 +35,14 @@ const writes = (m: Mounted) => m.net.sent.filter((s) => s.method !== 'GET' && s.
 const finishButtons = (m: Mounted) => (m.box.all() as Node_[]).filter((n) => n.nodeName === 'BUTTON' && n.textContent === 'Finish');
 const alertText = (m: Mounted) => (m.box.all() as Node_[]).filter((n) => n.attributes.role === 'alert').map((n) => n.textContent).join('|');
 
-test('All settings: Finish finishes the draft once, goes to Now and offers Undo', async (t) => {
+test('All settings: Finish finishes the draft once, shows the Start step and offers Undo', async (t) => {
   const m = await page(t, { projects: [DRAFT] });
   assert.equal(finishButtons(m).length, 1);
   await act(async () => { await press(finishButtons(m)[0]!); });
   await m.settle();
   assert.deepEqual(writes(m).map((w) => [w.method, w.path]), [['POST', '/api/projects/p2/finish']]);
-  assert.equal(m.path(), '/now');
+  assert.equal(m.path(), '/setup');
+  assert.ok(byText(m.box, 'button', 'Start the loop'));
   assert.ok(byText(m.box, 'button', 'Undo'));
 });
 

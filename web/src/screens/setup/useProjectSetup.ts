@@ -72,17 +72,17 @@ export function useProjectSetup() {
     } catch (x) { return fail(x); }
   }
 
-  /** Finishes the setup. True when the project is ready. */
-  async function finish(): Promise<boolean> {
+  /** Finishes the setup. The project's id when it is ready, null when it could not be finished. */
+  async function finish(): Promise<string | null> {
     if (making.current) await making.current.catch(() => {});
     const id = made.current?.id ?? draftId.current;
-    if (!id) return fail(new Error('Fill in where the code is and a name first.'));
+    if (!id) { fail(new Error('Fill in where the code is and a name first.')); return null; }
     try {
       const { changeId } = await call('POST', `/projects/${encodeURIComponent(id)}/finish`, {});
       made.current = null; seen.current = false;
       saved(changeId, 'The project is set up and its loop can start.');
-      return true;
-    } catch (x) { return fail(x); }
+      return id;
+    } catch (x) { fail(x); return null; }
   }
 
   return {

@@ -1,0 +1,31 @@
+// The last step of "Add a project": starts the new project's loop, offers Undo, and goes to Now.
+// A refusal (for example no machine chosen) is shown in the server's words and the button can be pressed again.
+import { useState } from 'react';
+import { Button } from '../../components/Button.tsx';
+import { recorded } from '../../lib/api.ts';
+import { toast } from '../../lib/toast.ts';
+import { offerUndo, undoChange } from '../../lib/undo.ts';
+import { useOnce } from '../../lib/ui.ts';
+
+export function StartStep({ projectId, name, onStarted }: { projectId: string; name: string; onStarted: () => void }) {
+  const [busy, once] = useOnce();
+  const [error, setError] = useState<string | null>(null);
+  const start = () => once(async () => {
+    setError(null);
+    try {
+      const { changeId } = await recorded('POST', `/loops/${encodeURIComponent(projectId)}/start`, {});
+      const said = `${name} is running.`;
+      if (changeId) offerUndo(said, () => undoChange(changeId));
+      else toast(said);
+      onStarted();
+    } catch (x) { setError((x as Error).message); }
+  });
+  return (
+    <section aria-labelledby="start-step" className="space-y-3">
+      <h2 id="start-step" className="text-lg">Start</h2>
+      <p>The first task starts within a few minutes. You will see it on Now.</p>
+      {error && <p role="alert" className="text-bad">{error}</p>}
+      <Button variant="filled" disabled={busy} onClick={start}>Start the loop</Button>
+    </section>
+  );
+}

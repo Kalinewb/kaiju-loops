@@ -93,11 +93,12 @@ test('a refused change shows the plain reason and the stored value comes back', 
   assert.equal(props(control(m.box, 'Name')).value, 'Thing');
 });
 
-test('Finish calls the finish route, offers Undo and goes to Now', async (t) => {
+test('Finish calls the finish route, offers Undo and shows the Start step', async (t) => {
   const m = await page(t, { view: 'guided', projects: [{ id: 'p2', name: 'Thing', setup_state: 'setting_up', values: FULL }] });
   for (let i = 0; i < 4; i++) await next(m);
   assert.deepEqual(writes(m).map((w) => [w.method, w.path]), [['POST', '/api/projects/p2/finish']]);
-  assert.equal(m.path(), '/now');
+  assert.equal(m.path(), '/setup');
+  assert.ok(byText(m.box, 'button', 'Start the loop'));
   assert.ok(byText(m.box, 'button', 'Undo'));
 });
 
