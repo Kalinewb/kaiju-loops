@@ -15,6 +15,7 @@ import type { TaskRow } from './apply.ts';
 import { chooseAssignee } from './assign.ts';
 import type { Assignee } from './assign.ts';
 import { takeBisect } from './bisect-job.ts';
+import { busyEngineers } from './busy.ts';
 import { endLostBatches, takeBatch } from './batch-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { providerHolds, showsHold as showsLimitHold, taskHold } from './hold.ts';
@@ -22,7 +23,7 @@ import type { Hold, ProviderHold } from './hold.ts';
 import { getJob, leaseJob, leaseNext, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
-import { leadDue, openLeadJobs, startLeadJob } from './lead-job.ts';
+import { leadDue, startLeadJob } from './lead-job.ts';
 import { editsKey } from './machines.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
 import { nextTriageTask, openTriageJobs, personOfTemplate, pmPerson, startTriageJob } from './triage.ts';
@@ -181,8 +182,7 @@ function takeLead(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: Pr
     if (!leadDue(db, loop.project_id, ctx.now())) continue;
     const kind = personOfTemplate(db, loop.project_id, 'lead').role.provider_kind;
     if (holds.some((h) => h.provider === kind) || paceHold(ctx, loop.project_id, kind)) continue;
-    const building = (db.prepare("SELECT id FROM tasks WHERE project_id=? AND stage IN ('building','review')").all(loop.project_id) as { id: string }[]).filter((b) => !held.has(b.id)).length
-      + openTriageJobs(db, loop.project_id) + openSplitJobs(db, loop.project_id);
+    const building = busyEngineers(db, loop.project_id, held, 'lead');
     if (building >= Math.min(loop.engineers_max, machine.engineer_slots)) continue;
     const job = startLeadJob(ctx, ob, loop.project_id, machine.id);
     if (job) return job;
@@ -203,8 +203,7 @@ function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: 
     if (openTriageJobs(db, loop.project_id) > 0) continue;
     const kind = pmPerson(db, loop.project_id).role.provider_kind;
     if (holds.some((h) => h.provider === kind) || paceHold(ctx, loop.project_id, kind)) continue;
-    const building = (db.prepare("SELECT id FROM tasks WHERE project_id=? AND stage IN ('building','review')").all(loop.project_id) as { id: string }[]).filter((b) => !held.has(b.id)).length
-      + openSplitJobs(db, loop.project_id) + openLeadJobs(db, loop.project_id);
+    const building = busyEngineers(db, loop.project_id, held, 'triage');
     if (building >= Math.min(loop.engineers_max, machine.engineer_slots)) continue;
     const task = nextTriageTask(db, loop.project_id, ctx.now());
     const job = task && startTriageJob(ctx, ob, task, machine.id);
@@ -226,8 +225,7 @@ function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
     if (openSplitJobs(db, loop.project_id) > 0) continue;
     const kind = pmPerson(db, loop.project_id).role.provider_kind;
     if (holds.some((h) => h.provider === kind) || paceHold(ctx, loop.project_id, kind)) continue;
-    const building = (db.prepare("SELECT id FROM tasks WHERE project_id=? AND stage IN ('building','review')").all(loop.project_id) as { id: string }[]).filter((b) => !held.has(b.id)).length
-      + openTriageJobs(db, loop.project_id) + openLeadJobs(db, loop.project_id);
+    const building = busyEngineers(db, loop.project_id, held, 'split');
     if (building >= Math.min(loop.engineers_max, machine.engineer_slots)) continue;
     const task = nextSplitTask(db, loop.project_id, ctx.now());
     const job = task && startSplitJob(ctx, ob, task, machine.id);
@@ -268,8 +266,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     }
     if (!ready.length) continue;
     // A review held by a limit or by the pace takes no engineer; one that is running, or queued only for a free slot, does. So does a triage, split or lead run.
-    const building = (db.prepare("SELECT id FROM tasks WHERE project_id=? AND stage IN ('building','review')").all(loop.project_id) as { id: string }[]).filter((b) => !held.has(b.id)).length
-      + openTriageJobs(db, loop.project_id) + openSplitJobs(db, loop.project_id) + openLeadJobs(db, loop.project_id);
+    const building = busyEngineers(db, loop.project_id, held);
     const max = Math.min(loop.engineers_max, machine.engineer_slots);
     if (building >= max) {
       for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'waiting_slot', params: { busy: building, max } } }, ctx.now());
