@@ -13,6 +13,7 @@ import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
 import { AddPerson } from './AddPerson.tsx';
+import { Approvals } from './Approvals.tsx';
 import { Areas } from './Areas.tsx';
 import type { AreaRow } from './Areas.tsx';
 import { LoopSettings } from './LoopSettings.tsx';
@@ -129,6 +130,7 @@ export function LoopScreen() {
         <RuleForm key={form} rule={editing} people={people.data.people} areas={(areas.data?.areas ?? []).map((a) => a.name)}
           onSave={(body) => saveRule(editing?.id ?? null, body)} onClose={() => setForm(null)} />
       )}
+      <Approvals project={project} />
       {(areas.error || !areas.data) && <LoadState error={areas.error} onRetry={areas.reload} />}
       {areas.data && <Areas rows={areas.data.areas} onRemove={removeArea} onAdd={addArea} />}
       {(people.error || !people.data) && <LoadState error={people.error} onRetry={people.reload} />}

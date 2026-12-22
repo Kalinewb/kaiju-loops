@@ -1,0 +1,54 @@
+// What waits for the owner's OK in one project: three plain choices that save at once and offer Undo. It reads its own
+// answer and sends the whole new list on each change. UX: Hick's law (three choices); Visibility of system status (the
+// line says what happens when nothing is chosen); every target is 44 px (Fitts's law).
+import { useId } from 'react';
+import { APPROVAL_KINDS } from '../../../../shared/approvals.ts';
+import type { ApprovalKind } from '../../../../shared/approvals.ts';
+import { LoadState } from '../../components/LoadState.tsx';
+import { recorded } from '../../lib/api.ts';
+import { useResource } from '../../lib/resource.ts';
+import { toast } from '../../lib/toast.ts';
+import { offerUndo, undoChange } from '../../lib/undo.ts';
+
+const LABELS: Record<ApprovalKind, string> = {
+  every_change: 'Every change',
+  high_risk: 'High-risk changes',
+  sensitive_area: 'Changes in a sensitive area',
+};
+
+export function Approvals({ project }: { project: string }) {
+  const heading = useId();
+  const path = `/projects/${encodeURIComponent(project)}/approvals`;
+  const answer = useResource<{ approvals: ApprovalKind[] }>(`/api${path}`, ['loops']);
+  const chosen = answer.data?.approvals;
+  if (!chosen) return <LoadState error={answer.error} onRetry={answer.reload} />;
+
+  // The server's answer is the stored list; a refusal says why and the boxes show the stored value again.
+  const change = async (kind: ApprovalKind, on: boolean) => {
+    const approvals = APPROVAL_KINDS.filter((k) => (k === kind ? on : chosen.includes(k)));
+    try {
+      const { changeId } = await recorded('PATCH', path, { approvals });
+      if (changeId) offerUndo('Changed what waits for your OK.', () => undoChange(changeId));
+      else toast('Nothing was changed.');
+    } catch (x) {
+      toast((x as Error).message, { tone: 'bad' });
+    }
+    answer.reload();
+  };
+
+  return (
+    <section aria-labelledby={heading} className="box space-y-3 p-4">
+      <h2 id={heading} className="text-lg font-semibold">What waits for your OK</h2>
+      <p className="text-sm text-mut">A change that waits is in Needs you until you say "Merge it".</p>
+      <div className="space-y-1">
+        {APPROVAL_KINDS.map((kind) => (
+          <label key={kind} className="flex min-h-target items-center gap-3">
+            <input type="checkbox" className="size-5" checked={chosen.includes(kind)} onChange={(e) => void change(kind, e.target.checked)} />
+            <span>{LABELS[kind]}</span>
+          </label>
+        ))}
+      </div>
+      {chosen.length === 0 && <p className="text-sm text-mut">Nothing waits for you. Changes merge on their own after their tests and review.</p>}
+    </section>
+  );
+}
