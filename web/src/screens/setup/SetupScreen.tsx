@@ -4,7 +4,9 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
+import type { LoopsAnswer } from '../../../../shared/loops.ts';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
+import { useResource } from '../../lib/resource.ts';
 import { useSetupView } from '../../lib/setup-view.ts';
 import { SettingsForm } from '../../setup/SettingsForm.tsx';
 import { Wizard } from '../../setup/Wizard.tsx';
@@ -18,6 +20,10 @@ export function SetupScreen() {
   const s = useProjectSetup();
   const [busy, setBusy] = useState(false);
   const [finished, setFinished] = useState<{ id: string; name: string } | null>(null);
+  // A project that was set up but whose loop never started: offer the Start step again (Zeigarnik effect).
+  // Loading or unreadable adds nothing and never blocks the page.
+  const loops = useResource<LoopsAnswer>('/api/loops', ['loops']);
+  const unstarted = (loops.data?.loops ?? []).filter((l) => l.setup_state === 'ready' && l.state === 'setting_up' && l.machine);
   const hasDraft = Object.keys(s.values).length > 0; // nothing saved yet: nothing to finish
   const done = async () => {
     const name = typeof s.values.name === 'string' && s.values.name.trim() ? s.values.name.trim() : 'The project';
@@ -37,6 +43,12 @@ export function SetupScreen() {
     <Page title="Add a project">
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
       <SetupViewSwitch />
+      {unstarted.map((l) => (
+        <div key={l.project_id} className="flex flex-wrap items-center gap-3">
+          <p>{l.name} is set up, but its loop has not started yet.</p>
+          <Button onClick={() => setFinished({ id: l.project_id, name: l.name })}>Go to the Start step</Button>
+        </div>
+      ))}
       {s.error && <p role="alert" className="text-bad">{s.error}</p>}
       {s.waiting
         ? <LoadState error={s.loadError} onRetry={s.reload} />
