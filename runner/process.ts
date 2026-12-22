@@ -142,6 +142,7 @@ export function redactDeep<T>(value: T, secrets: Iterable<string>): T {
 }
 
 export const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
+  if (signal?.aborted) { resolve(); return; }
   const t = setTimeout(done, ms); t.unref?.();
   function done() { clearTimeout(t); signal?.removeEventListener('abort', done); resolve(); }
   signal?.addEventListener('abort', done, { once: true });
