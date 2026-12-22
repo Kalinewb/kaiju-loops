@@ -1,6 +1,7 @@
 // The runner's way to the server: HTTPS and JSON, always runner to server. When the server cannot be reached, turns the
 // runner away for a while or fails on a report, what a job reports (events, log, finish) is kept in `spool/<job>.jsonl`
-// and sent again, in order, before anything newer from that job.
+// and sent again, in order, before anything newer from that job. How long the server has failed on each report, and how
+// far a job's log was shifted, are kept in `spool/state.json`, so that a restart of the runner does not forget them.
 // The token is only ever sent as a header; it is never written to the spool or to a log.
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -69,6 +70,19 @@ function gapSize(e: unknown, offset: number): number | null {
 /** How a flush ended: all sent, held up only by reports the server failed on, or stopped because it takes nothing now. */
 type Flushed = 'sent' | 'held' | 'stopped';
 
+/** Where the note about lost log text stands on the server, and how far the server's offsets are from the runner's own. */
+type Lost = { noteAt: number; shift: number };
+/** What `state.json` holds: fingerprints and numbers by job. Never the text of a report, the token or an address. */
+interface KeptState { failing: Record<string, number>; lost: Record<string, Lost> }
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+function isKeptState(v: unknown): v is KeptState {
+  if (!isObject(v) || !isObject(v.failing) || !isObject(v.lost)) return false;
+  return Object.values(v.failing).every((since) => Number.isFinite(since))
+    && Object.values(v.lost).every((l) => isObject(l) && Number.isInteger(l.noteAt) && Number.isInteger(l.shift));
+}
+const linesOf = (file: string) => readFileSync(file, 'utf8').split('\n').filter(Boolean);
+
 export class RunnerClient {
   private base: string;
   private token?: string;
@@ -77,13 +91,18 @@ export class RunnerClient {
   private timeoutMs: number;
   private now: () => number;
   private flushing: Promise<Flushed> | null = null;
-  /** When the server first failed on each report that it has not taken since, by the report's fingerprint. */
+  /**
+   * When the server first failed on each report that it has not taken since, by the report's fingerprint. Kept in
+   * `state.json` too: a restart does not start a report's hour, or its 24 hours, again.
+   */
   private failingSince = new Map<string, number>();
   /**
    * The jobs whose log lost text: where the note about it goes on the server, and how far the server's offsets are from
-   * the runner's own for what follows. Set before sending, so a try whose reply is lost goes to the same place again.
+   * the runner's own for what follows. Set, and written to `state.json`, before sending, so a try whose reply is lost goes
+   * to the same place again, also after a restart. Forgotten once the job's finish report was taken or dropped.
    */
-  private lostText = new Map<string, { noteAt: number; shift: number }>();
+  private lostText = new Map<string, Lost>();
+  private stateRead = false;
 
   constructor(o: ClientOptions) {
     this.base = o.baseUrl.replace(/\/+$/, '');
@@ -170,6 +189,7 @@ export class RunnerClient {
    */
   private async sendLog(j: string, item: Extract<Spooled, { op: 'log' }>): Promise<LogResponse> {
     const put = (at: number, text: string) => this.request<LogResponse>('PUT', `/api/runner/jobs/${j}/log?offset=${at}`, undefined, text);
+    this.readState();
     const lost = this.lostText.get(item.job);
     const at = item.offset + (lost?.shift ?? 0);
     try { return await put(at, item.text); } catch (e) {
@@ -178,10 +198,10 @@ export class RunnerClient {
       const noteBytes = Buffer.byteLength(LOST_NOTE);
       // A log that reaches past the note's end already holds it.
       if (lost && size >= lost.noteAt + noteBytes) {
-        lost.shift = size - item.offset;
+        this.shiftLog(item.job, { noteAt: lost.noteAt, shift: size - item.offset });
         return put(size, item.text);
       }
-      this.lostText.set(item.job, { noteAt: size, shift: size + noteBytes - item.offset });
+      this.shiftLog(item.job, { noteAt: size, shift: size + noteBytes - item.offset });
       await put(size, LOST_NOTE);
       return put(size + noteBytes, item.text);
     }
@@ -200,18 +220,80 @@ export class RunnerClient {
     }
     try { await this.send(item); } catch (e) {
       const trouble = troubleOf(e);
-      if (trouble !== 'server' && trouble !== 'report') throw e;
-      if (trouble === 'report') this.failedTooLong(JSON.stringify(item)); // starts this report's 24 hours
-      this.keep(item);
+      if (trouble === 'server' || trouble === 'report') {
+        this.keep(item);
+        if (trouble === 'report') this.failedTooLong(JSON.stringify(item)); // starts this report's 24 hours
+        return;
+      }
+      if (trouble === 'refused' && item.op === 'finish') this.forgetShifts([item.job]);
+      throw e;
     }
+    if (item.op === 'finish') this.forgetShifts([item.job]);
   }
 
   /** Notes when the server first failed on this report, and says whether that is now 24 hours or more ago. */
   private failedTooLong(line: string): boolean {
+    this.readState();
     const key = fingerprint(line);
-    const since = this.failingSince.get(key) ?? this.now();
-    this.failingSince.set(key, since);
+    let since = this.failingSince.get(key);
+    if (since === undefined) {
+      since = this.now();
+      this.failingSince.set(key, since);
+      this.writeState();
+    }
     return this.now() - since >= GIVE_UP_MS;
+  }
+
+  private shiftLog(job: string, lost: Lost) {
+    const old = this.lostText.get(job);
+    if (old?.noteAt === lost.noteAt && old.shift === lost.shift) return;
+    this.lostText.set(job, lost);
+    this.writeState();
+  }
+  /** Nothing more of these jobs' logs will be sent. */
+  private forgetShifts(jobs: string[]) {
+    this.readState();
+    if (jobs.filter((job) => this.lostText.delete(job)).length) this.writeState();
+  }
+
+  private stateFile() { return join(this.spoolDir, 'state.json'); }
+  /**
+   * Reads `state.json`, once, before the first use of what it holds. A client without a spool folder (joining) has none.
+   * A time whose report no longer waits is left out, and a time in the future counts as now. A file that cannot be used
+   * counts as empty.
+   */
+  private readState() {
+    if (this.stateRead || !this.spoolDir) return;
+    this.stateRead = true;
+    let kept: unknown;
+    try { kept = JSON.parse(readFileSync(this.stateFile(), 'utf8')); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+    }
+    // The line never says what the file holds: an error from JSON.parse quotes it.
+    if (!isKeptState(kept)) { console.error(`Could not use ${this.stateFile()}, so it counts as empty.`); return; }
+    for (const [job, { noteAt, shift }] of Object.entries(kept.lost)) this.lostText.set(job, { noteAt, shift });
+    const waiting = new Set(this.spoolFiles().flatMap((file) => linesOf(file).map(fingerprint)));
+    const now = this.now();
+    let changed = false;
+    for (const [key, since] of Object.entries(kept.failing)) {
+      if (waiting.has(key)) this.failingSince.set(key, Math.min(since, now));
+      if (!waiting.has(key) || since > now) changed = true;
+    }
+    if (changed) this.writeState();
+  }
+  /** Writes `state.json` as it is now, or removes it when there is nothing to keep. A failure never stops a report. */
+  private writeState() {
+    if (!this.spoolDir) return;
+    const file = this.stateFile();
+    try {
+      if (!this.failingSince.size && !this.lostText.size) { rmSync(file, { force: true }); return; }
+      mkdirSync(this.spoolDir, { recursive: true });
+      const kept: KeptState = { failing: Object.fromEntries(this.failingSince), lost: Object.fromEntries(this.lostText) };
+      writeFileSync(`${file}.tmp`, JSON.stringify(kept));
+      renameSync(`${file}.tmp`, file);
+    } catch (e) {
+      console.error(`Could not write ${file} (${(e as NodeJS.ErrnoException).code ?? 'unknown error'}). A restart may forget how long reports have failed.`);
+    }
   }
 
   private file(job: string) { return join(this.spoolDir, `${job.replace(/[^A-Za-z0-9_-]/g, '_')}.jsonl`); }
@@ -226,7 +308,7 @@ export class RunnerClient {
   }
   /** How many reports are waiting to be sent. */
   pending(): number {
-    return this.spoolFiles().reduce((n, f) => n + readFileSync(f, 'utf8').split('\n').filter(Boolean).length, 0);
+    return this.spoolFiles().reduce((n, f) => n + linesOf(f).length, 0);
   }
 
   /**
@@ -235,9 +317,10 @@ export class RunnerClient {
    * an hour: a report it can never take must not hold the task for the 24 hours until it is dropped.
    */
   unfinished(): string[] {
+    this.readState();
     const waiting = new Set<string>(), tooLong = new Set<string>();
     for (const file of this.spoolFiles()) {
-      for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
+      for (const line of linesOf(file)) {
         let item: Spooled | null;
         try { item = JSON.parse(line) as Spooled | null; } catch { continue; }
         if (typeof item?.job !== 'string') continue;
@@ -255,7 +338,8 @@ export class RunnerClient {
    * server takes nothing now (away, token refused, too many calls) and keeps it and everything after it. When the server
    * fails on one report (408, 500 and the like), that report and the rest of its job are kept and the other jobs are
    * still sent; after 24 hours of that the report is dropped. A report the server refuses for good (the job is gone, the
-   * text is wrong) cannot ever be sent, so it is dropped. Each drop prints one line, without the report's contents. A log
+   * text is wrong) cannot ever be sent, so it is dropped. So is a kept line that cannot be read, for example one cut short
+   * by a full disk. Each drop prints one line, without the report's contents. A log
    * piece that would start past the end of the server's log is not dropped: a note takes the lost text's place and the
    * piece follows it (see `sendLog`). Returns true when everything it found was sent or dropped.
    */
@@ -268,27 +352,36 @@ export class RunnerClient {
     return this.flushing;
   }
   private async doFlush(): Promise<Flushed> {
+    this.readState();
     let flushed: Flushed = 'sent';
     for (const file of this.spoolFiles()) {
-      const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+      const lines = linesOf(file);
+      // Jobs whose finish is done with. Their shift is forgotten only after the file no longer holds what came before it.
+      const finished: string[] = [];
       let sent = 0;
       for (const line of lines) {
         let item: Spooled;
-        try { item = JSON.parse(line) as Spooled; } catch { sent++; continue; }
+        try { item = JSON.parse(line) as Spooled; } catch {
+          console.error(`Dropped an unreadable line from ${file}.`);
+          sent++;
+          continue;
+        }
         try { await this.send(item); } catch (e) {
           const trouble = troubleOf(e);
           if (trouble === null) throw e;
-          if (trouble === 'server') { this.rewrite(file, lines.slice(sent)); return 'stopped'; }
+          if (trouble === 'server') { this.rewrite(file, lines.slice(sent)); this.forgetShifts(finished); return 'stopped'; }
           if (trouble === 'report') {
             if (!this.failedTooLong(line)) { flushed = 'held'; break; }
             console.error(`Dropped the ${item.op} report of job ${item.job}: the server has failed on it for 24 hours.`);
           }
           if (trouble === 'refused') console.error(`Dropped the ${item.op} report of job ${item.job}: the server refused it (${(e as ApiError).status}).`);
         }
-        this.failingSince.delete(fingerprint(line));
+        if (this.failingSince.delete(fingerprint(line))) this.writeState();
+        if (item.op === 'finish') finished.push(item.job);
         sent++;
       }
       this.rewrite(file, lines.slice(sent));
+      this.forgetShifts(finished);
     }
     return flushed;
   }
