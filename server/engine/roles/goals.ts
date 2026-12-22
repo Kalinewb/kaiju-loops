@@ -18,6 +18,8 @@ const TITLE_MAX = 120;
 const DESCRIPTION_MAX = 4000;
 /** How many finished tasks the prompt names, so that they are not proposed again. */
 const SHOWN_FINISHED = 40;
+/** How many unfinished tasks the prompt names at most. Every one is still compared with what the answer proposes. */
+const SHOWN_UNFINISHED = 60;
 
 /** Every property is required and nothing else is allowed, as providers with strict structured output ask. */
 const object = (properties: Record<string, object>) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
@@ -38,7 +40,7 @@ const ENTRY_FIELDS = ['title', 'description', 'goal'];
 // ---------- the prompt ----------
 
 /** The goals a project works toward: its own and those for every project. */
-const OPEN_GOAL = "state='open' AND (project_id=? OR project_id IS NULL)";
+export const OPEN_GOAL = "state='open' AND (project_id=? OR project_id IS NULL)";
 
 /**
  * What the product manager is asked about a project's goals. null when there is no such project or it has no open goal.
@@ -52,13 +54,18 @@ export function buildGoalsPrompt(db: DatabaseSync, projectId: string): string | 
       (SELECT count(*) FROM tasks t WHERE t.goal_id=goals.id AND t.stage<>'dropped') AS total
     FROM goals WHERE ${OPEN_GOAL} ORDER BY rank, created_at, id`).all(projectId) as { id: string; title: string; merged: number; total: number }[];
   if (!goals.length) return null;
-  const open = db.prepare("SELECT title, stage FROM tasks WHERE project_id=? AND stage NOT IN ('merged','dropped') ORDER BY seq").all(projectId) as object[];
+  // Over the limit, held tasks are left out first, then the oldest; those chosen are still shown in their own order.
+  const unfinished = "FROM tasks WHERE project_id=? AND stage NOT IN ('merged','dropped')";
+  const open = db.prepare(`SELECT title, stage FROM (SELECT title, stage, seq ${unfinished} ORDER BY stage='held', seq DESC LIMIT ?) ORDER BY seq`)
+    .all(projectId, SHOWN_UNFINISHED) as object[];
+  const notShown = (db.prepare(`SELECT count(*) AS n ${unfinished}`).get(projectId) as { n: number }).n - open.length;
   const finished = db.prepare("SELECT title, stage FROM tasks WHERE project_id=? AND stage IN ('merged','dropped') ORDER BY seq DESC LIMIT ?").all(projectId, SHOWN_FINISHED) as object[];
   const talk = startTalk(db, projectId);
   const data = {
     project: { name: project.name, stage: project.stage },
     goals: goals.map((g) => ({ id: g.id, title: g.title, tasks_merged: g.merged, tasks_in_all: g.total })),
     unfinished_tasks: open,
+    ...(notShown > 0 ? { unfinished_tasks_not_shown: notShown } : {}),
     finished_tasks: finished,
     ...(talk.state === 'summary' && talk.summary ? { what_the_owner_said_they_want: { summary: talk.summary.text, answered_questions: talk.answered } } : {}),
   };

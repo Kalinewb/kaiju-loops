@@ -985,6 +985,11 @@ const T = {
     tech: (p) => `goals answer refused: ${text(p.detail, 'no reason given')}`,
     plain: () => 'The product manager looked at your goals, but the answer could not be used, so no task was added.',
   },
+  // Written by goals-job.ts when runs keep failing. tech: n, detail.  plain: n (the failures in a row).
+  pm_goals_failed: {
+    tech: (p) => `planning from the goals failed ${count(p.n) ?? 'several'} time(s) in a row, resting: ${text(p.detail, 'no detail given')}`,
+    plain: (p) => `Planning from the goals failed ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it rests. It is tried again when a goal changes, when a task is merged, or after a day.`,
+  },
   // ---------- what scheduled people report (server/engine/roles/findings.ts) ----------
   // tech: n, left_out, detail.  plain: who (the person's name), n. Nothing the model wrote is repeated.
   findings_tasks: {
