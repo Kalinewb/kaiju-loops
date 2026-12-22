@@ -1,33 +1,18 @@
 // The data side of "Add a project": finds the draft to resume (or makes one only when something is first entered),
 // saves each change, and finishes. The server's routes: GET/POST /api/projects, PATCH /api/projects/:id, POST /api/projects/:id/finish.
 import { useRef, useState } from 'react';
+import type { Words } from '../../../../shared/api.ts';
 import type { SettingsChange } from '../../../../shared/setup-schema.ts';
-import { ApiError, BAD_ANSWER } from '../../lib/api.ts';
+import { ApiError, BAD_ANSWER, recorded } from '../../lib/api.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 
 interface Listed { id: string; name: string; setup_state: 'setting_up' | 'ready'; values: Record<string, unknown> }
 interface Answer { projects: Listed[]; choices: { machines: { value: string; label: string }[] } }
 
-const OFFLINE = "Can't reach VibMngr right now. Check your connection, then try again.";
-
-/** One request. Returns what the server said and the id of the change it recorded, which Undo needs. */
-async function call(method: string, path: string, body: unknown): Promise<{ reply: any; changeId: string | undefined }> {
-  let res: Response, raw: string;
-  try {
-    res = await fetch('/api' + path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    raw = await res.text();
-  } catch { throw new ApiError(0, { error: OFFLINE }); }
-  let json: any;
-  try { json = raw ? JSON.parse(raw) : undefined; } catch { json = undefined; }
-  if (!res.ok) throw new ApiError(res.status, json);
-  if (!json) throw new ApiError(res.status, { error: BAD_ANSWER });
-  return { reply: json, changeId: res.headers?.get('x-change-id') ?? undefined };
-}
-
 export function useProjectSetup() {
   const list = useResource<Answer>('/api/projects', ['loops', 'machines']);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Words | null>(null);
   // The draft in use. Set when the first change makes one, or when the page resumes one.
   const made = useRef<{ id: string; values: Record<string, unknown> } | null>(null);
   const making = useRef<Promise<unknown> | null>(null);
@@ -43,8 +28,13 @@ export function useProjectSetup() {
   const draftId = useRef<string | null>(null);
   draftId.current = draft?.id ?? null;
 
-  /** The failure's words are the server's own, which are plain. */
-  const fail = (x: unknown) => { setError((x as Error).message || BAD_ANSWER); return false; };
+  /** A request's failure carries the server's own words, or the shared ones. Anything else is a reply that made no sense. */
+  const fail = (x: unknown) => {
+    const plain = x instanceof ApiError ? x.message : BAD_ANSWER;
+    const tech = x instanceof ApiError ? (x.body as { tech?: string } | undefined)?.tech : undefined;
+    setError({ plain, tech: tech || plain });
+    return false;
+  };
   const saved = (changeId: string | undefined, text: string) => {
     setError(null);
     if (changeId) offerUndo(text, () => undoChange(changeId));
@@ -53,13 +43,16 @@ export function useProjectSetup() {
 
   /** Makes the draft. Call only when there is none; later callers wait for `making`. */
   async function make(c: SettingsChange): Promise<string> {
-    const p = call('POST', '/projects', c);
+    const p = recorded<{ id?: string; values?: Record<string, unknown> } | null>('POST', '/projects', c).then(({ reply, changeId }) => {
+      if (!reply?.id) throw new Error(BAD_ANSWER);
+      return { id: reply.id, values: reply.values ?? {}, changeId };
+    });
     making.current = p;
     try {
-      const { reply, changeId } = await p;
-      made.current = { id: reply.id, values: reply.values ?? {} };
+      const { id, values, changeId } = await p;
+      made.current = { id, values };
       saved(changeId, 'Started a new project.');
-      return reply.id;
+      return id;
     } finally { making.current = null; }
   }
 
@@ -75,7 +68,8 @@ export function useProjectSetup() {
       const id = made.current?.id ?? draftId.current; // not yet re-rendered after the first POST
       if (!id) await make(c);
       else {
-        const { reply, changeId } = await call('PATCH', `/projects/${encodeURIComponent(id)}`, c);
+        const { reply, changeId } = await recorded<{ values?: Record<string, unknown> } | null>('PATCH', `/projects/${encodeURIComponent(id)}`, c);
+        if (!reply) throw new Error(BAD_ANSWER);
         if (made.current?.id === id) made.current = { id, values: reply.values ?? made.current.values };
         saved(changeId, 'Project details saved.');
       }
@@ -87,9 +81,14 @@ export function useProjectSetup() {
   async function finish(): Promise<string | null> {
     if (making.current) await making.current.catch(() => {});
     const id = made.current?.id ?? draftId.current;
-    if (!id) { fail(new Error('Fill in where the code is and a name first.')); return null; }
+    if (!id) {
+      const own = 'Fill in where the code is and a name first.';
+      setError({ tech: own, plain: own });
+      return null;
+    }
     try {
-      const { changeId } = await call('POST', `/projects/${encodeURIComponent(id)}/finish`, {});
+      const { reply, changeId } = await recorded<unknown>('POST', `/projects/${encodeURIComponent(id)}/finish`, {});
+      if (!reply) throw new Error(BAD_ANSWER);
       made.current = null; seen.current = false;
       saved(changeId, 'The project is set up and its loop can start.');
       return id;
@@ -102,6 +101,8 @@ export function useProjectSetup() {
     reload: list.reload,
     values: draft?.values ?? {},
     choices: { machines: list.data?.choices?.machines ?? [] },
+    /** True only once the list was read and held no machine. */
+    noMachine: list.data?.choices?.machines.length === 0,
     draftId: draft?.id ?? null,
     error, change, finish, ensureDraft,
   };

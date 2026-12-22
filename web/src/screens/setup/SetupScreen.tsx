@@ -6,6 +6,7 @@ import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import type { LoopsAnswer } from '../../../../shared/loops.ts';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
+import { Words } from '../../components/Words.tsx';
 import { useResource } from '../../lib/resource.ts';
 import { useSetupView } from '../../lib/setup-view.ts';
 import { SettingsForm } from '../../setup/SettingsForm.tsx';
@@ -50,7 +51,10 @@ export function SetupScreen() {
           <Button onClick={() => setFinished({ id: l.project_id, name: l.name })}>Go to the Start step</Button>
         </div>
       ))}
-      {s.error && <p role="alert" className="text-bad">{s.error}</p>}
+      {s.error && <p role="alert" className="text-bad">{s.error.tech === s.error.plain ? s.error.plain : <Words t={s.error} />}</p>}
+      {s.noMachine && (
+        <p>No machine has joined yet. Add one on <Link to="/loops" className="inline-flex min-h-target min-w-target items-center justify-center underline">Loops</Link>, then choose it under "Runs on".</p>
+      )}
       {!s.waiting && <StartTalk draftId={s.draftId} ensureDraft={s.ensureDraft} />}
       {s.waiting
         ? <LoadState error={s.loadError} onRetry={s.reload} />
