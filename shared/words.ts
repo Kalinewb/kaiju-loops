@@ -141,6 +141,16 @@ const T = {
     tech: (p) => `environment failure${p.detail ? `: ${text(p.detail, '')}` : ''}: attempt not counted`,
     plain: () => 'Something on the computer went wrong, not the change itself, so this try does not count against the task. It starts again.',
   },
+  // A review that hit a usage limit: the change is kept and reviewed later. tech: n, window, until.  plain: until.
+  review_limit: {
+    tech: (p) => `${attempt(p.n)} review hit the provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}: change kept, review queued again, not counted`,
+    plain: (p) => `The AI plan's usage limit was reached during the review. The finished change is kept and will be reviewed ${p.until ? `after ${text(p.until, '')}` : 'when the limit resets'}. It does not count against the task.`,
+  },
+  // A review run that did not finish: the change is kept and reviewed again. tech: n, detail.  plain: none.
+  review_retry: {
+    tech: (p) => `${attempt(p.n)} review did not finish${p.detail ? `: ${text(p.detail, '')}` : ''}: change kept, review queued again, not counted`,
+    plain: () => 'The review could not be finished. The finished change is kept and will be reviewed again. It does not count against the task.',
+  },
   // tech: cmd.  plain: none.
   requeued_red: {
     tech: (p) => `requeued: the main line was red${p.cmd ? ` and fails the same command: ${text(p.cmd, '')}` : ''}: attempt not counted`,
@@ -798,6 +808,7 @@ const T = {
   runner_hello_bad_body: { tech: (p) => `hello refused: the request body could not be read (400): ${text(p.problem, 'no detail')}`, plain: () => 'The machine\'s report about itself could not be read. Nothing was changed.' },
   runner_heartbeat_bad_body: { tech: (p) => `heartbeat refused: the request body could not be read (400): ${text(p.problem, 'no detail')}`, plain: () => 'The machine\'s sign of life could not be read. Nothing was changed.' },
   runner_claim_bad_body: { tech: (p) => `claim refused: the request body could not be read (400): ${text(p.problem, 'no detail')}`, plain: () => 'The machine\'s request for work could not be read. Nothing was changed.' },
+  runner_worktrees_bad_body: { tech: (p) => `worktree question refused: the request body could not be read (400): ${text(p.problem, 'no detail')}`, plain: () => 'The machine\'s list of kept work could not be read. Nothing was changed.' },
   // The Needs you routes refused a change. Nothing was changed in any of these.
   runner_job_not_yours: { tech: () => 'runner request refused: no job with this id is leased to this machine', plain: () => "This job is not one of this machine's jobs. It may have been handed back." },
   runner_job_not_handed: { tech: () => 'finish refused: the job is still queued and was never leased', plain: () => 'This job was never handed to the machine, so it cannot be finished.' },

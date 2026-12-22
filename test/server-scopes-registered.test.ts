@@ -96,6 +96,7 @@ const LEVELS: Record<string, TokenScope> = {
   // a machine's own token
   'POST /api/runner/hello': 'runner',
   'POST /api/runner/heartbeat': 'runner',
+  'POST /api/runner/worktrees': 'runner',
   'POST /api/runner/claim': 'runner',
   'POST /api/runner/jobs/:id/events': 'runner',
   'PUT /api/runner/jobs/:id/log': 'runner',

@@ -274,7 +274,9 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
       result = { outcome: 'ok', verdict: { pass: v.pass && blocking === 0, blocking, findings, summary: typeof v.summary === 'string' ? v.summary : '' } };
     }
   }
-  if (result.outcome !== 'ok' || !result.verdict?.pass) await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+  // Only a refusal throws the change away. After a limit, a failure or a stop it is kept, and the server has the same commit
+  // reviewed again; an attempt the server ends instead is cleared away at a heartbeat (runner/index.ts).
+  if (result.verdict && !result.verdict.pass) await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
   return result;
 }
 

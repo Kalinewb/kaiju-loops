@@ -41,7 +41,13 @@ function world(opts: Parameters<typeof seedProject>[2] = {}) {
     if (by === 'checks') return finish(checks, { outcome: 'could_not_run', detail: 'The test runner would not start' });
     finish(checks, { outcome: 'passed' });
     const review = claim()!;
-    if (by === 'review') return finish(review, { outcome: 'env_failed', detail: 'The reviewer could not be reached' });
+    if (by === 'review') {
+      // The review of one attempt is run again up to the cap: the run after that ends the attempt.
+      const failed: JobResult = { outcome: 'env_failed', detail: 'The reviewer could not be reached' };
+      let ended = finish(review, failed);
+      for (let i = 0; i < ENV_FAILED_CAP; i++) ended = finish(take('review'), failed);
+      return ended;
+    }
     finish(review, PASS);
     return finish(claim()!, { outcome: 'error', detail: 'The main line could not be updated' });
   };

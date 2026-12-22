@@ -153,7 +153,7 @@ function role(person: PersonRow | undefined, task: TaskRow, tier: Tier, strong =
 }
 
 /** The project's first working Reviewer, who runs its reviews; undefined when it has none. */
-export const firstReviewer = (db: DatabaseSync, projectId: string): PersonRow | undefined =>
+const firstReviewer = (db: DatabaseSync, projectId: string): PersonRow | undefined =>
   db.prepare(`SELECT ${PERSON_COLUMNS} FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.project_id=? AND p.template='reviewer' AND p.working=1 ORDER BY p.sort, p.rowid LIMIT 1`).get(projectId) as PersonRow | undefined;
 
 /**

@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { words } from '../../../shared/words.ts';
 import { SETTABLE } from './lead.ts';
 import { detectStuck, type StuckAttempt } from '../../../shared/stuck.ts';
-import { loopStuckLimits } from '../stuck-limits.ts';
+import { limitWait, loopStuckLimits } from '../stuck-limits.ts';
 
 const SHOWN_TASKS = 100;
 
@@ -43,7 +43,7 @@ export function buildLeadPrompt(db: DatabaseSync, projectId: string, now = Date.
   const stuckOf = (t: TaskLine) => {
     const attempts: StuckAttempt[] = (attemptsOf.all(t.id) as { n: number; outcome: string | null; counted: number; fail_code: string | null }[])
       .map((a) => ({ n: a.n, outcome: a.outcome, counted: a.counted === 1, failCode: a.fail_code }));
-    const v = detectStuck({ now, stage: t.stage, stageSince: t.stage_since, attempts }, limits);
+    const v = detectStuck({ now, stage: t.stage, stageSince: t.stage_since, attempts, limitWait: limitWait(db, t.id, t.stage_since, now) }, limits);
     return v.stuck ? { code: v.code, ...v.params } : null;
   };
   // Read from the database, not from the shown list: a dependency that was cut still counts.

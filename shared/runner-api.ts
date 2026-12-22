@@ -51,10 +51,24 @@ export interface HelloResponse {
   discard: string[];
 }
 
+/** An attempt whose worktree the runner still has, by the folder's names: the project's key, the task and the attempt's number. */
+export interface KeptAttempt { project: string; task_id: string; n: number }
+/** The most kept attempts one request names. */
+export const MAX_KEPT_ATTEMPTS = 200;
+
 /** POST /api/runner/heartbeat every 15 s: extends the leases of the jobs it is running. */
 export interface HeartbeatRequest { running: string[] }
 export type Command = { type: 'stop'; job_id: string; why: string };
 export interface HeartbeatResponse { commands: Command[] }
+
+/**
+ * POST /api/runner/worktrees, with each heartbeat when there is something to ask: `kept` names the attempts whose worktrees
+ * are on the runner's disk and that no running job uses, and the answer names those that are over.
+ */
+export interface WorktreesRequest { kept: KeptAttempt[] }
+/** A kept attempt that is over: the runner keeps its commits under refs/attempts and removes its worktree and branch. */
+export interface DiscardAttempt { project: { key: string; main_branch: string }; task_id: string; n: number }
+export interface WorktreesResponse { discard: DiscardAttempt[] }
 
 // ---------- claim ----------
 /** POST /api/runner/claim: how many engineers and test runs this runner has room for. */
@@ -668,6 +682,16 @@ export function parseHeartbeat(raw: unknown): Parsed<HeartbeatRequest> {
   const running = raw.running ?? [];
   if (!Array.isArray(running) || running.length > 200 || !running.every((j) => typeof j === 'string' && SAFE_ID.test(j))) return bad('"running" must list the ids of the jobs being run.');
   return { ok: true, value: { running: running as string[] } };
+}
+
+/** A name that is not in the right shape is left out: the server only answers about attempts it can find. */
+export function parseWorktrees(raw: unknown): Parsed<WorktreesRequest> {
+  if (!isObj(raw) || !Array.isArray(raw.kept)) return bad('"kept" must list the attempts whose files are still on the computer.');
+  const kept: KeptAttempt[] = [];
+  for (const k of raw.kept.slice(0, MAX_KEPT_ATTEMPTS)) {
+    if (isObj(k) && str(k.project, 200) && str(k.task_id, 200) && num(k.n)) kept.push({ project: k.project as string, task_id: k.task_id as string, n: k.n as number });
+  }
+  return { ok: true, value: { kept } };
 }
 
 export function parseClaim(raw: unknown): Parsed<ClaimRequest> {

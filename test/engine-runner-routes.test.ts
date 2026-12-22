@@ -64,7 +64,7 @@ test('the other runner routes need a machine token: no login, no person\'s token
   assert.equal(none.status, 401);
   for (const scope of ['read', 'operate', 'full']) {
     const token = await s.makeToken(scope);
-    for (const [method, path] of [['POST', '/api/runner/hello'], ['POST', '/api/runner/heartbeat'], ['POST', '/api/runner/claim'], ['POST', '/api/runner/jobs/j1/events'], ['PUT', '/api/runner/jobs/j1/log'], ['POST', '/api/runner/jobs/j1/finish']]) {
+    for (const [method, path] of [['POST', '/api/runner/hello'], ['POST', '/api/runner/heartbeat'], ['POST', '/api/runner/claim'], ['POST', '/api/runner/worktrees'], ['POST', '/api/runner/jobs/j1/events'], ['PUT', '/api/runner/jobs/j1/log'], ['POST', '/api/runner/jobs/j1/finish']]) {
       assert.equal((await s.withToken(token, method, path, {})).status, 403, `${scope} ${method} ${path}`);
     }
   }
@@ -80,6 +80,8 @@ test('hello, heartbeat and claim answer the machine\'s own business only', async
   assert.ok(seen.some((x: any) => x.topic === 'machines'), 'the screens are told the machine came up');
   assert.deepEqual((await s.withToken(m.token, 'POST', '/api/runner/heartbeat', { running: [] })).json, { commands: [] });
   assert.equal((await s.withToken(m.token, 'POST', '/api/runner/heartbeat', { running: ['../x'] })).status, 400);
+  assert.deepEqual((await s.withToken(m.token, 'POST', '/api/runner/worktrees', { kept: [] })).json, { discard: [] });
+  assert.equal((await s.withToken(m.token, 'POST', '/api/runner/worktrees', {})).status, 400);
   assert.deepEqual((await s.withToken(m.token, 'POST', '/api/runner/claim', SLOTS)).json, { job: null });
   assert.equal((await s.withToken(m.token, 'POST', '/api/runner/claim', { free_engineer_slots: 'lots' })).status, 400);
 });

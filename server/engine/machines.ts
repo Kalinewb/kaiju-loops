@@ -5,7 +5,7 @@ import { ApiTokens } from '../auth.ts';
 import { transaction } from '../db.ts';
 import { JOIN_CODE_MS } from '../../shared/machines.ts';
 import { HEARTBEAT_SECONDS, LEASE_SECONDS } from '../../shared/runner-api.ts';
-import type { Command, HelloRequest, HelloResponse, JoinRequest, JoinResponse } from '../../shared/runner-api.ts';
+import type { Command, HelloRequest, HelloResponse, JoinRequest, JoinResponse, DiscardAttempt, KeptAttempt } from '../../shared/runner-api.ts';
 import { extendLeases, getJob } from './jobs.ts';
 
 /** A join code works once, for JOIN_CODE_MS (defined in shared/machines.ts). */
@@ -99,6 +99,19 @@ export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, no
     const state = machineState(db, machineId);
     db.prepare('UPDATE machines SET state=? WHERE id=?').run(state, machineId);
     return { response: { machine_id: machineId, heartbeat_s: HEARTBEAT_SECONDS, lease_s: Math.round(leaseMs / 1000) || LEASE_SECONDS, resume, discard }, stateChanged: before !== state };
+  });
+}
+
+/**
+ * The worktrees to clear away: of the attempts the machine says it kept, those of its own that have ended. An attempt the
+ * server does not know is left alone, so that nothing is removed on a guess.
+ */
+export function endedAttempts(db: DatabaseSync, machineId: string, kept: KeptAttempt[]): DiscardAttempt[] {
+  const find = db.prepare(`SELECT p.main_branch FROM attempts a JOIN tasks t ON t.id = a.task_id JOIN projects p ON p.id = t.project_id
+    WHERE t.id=? AND a.n=? AND p.key=? AND a.machine_id=? AND a.ended_at IS NOT NULL`);
+  return kept.flatMap((k): DiscardAttempt[] => {
+    const row = find.get(k.task_id, k.n, k.project, machineId) as { main_branch: string } | undefined;
+    return row ? [{ project: { key: k.project, main_branch: row.main_branch }, task_id: k.task_id, n: k.n }] : [];
   });
 }
 

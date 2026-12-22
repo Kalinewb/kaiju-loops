@@ -7,7 +7,7 @@
 // the goals (goals-job.ts). After that, an auditor, tester or designer whose time has come looks around (look-job.ts). Last of
 // all, a failed try gets its plain words (plain-job.ts).
 // Builds, reviews, the lead, triage, splits, that planning, that looking and those words wait while their provider's limit
-// lasts, and a task rests after a failure of the machine (hold.ts).
+// lasts, and a task rests after a failure of the machine (hold.ts), as does a review that did not finish.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
@@ -31,7 +31,7 @@ import { takeDeploy } from './deploy-job.ts';
 import { finishDueLoops } from './finish-by.ts';
 import { goalsDue, startGoalsJob } from './goals-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { personProvider, providerHold, providerHolds, providerOfWork, showsHold as showsLimitHold, taskHold } from './hold.ts';
+import { personProvider, providerHold, providerHolds, providerOfWork, reviewRetryHold, showsHold as showsLimitHold, taskHold } from './hold.ts';
 import type { Hold, ProviderHold, WorkProvider } from './hold.ts';
 import { getJob, leaseJob, leaseNext, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
@@ -187,6 +187,9 @@ function readerHold(db: DatabaseSync, machineId: string, personId: string | null
 const showsHold = (db: DatabaseSync, taskId: string): boolean =>
   showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_pace','waiting_reader','waiting_red')").get(taskId) !== undefined;
 
+/** Does the task still say its computer stopped answering? A review queued again after a lost lease does, until that computer asks for work. */
+const showsAsleep = (db: DatabaseSync, taskId: string): boolean => db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code='asleep'").get(taskId) !== undefined;
+
 /** Of two holds, the one that lasts longer. */
 const longer = (a: Hold | undefined, b: Hold | undefined): Hold | undefined => (a && b ? (b.until > a.until ? b : a) : a ?? b);
 
@@ -236,11 +239,12 @@ function refreshReviewer(db: DatabaseSync, job: JobRow, payload: ReviewPayload):
 }
 
 /**
- * Takes the next queued review whose provider is not held (by a usage limit or by the pace), in the order of leaseNext.
- * The others stay queued, and their tasks say why they wait. The tasks whose review is held are added to `held`. Each is
- * judged, and handed out, for the Reviewer as they are now.
+ * Takes the next queued review whose provider is not held (by a usage limit or by the pace) and that does not rest after a
+ * run that did not finish, in the order of leaseNext. The others stay queued, and their tasks say why they wait. The tasks
+ * whose review is held are added to `held`: they take no engineer. Each is judged, and handed out, for the Reviewer as they
+ * are now. With `free` false no engineer can start: nothing is taken, and the reviews still say why they wait.
  */
-function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[], held: Set<string>): JobRow | null {
+function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[], held: Set<string>, free = true): JobRow | null {
   const { db } = ctx;
   const now = ctx.now();
   const queued = db.prepare("SELECT * FROM jobs WHERE state='queued' AND machine_id=? AND kind='review' ORDER BY priority DESC, created_at ASC, id ASC").all(machineId) as unknown as JobRow[];
@@ -251,14 +255,14 @@ function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]
     refreshReviewer(db, job, payload);
     // Who reviews: the person the job names; a review queued before reviews named one is for the task's assigned person.
     const provider = providerOfWork(db, payload.person_id !== undefined ? payload.person_id : task?.assignee_person_id, payload.role.provider_kind);
-    const hold = longer(providerHold(holds, provider), paceHold(ctx, job.project_id, provider));
+    const hold = longer(longer(providerHold(holds, provider), paceHold(ctx, job.project_id, provider)), job.attempt_id ? reviewRetryHold(db, job.attempt_id, now) : undefined);
     const show = (spec: PhaseSpec) => { if (task?.stage === 'review') setPhase(db, task, spec, now, job.attempt_id); };
     if (hold) { show(hold.phase); if (job.task_id) held.add(job.task_id); }
-    else if (!taken) {
+    else if (free && !taken) {
       leaseJob(db, job.id, now, ctx.leaseMs);
       taken = getJob(db, job.id)!;
       show({ phase: 'review' });
-    } else if (task && showsHold(db, task.id)) show({ phase: 'waiting_review', cause: { code: 'waiting_review', params: {} } });
+    } else if (task && (showsHold(db, task.id) || showsAsleep(db, task.id))) show({ phase: 'waiting_review', cause: { code: 'waiting_review', params: {} } });
   }
   return taken;
 }
@@ -541,8 +545,13 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
         ?? startPlainJob(ctx, machineId, (projectId, work) => !!(providerHold(holds, work) ?? paceHold(ctx, projectId, work)));
     }
     // No engineer can start: the stored slots are used up (the owner lowered them) or the runner itself reports none free. The
-    // ready tasks still say why they wait. A runner with no free slot has every one of the machine's slots busy.
-    if (!job && !engineerFree) startAttempt(ctx, ob, machine, providerHolds(db, machineId, ctx.now()), new Set<string>(), req.free_engineer_slots > 0 ? engineerLeased : Math.max(engineerLeased, machine.engineer_slots));
+    // queued reviews and the ready tasks still say why they wait. A runner with no free slot has every one of the machine's slots busy.
+    if (!job && !engineerFree) {
+      const holds = providerHolds(db, machineId, ctx.now());
+      const held = new Set<string>();
+      takeReview(ctx, machineId, holds, held, false);
+      startAttempt(ctx, ob, machine, holds, held, req.free_engineer_slots > 0 ? engineerLeased : Math.max(engineerLeased, machine.engineer_slots));
+    }
     if (job) db.prepare("UPDATE machines SET state='running' WHERE id=?").run(machineId);
     return job ? claimed(ctx, job) : null;
   });

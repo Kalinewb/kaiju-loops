@@ -19,7 +19,7 @@ import { redMainWords } from '../engine/batch.ts';
 import { localTime } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { checkDurations, median, queuedChecks } from '../engine/queue.ts';
-import { loopStuckLimits } from '../engine/stuck-limits.ts';
+import { limitWait, loopStuckLimits } from '../engine/stuck-limits.ts';
 import { TRIAGE_JOBS } from '../engine/triage.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
@@ -184,11 +184,11 @@ function assigneeOf(t: TaskRow): Words | null {
 }
 
 /** The stuck detector's verdict for a task under its own loop's limits (loopStuckLimits), worded in both wordings; null when the task is moving or merged. */
-export function stuckOf(read: StatementSync, t: Pick<TaskRow, 'id' | 'stage' | 'stage_since'>, now: number, limits: StuckLimits): Words | null {
+export function stuckOf(db: DatabaseSync, read: StatementSync, t: Pick<TaskRow, 'id' | 'stage' | 'stage_since'>, now: number, limits: StuckLimits): Words | null {
   if (t.stage === 'merged') return null;
   const rows = read.all(t.id) as unknown as { n: number; outcome: string | null; counted: number; fail_code: string | null }[];
   const verdict = detectStuck({
-    now, stage: t.stage, stageSince: t.stage_since,
+    now, stage: t.stage, stageSince: t.stage_since, limitWait: limitWait(db, t.id, t.stage_since, now),
     attempts: rows.map((a) => ({ n: a.n, outcome: a.outcome, counted: a.counted === 1, failCode: a.fail_code })),
   }, limits);
   return verdict.stuck ? say(verdict.code, verdict.params) : null;
@@ -347,7 +347,7 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
     const limits = (id: string) => { let l = limitsOf.get(id); if (!l) limitsOf.set(id, l = loopStuckLimits(db, id)); return l; };
     const answer: NowAnswer = {
       projects: (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n,
-      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id), stuckOf(attempts, t, now, limits(t.project_id)))), red: redLines(db, now, project), figures: figures(db, tasks, now, project), moves: moves(db, project),
+      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id), stuckOf(db, attempts, t, now, limits(t.project_id)))), red: redLines(db, now, project), figures: figures(db, tasks, now, project), moves: moves(db, project),
     };
     const stopped = stoppedTasks(db, project);
     if (stopped.length) answer.stopped = stopped;

@@ -63,7 +63,7 @@ export function readTaskDetail(ctx: EngineContext, id: string): TaskDetail | nul
   if (!t) return null;
   const attempts = (db.prepare('SELECT n, started_at, ended_at, outcome, fail_code, fail_tech, fail_plain FROM attempts WHERE task_id=? ORDER BY n').all(id) as unknown as AttemptRow[]).map(attemptLine);
   const problem = t.stage === 'merged' ? null : recorded(t.fail_code, t.fail_tech, t.fail_plain);
-  const stuck = stuckOf(db.prepare('SELECT n, outcome, counted, fail_code FROM attempts WHERE task_id=? ORDER BY n'), t, ctx.now(), loopStuckLimits(db, t.project_id));
+  const stuck = stuckOf(db, db.prepare('SELECT n, outcome, counted, fail_code FROM attempts WHERE task_id=? ORDER BY n'), t, ctx.now(), loopStuckLimits(db, t.project_id));
   const reason = t.assignee_owner ? say('assign_owner')
     : recorded(t.assign_code, t.assign_tech, t.assign_plain)
       ?? { tech: 'not assigned yet', plain: 'Nobody has this task yet. The lead picks someone when it is its turn.' };

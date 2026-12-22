@@ -108,6 +108,16 @@ async function removeWorktree(repo: string, dir: string, branch: string) {
   await git(repo, ['branch', '-D', branch], { allowFail: true });
 }
 
+/** The attempts whose worktrees are on disk, by the folder's names. */
+export function keptAttempts(home: RunnerHome): { project: string; task_id: string; n: number }[] {
+  const root = join(home.root, 'worktrees');
+  const names = (dir: string) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) : []);
+  return names(root).flatMap((project) => names(join(root, project)).flatMap((name) => {
+    const found = /^(.+)-a(\d+)$/.exec(name);
+    return found ? [{ project, task_id: found[1], n: Number(found[2]) }] : [];
+  }));
+}
+
 /**
  * An attempt is over without a merge: its commits are kept under refs/attempts/<task>/<time> (when it made any), then
  * its merge marker, worktree and branch are removed.

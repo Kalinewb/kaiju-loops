@@ -10,14 +10,14 @@ import { pathToFileURL } from 'node:url';
 import type { AdapterRegistry } from './adapters/index.ts';
 import { connectionEnvFor, defaultAdapters } from './adapters/index.ts';
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
-import { RunnerHome, pruneAllAttemptRefs } from './git.ts';
+import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs } from './git.ts';
 import { removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
 import { makeLogHider, redact, redactDeep, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { words } from '../shared/words.ts';
-import { HEARTBEAT_SECONDS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
-import type { ClaimedJob, FinishRequest, HelloRequest, JobPayload, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
+import { HEARTBEAT_SECONDS, MAX_KEPT_ATTEMPTS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
+import type { ClaimedJob, FinishRequest, HelloRequest, JobPayload, KeptAttempt, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
 
 export const RUNNER_VERSION = '0.1.0';
 /** The server takes no longer list of jobs in a heartbeat. */
@@ -109,7 +109,10 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
   }
 }
 
-interface Active { kind: ClaimedJob<JobPayload>['payload']['kind']; abort: AbortController; done: Promise<void> }
+/** `attempt`: the task and number of the attempt the job works on, when it works on one. */
+interface Active { kind: ClaimedJob<JobPayload>['payload']['kind']; attempt?: string; abort: AbortController; done: Promise<void> }
+
+const attemptName = (taskId: string, n: number) => `${taskId}-a${n}`;
 
 /** Why a report was not sent or kept: the error's code, or its message. Never the report itself. */
 const reasonOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? (e as Error).message;
@@ -167,12 +170,27 @@ export class Runner {
     return [...new Set([...this.active.keys(), ...this.client.unfinished()])].slice(0, MAX_LISTED_JOBS);
   }
 
-  /** One heartbeat: keeps the leases of the jobs it holds, and obeys what the server says (stop a job). */
+  /** The attempts with a worktree here that no running job works on. */
+  private idleAttempts(): KeptAttempt[] {
+    const busy = new Set([...this.active.values()].map((a) => a.attempt));
+    return keptAttempts(this.home).filter((k) => !busy.has(attemptName(k.task_id, k.n))).slice(0, MAX_KEPT_ATTEMPTS);
+  }
+
+  /** Clears away the worktrees of attempts that are over. Their commits are kept under refs/attempts. */
+  private async clearEnded(): Promise<void> {
+    const kept = this.idleAttempts();
+    if (!kept.length) return;
+    const { discard = [] } = await this.client.worktrees(kept);
+    for (const d of discard) await discardAttempt(this.home, { id: '', repo_url: null, ...d.project }, d.task_id, d.n, this.now());
+  }
+
+  /** One heartbeat: keeps the leases of the jobs it holds, obeys what the server says (stop a job), and tidies up. */
   async beat(): Promise<void> {
     try {
       const { commands } = await this.client.heartbeat(this.held());
       for (const c of commands) if (c.type === 'stop') this.active.get(c.job_id)?.abort.abort();
       await this.client.flush();
+      await this.clearEnded(); // what is left over is asked about again at the next heartbeat
     } catch (e) {
       if (e instanceof Unreachable) this.connected = false; // the next claim says hello again
       else console.error(`heartbeat: ${(e as Error).message}`);
@@ -204,7 +222,9 @@ export class Runner {
 
   private start(job: ClaimedJob<JobPayload>): Active {
     const abort = new AbortController();
-    const active: Active = { kind: job.payload.kind, abort, done: Promise.resolve() };
+    const p = job.payload;
+    const attempt = p.kind === 'build' || p.kind === 'checks' || p.kind === 'review' || p.kind === 'merge' ? attemptName(p.task.id, p.attempt.n) : undefined;
+    const active: Active = { kind: p.kind, attempt, abort, done: Promise.resolve() };
     this.active.set(job.id, active);
     // Claimed before stop() and answered after it: the job is ours now, so it runs already stopped and is reported.
     if (this.stopped) abort.abort();

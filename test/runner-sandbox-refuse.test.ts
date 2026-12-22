@@ -154,12 +154,12 @@ test('on a machine without a sandbox a Claude Code review is not started and end
   assert.match(w.result.detail!, PLAIN);
   assert.match(w.result.detail!, /reading run with network unsandboxed.*bubblewrap \(bwrap\) is not available/);
   assert.equal(existsSync(marker), false, 'the command was not started');
-  const attempt = one<{ outcome: string; counted: number; fail_tech: string; fail_plain: string }>(w.db, 'SELECT * FROM attempts');
-  assert.equal(attempt.outcome, 'env_failed');
-  assert.equal(attempt.counted, 0);
-  assert.match(attempt.fail_tech, /bwrap/);
-  assert.ok(attempt.fail_plain);
-  assert.doesNotMatch(attempt.fail_plain, JARGON);
+  // The built change is kept and reviewed again: the attempt stays open, and the task's story says why in both wordings.
+  assert.equal(one<{ outcome: string | null }>(w.db, 'SELECT outcome FROM attempts').outcome, null);
+  const moved = one<{ text_tech: string; text_plain: string }>(w.db, "SELECT text_tech, text_plain FROM events WHERE text_code = 'review_retry'");
+  assert.match(moved.text_tech, /bwrap/);
+  assert.ok(moved.text_plain);
+  assert.doesNotMatch(moved.text_plain, JARGON);
   assert.match(w.logs(), PLAIN);
 });
 

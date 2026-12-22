@@ -17,6 +17,7 @@ import { createJob } from './jobs.ts';
 import { insertEvent } from './system-event.ts';
 import { createFollowUpTasks } from './review-followups.ts';
 import { assessAttempt, buildPayload, countLessonsUsed, jobPriority } from './payload.ts';
+import { retryHold, reviewRunsFailed } from './hold.ts';
 import { refreshTestWaits } from './queue.ts';
 import { canSplit } from './roles/split.ts';
 import { standsStill } from './sample-projects.ts';
@@ -174,10 +175,12 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
       { risk: (before.risk as Risk | null) ?? 'medium', sensitive: assessed.hits.length > 0 }) ?? undefined
     : undefined;
   const red = event.type === 'checks_done' && project.red_since !== null ? redMain(db, project.id, project.stage) : undefined;
+  // A review run that did not finish is run again: how often that has happened, and until when the next one rests.
+  const reviewing = before.stage === 'review' && attempt !== null;
   const t = next(
     { id: before.id, stage: before.stage, priority: before.priority, kind: before.kind, attemptsCount: before.attempts_count, solo: before.solo === 1, envFailedInRow: attempt ? envFailedInRow(db, taskId) : 0,
-      ...(event.type === 'owner_approve' ? { heldForOk: heldForOk(db, taskId) } : {}) },
-    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3, canSplit: canSplit(db, before), ...(needsOk ? { needsOk } : {}), ...(red ? { redMain: red } : {}) },
+      ...(event.type === 'owner_approve' ? { heldForOk: heldForOk(db, taskId) } : {}), ...(reviewing ? { reviewFailedRuns: reviewRunsFailed(db, attempt!.id) } : {}) },
+    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3, canSplit: canSplit(db, before), ...(needsOk ? { needsOk } : {}), ...(red ? { redMain: red } : {}), ...(reviewing ? { retryWait: retryHold(now).phase } : {}) },
   );
   if (!t) return null;
 

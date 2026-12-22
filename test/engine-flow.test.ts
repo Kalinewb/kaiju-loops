@@ -86,11 +86,11 @@ const rows: Row[] = [
   { name: 'review blocked -> ready, counted, verdict kept', task: task('review'), event: { type: 'review_done', result: { outcome: 'ok', verdict: { pass: false, blocking: 1, findings: [{ severity: 'blocking', text: 'x' }], summary: 'no' } } }, check: (t) => {
     assert.equal(t.stage, 'ready'); assert.equal(t.attemptEnd?.outcome, 'review_blocked'); assert.equal(t.task.attemptsCount, 1); assert.equal(t.attemptSet?.reviewVerdict?.blocking, 1);
   } },
-  { name: 'review without a verdict -> ready, not counted', task: task('review'), event: { type: 'review_done', result: { outcome: 'error', detail: 'x' } }, check: (t) => {
-    assert.equal(t.stage, 'ready'); assert.equal(t.attemptEnd?.counted, false);
+  { name: 'review without a verdict -> still in review, the same attempt reviewed again, not counted', task: task('review'), event: { type: 'review_done', result: { outcome: 'error', detail: 'x' } }, check: (t) => {
+    assert.equal(t.stage, 'review'); assert.deepEqual(t.jobs, [{ kind: 'review' }]); assert.equal(t.attemptEnd, undefined); assert.equal(t.task.attemptsCount, undefined);
   } },
-  { name: 'review limit -> ready, not counted, waiting_limit', task: task('review'), event: { type: 'review_done', result: { outcome: 'limit', limit: { window: 'week', tech: 'x' } } }, check: (t) => {
-    assert.equal(t.attemptEnd?.outcome, 'limit'); assert.equal(t.phase?.phase, 'waiting_limit');
+  { name: 'review limit -> still in review, queued again, not counted, waiting_limit', task: task('review'), event: { type: 'review_done', result: { outcome: 'limit', limit: { window: 'week', tech: 'x' } } }, check: (t) => {
+    assert.equal(t.stage, 'review'); assert.deepEqual(t.jobs, [{ kind: 'review' }]); assert.equal(t.attemptEnd, undefined); assert.equal(t.phase?.phase, 'waiting_limit');
   } },
   { name: 'merged -> merged, the sha, an event, no more phases', task: task('merging'), event: { type: 'merge_done', result: { outcome: 'merged', sha: 'cafe1234' } }, check: (t) => {
     assert.equal(t.stage, 'merged'); assert.equal(t.task.mergedSha, 'cafe1234'); assert.equal(t.phase, null); assert.deepEqual(t.jobs, []);

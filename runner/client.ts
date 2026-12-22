@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { MAX_EVENTS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
 import { words } from '../shared/words.ts';
 import type {
-  ClaimRequest, ClaimResponse, EventsResponse, FinishRequest, FinishResponse, HeartbeatResponse, HelloRequest, HelloResponse, JoinRequest, JoinResponse, LogResponse, RunnerEvent,
+  ClaimRequest, ClaimResponse, EventsResponse, FinishRequest, FinishResponse, HeartbeatResponse, HelloRequest, HelloResponse, JoinRequest, JoinResponse, KeptAttempt, LogResponse, RunnerEvent, WorktreesResponse,
 } from '../shared/runner-api.ts';
 
 /** The server did not answer (offline, asleep, restarting). Nothing is wrong with the request. */
@@ -206,6 +206,7 @@ export class RunnerClient {
 
   hello(req: HelloRequest) { return this.request<HelloResponse>('POST', '/api/runner/hello', req); }
   heartbeat(running: string[]) { return this.request<HeartbeatResponse>('POST', '/api/runner/heartbeat', { running }); }
+  worktrees(kept: KeptAttempt[]) { return this.request<WorktreesResponse>('POST', '/api/runner/worktrees', { kept }); }
   claim(req: ClaimRequest) { return this.request<ClaimResponse>('POST', '/api/runner/claim', req); }
 
   // ---------- what a job reports: sent now, or kept when the server is away ----------

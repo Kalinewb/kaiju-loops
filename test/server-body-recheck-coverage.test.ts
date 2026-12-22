@@ -21,6 +21,7 @@ const EXEMPT: Record<string, string> = {
   'POST /api/runner/hello': 'checked by the runner token and covered by the runner route tests',
   'POST /api/runner/heartbeat': 'checked by the runner token and covered by the runner route tests',
   'POST /api/runner/claim': 'checked by the runner token and covered by the runner route tests',
+  'POST /api/runner/worktrees': 'checked by the runner token and covered by the runner route tests',
   'POST /api/runner/jobs/:id/events': 'checked by the runner token and covered by the runner route tests',
   'POST /api/runner/jobs/:id/finish': 'checked by the runner token and covered by the runner route tests',
 };

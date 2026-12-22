@@ -75,6 +75,9 @@ test('a limit hit by a review stays with its provider when the Reviewer is moved
   w.hitLimit(review, 'review');
   w.move('rev', 'pv-b');
   assert.deepEqual(w.holds(), [['openai-compat', 'pv-a', RESET]]);
+  // The finished change waits for its review, which goes to the Reviewer's new provider at once.
+  const again = w.claim()!;
+  assert.deepEqual([again.payload.kind, taskOf(again)], ['review', 'N-1']);
   w.s.db.prepare("UPDATE tasks SET stage='merged' WHERE id='N-1'").run();
   w.task(2, 'eng-a');
   w.task(3, 'eng-b');

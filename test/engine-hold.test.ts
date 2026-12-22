@@ -169,7 +169,7 @@ test('a limit hit by a review holds its task as well', (t) => {
   w.finish(w.claim()!, BUILD_OK); w.finish(w.claim()!, { outcome: 'passed' });
   w.finish(w.claim()!, { outcome: 'limit', limit: { window: 'week', tech: 'limit', resets_at: RESET } });
   w.c.now = RESET - 1; assert.equal(w.claim(), null);
-  w.c.now = RESET; assert.equal(kindOf(w.claim()), 'build');
+  w.c.now = RESET; assert.equal(kindOf(w.claim()), 'review', 'the finished change is reviewed, not built again');
 });
 
 test('after a failure of the machine the task rests 5 minutes, and only that task', (t) => {
