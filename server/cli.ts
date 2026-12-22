@@ -1,13 +1,33 @@
 // Usage: node server/cli.ts set-password   (prompts; in a terminal, typing is not shown)   |   VIBMNGR_NEW_PASSWORD=... node server/cli.ts set-password
+//        node server/cli.ts sample   (fills the sample data)   |   sample --remove   |   sample --status
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
-import { openDataOrStop, isBusy, BUSY_WORDS } from './db.ts';
+import { openDataOrStop, isBusy, details, BUSY_WORDS } from './db.ts';
 import { Auth, MIN_PASSWORD } from './auth.ts';
+import { fillSampleData, removeSampleData, sampleCounts, sampleIsPresent } from './engine/sample.ts';
+import { readSampleMarker } from './engine/sample-projects.ts';
+
+const COMMANDS = 'Commands: set-password, sample, sample --remove, sample --status';
+
+const [command, ...options] = process.argv.slice(2);
+/** What `sample` is asked to do. Anything it does not know is refused, so that a mistyped --remove never fills. */
+const action = command !== 'sample' ? undefined
+  : options.length === 0 ? 'fill'
+  : options.length === 1 && options[0] === '--remove' ? 'remove'
+  : options.length === 1 && options[0] === '--status' ? 'status'
+  : 'unknown';
+if (action === 'unknown') {
+  console.error(`That is not something "sample" can do, so nothing was changed.\n${COMMANDS}`);
+  process.exit(1);
+}
+/** How to say that the command did nothing. */
+const STOPPED = action === 'fill' ? 'No sample data was added' : action === 'remove' ? 'No sample data was removed'
+  : action === 'status' ? 'Could not look for sample data' : 'No password was saved';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // Keeps a copy in data/pre-update-copies/ first when this code has not opened the data before.
-const db = openDataOrStop(resolve(process.env.VIBMNGR_DATA ?? join(root, 'data')), 'No password was saved', 'run this command again');
+const db = openDataOrStop(resolve(process.env.VIBMNGR_DATA ?? join(root, 'data')), STOPPED, 'run this command again');
 const auth = new Auth(db);
 
 /** Asks for the new password. In a terminal, nothing you type is shown. */
@@ -38,7 +58,51 @@ async function askPassword(): Promise<string> {
   }
 }
 
-if (process.argv[2] === 'set-password') {
+const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
+const counted = ({ projects, tasks }: { projects: number; tasks: number }): string => `${plural(projects, 'project')} and ${plural(tasks, 'task')}`;
+
+/** The names of the sample projects that are there now. */
+function sampleNames(): string {
+  const ids = JSON.stringify(readSampleMarker(db)?.projects ?? []);
+  const rows = db.prepare('SELECT name FROM projects WHERE id IN (SELECT value FROM json_each(?)) ORDER BY created_at DESC').all(ids) as { name: string }[];
+  return rows.map((r) => r.name).join(', ');
+}
+
+/** Says what was done, or why nothing was. Returns the exit code. */
+function sample(what: 'fill' | 'remove' | 'status'): number {
+  if (what === 'status') {
+    console.log(sampleIsPresent(db) ? `Sample data is present: ${counted(sampleCounts(db))} (${sampleNames()}).` : 'There is no sample data.');
+    return 0;
+  }
+  if (what === 'fill') {
+    const filled = fillSampleData(db, Date.now());
+    if (!filled.added) {
+      console.error(filled.note.plain);
+      return 1;
+    }
+    console.log(`${filled.note.plain}\nThe projects: ${sampleNames()}.`);
+    // A server that is already running starts the live sample project only when it starts.
+    console.log('If VibMngr is running, restart it so that the live sample project starts moving.');
+    return 0;
+  }
+  // Read before the removal, which leaves nothing to count.
+  const counts = sampleCounts(db);
+  const names = sampleNames();
+  if (!removeSampleData(db)) {
+    console.error('There is no sample data, so nothing was removed.');
+    return 1;
+  }
+  console.log(`Sample data was removed: ${counted(counts)}.\nThe projects: ${names}.`);
+  return 0;
+}
+
+if (action) {
+  try { process.exitCode = sample(action); }
+  catch (e) {
+    console.error(isBusy(e) ? `${STOPPED}. ${BUSY_WORDS} Then run this command again.` : `${STOPPED} because something unexpected went wrong.\n${details(e)}`);
+    process.exitCode = 1;
+  }
+} else if (command === 'set-password') {
   const pw = process.env.VIBMNGR_NEW_PASSWORD || await askPassword();
   try { auth.setPassword(pw); console.log('Password saved. All existing logins were signed out.'); }
   catch (e) {
@@ -46,5 +110,5 @@ if (process.argv[2] === 'set-password') {
     process.exit(1);
   }
 } else {
-  console.log('Commands: set-password');
+  console.log(COMMANDS);
 }
