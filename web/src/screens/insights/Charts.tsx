@@ -2,6 +2,7 @@
 // figures written out beside the drawing. UX: a chart's title is the question and it says how much it rests on
 // (Cognitive Bias); figures come in groups of four or fewer (Chunking); never state by colour alone (Von Restorff), so
 // every group has its word, its figure and a line style of its own; Simple mode has no ids or technical wording.
+// With one project shown, a title also names it (and the spend chart its total), except "Why do attempts fail?".
 // The data comes in as props (no fetch) and InsightsScreen mounts it with the data as props.
 import { useId } from 'react';
 import type { ReactNode } from 'react';
@@ -32,6 +33,12 @@ const useSay = () => {
 
 /** Words for a missing figure: the recorded note, in both wordings. */
 const Nothing = ({ note }: { note: Note }) => <div className="text-mut"><Words t={note} /></div>;
+
+/** The question, with the project it is about when the chart shows just one, and a figure after the name if given. */
+function titled(question: string, projects: readonly ProjectRef[], figure?: string): string {
+  if (projects.length !== 1) return question;
+  return `${question} (${projects[0].name}${figure ? `, ${figure}` : ''})`;
+}
 
 function Chart({ title, intro, children }: { title: string; intro?: ReactNode; children: ReactNode }) {
   const heading = useId();
@@ -156,7 +163,7 @@ const look = (group: TimeGroup) => cx('border-mut', GROUP_LOOK[group].fill, GROU
 function TimeChart({ data }: { data: InsightsData['time'] }) {
   const { simple, say } = useSay();
   return (
-    <Chart title="Where does an attempt's time go?"
+    <Chart title={titled("Where does an attempt's time go?", data.projects)}
       intro={data.includesAsleep
         ? say('The time includes hours a machine was asleep.', 'includesAsleep: true')
         : say('Time a machine was asleep is left out.', 'includesAsleep: false')}>
@@ -200,7 +207,7 @@ const BAR_PX = 80;
 function PerDayChart({ data }: { data: InsightsData['perDay'] }) {
   const { say } = useSay();
   return (
-    <Chart title="How many merged each day?">
+    <Chart title={titled('How many merged each day?', data.projects)}>
       <PerProject projects={data.projects}
         basis={(p) => say(`Rests on ${count(p.basis)} merged ${p.basis === 1 ? 'task' : 'tasks'} over ${count(p.days.length)} ${p.days.length === 1 ? 'day' : 'days'}.`, `basis: ${p.basis} tasks with merged_at, ${p.days.length} days`)}>
         {(p) => {
@@ -267,8 +274,10 @@ function SpendChart({ data, jobNames }: { data: InsightsData['spend']; jobNames:
     const plain = template === null ? NO_PERSON_PLAIN : Object.hasOwn(jobNames, template) ? jobNames[template] : UNNAMED_JOB_PLAIN;
     return <>{plain}{!simple && <span className="mono text-sm text-mut"> · {template ?? 'no person'}</span>}</>;
   };
+  // A total with nothing to rest on is left out of the title, as it is out of the chart.
+  const [first] = data.projects;
   return (
-    <Chart title="Who spends the money?">
+    <Chart title={titled('Who spends the money?', data.projects, first && !first.note ? usd(first.totalUsd) : undefined)}>
       <PerProject projects={data.projects}
         basis={(p) => say(`${usd(p.totalUsd)} in all, from ${count(p.basis)} priced pieces of work.`, `basis: ${usd(p.totalUsd)}, ${p.basis} priced model_runs`)}>
         {(p) => (

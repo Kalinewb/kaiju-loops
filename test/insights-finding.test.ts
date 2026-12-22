@@ -93,7 +93,7 @@ test('the box is on the page above the charts with the sentence', async (t) => {
   assert.ok(b.textContent.includes("Tests are the bottleneck in Notch. 6% of an attempt's time is model work and 45% is checks and tests."));
   assert.doesNotMatch(b.textContent, /group tests/);
   const all = m.box.all() as Node_[];
-  const charts = all.find((n) => n.nodeName === 'H2' && n.textContent === "Where does an attempt's time go?");
+  const charts = all.find((n) => n.nodeName === 'H2' && n.textContent === "Where does an attempt's time go? (Notch)");
   assert.ok(charts);
   assert.ok(all.indexOf(b) < all.indexOf(charts));
   assert.equal(all.filter((n) => n.nodeName === 'BUTTON' && b.all().includes(n)).length, 0);
