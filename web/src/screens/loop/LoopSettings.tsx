@@ -6,6 +6,7 @@ import type { MetersAnswer } from '../../../../shared/meters.ts';
 import type { Option, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { LoadState } from '../../components/LoadState.tsx';
 import { recorded } from '../../lib/api.ts';
+import { useRedrawAt } from '../../lib/reset-timer.ts';
 import { useResource } from '../../lib/resource.ts';
 import { useSetupView } from '../../lib/setup-view.ts';
 import { toast } from '../../lib/toast.ts';
@@ -48,6 +49,8 @@ export function LoopSettings({ project }: { project: string }) {
   const answer = settings.data;
   // A failed or missing read of the meters only shortens the sentence; no error is drawn for it.
   const meters = useResource<MetersAnswer>('/api/meters', ['events', 'loops']);
+  // When the week's reset passes, read the meters again so the goal line does not name a reset that has happened.
+  useRedrawAt([meters.data?.week?.resetsAt], meters.reload);
 
   if (!answer) return <LoadState error={settings.error} onRetry={settings.reload} />;
 
