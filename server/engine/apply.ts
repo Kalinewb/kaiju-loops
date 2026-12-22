@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { needsApproval, readApprovals } from '../../shared/approvals.ts';
 import { next } from '../../shared/flow.ts';
-import type { Cause, FlowEvent, PhaseSpec, QuestionSpec, Stage, Transition } from '../../shared/flow.ts';
+import type { Cause, FlowEvent, PhaseSpec, QuestionSpec, RedMain, Stage, Transition } from '../../shared/flow.ts';
 import type { Risk } from '../../shared/risk.ts';
 import type { ProjectStage, Tier } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
@@ -49,6 +49,16 @@ export function envFailedInRow(db: DatabaseSync, taskId: string): number {
     if (r.outcome === 'env_failed') n++;
   }
   return n;
+}
+
+/** The red main line's facts for the state machine: the project's own stage and what its latest red run found failing. */
+function redMain(db: DatabaseSync, projectId: string, stage: ProjectStage): RedMain {
+  const batch = db.prepare("SELECT failures FROM batches WHERE project_id=? AND result='red' ORDER BY ended_at DESC, started_at DESC, rowid DESC LIMIT 1")
+    .get(projectId) as { failures: string } | undefined;
+  let failures: unknown;
+  try { failures = JSON.parse(batch?.failures ?? '[]'); } catch { /* damaged: no command is known to fail, so the attempt counts */ }
+  const failing = Array.isArray(failures) ? failures.map((f: { cmd?: unknown } | null) => f?.cmd).filter((c): c is string => typeof c === 'string') : [];
+  return { stage, failing };
 }
 
 /** Is the task held for the owner's OK: held, with its one open wait caused by `held_for_ok`? */
@@ -128,7 +138,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   const now = ctx.now();
   const before = getTask(db, taskId);
   if (!before) return null;
-  const project = db.prepare('SELECT id, key, stage, machine_id FROM projects WHERE id=?').get(before.project_id) as { id: string; key: string; stage: ProjectStage; machine_id: string | null };
+  const project = db.prepare('SELECT id, key, stage, machine_id, red_since FROM projects WHERE id=?').get(before.project_id) as { id: string; key: string; stage: ProjectStage; machine_id: string | null; red_since: number | null };
   const loop = db.prepare('SELECT max_attempts FROM loops WHERE project_id=?').get(project.id) as { max_attempts: number } | undefined;
   let attempt: AttemptRow | null = null;
   if (event.type === 'owner_start') {
@@ -158,10 +168,11 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
     ? needsApproval(readApprovals((db.prepare('SELECT approvals FROM projects WHERE id=?').get(project.id) as { approvals: string }).approvals),
       { risk: (before.risk as Risk | null) ?? 'medium', sensitive: assessed.hits.length > 0 }) ?? undefined
     : undefined;
+  const red = event.type === 'checks_done' && project.red_since !== null ? redMain(db, project.id, project.stage) : undefined;
   const t = next(
-    { id: before.id, stage: before.stage, attemptsCount: before.attempts_count, solo: before.solo === 1, envFailedInRow: attempt ? envFailedInRow(db, taskId) : 0,
+    { id: before.id, stage: before.stage, priority: before.priority, kind: before.kind, attemptsCount: before.attempts_count, solo: before.solo === 1, envFailedInRow: attempt ? envFailedInRow(db, taskId) : 0,
       ...(event.type === 'owner_approve' ? { heldForOk: heldForOk(db, taskId) } : {}) },
-    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3, canSplit: canSplit(db, before), ...(needsOk ? { needsOk } : {}) },
+    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3, canSplit: canSplit(db, before), ...(needsOk ? { needsOk } : {}), ...(red ? { redMain: red } : {}) },
   );
   if (!t) return null;
 

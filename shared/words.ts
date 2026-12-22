@@ -130,9 +130,9 @@ const T = {
     tech: (p) => `environment failure${p.detail ? `: ${text(p.detail, '')}` : ''}: attempt not counted`,
     plain: () => 'Something on the computer went wrong, not the change itself, so this try does not count against the task. It starts again.',
   },
-  // tech: none.  plain: none.
+  // tech: cmd.  plain: none.
   requeued_red: {
-    tech: () => 'requeued: the main line was red',
+    tech: (p) => `requeued: the main line was red${p.cmd ? ` and fails the same command: ${text(p.cmd, '')}` : ''}: attempt not counted`,
     plain: () => 'The main line was failing its tests, so this task was put back in the queue until that is fixed. It does not count against the task.',
   },
 

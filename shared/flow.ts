@@ -7,6 +7,8 @@
 // the step after `maxAttempts` counted failures: held with the product manager's split under way when the policy allows
 // one (`canSplit`, see server/engine/split.ts), else held with a question. Prototype projects skip the review.
 //
+// Failed checks are not counted (`requeued_red`) when the command that failed is one the main line itself fails (`redMain`).
+//
 // A change that needs the owner's OK (docs/PRODUCT.md, decisions of 2026-12-22) stops where the merge would start: the task
 // is held with the cause `held_for_ok`, its attempt stays open, and one question asks the owner. `owner_approve` then moves
 // it to merging with the merge job.
@@ -31,6 +33,8 @@ export interface FlowTask {
   heldForOk?: boolean;
   /** How many attempts in a row ended env_failed before the one now ending (the engine reads it; see `ENV_FAILED_CAP`). */
   envFailedInRow?: number;
+  /** Critical tasks and repairs are not held for a red main line, so their failures always count (see `redMain`). */
+  priority?: string; kind?: string;
 }
 export interface FlowAttempt { id: string; n: number }
 /** The rules of the project the task belongs to. */
@@ -46,6 +50,17 @@ export interface FlowPolicy {
    * so a caller that knows nothing about approvals merges as before.
    */
   needsOk?: ApprovalKind;
+  /** The main line is red now. Absent means it is green. */
+  redMain?: RedMain;
+}
+export interface RedMain {
+  /**
+   * The project's own stage. `projectStage` can be stricter (a sensitive area), but new work is held by the project's own
+   * (server/engine/claim.ts), so this is what says whether a task put back would wait.
+   */
+  stage: ProjectStage;
+  /** The commands that failed in the latest red run of the whole test suite. */
+  failing: readonly string[];
 }
 
 /** A recorded text before it is written: the code and what its two wordings read (shared/words.ts). */
@@ -175,6 +190,15 @@ function ended(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, o: Ended): Tr
 }
 
 /**
+ * Is this failed check the main line's own failure, not the change's? Only for a task that is then held until the main line
+ * works again (the same test as `redHeld` in server/engine/claim.ts): any other would start again at once, for nothing, forever.
+ */
+function failsOnMainLine(task: FlowTask, red: RedMain | undefined, cmd: string | undefined): boolean {
+  if (!red || red.stage === 'prototype' || task.priority === 'critical' || task.kind === 'repair') return false;
+  return cmd !== undefined && red.failing.includes(cmd);
+}
+
+/**
  * The change passed what it had to pass: it goes to the merge, or waits for the owner's OK first (the policy says which).
  * A change that waits keeps its attempt open: the merge uses it, and so does "Send it back".
  */
@@ -281,7 +305,11 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
           ? toMerge(attempt, policy)
           : { stage: 'review', jobs: [{ kind: 'review' }], phase: { phase: 'review' }, events: [], task: {} };
       }
-      if (r.outcome === 'failed') return ended(task, attempt, policy, { outcome: 'checks_failed', code: 'checks_failed', params: { cmd: r.failed?.cmd, exit: r.failed?.exit ?? undefined }, counted: true });
+      if (r.outcome === 'failed') {
+        const cmd = r.failed?.cmd;
+        if (failsOnMainLine(task, policy.redMain, cmd)) return ended(task, attempt, policy, { outcome: 'requeued_red', code: 'requeued_red', params: { cmd }, counted: false });
+        return ended(task, attempt, policy, { outcome: 'checks_failed', code: 'checks_failed', params: { cmd, exit: r.failed?.exit ?? undefined }, counted: true });
+      }
       if (r.outcome === 'blocked') return ended(task, attempt, policy, { outcome: 'guard_blocked', code: 'guard_blocked', params: { rule: r.blocks?.[0]?.rule, path: r.blocks?.[0]?.path }, counted: true });
       return ended(task, attempt, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail ?? 'the checks could not run' }, counted: false });
     }
