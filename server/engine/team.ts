@@ -55,22 +55,25 @@ function personValues(template: string, count: number, sort: number): PersonRow 
   };
 }
 
-/** The people of a preset: the stored row (the owner may have changed it), else the built-in one. */
-function membersOf(db: DatabaseSync, presetId: string): TeamMember[] {
-  const row = db.prepare('SELECT people FROM presets WHERE id=?').get(presetId) as { people: string } | undefined;
-  if (row) return JSON.parse(row.people) as TeamMember[];
-  return [...(BUILTIN_PRESETS.find((p) => p.id === presetId)?.people ?? [])];
-}
-
-/** The known people of a preset, in its order. None for no preset, or for a people list that is empty or cannot be read. */
-function knownMembersOf(db: DatabaseSync, presetId: string | null): TeamMember[] {
-  if (presetId === null) return [];
+/**
+ * The one reader of a preset's people: the known jobs with a whole count of 1 or more, in the list's order. It takes the
+ * stored text or a list; anything that cannot be read is no people. The preset's card, choosing another preset and a
+ * project's first team all read through it, so the card shows exactly the people the change gives.
+ */
+export function knownPeople(stored: unknown): TeamMember[] {
   try {
-    const list: unknown = membersOf(db, presetId);
+    const list: unknown = typeof stored === 'string' ? JSON.parse(stored) : stored;
     return Array.isArray(list)
       ? (list as (TeamMember | null)[]).filter((m): m is TeamMember => !!m && Object.hasOwn(PERSON_TEMPLATES, m.template) && Number.isInteger(m.count) && m.count >= 1)
       : [];
   } catch { return []; }
+}
+
+/** The people of a preset: the stored row (the owner may have changed it), else the built-in one. None for no preset. */
+function membersOf(db: DatabaseSync, presetId: string | null): TeamMember[] {
+  if (presetId === null) return [];
+  const row = db.prepare('SELECT people FROM presets WHERE id=?').get(presetId) as { people: string } | undefined;
+  return knownPeople(row ? row.people : BUILTIN_PRESETS.find((p) => p.id === presetId)?.people);
 }
 
 /** How many of each job a preset has, in the preset's order. */
@@ -83,24 +86,36 @@ function countsOf(members: TeamMember[]): Map<string, number> {
 const engineersWorking = (db: DatabaseSync, projectId: string): number =>
   (db.prepare("SELECT coalesce(sum(count), 0) AS n FROM people WHERE project_id=? AND template='engineer' AND working=1").get(projectId) as { n: number }).n;
 
+/** A person an earlier change of preset put to rest: the count they rested with, and the preset that was left then. */
+export interface Rested { count: number; presetId: string | null }
+
 /**
  * Changes a finished project's team from one preset's to another's. A job of the new preset that nobody has is added; one
- * that somebody has is kept with everything the owner changed (when none of them works, the first works again, and a
- * single person whose count is still the old preset's gets the new count). A job only the old preset has rests. Everybody
- * else is left alone. A project still being set up, and a preset without people, change nobody.
+ * that somebody has is kept with everything the owner changed. When none of them works, the first works again. A single
+ * person gets the new preset's count when the owner never changed theirs: their count is still the one of the preset being
+ * left or, when that preset does not have the job and they rest, the one they were put to rest with and that the preset
+ * left then gave (`rested`, by person id, which the caller reads from the undo log). A job only the old preset has rests.
+ * Everybody else is left alone. A project still being set up, and a preset without people, change nobody.
  *
- * With `followTeam`, the loop's "Engineers at most" moves with the team when it was the number of working engineers
- * before and the new team has engineers; any other number is the owner's and is kept.
+ * With `followTeam`, the loop's "Engineers at most" moves with the team when the new team has engineers. When engineers
+ * worked before, it moves only if it was their number; any other number is the owner's and is kept. When none worked
+ * before, it is raised to the number now working and never lowered.
  */
-export function swapTeam(db: DatabaseSync, projectId: string, fromPresetId: string | null, toPresetId: string | null, followTeam: boolean): void {
+export function swapTeam(db: DatabaseSync, projectId: string, fromPresetId: string | null, toPresetId: string | null, followTeam: boolean,
+  rested: ReadonlyMap<string, Rested> = new Map()): void {
   if (!db.prepare("SELECT 1 FROM projects WHERE id=? AND setup_state='ready'").get(projectId)) return;
-  const members = knownMembersOf(db, toPresetId);
+  const members = membersOf(db, toPresetId);
   if (!members.length) return;
-  const was = countsOf(knownMembersOf(db, fromPresetId));
+  const was = countsOf(membersOf(db, fromPresetId));
   const will = countsOf(members);
   const engineersBefore = engineersWorking(db, projectId);
   const people = db.prepare('SELECT id, template, working, count FROM people WHERE project_id=? ORDER BY sort, rowid')
     .all(projectId) as { id: string; template: string; working: number; count: number }[];
+  const countUntouched = (p: (typeof people)[number]): boolean => {
+    if (was.has(p.template)) return p.count === was.get(p.template);
+    const r = rested.get(p.id);
+    return p.working === 0 && !!r && p.count === r.count && p.count === countsOf(membersOf(db, r.presetId)).get(p.template);
+  };
 
   for (const [template, count] of will) {
     const have = people.filter((p) => p.template === template);
@@ -109,12 +124,15 @@ export function swapTeam(db: DatabaseSync, projectId: string, fromPresetId: stri
       continue;
     }
     if (!have.some((p) => p.working === 1)) db.prepare('UPDATE people SET working=1 WHERE id=?').run(have[0].id);
-    if (have.length === 1 && have[0].count === was.get(template)) db.prepare('UPDATE people SET count=? WHERE id=?').run(count, have[0].id);
+    if (have.length === 1 && countUntouched(have[0])) db.prepare('UPDATE people SET count=? WHERE id=?').run(count, have[0].id);
   }
   for (const p of people) if (was.has(p.template) && !will.has(p.template)) db.prepare('UPDATE people SET working=0 WHERE id=?').run(p.id);
 
   const engineers = engineersWorking(db, projectId);
-  if (followTeam && engineers > 0) {
+  if (!followTeam || engineers === 0) return;
+  if (engineersBefore === 0) {
+    db.prepare('UPDATE loops SET engineers_max=min(max(engineers_max, ?), ?) WHERE project_id=?').run(engineers, TEAM_MAX, projectId);
+  } else {
     db.prepare('UPDATE loops SET engineers_max=? WHERE project_id=? AND engineers_max=?')
       .run(Math.min(engineers, TEAM_MAX), projectId, Math.min(engineersBefore, TEAM_MAX));
   }
@@ -167,7 +185,7 @@ function letEveryEngineerWork(db: DatabaseSync, projectId: string): void {
 export function teamIsUntouched(db: DatabaseSync, projectId: string): boolean {
   const loop = db.prepare('SELECT preset_id FROM loops WHERE project_id=?').get(projectId) as { preset_id: string | null } | undefined;
   if (!loop?.preset_id) return false;
-  const want = membersOf(db, loop.preset_id).filter((m) => PERSON_TEMPLATES[m.template]).map((m, i) => personValues(m.template, m.count, i + 1));
+  const want = membersOf(db, loop.preset_id).map((m, i) => personValues(m.template, m.count, i + 1));
   const have = db.prepare(`SELECT template, sort, name, job_line, instructions, count, may, runs, runs_arg, working, model_tier, provider_id,
       model_id, effort, spend_share FROM people WHERE project_id=? ORDER BY sort, rowid`).all(projectId);
   return have.length === want.length && have.every((row, i) => JSON.stringify(Object.entries(row).sort()) === JSON.stringify(Object.entries(want[i]).sort()));

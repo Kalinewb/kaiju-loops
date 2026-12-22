@@ -7,13 +7,14 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import { SETUP, isShown, validateChange } from '../../shared/setup-schema.ts';
-import type { Option, SettingsChange, TeamMember } from '../../shared/setup-schema.ts';
+import type { Option, SettingsChange } from '../../shared/setup-schema.ts';
 import { presetPeopleLine } from '../../shared/presets.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { swapTeam } from '../engine/team.ts';
+import { knownPeople, swapTeam } from '../engine/team.ts';
+import type { Rested } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
@@ -36,17 +37,9 @@ const FIELDS = ['preset_id', 'goal', 'finish_by', 'week_share', 'engineers_max',
 /** Its own undo table name: the loops table of server/routes/loops.ts undoes state, this one never does. */
 const UNDO_TABLE = 'loop_settings';
 
-/** The people column as a list; anything else counts as no people. */
-function peopleOf(raw: unknown): TeamMember[] {
-  try {
-    const list: unknown = JSON.parse(String(raw ?? ''));
-    return Array.isArray(list) ? list.filter((m): m is TeamMember => !!m && typeof m === 'object' && typeof (m as TeamMember).template === 'string' && typeof (m as TeamMember).count === 'number') : [];
-  } catch { return []; }
-}
-
 const presets = (db: DatabaseSync): Option[] =>
   (db.prepare('SELECT id, name, line, people FROM presets ORDER BY builtin DESC, name, id').all() as { id: string; name: string; line: string | null; people: string | null }[]).map((p) => {
-    const people = presetPeopleLine(peopleOf(p.people));
+    const people = presetPeopleLine(knownPeople(p.people));
     const help = [(p.line ?? '').trim(), people ? `People: ${people}.` : ''].filter(Boolean).join(' ');
     return help ? { value: p.id, label: p.name, help } : { value: p.id, label: p.name };
   });
@@ -70,6 +63,28 @@ function readRecorded(db: DatabaseSync, project: string, recorded?: Row | null):
   const row = readSettings(db, project);
   if (!row || !recorded?.team) return row;
   return { ...row, team: readTeam(db, Object.keys(recorded.team as Team)) };
+}
+
+/**
+ * The people whom the newest change of preset naming them put to rest (working before it, resting after it), from the
+ * project's undo lines. A later line that names them, an Undo too, replaces what an earlier one said.
+ */
+function restedPeople(db: DatabaseSync, project: string): Map<string, Rested> {
+  const lines = db.prepare('SELECT before, after FROM changes WHERE table_name=? AND row_id=? ORDER BY rowid DESC')
+    .all(UNDO_TABLE, project) as { before: string; after: string }[];
+  const seen = new Set<string>();
+  const rested = new Map<string, Rested>();
+  for (const line of lines) {
+    const before = JSON.parse(line.before) as Row, after = JSON.parse(line.after) as Row;
+    for (const [id, person] of Object.entries((after.team ?? {}) as Team)) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if ((before.team as Team)[id]?.working === 1 && person?.working === 0) {
+        rested.set(id, { count: person.count as number, presetId: before.preset_id as string | null });
+      }
+    }
+  }
+  return rested;
 }
 
 function writeSettings(db: DatabaseSync, project: string, row: Row | null): void {
@@ -123,7 +138,8 @@ export function loopSettingsRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db'
       const teamAfter: Team = {};
       if (Object.hasOwn(given, 'preset_id') && given.preset_id !== before.preset_id) {
         const was = wholeTeam(db, project);
-        swapTeam(db, project, before.preset_id as string | null, given.preset_id as string | null, !Object.hasOwn(given, 'engineers_max'));
+        swapTeam(db, project, before.preset_id as string | null, given.preset_id as string | null, !Object.hasOwn(given, 'engineers_max'),
+          restedPeople(db, project));
         for (const [id, person] of Object.entries(wholeTeam(db, project))) {
           if (JSON.stringify(person) === JSON.stringify(was[id] ?? null)) continue;
           teamBefore[id] = was[id] ?? null;
