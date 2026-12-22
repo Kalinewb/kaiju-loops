@@ -22,6 +22,7 @@ async function app(t: TestContext, at = '/account', status: () => Response | obj
   const router = createMemoryRouter(CATCH_ALL, { initialEntries: ['/now'] });
   const m = await mount(t, () => createElement(RouterShell, { router, children: createElement(ErrorBoundary, { children: createElement(App) }) }));
   m.net.on('GET /api/auth/status', status);
+  m.net.on('GET /api/backups', () => ({ daily: [], manual: [], last_error: null }));
   if (at === '/account') {
     await act(async () => { await router.navigate('/account'); });
     await m.settle();
@@ -60,7 +61,7 @@ test('the View panel leads to the Account page and closes; the four tabs stay', 
   assert.equal(m.router.state.location.pathname, '/account');
   assert.equal(dialogs(m.box).length, 0);
   assert.equal(find(m.box, (n) => n.nodeName === 'H1')?.textContent, 'Account');
-  assert.deepEqual(m.box.all().filter((n) => n.nodeName === 'H2').map((n) => n.textContent), ['Password', 'Log out']);
+  assert.deepEqual(m.box.all().filter((n) => n.nodeName === 'H2').map((n) => n.textContent), ['Password', 'Safety copies', 'Log out']);
   const tabs = find(header(m)!, (n) => n.attributes['data-nav'] === 'top')!;
   assert.deepEqual(tabs.all().filter((n) => n.nodeName === 'A').map((n) => n.textContent), ['Now', 'Plan', 'Insights', 'Loops']);
 });

@@ -5,6 +5,7 @@ import { api } from '../../lib/api.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { Page } from '../Page.tsx';
 import { PasswordForm } from './PasswordForm.tsx';
+import { SafetyCopies } from './SafetyCopies.tsx';
 
 /** No dialog: logging in again is all it takes to come back. When it works, App takes the screens away. */
 function LogOut() {
@@ -32,6 +33,7 @@ export function AccountScreen() {
           <h2 id="account-password" className="text-xl">Password</h2>
           <PasswordForm />
         </section>
+        <SafetyCopies />
         <LogOut />
       </div>
     </Page>

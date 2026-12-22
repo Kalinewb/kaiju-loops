@@ -28,5 +28,5 @@ export function toast(text: string, opts: { action?: ToastItem['action']; tone?:
   return id;
 }
 export function dismiss(id: number) { stop(id); clocks.delete(id); items = items.filter((t) => t.id !== id); emit(); }
-/** For tests: drop every message. */
+/** Drops every message: on logging out, and between tests. */
 export function clearToasts() { [...clocks.keys()].forEach(stop); clocks.clear(); items = []; emit(); }

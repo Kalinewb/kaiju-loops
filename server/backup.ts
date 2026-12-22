@@ -31,7 +31,9 @@ export function safetyCopy(db: DatabaseSync, dataDir: string): string {
   } catch (e) {
     console.error(e);
     // Only this attempt's unfinished file; earlier copies are never touched.
-    try { rmSync(building, { force: true }); } catch (left) { console.error(left); }
+    for (const left of [building, `${building}-journal`]) {
+      try { rmSync(left, { force: true }); } catch (stuck) { console.error(stuck); }
+    }
     throw refusal(500, 'backup_not_copied');
   }
 }
