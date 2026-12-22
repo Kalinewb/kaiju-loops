@@ -7,6 +7,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Access } from '../runner/adapters/types.ts';
 import { SandboxError, bwrapArgv, createSandboxSpawner, sandboxStatus } from '../runner/sandbox.ts';
 import type { SandboxOptions } from '../runner/sandbox.ts';
@@ -22,6 +23,13 @@ const FILES = [
   '.nuget/NuGet/NuGet.Config', '.terraform.d/credentials.tfrc.json', '.vault-token', '.config/hub', '.pgpass', '.my.cnf',
 ];
 const PLANTED = 'planted-fake-value';
+/** The files covered by a valid empty file of their kind, not by /dev/null. */
+const standIn = (file: string): string => fileURLToPath(new URL(`../runner/stand-ins/${file}`, import.meta.url));
+const STAND_INS: Record<string, string> = {
+  '.nuget/NuGet/NuGet.Config': standIn('NuGet.Config'), '.m2/settings.xml': standIn('maven-settings.xml'),
+  '.composer/auth.json': standIn('empty.json'), '.config/composer/auth.json': standIn('empty.json'),
+  '.docker/config.json': standIn('empty.json'), '.terraform.d/credentials.tfrc.json': standIn('empty.json'),
+};
 
 const access = (over: Partial<Access> = {}): Access => ({ mode: 'read', writable: [], tools: [], network: false, ...over });
 const scripted = { skip: process.platform === 'win32' && 'the stand-in is a script run as a program, and links need rights there' };
@@ -81,7 +89,10 @@ test('every secret folder is emptied and every secret file is blanked', scripted
   const home = await fakeHome(t);
   const args = await argsFor(t, access(), { home });
   for (const name of FOLDERS) assert.ok(has(args, emptied(join(home, name))), name);
-  for (const name of FILES) assert.ok(has(args, blanked(join(home, name))), name);
+  for (const name of FILES) {
+    const standIn = STAND_INS[name];
+    assert.ok(has(args, standIn ? ['--ro-bind', standIn, join(home, name)] : blanked(join(home, name))), name);
+  }
   assert.ok(!args.join(' ').includes(PLANTED));
 });
 

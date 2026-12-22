@@ -40,7 +40,8 @@ export interface SandboxMachine {
   extraSecrets?: string[];
   /**
    * What is on the disk, by path: where each one leads and whether that is a folder. A secret that is not listed here
-   * does not exist, so there is nothing to hide; any other path leads to itself.
+   * does not exist, so there is nothing to hide; any other path leads to itself. A stand-in that is not listed is missing,
+   * and its secret is then covered with nothing.
    */
   found?: Record<string, Found>;
 }
@@ -83,7 +84,8 @@ export class SandboxError extends Error implements Words {
 
 /**
  * Where keys and sign-ins are kept, under the home folder. A list of known places, not a promise about every tool:
- * what is not named here stays readable.
+ * what is not named here stays readable. A hidden file reads as empty, so a name whose tool refuses an empty file needs
+ * a stand-in in STAND_INS.
  */
 const HOME_SECRETS = [
   '.ssh', '.aws', '.gnupg', '.azure', '.config/gcloud', '.config/gh', '.netrc', '.git-credentials', '.config/git/credentials',
@@ -93,6 +95,19 @@ const HOME_SECRETS = [
   '.nuget/NuGet/NuGet.Config', '.terraform.d/credentials.tfrc.json', '.vault-token', '.config/hub', '.config/glab-cli',
   '.config/op', '.password-store', '.local/share/keyrings', '.pgpass', '.my.cnf',
 ];
+
+/**
+ * A valid file with no secret in it (runner/stand-ins/) that covers a secret file whose tool treats an empty one as an
+ * error and not as "no settings". By the name under the home folder; the values are full paths.
+ */
+const STAND_INS: Record<string, string> = Object.fromEntries(Object.entries({
+  '.nuget/NuGet/NuGet.Config': 'NuGet.Config',
+  '.m2/settings.xml': 'maven-settings.xml',
+  '.composer/auth.json': 'empty.json',
+  '.config/composer/auth.json': 'empty.json',
+  '.docker/config.json': 'empty.json',
+  '.terraform.d/credentials.tfrc.json': 'empty.json',
+}).map(([name, file]) => [name, fileURLToPath(new URL(`./stand-ins/${file}`, import.meta.url))]));
 
 /** Sockets that control the machine's containers. /var/run is usually a link to /run, and then each counts once. */
 const CONTROL_SOCKETS = ['/run', '/var/run'].flatMap((run) => ['docker.sock', 'containerd', 'podman'].map((name) => `${run}/${name}`));
@@ -146,15 +161,18 @@ export function bwrapArgv(access: Access, machine: SandboxMachine): string[] {
   // What the run was given by name stays visible, such as a provider's own sign-in folder.
   const given = new Set([...(machine.extraWritable ?? []), ...(machine.extraReadonly ?? [])].map((path) => leadsTo(normal(path))));
   const hides = new Map<string, string[]>();
-  const hide = (at: string, folder: boolean): void => {
+  const hide = (at: string, folder: boolean, cover = '/dev/null'): void => {
     // A link to /dev/null holds nothing, and covering the device would break it for the whole run.
     if (given.has(at) || isInside(at, '/dev')) return;
-    hides.set(at, folder ? ['--tmpfs', at] : ['--ro-bind', '/dev/null', at]);
+    hides.set(at, folder ? ['--tmpfs', at] : ['--ro-bind', cover, at]);
   };
   for (const path of machine.hidden ?? []) hide(leadsTo(path), machine.found?.[path]?.folder ?? true);
+  const standIns = new Map(Object.entries(STAND_INS).map(([name, file]) => [posix.join(normal(machine.home), name), file]));
   for (const path of secretPaths(machine)) {
     const secret = machine.found?.[path];
-    if (secret) hide(secret.at, secret.folder);
+    const standIn = standIns.get(path);
+    // A stand-in that is not on the disk is not used: the secret is covered all the same.
+    if (secret) hide(secret.at, secret.folder, standIn && machine.found?.[standIn]?.folder === false ? standIn : undefined);
   }
 
   // One list, ordered by where each leads: a folder comes before what is inside it, so the inner rule is the one that
@@ -317,7 +335,7 @@ function chooseSpawner(access: Access, options: SandboxOptions, found: { ok: boo
 
   const machine: SandboxMachine = { ...thisMachine(), ...options };
   const given = [...access.writable, ...(machine.extraWritable ?? []), ...(machine.extraReadonly ?? [])].map(normal);
-  machine.found = { ...look([...secretPaths(machine), ...(machine.hidden ?? []), ...given]), ...options.found };
+  machine.found = { ...look([...secretPaths(machine), ...Object.values(STAND_INS), ...(machine.hidden ?? []), ...given]), ...options.found };
   const argv = bwrapArgv(access, machine); // refuses bad folders now, not at the first start
   // That check reads names only, and a link can lead to a folder that must not be opened: check where they lead too.
   bwrapArgv({ ...access, writable: access.writable.map(target) }, {
