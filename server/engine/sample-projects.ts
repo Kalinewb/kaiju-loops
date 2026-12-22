@@ -182,8 +182,28 @@ function forgetSampleChanges(db: DatabaseSync, projects: Set<unknown>, gone: Set
 }
 
 /**
+ * Gives the owner back an idea that was shaped into a task of a sample project. An idea names its tasks in a list, not by
+ * a foreign key. With none of them left it is new again, whatever the sample team made of it, so that it can be shaped or
+ * dropped. The undo lines of that shaping go too: undoing one would make the idea wait for a task that is not there.
+ */
+function giveIdeasBack(db: DatabaseSync, gone: Set<unknown>): void {
+  const ideas = db.prepare("SELECT id, task_ids FROM ideas WHERE task_ids <> '[]'").all() as { id: string; task_ids: string }[];
+  for (const { id, task_ids } of ideas) {
+    const tasks = JSON.parse(task_ids) as string[];
+    const left = tasks.filter((task) => !gone.has(task));
+    if (left.length === tasks.length) continue;
+    db.prepare('UPDATE ideas SET task_ids=? WHERE id=?').run(JSON.stringify(left), id);
+    if (left.length) continue;
+    db.prepare("UPDATE ideas SET state='new' WHERE id=?").run(id);
+    db.prepare(`DELETE FROM changes WHERE table_name='ideas' AND row_id=?
+      AND (before ->> 'state' IN ('shaping','shaped') OR after ->> 'state' IN ('shaping','shaped'))`).run(id);
+  }
+}
+
+/**
  * Removes all sample data in one transaction. A row of the owner that points at a sample row (a project moved to the
- * sample machine, say) is kept and only loses that pointer. Returns false when there was no sample data.
+ * sample machine, an idea shaped into a sample task) is kept and only loses that pointer. Returns false when there was
+ * no sample data.
  */
 export function removeSampleData(db: DatabaseSync): boolean {
   return transaction(db, () => {
@@ -210,7 +230,9 @@ export function removeSampleData(db: DatabaseSync): boolean {
       }
     }
 
-    // The undo log and the settings have no foreign keys. An Undo left behind could bring a sample row back.
+    // Ideas, the undo log and the settings point at rows without a foreign key. An Undo left behind could bring a sample
+    // row back.
+    giveIdeasBack(db, gone);
     forgetSampleChanges(db, new Set(marker.projects), gone);
     const unset = db.prepare("DELETE FROM settings WHERE instr(':' || key || ':', ':' || ? || ':') > 0");
     for (const id of [...marker.projects, ...marker.machines, ...marker.providers]) unset.run(id);

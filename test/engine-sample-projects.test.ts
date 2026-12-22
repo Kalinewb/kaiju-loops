@@ -10,7 +10,9 @@ import { teamIsUntouched } from '../server/engine/team.ts';
 import { addSampleProjects, readSampleMarker, removeSampleData, sampleIsPresent } from '../server/engine/sample-projects.ts';
 import { DEFAULT_RULES } from '../shared/assign.ts';
 import { BUILTIN_PRESETS } from '../shared/presets.ts';
-import { T0, all, joinMachine, one, seedProject } from './helpers/engine.ts';
+import { claimWork } from '../server/engine/claim.ts';
+import { finishWork } from '../server/engine/report.ts';
+import { T0, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
 
 function open(): DatabaseSync {
@@ -248,6 +250,67 @@ test('the undo lines the app itself writes about sample data all go, also about 
   assert.equal(removeSampleData(db), true);
   assert.deepEqual(lines(), own);
   assert.deepEqual(all(db, 'PRAGMA foreign_key_check'), []);
+});
+
+const SHAPED = { decision: 'now', size: 'S', risk: 'low', priority: 'medium', priority_reason: 'It is small.', checks: [{ cmd: 'true', expect: 'exit0' }], files: ['a.ts'] };
+const NEVER = { ...SHAPED, decision: 'never' };
+for (const [made, answer, state] of [
+  ['is still waiting there', null, 'shaping'],
+  ['was shaped there', SHAPED, 'shaped'],
+  ['was dropped there', NEVER, 'dropped'],
+] as const) {
+  test(`an idea of the owner that was sent to a sample project and ${made} is new again, and can be shaped or dropped`, async (t) => {
+    const s = setup(); t.after(s.close);
+    await s.login();
+    const { db } = s;
+    seedPresets(db); // as the server does when it starts
+    const c = clock();
+    const done = async (path: string, body: unknown = {}) => {
+      const r = await s.call('POST', path, body);
+      assert.ok(r.status < 300, `${path}: ${JSON.stringify(r.json)}`);
+      return r;
+    };
+    const { machine_id } = joinMachine(db);
+    seedProject(db, machine_id);
+    await done('/api/ideas', { text: 'An idea of mine' });
+    const { id } = one<{ id: string }>(db, 'SELECT id FROM ideas');
+    // Dropped and taken back: a line of the owner that has nothing to do with the sample.
+    const dropped = await done(`/api/ideas/${id}/drop`);
+    await done(`/api/undo/${dropped.json.changeId}`);
+    const before = dump(db);
+
+    addSampleProjects(db, c.now);
+    await done(`/api/ideas/${id}/shape`, { project: 'sample-pocket-notes' });
+    if (answer) {
+      const ctx = makeCtx(db, c);
+      const job = claimWork(ctx, 'sample-machine', { free_engineer_slots: 1, free_test_slots: 1 });
+      assert.ok(job, 'the sample machine was given the idea to shape');
+      finishWork(ctx, 'sample-machine', job.id, { result: { outcome: 'ok', answer } });
+    }
+    assert.equal(one<{ state: string }>(db, 'SELECT state FROM ideas').state, state);
+
+    assert.equal(removeSampleData(db), true);
+    assert.deepEqual(dump(db), before);
+    const shown = (await s.call('GET', '/api/plan')).json.ideas as { id: string; state: string; status: unknown }[];
+    assert.deepEqual(shown.map((i) => [i.id, i.state, i.status]), [[id, 'new', null]]);
+    const again = await done(`/api/ideas/${id}/shape`, { project: 'p1' });
+    await done(`/api/undo/${again.json.changeId}`);
+    await done(`/api/ideas/${id}/drop`);
+  });
+}
+
+test('an idea keeps the tasks it has in a project of the owner and stays as it was', () => {
+  const db = open();
+  addOwnProject(db);
+  addSampleProjects(db, T0);
+  insert(db, 'tasks', { id: 'NS-1', project_id: 'sample-northwind-shop', seq: 1, title: 'A task', stage_since: T0, created_at: T0, updated_at: T0 });
+  insert(db, 'ideas', { id: 'both', text: 'An idea', state: 'shaping', task_ids: '["p1-task","NS-1"]', created_at: T0 });
+  insert(db, 'ideas', { id: 'own', text: 'An idea', state: 'shaped', task_ids: '["p1-other"]', created_at: T0 });
+  removeSampleData(db);
+  assert.deepEqual(all(db, "SELECT id, state, task_ids FROM ideas WHERE id IN ('both','own') ORDER BY id").map((i) => ({ ...i as object })), [
+    { id: 'both', state: 'shaping', task_ids: '["p1-task"]' },
+    { id: 'own', state: 'shaped', task_ids: '["p1-other"]' },
+  ]);
 });
 
 test('with no sample data, removing changes nothing', () => {
