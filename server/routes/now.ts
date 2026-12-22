@@ -151,7 +151,7 @@ function assigneeOf(t: TaskRow): Words | null {
 }
 
 /** The stuck detector's verdict for a task, worded in both wordings; null when the task is moving or merged. */
-function stuckOf(read: StatementSync, t: TaskRow, now: number): Words | null {
+export function stuckOf(read: StatementSync, t: Pick<TaskRow, 'id' | 'stage' | 'stage_since'>, now: number): Words | null {
   if (t.stage === 'merged') return null;
   const rows = read.all(t.id) as unknown as { n: number; outcome: string | null; counted: number; fail_code: string | null }[];
   const verdict = detectStuck({

@@ -11,7 +11,7 @@ export interface AttemptLine { n: number; text: Words }
 /** Someone the task can be given to. The technical label may name a model; the plain one never does. */
 export interface AssigneeChoice { value: string; label: Words }
 
-export interface TaskDetail extends Pick<BoardCard, 'id' | 'stage' | 'priority' | 'title' | 'projectName' | 'status' | 'problem'> {
+export interface TaskDetail extends Pick<BoardCard, 'id' | 'stage' | 'priority' | 'title' | 'projectName' | 'status' | 'problem' | 'stuck'> {
   /** Oldest first; empty when nobody has tried yet. */
   attempts: AttemptLine[];
   assignees: AssigneeChoice[];

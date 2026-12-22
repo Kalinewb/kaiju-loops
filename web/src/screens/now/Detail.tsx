@@ -70,6 +70,7 @@ function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, log, onFe
         {task.projectName} · {PRIORITY_LETTER[task.priority].word} priority
       </p>
       <Words t={task.status} />
+      {task.stuck && <div className="text-warn" data-pick="stuck"><Words t={task.stuck} /></div>}
       {task.problem && (
         <div>
           <p className="font-medium text-bad">Problem</p>
