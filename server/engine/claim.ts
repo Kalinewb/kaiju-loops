@@ -7,6 +7,8 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
 import { decidePace } from '../../shared/pace.ts';
+import { PACE_MODES, decidePaceMode } from '../../shared/pace-modes.ts';
+import type { PaceMode } from '../../shared/pace-modes.ts';
 import { pickNext } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import type { ClaimRequest, ClaimedJob, JobPayload, ProviderConnection, ReviewPayload, Tier } from '../../shared/runner-api.ts';
@@ -73,6 +75,7 @@ function toPick(db: DatabaseSync, t: ReadyRow): PickTask {
 }
 
 const WEEK_MS = 7 * 86_400_000;
+const FIVE_HOURS_MS = 5 * 3_600_000;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const two = (n: number) => String(n).padStart(2, '0');
 
@@ -83,35 +86,59 @@ function localTime(ms: number, now: number): string {
   return d.toDateString() === new Date(now).toDateString() ? hhmm : `${hhmm} on ${WEEKDAYS[d.getDay()]}`;
 }
 
-/** The latest weekly figure of a provider kind, or, for no kind, the highest of each provider's latest. Needs a reset time. */
-function latestWeek(db: DatabaseSync, kind: string | null): { used_pct: number; resets_at: number } | undefined {
+/** The latest figure of a window for a provider kind, or, for no kind, the highest of each provider's latest. Needs a reset time. */
+function latestSample(db: DatabaseSync, kind: string | null, window: 'week' | 'five_hour'): { used_pct: number; resets_at: number } | undefined {
   const row = kind !== null
     ? db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s JOIN providers p ON p.id = s.provider_id
-        WHERE p.kind=? AND s."window"='week' ORDER BY s.at DESC, s.rowid DESC LIMIT 1`).get(kind)
-    : db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s WHERE s."window"='week' AND s.resets_at IS NOT NULL
-        AND s.rowid = (SELECT x.rowid FROM limit_samples x WHERE x.provider_id = s.provider_id AND x."window"='week' ORDER BY x.at DESC, x.rowid DESC LIMIT 1)
-        ORDER BY s.used_pct DESC LIMIT 1`).get();
+        WHERE p.kind=? AND s."window"=? ORDER BY s.at DESC, s.rowid DESC LIMIT 1`).get(kind, window)
+    : db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s WHERE s."window"=? AND s.resets_at IS NOT NULL
+        AND s.rowid = (SELECT x.rowid FROM limit_samples x WHERE x.provider_id = s.provider_id AND x."window"=? ORDER BY x.at DESC, x.rowid DESC LIMIT 1)
+        ORDER BY s.used_pct DESC LIMIT 1`).get(window, window);
   const r = row as { used_pct: number; resets_at: number | null } | undefined;
   return r && r.resets_at !== null ? { used_pct: r.used_pct, resets_at: r.resets_at } : undefined;
 }
 
+const isPaceMode = (goal: string): goal is PaceMode => (PACE_MODES as readonly string[]).includes(goal);
+
 /**
- * Must new build or review work for this provider wait for the loop's weekly share (shared/pace.ts)? No figure, no reset
- * time or a week that has ended holds nothing. A loop that waits for the plan's own reset is shown as a usage limit.
+ * Must new build or review work for this provider wait for the loop's pace line? A 'fast' or 'steady' loop follows the weekly
+ * share (shared/pace.ts); a loop on one of the four pace modes follows its own line (shared/pace-modes.ts): the 5-hour window
+ * for Steady and Leave room for me, the week for Make the week last. No figure, no reset time or a window that has ended
+ * holds nothing. A loop that waits for the plan's own reset is shown as a usage limit.
  */
 function paceHold(ctx: EngineContext, projectId: string, kind: string | null): Hold | undefined {
   const { db } = ctx;
   const now = ctx.now();
-  const loop = db.prepare('SELECT goal, week_share FROM loops WHERE project_id=?').get(projectId) as { goal: 'fast' | 'steady'; week_share: number } | undefined;
-  const sample = loop && latestWeek(db, kind);
-  if (!loop || !sample || now >= sample.resets_at) return undefined;
-  const d = decidePace({ goal: loop.goal, weekSharePct: loop.week_share, now, week: { startsAt: sample.resets_at - WEEK_MS, resetsAt: sample.resets_at }, usedPct: sample.used_pct });
+  const loop = db.prepare('SELECT goal, week_share FROM loops WHERE project_id=?').get(projectId) as { goal: string; week_share: number } | undefined;
+  if (!loop) return undefined;
+  if (isPaceMode(loop.goal)) return modeHold(db, now, loop.goal, kind);
+  const sample = latestSample(db, kind, 'week');
+  if (!sample || now >= sample.resets_at) return undefined;
+  const d = decidePace({ goal: loop.goal as 'fast' | 'steady', weekSharePct: loop.week_share, now, week: { startsAt: sample.resets_at - WEEK_MS, resetsAt: sample.resets_at }, usedPct: sample.used_pct });
   if (d.run || !d.cause) return undefined;
   // No time to name (a share of nothing): the sample itself stops holding when its week ends.
   const until = d.until ?? sample.resets_at;
   if (d.cause.code === 'waiting_limit') return { until, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: 'week', until: localTime(until, now) } } } };
   const { used, share, next } = d.cause.params;
   return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_pace', params: { used, share, next: next === undefined ? undefined : localTime(next, now) } } } };
+}
+
+/** The hold of a loop on one of the four pace modes. Provider limit holds are `holds`' business, so no limitHitUntil is passed. */
+function modeHold(db: DatabaseSync, now: number, mode: PaceMode, kind: string | null): Hold | undefined {
+  const w = latestSample(db, kind, 'week');
+  const f = latestSample(db, kind, 'five_hour');
+  const d = decidePaceMode({
+    mode, now,
+    ...(w && { week: { startsAt: w.resets_at - WEEK_MS, resetsAt: w.resets_at, usedPct: w.used_pct } }),
+    ...(f && { fiveHour: { startsAt: f.resets_at - FIVE_HOURS_MS, resetsAt: f.resets_at, usedPct: f.used_pct } }),
+  });
+  if (d.run || !d.cause) return undefined;
+  const window = d.window ?? (mode === 'week' ? 'week' : 'five_hour');
+  // The reset of the window that caused the wait, when the rule names no time.
+  const until = d.until ?? (window === 'week' ? w : f)?.resets_at ?? now;
+  if (d.cause.code === 'waiting_limit') return { until, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: d.window ?? 'week', until: localTime(until, now) } } } };
+  const { used, share, next } = d.cause.params;
+  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_pace', params: { used, share, next: next === undefined ? undefined : localTime(next, now), window: d.window === 'five_hour' ? 'five_hour' : undefined } } } };
 }
 
 /** The wait of a task whose person uses a kind that this machine reported as unable to edit: no build can start for it. */

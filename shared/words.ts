@@ -301,17 +301,20 @@ const T = {
     tech: (p) => `provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}`,
     plain: (p) => `Waiting for the AI plan's usage limit to reset${p.until ? ` at ${text(p.until, '')}` : ''}.`,
   },
-  // tech: used, share, next.  plain: used (percent of the whole weekly limit), share (percent allowed by now), next.
+  // tech: used, share, next, window ('five_hour' paces by the 5-hour limit; without it, the weekly one).
+  // plain: used (percent of the whole limit of that window), share (percent allowed by now), next.
   waiting_pace: {
-    tech: (p) => `steady pace: ${text(p.used, '?')}% of ${text(p.share, '?')}% used${p.next ? ` · next start ${text(p.next, '')}` : ''}`,
+    tech: (p) => `${p.window === 'five_hour' ? 'five-hour' : 'steady'} pace: ${text(p.used, '?')}% of ${text(p.share, '?')}% used${p.next ? ` · next start ${text(p.next, '')}` : ''}`,
     plain: (p) => {
       const used = count(p.used); const share = count(p.share); const next = text(p.next, '');
+      const five = p.window === 'five_hour';
+      const limit = five ? '5-hour limit' : 'weekly limit';
       // A share of nothing never changes with time, so there is no time to name.
       if (share === 0 && !next) return 'This loop may not use the AI plan at all, so nothing starts.';
       // used is the percent of the whole weekly limit; share is the percent of it that this loop may have used by now.
-      const figures = used !== undefined && share !== undefined ? ` ${used}% of the weekly limit is used, and this loop may use ${share}% by now`
-        : used !== undefined ? ` ${used}% of the weekly limit is used` : ' this loop has used what it may by now';
-      return `Keeping a steady pace, so the AI plan lasts all week:${figures}${next ? `, so the next task starts at ${next}` : ''}.`;
+      const figures = used !== undefined && share !== undefined ? ` ${used}% of the ${limit} is used, and this loop may use ${share}% by now`
+        : used !== undefined ? ` ${used}% of the ${limit} is used` : ' this loop has used what it may by now';
+      return `${five ? 'Keeping a steady pace inside the 5-hour limit' : 'Keeping a steady pace, so the AI plan lasts all week'}:${figures}${next ? `, so the next task starts at ${next}` : ''}.`;
     },
   },
   // tech: deps.  plain: count.
