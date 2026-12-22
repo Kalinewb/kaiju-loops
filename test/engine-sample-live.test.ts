@@ -195,7 +195,7 @@ test('sample data filled earlier gets its live project when the server starts, o
   assert.deepEqual(counts(s.db), before);
 });
 
-test('twelve ideas at most, only while the loop runs, and the feed says when they are over', async (t) => {
+test('twelve ideas at most while none has ended, only while the loop runs, and nothing says they are over', async (t) => {
   const { s, clock, start } = await world(t);
   fillSampleData(s.db, clock.now());
   await start().sync();
@@ -205,14 +205,10 @@ test('twelve ideas at most, only while the loop runs, and the feed says when the
   assert.equal(ideaTasks(s.db).length, 0);
   s.db.prepare("UPDATE loops SET state='running' WHERE project_id=?").run(LIVE);
 
-  const done = () => all<{ text_plain: string; text_tech: string }>(s.db, "SELECT text_plain, text_tech FROM events WHERE text_code='sample_ideas_done' AND project_id=?", LIVE);
   for (let i = 1; i < IDEA_COUNT; i++) clock.advance();
-  assert.equal(done().length, 0);
   for (let i = 0; i < 3; i++) clock.advance();
   assert.deepEqual(ideaTasks(s.db).map((x) => x.body), Array.from({ length: 12 }, (_, i) => sampleIdeas(i + 1)));
-  assert.equal(done().length, 1);
-  assert.equal(done()[0].text_plain, 'All 12 made-up ideas have arrived, so no new one will come.');
-  assert.ok(done()[0].text_tech);
+  assert.equal(all(s.db, "SELECT 1 FROM events WHERE text_code='sample_ideas_done'").length, 0);
 });
 
 test('each turn of the timer raises the made-up usage a little, and it is low again after the reset', async (t) => {

@@ -1,7 +1,8 @@
 // The sample project that runs live, so that the board, the tests and the meters move with no AI key. One sample project
 // (the marker's `live`) gets a scratch repository under the data folder and a machine of its own, and the server process
 // works it with the sample runner (runner/sample-runner.ts), which holds the fake provider only. Every few minutes a
-// made-up idea arrives, as one the owner shaped would, and the usage meters rise a little.
+// made-up idea arrives, as one the owner shaped would, and the usage meters rise a little. It goes on for as long as the
+// data is there: only so many made-up ideas and usage figures are kept, and the oldest finished one makes room.
 //
 // addLiveSample writes the setup once; startLiveSample is what the server process runs: it starts and stops the sample
 // runner and its timer as the data says, so a restart picks up where it was. It also looks every few seconds whether
@@ -23,7 +24,7 @@ import { words } from '../../shared/words.ts';
 import { details, transaction } from '../db.ts';
 import { setPhase } from './apply.ts';
 import { createJoinCode, registerMachine, spendJoinCode } from './machines.ts';
-import { readSampleMarker } from './sample-projects.ts';
+import { readSampleMarker, removeSampleTask } from './sample-projects.ts';
 import type { SampleMarker } from './sample-projects.ts';
 import { systemEvent } from './system-event.ts';
 import { WAITING_PM } from './waiting.ts';
@@ -36,18 +37,12 @@ const WATCH_EVERY_MS = 5000;
 export const RETRY_AFTER_MS = 60_000;
 /** What a fill or a removal changes on the open screens. */
 export const SAMPLE_TOPICS: StreamMessage['topic'][] = ['tasks', 'loops', 'plan', 'questions', 'events', 'machines'];
-/** How many made-up ideas there are (sampleIdeas). After the last, no more arrive. */
+/** How many made-up ideas are kept at once. It is also how many texts there are (sampleIdeas), which then start again. */
 export const IDEA_COUNT = 12;
 const IDEA_ID = 'sample-live-idea-';
 /** In the data folder: one folder for each live setup, with its scratch repository and the sample runner's own files. */
 export const LIVE_FOLDER = 'sample-live';
 const MACHINE_NAME = 'Live sample machine';
-
-const IDEAS_DONE = {
-  code: 'sample_ideas_done',
-  tech: `live sample: all ${IDEA_COUNT} made-up ideas were added, the timer adds no more`,
-  plain: `All ${IDEA_COUNT} made-up ideas have arrived, so no new one will come.`,
-};
 
 const HOUR = 3_600_000;
 /** The made-up usage: how long each window lasts, what it starts from after a reset and where it is by the next one. */
@@ -55,6 +50,8 @@ const WINDOWS = [
   { window: 'five_hour', length: 5 * HOUR, from: 2, to: 90 },
   { window: 'week', length: 7 * 24 * HOUR, from: 2, to: 90 },
 ] as const;
+/** How long a made-up usage figure is kept: a little longer than the longest window. */
+const USAGE_KEPT_MS = 8 * 24 * HOUR;
 
 /** The sample marker with what the live setup adds to it. */
 type LiveMarker = SampleMarker & { liveMachine?: string; liveFolder?: string };
@@ -147,7 +144,10 @@ export function addLiveSample(db: DatabaseSync, dataDir: string, now: number): b
 
 // ---------- what happens every few minutes ----------
 
-/** The next figure of each made-up usage window: a little higher than the last, and low again once the window has ended. */
+/**
+ * The next figure of each made-up usage window: a little higher than the last, and low again once the window has ended.
+ * Old made-up figures go; those of a real provider are never touched.
+ */
 function addUsage(db: DatabaseSync, marker: SampleMarker, now: number): void {
   const provider = marker.providers.find((id) => id.startsWith('sample-'));
   if (!provider) return;
@@ -164,23 +164,45 @@ function addUsage(db: DatabaseSync, marker: SampleMarker, now: number): void {
     const used = last.used_pct + Math.max(0, to - last.used_pct) * passed;
     insert.run(provider, window, Math.round(used * 100) / 100, last.resets_at, now);
   }
+  db.prepare('DELETE FROM limit_samples WHERE provider_id=? AND at < ?').run(provider, now - USAGE_KEPT_MS);
 }
 
 /**
- * The next made-up idea, already shaped into a task that waits for the product manager. Nothing when the live loop is not
- * running, when the project was moved off the sample's machine (made-up work must never reach a real AI provider) or when
- * all have arrived. The last one says so in the moves feed. Returns the project's key when one was added.
+ * The tasks of the oldest made-up idea that has ended: each of them merged or dropped, with no job waiting or under way.
+ * Null when no idea has.
  */
-function addIdea(db: DatabaseSync, { live: projectId, liveMachine }: LiveMarker, now: number): string | null {
+function oldestEnded(db: DatabaseSync, projectId: string): string[] | null {
+  const idea = db.prepare(`SELECT i.task_ids FROM ideas i WHERE i.project_id=? AND instr(i.id, ?) = 1 AND i.task_ids <> '[]'
+      AND NOT EXISTS (SELECT 1 FROM json_each(i.task_ids) x LEFT JOIN tasks t ON t.id = x.value
+        WHERE t.id IS NULL OR t.stage NOT IN ('merged','dropped')
+          OR EXISTS (SELECT 1 FROM jobs j WHERE j.task_id = t.id AND j.state IN ('queued','leased')))
+    ORDER BY CAST(substr(i.id, ?) AS INTEGER) LIMIT 1`).get(projectId, IDEA_ID, IDEA_ID.length + 1) as { task_ids: string } | undefined;
+  return idea ? JSON.parse(idea.task_ids) as string[] : null;
+}
+
+/**
+ * The next made-up idea, already shaped into a task that waits for the product manager. With IDEA_COUNT of them there, the
+ * oldest that has ended is removed first. Nothing when the live loop is not running, when the project was moved off the
+ * sample's machine (made-up work must never reach a real AI provider) or when there is no room because none has ended.
+ * Returns the project's key and the jobs of what was removed.
+ */
+function addIdea(db: DatabaseSync, { live: projectId, liveMachine }: LiveMarker, now: number): { key: string; removedJobs: string[] } | null {
   const project = db.prepare("SELECT p.key FROM projects p JOIN loops l ON l.project_id=p.id WHERE p.id=? AND p.machine_id=? AND l.state='running'")
     .get(projectId, liveMachine ?? null) as { key: string } | undefined;
   if (!project) return null;
-  const { had } = db.prepare('SELECT count(*) AS had FROM ideas WHERE project_id=? AND instr(id, ?) = 1').get(projectId, IDEA_ID) as { had: number };
-  if (had >= IDEA_COUNT) return null;
-  const n = had + 1;
-  const id = `${IDEA_ID}${n}`;
-  const text = sampleIdeas(n);
+  // Both numbers are read before anything is removed, so that neither an idea's id nor a task's is used twice.
+  const { n } = db.prepare('SELECT coalesce(max(CAST(substr(id, ?) AS INTEGER)), 0) + 1 AS n FROM ideas WHERE instr(id, ?) = 1')
+    .get(IDEA_ID.length + 1, IDEA_ID) as { n: number };
   const { seq } = db.prepare('SELECT coalesce(max(seq), 0) + 1 AS seq FROM tasks WHERE project_id=?').get(projectId) as { seq: number };
+  const { had } = db.prepare('SELECT count(*) AS had FROM ideas WHERE project_id=? AND instr(id, ?) = 1').get(projectId, IDEA_ID) as { had: number };
+  let removedJobs: string[] = [];
+  if (had >= IDEA_COUNT) {
+    const ended = oldestEnded(db, projectId);
+    if (!ended) return null;
+    removedJobs = ended.flatMap((task) => removeSampleTask(db, task) ?? []);
+  }
+  const id = `${IDEA_ID}${n}`;
+  const text = sampleIdeas((n - 1) % IDEA_COUNT + 1);
   const taskId = `${project.key}-${seq}`;
   db.prepare("INSERT INTO ideas (id, project_id, text, state, task_ids, created_at) VALUES (?,?,?,'shaping',?,?)")
     .run(id, projectId, text, JSON.stringify([taskId]), now);
@@ -188,8 +210,9 @@ function addIdea(db: DatabaseSync, { live: projectId, liveMachine }: LiveMarker,
     .run(taskId, projectId, seq, text.replace(/\.$/, ''), text, id, now, now, now);
   setPhase(db, { id: taskId, project_id: projectId }, WAITING_PM, now);
   systemEvent(db, { at: now, projectId, taskId, kind: 'moved', text: words('idea_shaping', { id, taskId }), data: {} });
-  if (n === IDEA_COUNT) systemEvent(db, { at: now, projectId, taskId: null, kind: 'moved', text: IDEAS_DONE, data: {} });
-  return project.key;
+  // An earlier version said in the feed that no new idea would come. One just did.
+  db.prepare("DELETE FROM events WHERE project_id=? AND text_code='sample_ideas_done'").run(projectId);
+  return { key: project.key, removedJobs };
 }
 
 // ---------- the server's side ----------
@@ -280,12 +303,13 @@ export function startLiveSample(o: LiveSampleOptions): LiveSample {
     try {
       const marker = readMarker(db);
       if (!marker) { void sync(); return; }
-      const key = transaction(db, () => {
+      const added = transaction(db, () => {
         addUsage(db, marker, now());
         return addIdea(db, marker, now());
       });
+      for (const job of added?.removedJobs ?? []) rmSync(join(dataDir, 'logs', job), { recursive: true, force: true });
       publish({ topic: 'events' }); // the moves feed and the meters
-      if (key) for (const topic of ['plan', 'tasks'] as const) publish({ topic, project: key });
+      if (added) for (const topic of ['plan', 'tasks', 'questions'] as const) publish({ topic, project: added.key });
     } catch (e) { report(e); }
   };
 

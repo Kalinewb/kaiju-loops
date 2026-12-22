@@ -1,6 +1,7 @@
 // Sample data (asked for by the owner): three made-up projects, so that an empty install can show every screen working,
 // and one step that takes all of it away again. The `sample_data` row of `settings` says what is sample. Removal reads
-// the database's own foreign keys and names no table of work, so whatever is later added to the samples goes too.
+// the database's own foreign keys and names no table of work, so whatever is later added to the samples goes too. The
+// same reading takes one task of a sample project away (removeSampleTask), for the live project that goes on and on.
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import { transaction } from '../db.ts';
 import { seedPresets } from '../presets-seed.ts';
@@ -97,10 +98,10 @@ function schema(db: DatabaseSync): { links: Link[]; keys: Map<string, string[]> 
 }
 
 /**
- * The rows, by table, that belong to what the marker lists. A row with a project belongs to that project. Without one it
- * goes where its task, attempt, job or batch goes. With none of those it goes with its machine or provider.
+ * A choice of rows, by table. `add` picks one row. `follow` then picks, table by table, every row that refers to a picked
+ * one through a foreign key and that `goes` says goes with it.
  */
-function sampleRows(db: DatabaseSync, marker: SampleMarker, links: Link[], keys: Map<string, string[]>) {
+function picking(db: DatabaseSync, links: Link[], keys: Map<string, string[]>) {
   const picked = new Map<string, Map<string, Found>>();
   const keyOf = (table: string, row: Found) => JSON.stringify(keys.get(table)!.map((k) => row[k]));
   const values = (table: string, column: string) => new Set([...picked.get(table)?.values() ?? []].map((r) => r[column]));
@@ -116,6 +117,24 @@ function sampleRows(db: DatabaseSync, marker: SampleMarker, links: Link[], keys:
     rows.set(key, row);
     return true;
   };
+  const follow = (goes: (l: Link, row: Found) => boolean): void => {
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const l of links) {
+        for (const row of referring(l.table, l.from, values(l.parent, l.to))) if (goes(l, row) && add(l.table, row)) grew = true;
+      }
+    }
+  };
+  return { picked, keyOf, values, referring, add, follow };
+}
+type Picking = ReturnType<typeof picking>;
+
+/**
+ * The rows that belong to what the marker lists. A row with a project belongs to that project. Without one it goes where
+ * its task, attempt, job or batch goes. With none of those it goes with its machine or provider.
+ */
+function sampleRows(db: DatabaseSync, marker: SampleMarker, links: Link[], keys: Map<string, string[]>): Picking {
+  const rows = picking(db, links, keys);
 
   /** The tables whose rows are part of a project's work: those that refer to a project, directly or through another. */
   const work = new Set(['projects']);
@@ -128,18 +147,38 @@ function sampleRows(db: DatabaseSync, marker: SampleMarker, links: Link[], keys:
     const set = links.filter((l) => l.table === table && row[l.from] !== null);
     const byProject = set.filter((l) => l.parent === 'projects');
     const byWork = byProject.length ? byProject : set.filter((l) => work.has(l.parent));
-    return (byWork.length ? byWork : set.filter((l) => ROOTS.includes(l.parent))).some((l) => values(l.parent, l.to).has(row[l.from]));
+    return (byWork.length ? byWork : set.filter((l) => ROOTS.includes(l.parent))).some((l) => rows.values(l.parent, l.to).has(row[l.from]));
   };
 
-  for (const root of ROOTS) for (const row of referring(root, 'id', new Set(marker[root as 'projects' | 'machines' | 'providers']))) add(root, row);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const l of links) {
-      if (ROOTS.includes(l.table)) continue;
-      for (const row of referring(l.table, l.from, values(l.parent, l.to))) if (belongs(l.table, row) && add(l.table, row)) grew = true;
+  for (const root of ROOTS) for (const row of rows.referring(root, 'id', new Set(marker[root as 'projects' | 'machines' | 'providers']))) rows.add(root, row);
+  rows.follow((l, row) => !ROOTS.includes(l.table) && belongs(l.table, row));
+  return rows;
+}
+
+/**
+ * Deletes the picked rows. A row that stays and points at one of them loses that pointer. Returns the ids of what went.
+ * Call inside a transaction.
+ */
+function deleteRows(db: DatabaseSync, links: Link[], keys: Map<string, string[]>, { picked, keyOf, values, referring }: Picking): Set<string> {
+  const where = (table: string) => keys.get(table)!.map((k) => `"${k}"=?`).join(' AND ');
+  const identity = (table: string, row: Found) => keys.get(table)!.map((k) => row[k] as SQLInputValue);
+
+  // Foreign keys are judged when the transaction ends, so rows may go in any order. A break then undoes everything.
+  db.exec('PRAGMA defer_foreign_keys = ON');
+  for (const l of links) {
+    if (!l.nullable) continue;
+    for (const row of referring(l.table, l.from, values(l.parent, l.to))) {
+      if (!picked.get(l.table)?.has(keyOf(l.table, row))) db.prepare(`UPDATE "${l.table}" SET "${l.from}"=NULL WHERE ${where(l.table)}`).run(...identity(l.table, row));
     }
   }
-  return { picked, keyOf, values, referring };
+  const gone = new Set<string>();
+  for (const [table, rows] of picked) {
+    for (const row of rows.values()) {
+      if (typeof row.id === 'string') gone.add(row.id);
+      db.prepare(`DELETE FROM "${table}" WHERE ${where(table)}`).run(...identity(table, row));
+    }
+  }
+  return gone;
 }
 
 /** A value and every object inside it. */
@@ -199,6 +238,42 @@ function giveIdeasBack(db: DatabaseSync, gone: Set<unknown>): void {
 }
 
 /**
+ * A link that only points at a task, such as another task's parent_id or the culprit of a whole-suite run. Such a row is
+ * not about the task. What is about it names it as `task_id`, or cannot be without it.
+ */
+const onlyPoints = (l: Link): boolean => l.parent === 'tasks' && l.from !== 'task_id' && l.nullable;
+
+/**
+ * Takes one task of a sample project away, in one transaction: the task, everything recorded about it, the undo lines of
+ * those rows and the made-up idea it came from. A row that only points at it stays and loses that pointer. Returns the
+ * ids of the removed jobs, whose log folders the caller deletes once this is committed. Returns null, and changes
+ * nothing, when there is no such task or its project is not sample data.
+ */
+export function removeSampleTask(db: DatabaseSync, taskId: string): string[] | null {
+  return transaction(db, () => {
+    const marker = readSampleMarker(db);
+    const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId);
+    if (!marker || !task || !marker.projects.includes(task.project_id as string)) return null;
+    const { links, keys } = schema(db);
+    const rows = picking(db, links, keys);
+    rows.add('tasks', task);
+    rows.follow((l) => !onlyPoints(l));
+    const jobs = [...rows.values('jobs', 'id')] as string[];
+    const gone = deleteRows(db, links, keys, rows);
+
+    // A made-up idea (its id says so) goes with its last task. An idea of the owner is given back instead.
+    const ideas = db.prepare(`DELETE FROM ideas WHERE instr(id, 'sample-') = 1
+        AND EXISTS (SELECT 1 FROM json_each(task_ids) WHERE value = ?1)
+        AND NOT EXISTS (SELECT 1 FROM json_each(task_ids) WHERE value <> ?1) RETURNING id`).all(taskId) as { id: string }[];
+    for (const { id } of ideas) gone.add(id);
+    giveIdeasBack(db, gone);
+    // No project: only the lines about the removed rows go, and those about the rest of the project stay.
+    forgetSampleChanges(db, new Set(), gone);
+    return jobs;
+  });
+}
+
+/**
  * Removes all sample data in one transaction. A row of the owner that points at a sample row (a project moved to the
  * sample machine, an idea shaped into a sample task) is kept and only loses that pointer. Returns false when there was
  * no sample data.
@@ -208,25 +283,7 @@ export function removeSampleData(db: DatabaseSync): boolean {
     const marker = readSampleMarker(db);
     if (!marker) return false;
     const { links, keys } = schema(db);
-    const { picked, keyOf, values, referring } = sampleRows(db, marker, links, keys);
-    const where = (table: string) => keys.get(table)!.map((k) => `"${k}"=?`).join(' AND ');
-    const identity = (table: string, row: Found) => keys.get(table)!.map((k) => row[k] as SQLInputValue);
-
-    // Foreign keys are judged when the transaction ends, so rows may go in any order. A break then undoes everything.
-    db.exec('PRAGMA defer_foreign_keys = ON');
-    for (const l of links) {
-      if (!l.nullable) continue;
-      for (const row of referring(l.table, l.from, values(l.parent, l.to))) {
-        if (!picked.get(l.table)?.has(keyOf(l.table, row))) db.prepare(`UPDATE "${l.table}" SET "${l.from}"=NULL WHERE ${where(l.table)}`).run(...identity(l.table, row));
-      }
-    }
-    const gone = new Set<string>();
-    for (const [table, rows] of picked) {
-      for (const row of rows.values()) {
-        if (typeof row.id === 'string') gone.add(row.id);
-        db.prepare(`DELETE FROM "${table}" WHERE ${where(table)}`).run(...identity(table, row));
-      }
-    }
+    const gone = deleteRows(db, links, keys, sampleRows(db, marker, links, keys));
 
     // Ideas, the undo log and the settings point at rows without a foreign key. An Undo left behind could bring a sample
     // row back.
