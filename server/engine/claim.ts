@@ -280,7 +280,10 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
       if (deps.length) setPhase(db, t, { phase: 'waiting_deps', cause: { code: 'waiting_deps', params: { deps: deps.map((d) => d.dep_id).join(', '), count: deps.length } } }, ctx.now());
       else open.push(t);
     }
-    const running = (db.prepare("SELECT t.*, NULL AS goal_rank FROM tasks t WHERE t.project_id=? AND t.stage IN ('building','tests','review','merging')").all(loop.project_id) as ReadyRow[]).map((t) => toPick(db, t));
+    // A finished change held for the owner's OK still counts as running work: its merge is coming, so a task on the same files must
+    // not start now. A task held for any other reason (stopped, too big, a question) does not count.
+    const running = (db.prepare(`SELECT t.*, NULL AS goal_rank FROM tasks t WHERE t.project_id=? AND (t.stage IN ('building','tests','review','merging')
+      OR (t.stage='held' AND EXISTS (SELECT 1 FROM phases ph WHERE ph.task_id=t.id AND ph.ended_at IS NULL AND ph.cause_code='held_for_ok')))`).all(loop.project_id) as ReadyRow[]).map((t) => toPick(db, t));
     const { task, skipped } = pickNext(open.map((t) => toPick(db, t)), running);
     for (const s of skipped) {
       const row = open.find((t) => t.id === s.task.id)!;
