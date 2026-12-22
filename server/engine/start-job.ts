@@ -1,0 +1,149 @@
+// The start talk in the engine (docs/PRODUCT.md "Starting a project"; the rules are in roles/start.ts). A round of questions
+// is one role job with no task and no person: it names its AI provider itself, so it can be asked before a project has a
+// loop or a team. Nothing else is stored: what the talk shows is read from the project's start jobs, and making one starts
+// nothing else (no task, no goal, no change to the loop). claim.ts hands the job out.
+import type { DatabaseSync } from 'node:sqlite';
+import type { RoleJobResult, StartPayload } from '../../shared/runner-api.ts';
+import { timeOfDay } from '../../shared/time-of-day.ts';
+import { words } from '../../shared/words.ts';
+import type { WordCode, WordParams } from '../../shared/words.ts';
+import type { EngineContext, Outbox } from './context.ts';
+import { limitHold, providerHold, providerHolds } from './hold.ts';
+import { createJob } from './jobs.ts';
+import type { JobRow } from './jobs.ts';
+import { providerKey } from './keys.ts';
+import { listedModel } from './payload.ts';
+import { MAX_ANSWER, MAX_IDEA, MAX_ROUNDS, START_SCHEMA, readStartAnswer, startPrompt } from './roles/start.ts';
+import type { StartSummary } from './roles/start.ts';
+
+/** The most one round of questions may take and cost. */
+export const START_MAX_SECONDS = 180;
+export const START_MAX_USD = 0.5;
+
+/** The jobs of the start talk. */
+export const START_JOBS = "kind='role' AND json_extract(payload,'$.role_name')='start'";
+
+export type StartTalkInput = StartPayload['talk'];
+/** The round is kept with the job, because in the last one only a summary is taken. */
+type Stored = StartPayload & { round: number };
+
+export interface StartTalk {
+  state: 'none' | 'waiting' | 'thinking' | 'questions' | 'summary' | 'failed';
+  idea: string;
+  answered: StartTalkInput['answered'];
+  /** The questions that wait for an answer; empty in every other state. */
+  questions: string[];
+  summary: StartSummary | null;
+  failure: { code: WordCode; tech: string; plain: string } | null;
+  /** What every round for this project has cost together. */
+  cost_usd: number;
+}
+
+/** A job was queued, or none was because this is missing. */
+export type StartJobMade = { ok: true; jobId: string } | { ok: false; missing: 'machine' | 'provider' };
+
+/** The project's own machine when it can be used, else the first one that can. A sample machine does no real work. */
+function machineFor(db: DatabaseSync, own: string | null): string | undefined {
+  const m = db.prepare("SELECT id FROM machines WHERE state IN ('ready','running') AND id NOT LIKE 'sample-%' ORDER BY (id IS ?) DESC, rowid LIMIT 1")
+    .get(own) as { id: string } | undefined;
+  return m?.id;
+}
+
+interface Usable { id: string; kind: string; model: string | null }
+
+/**
+ * A provider that can really answer on this machine: a command-line one the machine reported as working, or an address with
+ * a saved key and a listed model (no machine checks those). One that is not waiting for its usage limit goes first, then the
+ * oldest. The cheapest listed strength is used.
+ */
+function providerFor(ctx: EngineContext, machineId: string): Usable | undefined {
+  const rows = ctx.db.prepare(`SELECT v.id, v.kind, v.base_url, v.models, m.ok FROM providers v
+    LEFT JOIN machine_providers m ON m.provider_id = v.id AND m.machine_id = ?
+    WHERE v.id NOT LIKE 'sample-%' ORDER BY v.created_at, v.id`).all(machineId) as { id: string; kind: string; base_url: string | null; models: string; ok: number | null }[];
+  const usable = rows.flatMap((r): Usable[] => {
+    const small = listedModel(r.models, 'small');
+    // A command-line provider knows its own models, so none has to be named.
+    if (r.kind !== 'openai-compat') return r.ok === 1 ? [{ id: r.id, kind: r.kind, model: small ?? null }] : [];
+    const model = small ?? listedModel(r.models, 'standard') ?? listedModel(r.models, 'strong');
+    return model && r.base_url?.trim() && providerKey(ctx.dataDir, r.id) ? [{ id: r.id, kind: r.kind, model }] : [];
+  });
+  const holds = providerHolds(ctx.db, machineId, ctx.now());
+  return usable.find((p) => !providerHold(holds, p)) ?? usable[0];
+}
+
+const newestJob = (db: DatabaseSync, projectId: string): JobRow | undefined =>
+  db.prepare(`SELECT * FROM jobs WHERE project_id=? AND ${START_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(projectId) as JobRow | undefined;
+
+type Outcome = Pick<StartTalk, 'state' | 'questions' | 'summary' | 'failure'>;
+
+/** What has become of one round. A model's answer is checked here, each time it is read. */
+function outcomeOf(job: JobRow): Outcome {
+  const at = (state: StartTalk['state']): Outcome => ({ state, questions: [], summary: null, failure: null });
+  const failed = (code: WordCode, params: WordParams = {}): Outcome => {
+    const w = words(code, params);
+    return { ...at('failed'), failure: { code, tech: w.tech, plain: w.plain } };
+  };
+  if (job.state === 'queued') return at('waiting');
+  if (job.state === 'leased') return at('thinking');
+  if (job.state === 'lost') return failed('start_talk_lost');
+  const result = (job.result ? JSON.parse(job.result) : {}) as Partial<RoleJobResult> & { error?: string };
+  const detail = (result.error ?? result.detail)?.slice(0, 500);
+  if (job.state === 'failed') return failed('start_talk_failed', { detail });
+  if (result.outcome === 'limit') {
+    const { until } = limitHold(job.ended_at!, result.limit?.resets_at ?? null, result.limit?.window ?? null);
+    return failed('start_talk_limit', { window: result.limit?.window, until: timeOfDay(until) });
+  }
+  if (result.outcome === 'env_failed') return failed('start_talk_machine', { detail });
+  if (result.outcome !== 'ok') return failed('start_talk_failed', { detail });
+  const answer = readStartAnswer(result.answer, { last: (JSON.parse(job.payload) as Stored).round >= MAX_ROUNDS });
+  if (!answer.ok) return failed(answer.code);
+  return 'questions' in answer ? { ...at('questions'), questions: answer.questions } : { ...at('summary'), summary: answer.summary };
+}
+
+/**
+ * Which round a new job is: the first while nothing is answered; after that one more than the last job's when it asked
+ * questions, and the same when it did not (the same round is being tried again).
+ */
+function roundOf(previous: JobRow | undefined, answered: number): number {
+  if (!answered || !previous) return 1;
+  return (JSON.parse(previous.payload) as Stored).round + (outcomeOf(previous).state === 'questions' ? 1 : 0);
+}
+
+/**
+ * Queues one round of the start talk for a project. Call inside a transaction. The caller checks what the owner typed and
+ * tells them what is wrong with it; an empty or too long text here is a mistake in the code and throws.
+ */
+export function makeStartJob(ctx: EngineContext, ob: Outbox, projectId: string, { idea, answered }: StartTalkInput): StartJobMade {
+  if (!idea.trim() || idea.length > MAX_IDEA || answered.some((a) => a.answer.length > MAX_ANSWER)) {
+    throw new Error('start talk: the idea is empty, or the idea or an answer is too long');
+  }
+  const { db } = ctx;
+  const row = db.prepare('SELECT id, key, name, repo_url, main_branch, machine_id FROM projects WHERE id=?').get(projectId) as
+    (StartPayload['project'] & { machine_id: string | null }) | undefined;
+  if (!row) throw new Error('start talk: there is no such project');
+  const { machine_id: own, ...project } = row;
+  const machineId = machineFor(db, own);
+  if (!machineId) return { ok: false, missing: 'machine' };
+  const provider = providerFor(ctx, machineId);
+  if (!provider) return { ok: false, missing: 'provider' };
+  const round = roundOf(newestJob(db, projectId), answered.length);
+  const payload: Stored = {
+    kind: 'role', role_name: 'start', person_id: null, provider_id: provider.id, project,
+    prompt: startPrompt({ idea, answered, round }), schema: START_SCHEMA,
+    role: { provider_kind: provider.kind, model: provider.model, tier: 'small', effort: 'low' },
+    max_seconds: START_MAX_SECONDS, max_usd: START_MAX_USD, talk: { idea, answered }, round,
+  };
+  const jobId = createJob(db, { kind: 'role', projectId, machineId, payload }, ctx.now());
+  ob.add('loops');
+  return { ok: true, jobId };
+}
+
+/** Where the start talk of a project stands: its newest round, and what all rounds have cost. */
+export function startTalk(db: DatabaseSync, projectId: string): StartTalk {
+  const job = newestJob(db, projectId);
+  if (!job) return { state: 'none', idea: '', answered: [], questions: [], summary: null, failure: null, cost_usd: 0 };
+  const { talk } = JSON.parse(job.payload) as Stored;
+  const { usd } = db.prepare(`SELECT COALESCE(sum(cost_usd), 0) AS usd FROM model_runs WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${START_JOBS})`)
+    .get(projectId) as { usd: number };
+  return { ...outcomeOf(job), idea: talk.idea, answered: talk.answered, cost_usd: usd };
+}

@@ -51,7 +51,7 @@ const storedPaths = (json: string) => {
 };
 
 /** The id of the first listed model of this tier in a stored provider model list; damaged text or entries give none. */
-function listedModel(models: string | null | undefined, tier: Tier): string | undefined {
+export function listedModel(models: string | null | undefined, tier: Tier): string | undefined {
   if (!models) return undefined;
   let list: unknown;
   try { list = JSON.parse(models); } catch { return undefined; }

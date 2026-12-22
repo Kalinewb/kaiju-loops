@@ -1,7 +1,8 @@
-// A runner asks for work. Jobs already waiting for it come first (merge, then tests, then review); then, if it has an
-// engineer slot, the lead of a loop whose time has come (lead-job.ts), then the oldest task in triage goes to the product manager (triage.ts), then the oldest task that used up its
-// tries goes to it to be split (split.ts), and after that the best ready task that overlaps nothing running becomes a new
-// attempt and its build job. Builds, reviews, the lead, triage and splits wait while their provider's limit lasts, and a task rests
+// A runner asks for work. Jobs already waiting for it come first (merge, then tests); then, if it has an engineer slot: a
+// queued round of the start talk (start-job.ts; its project has no running loop yet), a waiting review, the lead of a loop
+// whose time has come (lead-job.ts), the oldest task in triage for the product manager (triage.ts), the oldest task that used
+// up its tries to be split (split.ts), and last the best ready task that overlaps nothing running, which becomes a new attempt
+// and its build job. Builds, reviews, the lead, triage and splits wait while their provider's limit lasts, and a task rests
 // after a failure of the machine (hold.ts).
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -35,6 +36,7 @@ import { editsKey } from './machines.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
 import { nextTriageTask, openTriageJobs, personOfTemplate, pmPerson, startTriageJob } from './triage.ts';
 import { queuedChecks } from './queue.ts';
+import { START_JOBS } from './start-job.ts';
 import { storedList } from './stored-list.ts';
 import { systemEvent } from './system-event.ts';
 
@@ -42,15 +44,17 @@ interface MachineRow { id: string; engineer_slots: number; test_slots: number }
 type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; files: string };
 
 /**
- * Where the provider of a build, review, triage, split or lead is and the key to get in: the provider of the person the job
- * is for, when it is the kind the job names. A review, triage, split or lead job names that person in its payload; a build,
- * and a review queued before reviews did, is for the task's assigned person. Read when the job is handed out and never
- * written to a row. Nothing to send gives undefined.
+ * Where the provider of a build, review, triage, split, lead or start job is and the key to get in: the provider of the person
+ * the job is for, when it is the kind the job names. A review, triage, split or lead job names that person in its payload; a
+ * start job has no person and names the provider itself; a build, and a review queued before reviews named one, is for the
+ * task's assigned person. Read when the job is handed out and never written to a row. Nothing to send gives undefined.
  */
 function connectionOf(ctx: EngineContext, job: JobRow, payload: JobPayload): ProviderConnection | undefined {
   if (payload.kind === 'checks' || payload.kind === 'merge' || payload.kind === 'batch' || payload.kind === 'bisect' || payload.kind === 'deploy' || !payload.role.provider_kind) return undefined;
   const sql = `SELECT v.id, v.kind, v.base_url FROM people p JOIN providers v ON v.id = p.provider_id`;
-  const provider = (payload.kind === 'role' || (payload.kind === 'review' && payload.person_id !== undefined)
+  const provider = (payload.kind === 'role' && payload.role_name === 'start'
+    ? ctx.db.prepare('SELECT id, kind, base_url FROM providers WHERE id=?').get(payload.provider_id)
+    : payload.kind === 'role' || (payload.kind === 'review' && payload.person_id !== undefined)
     ? payload.person_id ? ctx.db.prepare(`${sql} WHERE p.id=?`).get(payload.person_id) : undefined
     : job.task_id ? ctx.db.prepare(`SELECT v.id, v.kind, v.base_url FROM tasks t JOIN people p ON p.id = t.assignee_person_id JOIN providers v ON v.id = p.provider_id
         WHERE t.id=?`).get(job.task_id) : undefined) as { id: string; kind: string; base_url: string | null } | undefined;
@@ -184,6 +188,18 @@ function takeQueued(ctx: EngineContext, ob: Outbox, machineId: string, kinds: Jo
     return job;
   }
   return null;
+}
+
+/**
+ * The oldest queued round of the start talk for this machine. The owner is waiting for it and no loop is running for it, so
+ * it waits for nothing but a free engineer slot.
+ */
+function takeStart(ctx: EngineContext, ob: Outbox, machineId: string): JobRow | null {
+  const next = ctx.db.prepare(`SELECT id FROM jobs WHERE state='queued' AND machine_id=? AND ${START_JOBS} ORDER BY created_at, rowid LIMIT 1`).get(machineId) as { id: string } | undefined;
+  if (!next) return null;
+  leaseJob(ctx.db, next.id, ctx.now(), ctx.leaseMs);
+  ob.add('loops');
+  return getJob(ctx.db, next.id)!;
 }
 
 /**
@@ -427,7 +443,7 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
-      job = takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held);
+      job = takeStart(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held);
     }
     // No engineer can start: the stored slots are used up (the owner lowered them) or the runner itself reports none free. The
     // ready tasks still say why they wait. A runner with no free slot has every one of the machine's slots busy.

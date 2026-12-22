@@ -67,11 +67,13 @@ export function finishWork(ctx: EngineContext, machineId: string, jobId: string,
     const { first } = finishJob(ctx.db, jobId, machineId, state, result, ctx.now());
     if (!first) return { ok: true, ignored: true };
     // A role job has no attempt: its own finish decides what its answer means, and it never reaches the flow's merge.
-    // Triage and a split are both the product manager's, and the lead's run has no task; the payload says which one this was.
+    // Triage and a split are both the product manager's, the lead's run has no task and a start job's answer is only read when
+    // the talk is shown (start-job.ts); the payload says which one this was.
     if (job.kind === 'role') {
       const done = 'error' in req ? { error: req.error } : { result: result as RoleJobResult };
       const role = (JSON.parse(job.payload) as { role_name?: string }).role_name;
-      if (role === 'split') finishSplit(ctx, ob, job, done);
+      if (role === 'start') ob.add('loops');
+      else if (role === 'split') finishSplit(ctx, ob, job, done);
       else if (role === 'lead') finishLead(ctx, ob, job, done);
       else finishTriage(ctx, ob, job, done);
     }
@@ -101,9 +103,12 @@ export function storeEvents(ctx: EngineContext, machineId: string, jobId: string
       ? db.prepare("SELECT p.id AS person_id FROM people p WHERE p.id = json_extract(?, '$.person_id')").get(job.payload) as { person_id: string } | undefined : undefined;
     const worker = named ?? (job.attempt_id ? db.prepare('SELECT person_id FROM attempts WHERE id=?').get(job.attempt_id) as { person_id: string | null } | undefined : undefined);
     const personId = worker?.person_id ?? null;
-    // A run is kept under that person's own provider when it is of the run's kind, else under the oldest provider of the kind.
-    const providerOf = (kind: string) => (db.prepare('SELECT v.id FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=? AND v.kind=?').get(personId, kind)
-      ?? db.prepare('SELECT id FROM providers WHERE kind=? ORDER BY created_at LIMIT 1').get(kind)) as { id: string } | undefined;
+    // A start job has no person and names its provider: its run is kept under that one. Any other run is kept under that
+    // person's own provider when it is of the run's kind, else under the oldest provider of the kind.
+    const chosen = job.kind === 'role' ? (JSON.parse(job.payload) as { provider_id?: string }).provider_id : undefined;
+    const providerOf = (kind: string) => (chosen !== undefined ? db.prepare('SELECT id FROM providers WHERE id=?').get(chosen)
+      : db.prepare('SELECT v.id FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=? AND v.kind=?').get(personId, kind)
+        ?? db.prepare('SELECT id FROM providers WHERE kind=? ORDER BY created_at LIMIT 1').get(kind)) as { id: string } | undefined;
     let stored = 0;
     for (const e of checked) {
       if (e.kind === 'model_run') {

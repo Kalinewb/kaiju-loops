@@ -51,19 +51,20 @@ export function providerOfWork(db: DatabaseSync, personId: string | null | undef
 
 /**
  * The providers this machine may not use at `now`: for each, the limit that lifts last. The provider of a limited job is
- * that of the person it was for: the one its payload names, else the one of its attempt.
+ * the one its payload names (a start job, which has no person), else that of the person it was for: the one its payload
+ * names, else the one of its attempt.
  */
 export function providerHolds(db: DatabaseSync, machineId: string, now: number): ProviderHold[] {
   const rows = db.prepare(`SELECT json_extract(j.payload,'$.role.provider_kind') AS provider, COALESCE(json_extract(j.payload,'$.person_id'), a.person_id) AS person_id,
-      j.ended_at, json_extract(j.result,'$.limit.resets_at') AS resets_at, json_extract(j.result,'$.limit.window') AS window
+      json_extract(j.payload,'$.provider_id') AS provider_id, j.ended_at, json_extract(j.result,'$.limit.resets_at') AS resets_at, json_extract(j.result,'$.limit.window') AS window
     FROM jobs j LEFT JOIN attempts a ON a.id = j.attempt_id
     WHERE j.state='done' AND j.machine_id=? AND j.kind IN ('build','review','role') AND json_extract(j.result,'$.outcome')='limit' ORDER BY j.ended_at, j.id`)
-    .all(machineId) as { provider: string | null; person_id: string | null; ended_at: number; resets_at: number | null; window: string | null }[];
+    .all(machineId) as { provider: string | null; person_id: string | null; provider_id: string | null; ended_at: number; resets_at: number | null; window: string | null }[];
   const holds = new Map<string, ProviderHold>();
   for (const r of rows) {
     const limit = limitHold(r.ended_at, r.resets_at, r.window);
     if (limit.until <= now) continue;
-    const providerId = providerOfWork(db, r.person_id, r.provider).id;
+    const providerId = r.provider_id ?? providerOfWork(db, r.person_id, r.provider).id;
     const key = JSON.stringify([r.provider, providerId]);
     holds.set(key, later(holds.get(key), { provider: r.provider, providerId, ...limit })!);
   }

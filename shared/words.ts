@@ -871,6 +871,15 @@ const T = {
   start_unreadable: { tech: () => 'start talk answer refused: not an object with exactly the asked questions or summary', plain: () => 'The answer about your idea could not be read.' },
   start_questions: { tech: () => 'start talk answer refused: questions are missing, more than 3, or not one line each', plain: () => 'The questions about your idea were missing, too many or badly written, so they were not used.' },
   start_summary: { tech: () => 'start talk answer refused: the summary is missing or incomplete', plain: () => 'The summary of your idea was missing or incomplete, so it was not used.' },
+  // ---------- a round of the start talk that got no answer (server/engine/start-job.ts) ----------
+  // tech: detail, window.  plain: until (the time of day the limit lifts). The error text is never in the plain wording.
+  start_talk_failed: { tech: (p) => `start talk failed: ${text(p.detail, 'no detail given')}`, plain: () => 'Something went wrong, so your idea got no answer. Try again.' },
+  start_talk_machine: { tech: (p) => `start talk could not run on the machine: ${text(p.detail, 'no detail given')}`, plain: () => 'The machine could not run the AI provider, so your idea got no answer. Try again.' },
+  start_talk_lost: { tech: () => 'start talk lost: the lease ran out before the machine answered', plain: () => 'The machine stopped answering, so your idea got no answer. Try again.' },
+  start_talk_limit: {
+    tech: (p) => `start talk failed: the provider hit its ${text(p.window, 'usage')} limit`,
+    plain: (p) => `The AI provider reached its usage limit, so your idea got no answer. Try again after ${text(p.until, 'it lifts')}.`,
+  },
 } satisfies Record<string, Template>;
 
 export type WordCode = keyof typeof T;
