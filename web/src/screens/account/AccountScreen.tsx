@@ -4,6 +4,7 @@ import { Button } from '../../components/Button.tsx';
 import { api } from '../../lib/api.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { Page } from '../Page.tsx';
+import { AccessTokens } from './AccessTokens.tsx';
 import { PasswordForm } from './PasswordForm.tsx';
 import { SafetyCopies } from './SafetyCopies.tsx';
 
@@ -34,6 +35,7 @@ export function AccountScreen() {
           <PasswordForm />
         </section>
         <SafetyCopies />
+        <AccessTokens />
         <LogOut />
       </div>
     </Page>

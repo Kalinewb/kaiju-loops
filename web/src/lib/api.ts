@@ -64,6 +64,14 @@ export async function recorded<T>(method: string, path: string, body?: unknown):
   return { reply, changeId };
 }
 
+/** The three levels a person's access token can have (server/auth.ts decides what each may call). */
+export type TokenLevel = 'read' | 'operate' | 'full';
+/** One line of GET /api/tokens. The token itself is never in it. */
+export interface AccessToken { id: string; name: string; scope: TokenLevel; created_at: number; last_used: number | null }
+/** The answer to making a token: the only time the token can be read. */
+export interface MadeToken { id: string; token: string; scope: TokenLevel }
+export const TOKENS_URL = '/api/tokens';
+
 export const api = {
   me: () => req<Me>('GET', '/me'),
   patchPrefs: (p: PrefsPatch) => req<Me>('PATCH', '/me/prefs', p),
@@ -71,6 +79,8 @@ export const api = {
   logout: async () => { await req('POST', '/auth/logout', {}); onLoggedOut(); },
   changePassword: (current: string, next: string) => req('POST', '/auth/change-password', { current, next }),
   authStatus: () => req<{ passwordSet: boolean; loggedIn: boolean; minPassword: number }>('GET', '/auth/status'),
+  makeToken: (name: string, scope: TokenLevel) => req<MadeToken>('POST', '/tokens', { name, scope }),
+  removeToken: (id: string) => req<{ ok: true }>('DELETE', `/tokens/${encodeURIComponent(id)}`),
   sendIdea: (b: { text: string; project?: string }) => recorded<unknown>('POST', '/ideas', b),
   sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }) => recorded<unknown>('POST', '/feedback', b),
 };

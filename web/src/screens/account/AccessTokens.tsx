@@ -1,0 +1,136 @@
+// Account, "Access tokens": see them, make one and remove one. Folded until asked for, and nothing is read before that.
+// Three levels with the safest chosen first (lawsofux: Hick's Law). No dialog: the server cannot bring a removed token
+// back, so that is said above the list, before the press. A new token lives only in this component's state: never in a
+// message, in storage, in the address or in the console.
+import { useEffect, useId, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { dayMonth } from '../../../../shared/day-month.ts';
+import { Button } from '../../components/Button.tsx';
+import { Field } from '../../components/Field.tsx';
+import { LoadState } from '../../components/LoadState.tsx';
+import { Paged } from '../../components/Paged.tsx';
+import { SelectCard } from '../../components/SelectCard.tsx';
+import { TOKENS_URL, api } from '../../lib/api.ts';
+import type { AccessToken, TokenLevel } from '../../lib/api.ts';
+import { useResource } from '../../lib/resource.ts';
+import { toast } from '../../lib/toast.ts';
+import { useOnce } from '../../lib/ui.ts';
+
+const LEVELS: readonly { value: TokenLevel; title: string; line: string }[] = [
+  { value: 'read', title: 'Look only', line: 'Looks at everything and changes nothing.' },
+  { value: 'operate', title: 'Do the work', line: 'Does everything except access tokens, the password, safety copies and settings.' },
+  { value: 'full', title: 'Everything', line: 'Does everything you can do.' },
+];
+const levelName = (scope: string) => LEVELS.find((l) => l.value === scope)?.title ?? 'Unknown level';
+
+export function AccessTokens() {
+  const [open, setOpen] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  return (
+    <section aria-labelledby="account-tokens" className="space-y-3">
+      <h2 ref={heading} tabIndex={-1} id="account-tokens" className="text-xl">Access tokens</h2>
+      <p>An access token lets another program or a script work with VibMngr for you.</p>
+      <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide access tokens' : 'Show access tokens'}</Button>
+      {/* Folding takes this away, and a new token with it. */}
+      {open && <Unfolded onRemoved={() => heading.current?.focus()} />}
+    </section>
+  );
+}
+
+function Unfolded({ onRemoved }: { onRemoved: () => void }) {
+  const { data, error, reload } = useResource<AccessToken[]>(TOKENS_URL);
+  const [made, setMade] = useState<{ id: string; token: string } | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [removing, once] = useOnce();
+  // Nothing says when a token was used, so a list kept from an earlier look is read again.
+  useEffect(() => { if (data) reload(); }, []);
+
+  const remove = (id: string) => once(async () => {
+    setRefused(null);
+    try {
+      await api.removeToken(id);
+      // A token that was just removed is no use to copy.
+      setMade((m) => (m?.id === id ? null : m));
+      onRemoved();
+    } catch (x) { setRefused((x as Error).message); }
+  });
+
+  return (
+    <div className="space-y-4">
+      <p>A removed token stops working at once and cannot be brought back.</p>
+      {(!data || error) && <LoadState error={error} onRetry={reload} />}
+      {data && (data.length === 0 ? <p className="text-mut">No access tokens yet.</p> : (
+        <Paged items={data} label="Access tokens">
+          {(t) => (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="break-words font-medium">{t.name}</p>
+                <p className="figures text-mut">{levelName(t.scope)} · Made {dayMonth(t.created_at)} · {t.last_used === null ? 'Never used' : `Last used ${dayMonth(t.last_used)}`}</p>
+              </div>
+              <Button aria-label={`Remove ${t.name}`} disabled={removing} onClick={() => void remove(t.id)}>Remove</Button>
+            </div>
+          )}
+        </Paged>
+      ))}
+      {refused && <p role="alert" className="text-bad">{refused}</p>}
+      <MakeToken onMaking={() => setMade(null)} onMade={setMade} />
+      {made && <NewToken key={made.id} token={made.token} />}
+    </div>
+  );
+}
+
+function MakeToken({ onMaking, onMade }: { onMaking: () => void; onMade: (made: { id: string; token: string }) => void }) {
+  const [name, setName] = useState('');
+  const [level, setLevel] = useState<TokenLevel>('read');
+  const [refused, setRefused] = useState<string | null>(null);
+  const [busy, once] = useOnce();
+  const group = useId();
+
+  function make(e: FormEvent) {
+    e.preventDefault();
+    void once(async () => {
+      setRefused(null); onMaking();
+      try {
+        const { id, token } = await api.makeToken(name, level);
+        setName(''); setLevel('read');
+        onMade({ id, token });
+      } catch (x) { setRefused((x as Error).message); }
+    });
+  }
+
+  return (
+    <form className="max-w-sm space-y-4" noValidate onSubmit={make}>
+      <Field label="Name">
+        {(c) => <input {...c} type="text" maxLength={60} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />}
+      </Field>
+      <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0">
+        <legend className="font-medium">What it may do</legend>
+        {LEVELS.map((l) => (
+          <SelectCard key={l.value} name={group} value={l.value} checked={level === l.value} title={l.title} onSelect={() => setLevel(l.value)}>{l.line}</SelectCard>
+        ))}
+      </fieldset>
+      {refused && <p role="alert" className="text-bad">{refused}</p>}
+      <Button type="submit" variant="filled" disabled={busy}>Make a token</Button>
+    </form>
+  );
+}
+
+// The one time the token is shown. The keyboard goes to it, which selects it for copying.
+function NewToken({ token }: { token: string }) {
+  const field = useRef<HTMLInputElement>(null);
+  const note = useId();
+  useEffect(() => { field.current?.focus(); }, []);
+  async function copy() {
+    try { await navigator.clipboard.writeText(token); toast('Copied.'); }
+    catch { toast('Could not copy. Select the line and copy it yourself.', { tone: 'bad' }); }
+  }
+  return (
+    <div className="space-y-2">
+      <p id={note}>Copy it now. It cannot be shown again.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <input ref={field} readOnly aria-label="Your new access token" aria-describedby={note} value={token} className="mono min-h-target min-w-0 flex-1" onFocus={(e) => e.currentTarget.select()} />
+        <Button onClick={() => void copy()}>Copy</Button>
+      </div>
+    </div>
+  );
+}
