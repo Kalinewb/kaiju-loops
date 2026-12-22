@@ -19,6 +19,7 @@ import { serial } from './process.ts';
 import { spawnerForRun } from './run-sandbox.ts';
 import { SandboxError } from './sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
+import { layersToRun } from '../shared/check-layers.ts';
 import { checkGuard } from '../shared/guard.ts';
 import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
 import type {
@@ -179,8 +180,24 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
   }
   const tree = (await git(wt.dir, ['rev-parse', 'HEAD^{tree}'])).out;
   const cacheDir = join(env.home.root, 'cache', 'pass', safeName(p.project.id));
-  const { result, runs } = await runChecks(p.task.checks, { cwd: wt.dir, timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now, cacheDir, rerun: true });
-  for (const r of runs) env.emit({ id: randomUUID(), kind: 'check_run', data: r.report });
+  const opts = { cwd: wt.dir, timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now, cacheDir, rerun: true };
+  let result: ChecksResult;
+  if (!p.layers) {
+    const ran = await runChecks(p.task.checks, opts);
+    for (const r of ran.runs) env.emit({ id: randomUUID(), kind: 'check_run', data: r.report });
+    result = ran.result;
+  } else {
+    const base = p.base_sha || (await git(wt.dir, ['merge-base', head, `refs/remotes/origin/${p.project.main_branch}`])).out;
+    const plan = layersToRun(p.layers, p.task.checks, await changedFiles(wt.dir, base, head));
+    result = { outcome: 'passed' };
+    if (!plan.length) result = (await runChecks([], opts)).result;
+    for (const step of plan) {
+      const ran = await runChecks(step.checks, { ...opts, layer: step.layer });
+      for (const r of ran.runs) env.emit({ id: randomUUID(), kind: 'check_run', data: r.report });
+      result = ran.result;
+      if (result.outcome !== 'passed') break;
+    }
+  }
   if (result.outcome !== 'passed') await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
   return result;
 }

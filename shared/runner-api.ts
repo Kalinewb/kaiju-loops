@@ -4,6 +4,7 @@
 // Every call is `/api/runner/...`, made by the runner with its machine token (`vmr_...`). The one exception is `join`,
 // which trades a one-time join code for that token. The server never calls the runner.
 
+import type { ProjectChecks } from './check-layers.ts';
 import { BISECT_CODES } from './words.ts';
 
 export type Tier = 'small' | 'standard' | 'strong';
@@ -75,6 +76,8 @@ export interface ChecksPayload extends PayloadBase {
   /** What the change rules protect (shared/guard.ts): the project's path lists, then the paths this task opens. */
   ownerOnlyGlobs: string[]; protectedGlobs: string[]; testGlobs: string[]; appendOnlyGlobs: string[];
   allowPaths: string[]; ownerAllowPaths: string[];
+  /** The project's layers for this stage (shared/check-layers.ts). Absent: only the task's own checks run. */
+  layers?: ProjectChecks;
 }
 export interface ReviewPayload extends PayloadBase { kind: 'review'; role: RoleInfo; base_sha: string; head_sha: string; max_seconds: number; max_usd: number | null }
 export interface MergePayload extends PayloadBase { kind: 'merge'; head_sha: string; project_stage: ProjectStage }

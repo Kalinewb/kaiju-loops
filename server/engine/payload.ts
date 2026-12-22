@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { assessChange } from '../../shared/risk.ts';
 import type { Area, Assessment, Risk } from '../../shared/risk.ts';
 import type { BuildPayload, CheckSpec, ChecksPayload, ChecksResult, Effort, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
+import { readProjectChecks, selectChecks } from '../../shared/check-layers.ts';
 import { words } from '../../shared/words.ts';
 import { HttpError } from '../http/errors.ts';
 import { storedChecks, storedList } from './stored-list.ts';
@@ -23,16 +24,9 @@ export const DEFAULT_CHECK_TIMEOUT_S = 600;
  * counts only as a number above 0.
  */
 export function readCheckConfig(json: string): { full: CheckSpec[]; timeout_s: number } {
-  let config: { full?: unknown; timeout_s?: unknown } = {};
+  let config: { timeout_s?: unknown } = {};
   try { const parsed = JSON.parse(json) as unknown; if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) config = parsed as typeof config; } catch { /* no usable config */ }
-  const full: CheckSpec[] = [];
-  for (const item of Array.isArray(config.full) ? config.full as unknown[] : []) {
-    if (typeof item === 'string' && item.trim()) full.push({ cmd: item, expect: 'exit0' });
-    else if (item && typeof item === 'object' && typeof (item as CheckSpec).cmd === 'string' && (item as CheckSpec).cmd.trim()) {
-      const { cmd, expect } = item as { cmd: string; expect?: unknown };
-      full.push({ cmd, expect: typeof expect === 'string' && expect ? expect : 'exit0' });
-    }
-  }
+  const full = readProjectChecks(json).full;
   return { full, timeout_s: typeof config.timeout_s === 'number' && config.timeout_s > 0 ? config.timeout_s : DEFAULT_CHECK_TIMEOUT_S };
 }
 /** Where a project's tests are, in the globs of shared/guard.ts (`*` crosses folders). */
@@ -156,6 +150,7 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
     const tests = storedPaths(project.test_paths);
     const p: ChecksPayload = {
       kind, ...base, base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', timeout_s: readCheckConfig(project.check_config).timeout_s,
+      layers: selectChecks(assessAttempt(db, task.id, storedList(attempt.files_changed)).rules.tests, readProjectChecks(project.check_config)),
       ownerOnlyGlobs: storedPaths(project.owner_only_paths), protectedGlobs: storedPaths(project.protected_paths),
       testGlobs: Array.isArray(tests) ? [...DEFAULT_TEST_GLOBS, ...tests] : tests, appendOnlyGlobs: storedPaths(project.append_only_paths),
       allowPaths: storedPaths(task.allow_paths), ownerAllowPaths: storedPaths(task.owner_allow_paths),
