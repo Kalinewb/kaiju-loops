@@ -8,6 +8,8 @@
 //  - a usage limit or a failure of the machine is not refused, and the next try waits (a limit: the reset time, or the
 //    provider's 15 minutes of hold.ts when none was given; a failure of the machine: 5 minutes); but after
 //    ENV_FAILED_CAP failures of the machine in a row no job is made for the task until it is changed either.
+// A paused project's ideas are still shaped (shapesWhilePaused), at most PAUSED_SHAPINGS_MAX runs in PAUSED_WINDOW_MS:
+// such a job says `while_paused` in its stored payload, so that they can be counted.
 import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { PhaseSpec } from '../../shared/flow.ts';
@@ -26,12 +28,16 @@ import { jobPriority, modelFor } from './payload.ts';
 import { PM_SCHEMA, buildTriagePrompt, applyTriage, triageWords } from './roles/pm.ts';
 import type { TriageText } from './roles/pm.ts';
 import { PM_TEMPLATES } from './roles/split.ts';
+import { readSampleMarker } from './sample-projects.ts';
 
 /** After this many refused or unusable answers in a row a task gets no more triage jobs until it is changed. */
 export const TRIAGE_MAX_REFUSED = 3;
 /** The most one triage run may take and cost. */
 export const PM_MAX_SECONDS = 10 * 60;
 export const PM_MAX_USD = 2;
+/** While a project's loop is paused: the most shaping runs for it that may start within PAUSED_WINDOW_MS. */
+export const PAUSED_SHAPINGS_MAX = 10;
+export const PAUSED_WINDOW_MS = 24 * 3_600_000;
 
 /** The jobs of the product manager's triage. */
 export const TRIAGE_JOBS = "kind='role' AND json_extract(payload,'$.role_name')='pm'";
@@ -111,17 +117,53 @@ export function triageHold(db: DatabaseSync, task: { id: string; project_id: str
   return hold;
 }
 
-/** The oldest task of the project in triage that may be given to the product manager now. */
-export function nextTriageTask(db: DatabaseSync, projectId: string, now: number): TaskRow | undefined {
-  const tasks = db.prepare("SELECT * FROM tasks WHERE project_id=? AND stage='triage' ORDER BY created_at, seq, id").all(projectId) as TaskRow[];
-  return tasks.find((t) => refusedInRow(db, t.id) < TRIAGE_MAX_REFUSED && machineFailedInRow(db, t.id) < ENV_FAILED_CAP && !triageHold(db, t, now));
+/** The project's tasks in triage, the oldest first; with `ideasOnly`, those made from an idea the owner sent or shaped. */
+function inTriage(db: DatabaseSync, projectId: string, ideasOnly: boolean): TaskRow[] {
+  const fromIdea = ideasOnly ? " AND source='idea' AND EXISTS (SELECT 1 FROM ideas i WHERE i.id = tasks.source_ref)" : '';
+  return db.prepare(`SELECT * FROM tasks WHERE project_id=? AND stage='triage'${fromIdea} ORDER BY created_at, seq, id`).all(projectId) as TaskRow[];
+}
+
+/** Has the product manager stopped asking about this task until it is changed? */
+const gaveUp = (db: DatabaseSync, taskId: string): boolean => refusedInRow(db, taskId) >= TRIAGE_MAX_REFUSED || machineFailedInRow(db, taskId) >= ENV_FAILED_CAP;
+
+/** The oldest task of the project in triage that may be given to the product manager now; `ideasOnly` as in inTriage. */
+export function nextTriageTask(db: DatabaseSync, projectId: string, now: number, ideasOnly = false): TaskRow | undefined {
+  return inTriage(db, projectId, ideasOnly).find((t) => !gaveUp(db, t.id) && !triageHold(db, t, now));
+}
+
+/**
+ * Are the project's ideas shaped although its loop is paused? Its setup is finished, its loop was started and is now
+ * stopped or stopping, it has a computer, and it is not part of the sample data.
+ */
+export function shapesWhilePaused(db: DatabaseSync, projectId: string): boolean {
+  const paused = db.prepare(`SELECT 1 FROM projects p JOIN loops l ON l.project_id=p.id
+    WHERE p.id=? AND p.setup_state='ready' AND p.machine_id IS NOT NULL AND l.state IN ('stopped','stopping')`).get(projectId) !== undefined;
+  return paused && !readSampleMarker(db)?.projects.includes(projectId);
+}
+
+/** How many shaping runs started for the project while it was paused, within the last PAUSED_WINDOW_MS. */
+export function pausedShapings(db: DatabaseSync, projectId: string, now: number): number {
+  return (db.prepare(`SELECT count(*) AS n FROM jobs WHERE project_id=? AND ${TRIAGE_JOBS} AND json_extract(payload,'$.while_paused') AND created_at > ?`)
+    .get(projectId, now - PAUSED_WINDOW_MS) as { n: number }).n;
+}
+
+/**
+ * Must this idea's task of a paused project wait for the limit: are the runs already made, with those the older ideas
+ * will take first, as many as the window allows? Never while the product manager has its job.
+ */
+export function shapedTomorrow(db: DatabaseSync, projectId: string, taskId: string, now: number): boolean {
+  const open = new Set((db.prepare(`SELECT task_id FROM jobs WHERE project_id=? AND ${TRIAGE_JOBS} AND state IN ('queued','leased')`)
+    .all(projectId) as { task_id: string }[]).map((j) => j.task_id));
+  const ahead = inTriage(db, projectId, true).filter((t) => !open.has(t.id) && !gaveUp(db, t.id)).findIndex((t) => t.id === taskId);
+  return ahead >= 0 && pausedShapings(db, projectId, now) + ahead >= PAUSED_SHAPINGS_MAX;
 }
 
 /**
  * Makes the triage job of a task and leases it to the machine at once. The wait the task showed (a limit, a refused answer)
- * ends with it. Returns null when the task is no longer in triage.
+ * ends with it. Returns null when the task is no longer in triage. `whilePaused` marks the job as one of a paused project,
+ * which counts towards its limit (pausedShapings).
  */
-export function startTriageJob(ctx: EngineContext, ob: Outbox, task: TaskRow, machineId: string): JobRow | null {
+export function startTriageJob(ctx: EngineContext, ob: Outbox, task: TaskRow, machineId: string, whilePaused = false): JobRow | null {
   const { db } = ctx;
   const prompt = buildTriagePrompt(db, task.id);
   if (prompt === null) return null;
@@ -132,6 +174,7 @@ export function startTriageJob(ctx: EngineContext, ob: Outbox, task: TaskRow, ma
     kind: 'role', role_name: 'pm', person_id: pm.id, project, task: { id: task.id, title: task.title },
     prompt, schema: PM_SCHEMA, role: pm.role, max_seconds: PM_MAX_SECONDS, max_usd: PM_MAX_USD,
     ...(instructions ? { instructions } : {}),
+    ...(whilePaused ? { while_paused: true } : {}),
   };
   const now = ctx.now();
   const id = createJob(db, { kind: 'role', projectId: task.project_id, taskId: task.id, machineId, priority: jobPriority(task), payload }, now);

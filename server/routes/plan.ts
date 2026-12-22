@@ -13,6 +13,7 @@ import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
 // Loading this also registers the Undo of "Shape it".
 import { readShape, shapeIntoTask } from '../engine/idea-shape.ts';
+import { PAUSED_SHAPINGS_MAX, shapedTomorrow, shapesWhilePaused } from '../engine/triage.ts';
 import { readPin, writePin } from '../engine/pin.ts';
 import { localTime } from '../engine/claim.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -89,26 +90,41 @@ function triageTask(db: DatabaseSync, taskId: string): TriageTask {
 }
 
 /**
- * What to say about an idea's task while nobody can shape it: the project's loop is not running, or it is and the
- * project's computer is asleep. For a loop that is not running: the words for `code`, followed by the loop's own reason.
- * For a computer that is away: the matching words that name it. Null when neither holds.
+ * What to say about an idea's task when the plain "the product manager is shaping it" would not be true. Null when it is.
+ *
+ * A loop that was never started, a project still being set up and one of the sample data: nobody shapes it, so the words
+ * for `code`, followed by the loop's own reason. A paused loop's idea is still shaped (shapesWhilePaused), and the words
+ * say that its task is built once the loop runs, or that the day's limit puts it off. For a computer that is away: the
+ * matching words that name it. A recorded reason of a paused project's task gives null, so that Plan shows that reason.
  */
 export function loopWaitNote(db: DatabaseSync, code: 'idea_saved_waiting' | 'idea_shape_waiting', project: string, params: { id: string; taskId?: string }, now: number): (Words & { code: string }) | null {
   const loop = db.prepare(`SELECT ${LOOP_FIELDS} FROM projects p LEFT JOIN loops l ON l.project_id=p.id LEFT JOIN machines m ON m.id=p.machine_id WHERE p.id=?`)
     .get(project) as unknown as LoopFields;
   const why = loopWhy(loop);
-  if (why) {
+  const paused = why !== null && shapesWhilePaused(db, project);
+  if (why && !paused) {
     const w = words(code, params);
     return { code: w.code, tech: `${w.tech}. ${why.tech}`, plain: `${w.plain} ${why.plain}` };
   }
-  if (!awayWhy({ ...loop, ...triageTask(db, params.taskId!), stage: 'triage' }, now)) return null;
-  const w = words(code === 'idea_saved_waiting' ? 'idea_saved_away' : 'idea_shape_away', {
-    ...params, machineName: loop.machine_name ?? undefined, since: loop.machine_seen_at === null ? undefined : localTime(loop.machine_seen_at, now),
-  });
-  return { code: w.code, tech: w.tech, plain: w.plain };
+  const saved = code === 'idea_saved_waiting';
+  const say = (c: WordCode, extra: WordParams = {}) => {
+    const w = words(c, { ...params, ...extra });
+    return { code: w.code, tech: w.tech, plain: w.plain };
+  };
+  const task = triageTask(db, params.taskId!);
+  // A paused project's idea waits for its computer as a running loop's does.
+  if (awayWhy({ ...loop, ...task, ...(paused && { loop_state: 'running' }), stage: 'triage' }, now)) {
+    return say(saved ? 'idea_saved_away' : 'idea_shape_away', {
+      machineName: loop.machine_name ?? undefined, since: loop.machine_seen_at === null ? undefined : localTime(loop.machine_seen_at, now), paused,
+    });
+  }
+  if (!paused) return null;
+  if (shapedTomorrow(db, project, params.taskId!, now)) return say(saved ? 'idea_saved_tomorrow' : 'idea_shape_tomorrow', { max: PAUSED_SHAPINGS_MAX });
+  if (task.cause_code && task.cause_code !== 'waiting_pm') return null;
+  return say(saved ? 'idea_saved_paused' : 'idea_shape_paused');
 }
 
-/** The line under a shaping idea: why nobody can shape it, else the wait recorded for its task. */
+/** The line under a shaping idea: what loopWaitNote says, else the wait recorded for its task. */
 function shapingStatus(db: DatabaseSync, ideaId: string, taskIds: string[], now: number): Words {
   const task = db.prepare("SELECT id, project_id FROM tasks WHERE source='idea' AND source_ref=? AND stage='triage' ORDER BY seq LIMIT 1").get(ideaId) as { id: string; project_id: string } | undefined;
   const waits = task ? loopWaitNote(db, 'idea_shape_waiting', task.project_id, { id: ideaId, taskId: task.id }, now) : null;

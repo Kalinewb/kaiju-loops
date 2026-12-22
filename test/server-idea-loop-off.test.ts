@@ -1,5 +1,5 @@
-// An idea for a project whose loop is not running is saved, but nobody shapes it: the answer and Plan say that it waits
-// and why, and Undo tells both screens.
+// An idea for a project whose loop was never started is saved, but nobody shapes it: the answer and Plan say that it waits
+// and why. A paused loop's idea is shaped all the same, and they say that instead. Undo tells both screens.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { IDEA_WAIT_CODES, words } from '../shared/words.ts';
@@ -9,11 +9,16 @@ import { setup } from './helpers/server.ts';
 const SAVED_WAITING = 'Saved. The product manager shapes it once this project\'s loop is running.';
 const SHAPE_WAITING = 'The product manager shapes it once this project\'s loop is running.';
 const PAUSE = { tech: 'paused: the plan is nearly used up', plain: 'Paused: the AI plan is nearly used up.' };
+const PAUSED_SAVED = 'Saved. The product manager is shaping it. The task is built once this project\'s loop runs.';
+const PAUSED_SHAPE = 'The product manager is shaping it. The task is built once this project\'s loop runs.';
 
 const LOOPS = {
-  'a stopped loop': { sql: "UPDATE loops SET state='stopped', state_reason_code='loop_stopped_owner', state_reason_tech=NULL, state_reason_plain=NULL", why: words('loop_stopped_owner') },
-  'a paused loop with a recorded reason': { sql: `UPDATE loops SET state='stopped', state_reason_code='loop_stopped_limit', state_reason_tech='${PAUSE.tech}', state_reason_plain='${PAUSE.plain}'`, why: PAUSE },
   'a project with no loop': { sql: 'DELETE FROM loops', why: words('loop_setting_up') },
+};
+/** Loops that ran once, so their project's setup is finished. */
+const PAUSED = {
+  'a stopped loop': "UPDATE loops SET state='stopped', state_reason_code='loop_stopped_owner', state_reason_tech=NULL, state_reason_plain=NULL",
+  'a paused loop with a recorded reason': `UPDATE loops SET state='stopped', state_reason_code='loop_stopped_limit', state_reason_tech='${PAUSE.tech}', state_reason_plain='${PAUSE.plain}'`,
 };
 
 async function world(t: { after: (f: () => void) => void }) {
@@ -52,6 +57,27 @@ for (const [what, { sql, why }] of Object.entries(LOOPS)) {
     assert.deepEqual(await w.status('i1'), { tech: r.json.note.tech, plain: r.json.note.plain });
     w.db.exec("DELETE FROM loops; INSERT INTO loops (project_id, state) VALUES ('p1','running')");
     assert.deepEqual(await w.status('i1'), { tech: 'shaping · triage: N-2', plain: 'Waiting for the product manager to shape it. It joins the queue once it has its checks.' });
+  });
+}
+
+for (const [what, sql] of Object.entries(PAUSED)) {
+  test(`a sent idea and "Shape it" for ${what} say that it is being shaped, and so does Plan`, async (t) => {
+    const w = await world(t);
+    w.db.exec(`UPDATE projects SET setup_state='ready'; ${sql}`);
+    const sent = await w.send();
+    assert.equal(sent.status, 201);
+    assert.equal(sent.json.note.code, 'idea_saved_paused');
+    assert.equal(sent.json.note.plain, PAUSED_SAVED);
+    assert.equal(sent.json.note.tech, words('idea_saved_paused', { id: sent.json.id, taskId: 'N-2' }).tech);
+    assert.equal(w.db.prepare("SELECT stage FROM tasks WHERE id='N-2'").get()!.stage, 'triage');
+    const r = await w.shape();
+    assert.equal(r.status, 200);
+    assert.equal(r.json.note.code, 'idea_shape_paused');
+    assert.equal(r.json.note.plain, PAUSED_SHAPE);
+    assert.equal(r.json.note.tech, words('idea_shape_paused', { id: 'i1', taskId: 'N-3' }).tech);
+    assert.deepEqual(await w.status('i1'), { tech: r.json.note.tech, plain: r.json.note.plain });
+    w.db.exec("UPDATE loops SET state='running'");
+    assert.deepEqual(await w.status('i1'), { tech: 'shaping · triage: N-3', plain: 'Waiting for the product manager to shape it. It joins the queue once it has its checks.' });
   });
 }
 

@@ -1,6 +1,7 @@
 // A runner asks for work. Jobs already waiting for it come first (merge, then tests); then, if it has an engineer slot: a
 // queued round of the start talk (start-job.ts; its project has no running loop yet), a waiting review, the lead of a loop
-// whose time has come (lead-job.ts), the oldest task in triage for the product manager (triage.ts), the oldest task that used
+// whose time has come (lead-job.ts), the oldest task in triage for the product manager (triage.ts; for a paused loop, only
+// its ideas), the oldest task that used
 // up its tries to be split (split.ts), and the best ready task that overlaps nothing running, which becomes a new attempt
 // and its build job. When none of these can start, the product manager of a loop whose queue runs low plans the next tasks from
 // the goals (goals-job.ts). After that, an auditor, tester or designer whose time has come looks around (look-job.ts). Last of
@@ -41,7 +42,7 @@ import { editsKey } from './machines.ts';
 import { startPlainJob } from './plain-job.ts';
 import { reviewRoleNow } from './payload.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
-import { nextTriageTask, openTriageJobs, personOfTemplate, pmPerson, startTriageJob } from './triage.ts';
+import { PAUSED_SHAPINGS_MAX, nextTriageTask, openTriageJobs, pausedShapings, personOfTemplate, pmPerson, shapesWhilePaused, startTriageJob } from './triage.ts';
 import { queuedChecks } from './queue.ts';
 import { START_JOBS, START_SETTING_UP, moveStartJob } from './start-job.ts';
 import { storedList } from './stored-list.ts';
@@ -322,20 +323,35 @@ function takeLead(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: Pr
  * Gives the oldest task in triage of a running loop on this machine to the product manager, as a job that takes an engineer
  * slot. Not while the project has a triage job open, while its engineers are all busy, or while the product manager's
  * provider is held by a usage limit or by the pace (the holds that stop a build stop this too).
+ *
+ * A paused project's ideas are shaped too (triage.ts, shapesWhilePaused), under the same holds and its own limit, but only
+ * when no running loop on this machine has a task to shape. Only its ideas: nothing else in its triage is taken. The
+ * gradual start belongs to a running loop, so it is not asked here.
  */
 function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
-    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
-  for (const loop of loops) {
-    if (openTriageJobs(db, loop.project_id) > 0) continue;
+  const loops = (states: string) => db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+    WHERE l.state IN (${states}) AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
+  const take = (loop: ReturnType<typeof loops>[number], paused: boolean): JobRow | null => {
+    if (openTriageJobs(db, loop.project_id) > 0) return null;
     const pm = pmPerson(db, loop.project_id);
     const provider = providerOfWork(db, pm.id, pm.role.provider_kind);
-    if (providerHold(holds, provider) || paceHold(ctx, loop.project_id, provider)) continue;
-    const building = busyEngineers(db, loop.project_id, held, 'triage');
-    if (building >= engineerLimit(ctx, loop, machine)) continue;
-    const task = nextTriageTask(db, loop.project_id, ctx.now());
-    const job = task && startTriageJob(ctx, ob, task, machine.id);
+    if (providerHold(holds, provider) || paceHold(ctx, loop.project_id, provider)) return null;
+    const limit = paused ? Math.min(loop.engineers_max, machine.engineer_slots) : engineerLimit(ctx, loop, machine);
+    if (busyEngineers(db, loop.project_id, held, 'triage') >= limit) return null;
+    const task = nextTriageTask(db, loop.project_id, ctx.now(), paused);
+    return task ? startTriageJob(ctx, ob, task, machine.id, paused) : null;
+  };
+  const running = loops("'running'");
+  for (const loop of running) {
+    const job = take(loop, false);
+    if (job) return job;
+  }
+  // Running loops come first.
+  if (running.some((l) => nextTriageTask(db, l.project_id, ctx.now()))) return null;
+  for (const loop of loops("'stopped','stopping'")) {
+    if (!shapesWhilePaused(db, loop.project_id) || pausedShapings(db, loop.project_id, ctx.now()) >= PAUSED_SHAPINGS_MAX) continue;
+    const job = take(loop, true);
     if (job) return job;
   }
   return null;
