@@ -4,7 +4,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { words } from '../../../shared/words.ts';
 import { SETTABLE } from './lead.ts';
-import { DEFAULT_STUCK_LIMITS, detectStuck, type StuckAttempt } from '../../../shared/stuck.ts';
+import { detectStuck, readStuckLimits, type StuckAttempt } from '../../../shared/stuck.ts';
 
 const SHOWN_TASKS = 100;
 
@@ -35,12 +35,15 @@ export function buildLeadPrompt(db: DatabaseSync, projectId: string, now = Date.
     const a = lastFail.get(id) as { n: number; fail_code: string; fail_plain: string | null } | undefined;
     return a ? { code: a.fail_code, why: a.fail_plain || words(a.fail_code).plain, attempt: a.n } : null;
   };
-  // Stuck: the pure rule of shared/stuck.ts over the task's attempts, with the default limits.
+  // Stuck: the pure rule of shared/stuck.ts over the task's attempts, with the limits stored on the project's loop (NULL or
+  // out of range gives the default; a project with no loop gets the defaults).
+  const stored = db.prepare('SELECT stuck_failures, stuck_hours FROM loops WHERE project_id=?').get(projectId) as { stuck_failures: number | null; stuck_hours: number | null } | undefined;
+  const limits = readStuckLimits({ sameFailures: stored?.stuck_failures, stageHours: stored?.stuck_hours });
   const attemptsOf = db.prepare('SELECT n, outcome, counted, fail_code FROM attempts WHERE task_id=? ORDER BY n');
   const stuckOf = (t: TaskLine) => {
     const attempts: StuckAttempt[] = (attemptsOf.all(t.id) as { n: number; outcome: string | null; counted: number; fail_code: string | null }[])
       .map((a) => ({ n: a.n, outcome: a.outcome, counted: a.counted === 1, failCode: a.fail_code }));
-    const v = detectStuck({ now, stage: t.stage, stageSince: t.stage_since, attempts }, DEFAULT_STUCK_LIMITS);
+    const v = detectStuck({ now, stage: t.stage, stageSince: t.stage_since, attempts }, limits);
     return v.stuck ? { code: v.code, ...v.params } : null;
   };
   // Read from the database, not from the shown list: a dependency that was cut still counts.

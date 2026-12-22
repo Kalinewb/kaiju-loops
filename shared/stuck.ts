@@ -6,8 +6,9 @@
 // A task in triage, held, merged or dropped is never stuck: a held task is already with the owner.
 // If both signals match, the repeated failure wins, because it names what to fix.
 //
-// The limits are the owner's to change. Later they are meant to be stored per loop; until then
-// `readStuckLimits` turns whatever was stored into safe limits, falling back to the defaults.
+// The limits are the owner's to change. They are stored per loop (loops.stuck_failures, loops.stuck_hours; NULL means
+// the default) and read through `readStuckLimits`, which turns whatever was stored into safe limits, falling back to
+// the defaults.
 
 export const STUCK_STAGES = ['building', 'tests', 'review', 'merging'] as const;
 

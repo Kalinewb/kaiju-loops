@@ -25,6 +25,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   3: '128b52ebeba2877e58a0b8eeeba1eba915234b5b1512cda9095ebdd1fa614654',
   4: 'c60137907c321ba384eedaf62cc02ddf7b67f142540ab6fad8913470502a30eb',
   5: '933b3d498c24309aa920c62f8c17b1f9e92fa208b72b9a19ff9fabe15af28b18',
+  6: '8b3e05eeb57e51e9ecbdd4cbf938a0d8dd32bb53e4947103e8551cce874cf567',
 };
 
 interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
@@ -141,6 +142,7 @@ const UPGRADES: Record<number, UpgradeCase> = {
         project_id: 'p1', state: 'running', preset_id: 'pre1', goal: 'fast', finish_by: 9000, week_share: 75, engineers_max: 3,
         batch_merges: 7, batch_age_s: 100, max_attempts: 4,
         state_reason_code: 'started', state_reason_tech: 'started by the owner', state_reason_plain: 'You started it.', state_reason_plain_by: 'template',
+        stuck_failures: null, stuck_hours: null,
       });
       // Version 5: the four pace modes can be stored, and any other word is still refused.
       for (const goal of ['five_hour', 'week', 'half', 'full', 'steady', 'fast']) {
@@ -158,12 +160,42 @@ const UPGRADES: Record<number, UpgradeCase> = {
       assert.equal(db.prepare("SELECT count(*) AS n FROM loops WHERE project_id='p2'").get()!.n, 0);
     },
   },
+  // Version 5: a loop on a pace-mode goal with every column set away from its default. Version 6 adds the loop's own stuck
+  // limits, so the row must come through with every value, and both limits start empty (NULL means the default) and take
+  // whole numbers.
+  5: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO presets (id, name, line, builtin) VALUES ('pre1', 'Small team', 'A small team', 1);
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000);
+        INSERT INTO loops (project_id, state, preset_id, goal, finish_by, week_share, engineers_max, batch_merges, batch_age_s, max_attempts,
+                           state_reason_code, state_reason_tech, state_reason_plain, state_reason_plain_by)
+          VALUES ('p1', 'stopped', 'pre1', 'week', 9000, 75, 3, 7, 100, 4,
+                  'stopped', 'stopped by the owner', 'You stopped it.', 'template');
+      `);
+    },
+    check(db) {
+      const one = (sql: string) => ({ ...db.prepare(sql).get() as Record<string, unknown> });
+      assert.deepEqual(one("SELECT * FROM loops WHERE project_id='p1'"), {
+        project_id: 'p1', state: 'stopped', preset_id: 'pre1', goal: 'week', finish_by: 9000, week_share: 75, engineers_max: 3,
+        batch_merges: 7, batch_age_s: 100, max_attempts: 4,
+        state_reason_code: 'stopped', state_reason_tech: 'stopped by the owner', state_reason_plain: 'You stopped it.', state_reason_plain_by: 'template',
+        stuck_failures: null, stuck_hours: null,
+      });
+      // Version 6: both limits can be set to whole numbers, and can be emptied again.
+      db.exec("UPDATE loops SET stuck_failures = 3, stuck_hours = 12 WHERE project_id='p1'");
+      assert.deepEqual(one("SELECT stuck_failures, stuck_hours FROM loops WHERE project_id='p1'"), { stuck_failures: 3, stuck_hours: 12 });
+      db.exec("UPDATE loops SET stuck_failures = NULL, stuck_hours = NULL WHERE project_id='p1'");
+      assert.deepEqual(one("SELECT stuck_failures, stuck_hours FROM loops WHERE project_id='p1'"), { stuck_failures: null, stuck_hours: null });
+    },
+  },
 };
 
 const versions = Array.from({ length: LATEST_VERSION }, (_, i) => i + 1);
 const fresh = () => new DatabaseSync(':memory:');
 
-test('the migrations are numbered one, two, three, four, five in order', () => {
+test('the migrations are numbered one, two, three, four, five, six in order', () => {
   assert.deepEqual(MIGRATIONS.map((m) => m.version), versions);
 });
 
