@@ -246,7 +246,7 @@ function figures(db: DatabaseSync, tasks: TaskRow[], project: string | null = nu
 /** The newest moves. A recorded text does not say which task it is about, so that is put in front. */
 function moves(db: DatabaseSync, project: string | null = null): TeamMove[] {
   const rows = db.prepare(`SELECT e.at, e.kind, e.text_code, e.text_tech, e.text_plain, t.id AS task_id, t.title
-    FROM events e LEFT JOIN tasks t ON t.id=e.task_id WHERE (? IS NULL OR t.project_id=?) ORDER BY e.at DESC, e.rowid DESC LIMIT ?`).all(project, project, MOVES_MAX) as unknown as {
+    FROM events e LEFT JOIN tasks t ON t.id=e.task_id WHERE (? IS NULL OR e.project_id=?) ORDER BY e.at DESC, e.rowid DESC LIMIT ?`).all(project, project, MOVES_MAX) as unknown as {
     at: number; kind: string; text_code: string | null; text_tech: string | null; text_plain: string | null; task_id: string | null; title: string | null;
   }[];
   return rows.map((e) => {
