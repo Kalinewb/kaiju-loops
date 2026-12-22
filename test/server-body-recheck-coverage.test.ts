@@ -6,15 +6,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { heldBody } from './helpers/held-body.ts';
 import { setup } from './helpers/server.ts';
-import type { Reply } from './helpers/server.ts';
 import { all, joinMachine, one, seedProject } from './helpers/engine.ts';
 
 type Server = ReturnType<typeof setup>;
 
 const BAD_TOKEN = 'This access token is not valid. It may have been revoked or mistyped. Make a new one in the app.';
 const LOG_IN = 'Please log in.';
-const settle = () => new Promise((r) => setTimeout(r, 50));
 
 /** Routes that read a body and are not shown here, each with why. A route is matched by "METHOD /path". */
 const EXEMPT: Record<string, string> = {
@@ -58,22 +57,6 @@ const inTable = (): string[] =>
 const unproved = (sources: Source[], mine: string[]) => bodyRoutes(sources).filter((r) => !mine.includes(r) && !(r in EXEMPT) && !inTable().includes(r));
 
 // ---- Part two: the cases ----
-
-function held(s: Server, method: string, path: string, headers: Record<string, string>, body: unknown) {
-  let send!: () => void;
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      send = () => { controller.enqueue(new TextEncoder().encode(JSON.stringify(body))); controller.close(); };
-    },
-  });
-  const answer: Promise<Reply> = Promise.resolve(s.app.request(path, {
-    method,
-    headers: { 'content-type': 'application/json', 'x-forwarded-for': '192.168.1.5', 'x-forwarded-proto': 'http', ...headers },
-    body: stream,
-    duplex: 'half',
-  } as RequestInit)).then(s.read);
-  return { finish: async () => { await settle(); send(); return answer; } };
-}
 
 const asToken = (token: string) => ({ authorization: `Bearer ${token}` });
 const undoLines = (s: Server) => one<{ n: number }>(s.db, 'SELECT count(*) AS n FROM changes').n;
@@ -236,10 +219,10 @@ for (const r of routes) {
     const id = (await s.call('GET', '/api/tokens')).json.find((x: any) => x.name === 'victim').id as string;
     assert.equal(await r.state(s), r.unchanged);
     const lines = undoLines(s);
-    const post = held(s, r.method, r.path, asToken(victim), r.body);
-    await settle();
+    const post = heldBody(s, r.method, r.path, { 'content-type': 'application/json', ...asToken(victim) });
+    await post.reading;
     assert.equal((await s.call('DELETE', `/api/tokens/${id}`)).status, 200);
-    const answer = await post.finish();
+    const answer = await post.finish(JSON.stringify(r.body));
     assert.equal(answer.status, 401);
     assert.equal(answer.json.error, BAD_TOKEN);
     assert.equal(await r.state(s), r.unchanged);
@@ -251,10 +234,10 @@ for (const r of routes) {
     const cookie = (await s.login()).headers.get('set-cookie')!.split(';')[0];
     r.seed(s);
     const lines = undoLines(s);
-    const post = held(s, r.method, r.path, { cookie }, r.body);
-    await settle();
+    const post = heldBody(s, r.method, r.path, { 'content-type': 'application/json', cookie });
+    await post.reading;
     assert.equal((await s.call('POST', '/api/auth/logout')).status, 200);
-    const answer = await post.finish();
+    const answer = await post.finish(JSON.stringify(r.body));
     assert.equal(answer.status, 401);
     assert.equal(answer.json.error, LOG_IN);
     await s.login();
@@ -268,7 +251,7 @@ for (const r of routes) {
     r.seed(s);
     assert.equal(await r.state(s), r.unchanged);
     const lines = undoLines(s);
-    const answer = await held(s, r.method, r.path, asToken(full), r.body).finish();
+    const answer = await heldBody(s, r.method, r.path, { 'content-type': 'application/json', ...asToken(full) }).finish(JSON.stringify(r.body));
     assert.equal(answer.status, r.ok, JSON.stringify(answer.json));
     assert.equal(await r.state(s), r.changed);
     assert.equal(undoLines(s), lines + 1);

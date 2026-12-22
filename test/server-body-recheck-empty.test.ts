@@ -7,32 +7,14 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createJoinCode } from '../server/engine/machines.ts';
+import { heldBody } from './helpers/held-body.ts';
 import { setup } from './helpers/server.ts';
-import type { Reply } from './helpers/server.ts';
 import { all, joinMachine, one, seedProject } from './helpers/engine.ts';
 
 type Server = ReturnType<typeof setup>;
 
 const BAD_TOKEN = 'This access token is not valid. It may have been revoked or mistyped. Make a new one in the app.';
 const LOG_IN = 'Please log in.';
-const settle = () => new Promise((r) => setTimeout(r, 50)); // lets the server reach the point where it waits for the body
-
-/** A request whose body is held back: the server has the headers and waits for the rest. `finish()` sends the body (none, if empty). */
-function held(s: Server, method: string, path: string, headers: Record<string, string>, body: string) {
-  let send!: () => void;
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      send = () => { if (body) controller.enqueue(new TextEncoder().encode(body)); controller.close(); };
-    },
-  });
-  const answer: Promise<Reply> = Promise.resolve(s.app.request(path, {
-    method,
-    headers: { 'x-forwarded-for': '192.168.1.5', 'x-forwarded-proto': 'http', ...headers },
-    body: stream,
-    duplex: 'half',
-  } as RequestInit)).then(s.read);
-  return { finish: async () => { await settle(); send(); return answer; } };
-}
 
 const asToken = (token: string) => ({ authorization: `Bearer ${token}` });
 const undoLines = (s: Server) => one<{ n: number }>(s.db, 'SELECT count(*) AS n FROM changes').n;
@@ -75,10 +57,10 @@ for (const r of routes) {
     const id = (await s.call('GET', '/api/tokens')).json.find((x: any) => x.name === 'victim').id as string;
     assert.equal(await r.state(s), r.unchanged);
     const lines = undoLines(s);
-    const post = held(s, 'POST', r.path, asToken(victim), '');
-    await settle();
+    const post = heldBody(s, 'POST', r.path, asToken(victim));
+    await post.reading;
     assert.equal((await s.call('DELETE', `/api/tokens/${id}`)).status, 200);
-    const answer = await post.finish();
+    const answer = await post.finish('');
     assert.equal(answer.status, 401);
     assert.equal(answer.json.error, BAD_TOKEN);
     assert.equal(await r.state(s), r.unchanged);
@@ -90,10 +72,10 @@ for (const r of routes) {
     const cookie = (await s.login()).headers.get('set-cookie')!.split(';')[0];
     r.seed(s);
     const lines = undoLines(s);
-    const post = held(s, 'POST', r.path, { cookie }, '');
-    await settle();
+    const post = heldBody(s, 'POST', r.path, { cookie });
+    await post.reading;
     assert.equal((await s.call('POST', '/api/auth/logout')).status, 200);
-    const answer = await post.finish();
+    const answer = await post.finish('');
     assert.equal(answer.status, 401);
     assert.equal(answer.json.error, LOG_IN);
     await s.login();
@@ -106,7 +88,7 @@ for (const r of routes) {
     const full = await s.makeToken('full');
     r.seed(s);
     const lines = undoLines(s);
-    const answer = await held(s, 'POST', r.path, asToken(full), '').finish();
+    const answer = await heldBody(s, 'POST', r.path, asToken(full)).finish('');
     assert.ok(answer.status === 200 || answer.status === 201, JSON.stringify(answer.json));
     assert.equal(await r.state(s), r.changed);
     assert.equal(undoLines(s), lines + 1);
@@ -117,7 +99,7 @@ for (const r of routes) {
     const cookie = (await s.login()).headers.get('set-cookie')!.split(';')[0];
     r.seed(s);
     const lines = undoLines(s);
-    const answer = await held(s, 'POST', r.path, { cookie }, '').finish();
+    const answer = await heldBody(s, 'POST', r.path, { cookie }).finish('');
     assert.ok(answer.status === 200 || answer.status === 201, JSON.stringify(answer.json));
     assert.equal(await r.state(s), r.changed);
     assert.equal(undoLines(s), lines + 1);
@@ -129,10 +111,10 @@ test('POST /api/projects with a body: a token revoked while the body arrives sti
   await s.login();
   const victim = (await s.call('POST', '/api/tokens', { name: 'victim', scope: 'full' })).json.token as string;
   const id = (await s.call('GET', '/api/tokens')).json.find((x: any) => x.name === 'victim').id as string;
-  const post = held(s, 'POST', '/api/projects', { ...asToken(victim), 'content-type': 'application/json' }, JSON.stringify({ name: 'Kept out' }));
-  await settle();
+  const post = heldBody(s, 'POST', '/api/projects', { ...asToken(victim), 'content-type': 'application/json' });
+  await post.reading;
   await s.call('DELETE', `/api/tokens/${id}`);
-  const answer = await post.finish();
+  const answer = await post.finish(JSON.stringify({ name: 'Kept out' }));
   assert.equal(answer.status, 401);
   assert.equal(count(s, 'projects'), 0);
 });
@@ -158,10 +140,10 @@ test('PUT /api/runner/jobs/:id/log: a machine token revoked while the piece arri
   const s = setup(); t.after(s.close);
   const m = await withJob(s);
   const url = `/api/runner/jobs/${m.jobId}/log?offset=0`;
-  const put = held(s, 'PUT', url, { ...asToken(m.token), 'content-type': 'text/plain' }, 'hello ');
-  await settle();
+  const put = heldBody(s, 'PUT', url, { ...asToken(m.token), 'content-type': 'text/plain' });
+  await put.reading;
   assert.equal(s.db.prepare('DELETE FROM api_tokens WHERE machine_id=?').run(m.machineId).changes, 1);
-  const answer = await put.finish();
+  const answer = await put.finish('hello ');
   assert.equal(answer.status, 401);
   assert.equal(answer.json.error, BAD_TOKEN);
   assert.equal(logText(s, m.jobId), '');
@@ -171,10 +153,10 @@ test('PUT /api/runner/jobs/:id/log: a machine token revoked while the piece arri
 test('PUT /api/runner/jobs/:id/log: a machine token that is not revoked appends its piece', async (t) => {
   const s = setup(); t.after(s.close);
   const m = await withJob(s);
-  const first = await held(s, 'PUT', `/api/runner/jobs/${m.jobId}/log?offset=0`, { ...asToken(m.token), 'content-type': 'text/plain' }, 'hello ').finish();
+  const first = await heldBody(s, 'PUT', `/api/runner/jobs/${m.jobId}/log?offset=0`, { ...asToken(m.token), 'content-type': 'text/plain' }).finish('hello ');
   assert.equal(first.status, 200);
   assert.deepEqual(first.json, { ok: true, size: 6 });
-  const second = await held(s, 'PUT', `/api/runner/jobs/${m.jobId}/log?offset=6`, { ...asToken(m.token), 'content-type': 'text/plain' }, 'world').finish();
+  const second = await heldBody(s, 'PUT', `/api/runner/jobs/${m.jobId}/log?offset=6`, { ...asToken(m.token), 'content-type': 'text/plain' }).finish('world');
   assert.deepEqual(second.json, { ok: true, size: 11 });
   assert.equal(logText(s, m.jobId), 'hello world');
   assert.equal(all(s.db, 'SELECT 1 FROM api_tokens WHERE scope=?', 'runner').length, 1);
