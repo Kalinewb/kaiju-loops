@@ -31,7 +31,7 @@ const outcome = (reply: unknown, verdict: Verdict) => {
 const taskLabel = (task: ChoiceTask, advanced: boolean) => (advanced ? `${task.id} · ${task.title}` : task.title);
 
 export function FeedbackPanel({ onClose }: { onClose: () => void }) {
-  const { data: choices } = useResource<FeedbackChoices>(CHOICES_URL, ['tasks', 'plan']);
+  const { data: choices, error, refreshing, reload } = useResource<FeedbackChoices>(CHOICES_URL, ['tasks', 'plan']);
   const advanced = useMode() === 'advanced';
   const verdictName = useId(); const aboutName = useId(); const reasonId = useId();
   const [verdict, setVerdict] = useState<Verdict | null>(null);
@@ -45,6 +45,19 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   // rest of the form is only out of sight: what was chosen and typed is kept here and comes back.
   const narrow = useNarrow();
   const docked = narrow && picking && about === 'screen';
+
+  // The choices are not read yet, or could not be: say which, and never claim what only the list could tell.
+  // A read after a failure counts as loading again.
+  const loading = !choices && (refreshing || !error);
+  const aboutRadio = useRef<HTMLInputElement>(null);
+  // "Try again" leaves the page while the list is read, so the keyboard goes to the chosen subject first.
+  const retry = () => { aboutRadio.current?.focus(); reload(); };
+  const unread = loading ? <p className="pl-8 text-mut" role="status">Loading the tasks</p> : (
+    <div className="space-y-1 pl-8">
+      <p className="text-mut" role="alert">The list of tasks could not be read.</p>
+      <Button variant="plain" onClick={retry}>Try again</Button>
+    </div>
+  );
 
   const pickButton = useRef<HTMLButtonElement>(null);
   // "Pick it on the screen": the next click on the page names what was meant. A click inside the panel is not a pick.
@@ -91,11 +104,13 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
     document.getElementById('main')?.focus({ preventScroll: true }); // Tab then goes on from the top of the page
   };
 
-  // Why Send is off, the first that holds; '' when it works (every wait has a cause). With the choices unread (a 404, or
-  // still loading) a task cannot be picked, so Send needs only Good or Bad.
+  // Why Send is off, the first that holds; '' when it works (every wait has a cause). "A task I pick" always needs a
+  // task from the list, so without the list it cannot be sent; the other subjects can.
+  const noTask = !choices ? (loading ? 'Wait for the tasks to load, or choose something else above.' : 'There is no list to pick a task from. Try again, or choose something else above.')
+    : choices.tasks.some((task) => task.id === taskId) ? ''
+      : choices.tasks.length ? 'Pick a task first.' : 'There is no task to pick yet. Choose something else above.';
   const reason = verdict === null ? 'Choose Good or Bad first.'
-    : about === 'task' && choices && !choices.tasks.some((task) => task.id === taskId)
-      ? (choices.tasks.length ? 'Pick a task first.' : 'There is no task to pick yet. Choose something else above.')
+    : about === 'task' ? noTask
       : about === 'screen' && !picked ? 'Pick something on the screen first.' : '';
   const ready = reason === '';
   const shownReason = busy ? '' : reason;
@@ -103,7 +118,7 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
     if (!verdict) return;
     setProblem('');
     try {
-      const subject = about === 'screen' ? { kind: about, name: picked } : about === 'task' && taskId ? { kind: about, id: taskId } : { kind: about };
+      const subject = about === 'screen' ? { kind: about, name: picked } : about === 'task' ? { kind: about, id: taskId } : { kind: about };
       const { reply: r, changeId } = await api.sendFeedback({ verdict, about: subject, note: note.trim() || undefined });
       setReply(outcome(r, verdict));
       // Undo takes the feedback back, and the form comes back with what was chosen, to change or send again.
@@ -128,10 +143,11 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
             {!docked && (
               <>
                 <legend className="mb-1 font-medium">About</legend>
-                <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'last'} onChange={() => setAbout('last')} />The last change</label>
-                {about === 'last' && <p className="pl-8 text-mut">{choices?.last ? taskLabel(choices.last, advanced) : 'Nothing has merged yet.'}</p>}
-                <label className="flex min-h-target items-center gap-3"><input type="radio" name={aboutName} checked={about === 'task'} onChange={() => setAbout('task')} />A task I pick</label>
-                {about === 'task' && (choices?.tasks.length ? (
+                <label className="flex min-h-target items-center gap-3"><input type="radio" ref={about === 'last' ? aboutRadio : undefined} name={aboutName} checked={about === 'last'} onChange={() => setAbout('last')} />The last change</label>
+                {about === 'last' && (choices ? <p className="pl-8 text-mut">{choices.last ? taskLabel(choices.last, advanced) : 'Nothing has merged yet.'}</p> : unread)}
+                <label className="flex min-h-target items-center gap-3"><input type="radio" ref={about === 'task' ? aboutRadio : undefined} name={aboutName} checked={about === 'task'} onChange={() => setAbout('task')} />A task I pick</label>
+                {about === 'task' && !choices && unread}
+                {about === 'task' && !loading && (choices?.tasks.length ? (
                   <select aria-label="Task" value={taskId} onChange={(e) => setTaskId(e.target.value)} className="ml-8 w-auto max-w-full">
                     <option value="">Pick a task</option>
                     {choices.tasks.map((task) => <option key={task.id} value={task.id}>{taskLabel(task, advanced)}</option>)}

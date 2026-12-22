@@ -16,6 +16,7 @@ const REASONS = [
   'Pick a task first.',
   'There is no task to pick yet. Choose something else above.',
   'Pick something on the screen first.',
+  'There is no list to pick a task from. Try again, or choose something else above.',
 ];
 
 /** Mounts the panel, then answers the choices and has it read them; with null they cannot be read. */
@@ -86,11 +87,11 @@ test('"Something on the screen" asks for a pick until there is one', async (t) =
   expectSend(m, null);
 });
 
-test('when the choices cannot be read, "A task I pick" needs only Good or Bad', async (t) => {
+test('when the choices cannot be read, "A task I pick" keeps Send off and says why', async (t) => {
   const m = await open(t, null);
   await verdict(m, 'good');
   await radio(m, 'A task I pick');
-  expectSend(m, null);
+  expectSend(m, 'There is no list to pick a task from. Try again, or choose something else above.');
 });
 
 test('while a send is under way no reason shows, even if the form is changed', async (t) => {

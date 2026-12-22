@@ -148,16 +148,20 @@ test('Feedback about the last change sends no id, offers Undo, and Undo posts to
   assert.ok(byText(m.box, 'button', 'Send'), 'the form is back');
 });
 
-test('Feedback without readable choices behaves as before: no list, Send needs only Good or Bad', async (t) => {
+test('Feedback without readable choices says so, offers a retry, and keeps "A task I pick" from being sent', async (t) => {
   const m = await open(t, 'feedback', null);
-  assert.match(m.view(), /Nothing has merged yet\./);
+  assert.match(m.view(), /The list of tasks could not be read\./);
+  assert.ok(byText(m.box, 'button', 'Try again'));
   await choose(find(m.box, (n) => n.nodeName === 'INPUT' && n.parentNode?.textContent === 'A task I pick'));
   assert.deepEqual(options(m), ['No tasks yet']);
   assert.ok(disabled(select(m, 'Task')));
   await choose(find(m.box, (n) => n.nodeName === 'INPUT' && props(n)?.value === 'bad'));
+  assert.ok(disabled(byText(m.box, 'button', 'Send')!));
+  assert.match(m.view(), /There is no list to pick a task from\. Try again, or choose something else above\./);
+  await choose(find(m.box, (n) => n.nodeName === 'INPUT' && n.parentNode?.textContent === 'The last change'));
   assert.ok(!disabled(byText(m.box, 'button', 'Send')!));
   m.net.on('POST /api/feedback', () => json(404, { error: 'Not found' }));
   await submit(m);
   assert.match(m.view(), /This is not built yet\./);
-  assert.deepEqual(posts(m), [['/api/feedback', { verdict: 'bad', about: { kind: 'task' } }]]);
+  assert.deepEqual(posts(m), [['/api/feedback', { verdict: 'bad', about: { kind: 'last' } }]]);
 });
