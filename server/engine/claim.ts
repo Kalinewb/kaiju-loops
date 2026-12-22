@@ -1,5 +1,6 @@
 // A runner asks for work. Jobs already waiting for it come first (merge, then tests); then, if it has an engineer slot: a
-// queued round of the start talk (start-job.ts; its project has no running loop yet), a waiting review, the lead of a loop
+// queued round of the start talk (start-job.ts; its project has no running loop yet), a queued reading of a project that
+// is being set up (read-job.ts), a waiting review, the lead of a loop
 // whose time has come (lead-job.ts), the oldest task in triage for the product manager (triage.ts; for a paused loop, only
 // its ideas), the oldest task that used
 // up its tries to be split (split.ts), and the best ready task that overlaps nothing running, which becomes a new attempt
@@ -44,6 +45,7 @@ import { reviewRoleNow } from './payload.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
 import { PAUSED_SHAPINGS_MAX, nextTriageTask, openTriageJobs, pausedShapings, personOfTemplate, pmPerson, shapesWhilePaused, startTriageJob } from './triage.ts';
 import { queuedChecks } from './queue.ts';
+import { READ_JOBS } from './read-job.ts';
 import { START_JOBS, START_SETTING_UP, moveStartJob } from './start-job.ts';
 import { storedList } from './stored-list.ts';
 import { systemEvent } from './system-event.ts';
@@ -54,15 +56,15 @@ type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; f
 interface HandedProvider { id: string; kind: string; base_url: string | null }
 
 /**
- * The AI provider a build, review, triage, split, lead, goals, look-around, start or plain-words job is run with: the provider
+ * The AI provider a build, review, triage, split, lead, goals, look-around, start, read or plain-words job is run with: the provider
  * of the person the job is for, when it is the kind the job names. A review, triage, split, lead, goals or look-around job names
- * that person in its payload; a start job and a plain-words job name the provider itself; a build, and a review queued before
+ * that person in its payload; a start job, a read job and a plain-words job name the provider itself; a build, and a review queued before
  * reviews named one, is for the task's assigned person. Other jobs, and a job whose provider is not known, give undefined.
  */
 function providerOfJob(db: DatabaseSync, job: JobRow, payload: JobPayload): HandedProvider | undefined {
   if (payload.kind === 'checks' || payload.kind === 'merge' || payload.kind === 'batch' || payload.kind === 'bisect' || payload.kind === 'deploy' || !payload.role.provider_kind) return undefined;
   const sql = `SELECT v.id, v.kind, v.base_url FROM people p JOIN providers v ON v.id = p.provider_id`;
-  const provider = (payload.kind === 'role' && (payload.role_name === 'start' || payload.role_name === 'plain')
+  const provider = (payload.kind === 'role' && (payload.role_name === 'start' || payload.role_name === 'read' || payload.role_name === 'plain')
     ? db.prepare('SELECT id, kind, base_url FROM providers WHERE id=?').get(payload.provider_id)
     : payload.kind === 'role' || (payload.kind === 'review' && payload.person_id !== undefined)
     ? payload.person_id ? db.prepare(`${sql} WHERE p.id=?`).get(payload.person_id) : undefined
@@ -219,10 +221,23 @@ function takeQueued(ctx: EngineContext, ob: Outbox, machineId: string, kinds: Jo
 function takeStart(ctx: EngineContext, ob: Outbox, machineId: string): JobRow | null {
   const next = ctx.db.prepare(`SELECT id FROM jobs WHERE state='queued' AND machine_id=? AND ${START_JOBS} AND ${START_SETTING_UP} ORDER BY created_at, rowid LIMIT 1`).get(machineId) as { id: string } | undefined;
   const id = next?.id ?? moveStartJob(ctx, machineId);
-  if (!id) return null;
-  leaseJob(ctx.db, id, ctx.now(), ctx.leaseMs);
+  return id ? handOut(ctx, ob, id) : null;
+}
+
+/**
+ * The oldest queued reading of a project for this machine (read-job.ts). As for the start talk, the owner is waiting and no
+ * loop is running, and a project whose setup is finished is not read. It never moves: the owner asks again instead.
+ */
+function takeRead(ctx: EngineContext, ob: Outbox, machineId: string): JobRow | null {
+  const next = ctx.db.prepare(`SELECT id FROM jobs WHERE state='queued' AND machine_id=? AND ${READ_JOBS} AND ${START_SETTING_UP} ORDER BY created_at, rowid LIMIT 1`).get(machineId) as { id: string } | undefined;
+  return next ? handOut(ctx, ob, next.id) : null;
+}
+
+/** Leases a queued job of a project that is being set up, and tells the screens that wait for it. */
+function handOut(ctx: EngineContext, ob: Outbox, jobId: string): JobRow {
+  leaseJob(ctx.db, jobId, ctx.now(), ctx.leaseMs);
   ob.add('loops');
-  return getJob(ctx.db, id)!;
+  return getJob(ctx.db, jobId)!;
 }
 
 /**
@@ -541,7 +556,7 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
-      job = takeStart(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held)
+      job = takeStart(ctx, ob, machineId) ?? takeRead(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held)
         ?? startPlainJob(ctx, machineId, (projectId, work) => !!(providerHold(holds, work) ?? paceHold(ctx, projectId, work)));
     }
     // No engineer can start: the stored slots are used up (the owner lowered them) or the runner itself reports none free. The

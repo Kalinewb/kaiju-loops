@@ -71,12 +71,12 @@ export function finishWork(ctx: EngineContext, machineId: string, jobId: string,
     if (!first) return { ok: true, ignored: true };
     // A role job has no attempt: its own finish decides what its answer means, and it never reaches the flow's merge.
     // Triage, a split and planning from the goals are the product manager's; the lead's run, the planning and a look-around have
-    // no task; a start job's answer is only read when the talk is shown (start-job.ts); and a plain-words answer changes one
-    // text of one attempt (plain-job.ts). The payload says which one this was.
+    // no task; a start job's and a read job's answer is only read when it is shown (start-job.ts, read-job.ts); and a
+    // plain-words answer changes one text of one attempt (plain-job.ts). The payload says which one this was.
     if (job.kind === 'role') {
       const done = 'error' in req ? { error: req.error } : { result: result as RoleJobResult };
       const role = (JSON.parse(job.payload) as { role_name?: string }).role_name;
-      if (role === 'start') ob.add('loops');
+      if (role === 'start' || role === 'read') ob.add('loops');
       else if (role === 'split') finishSplit(ctx, ob, job, done);
       else if (role === 'lead') finishLead(ctx, ob, job, done);
       else if (role === 'goals') finishGoals(ctx, ob, job, done);
@@ -111,13 +111,13 @@ export function storeEvents(ctx: EngineContext, machineId: string, jobId: string
     const worker = named ?? (job.attempt_id ? db.prepare('SELECT person_id FROM attempts WHERE id=?').get(job.attempt_id) as { person_id: string | null } | undefined : undefined);
     const personId = worker?.person_id ?? null;
     // The run is kept under the provider the job was handed out with (claim.ts), which its payload names, while that one is
-    // still there and of the run's kind: the person may have been moved since. A start job and a plain-words job name their
+    // still there and of the run's kind: the person may have been moved since. A start, read or plain-words job names its
     // own choice, not the person's, and the run is kept under that one or none. Else it is the person's own provider when it is
     // of the run's kind, else the oldest provider of the kind.
     const { provider_id: handed, role_name } = JSON.parse(job.payload) as { provider_id?: string; role_name?: string };
     const providerOf = (kind: string): { id: string } | undefined => {
       const named = db.prepare('SELECT id, kind FROM providers WHERE id=?').get(handed ?? null) as { id: string; kind: string } | undefined;
-      if (role_name === 'start' || role_name === 'plain' || named?.kind === kind) return named;
+      if (role_name === 'start' || role_name === 'read' || role_name === 'plain' || named?.kind === kind) return named;
       return (db.prepare('SELECT v.id FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=? AND v.kind=?').get(personId, kind)
         ?? db.prepare('SELECT id FROM providers WHERE kind=? ORDER BY created_at LIMIT 1').get(kind)) as { id: string } | undefined;
     };

@@ -12,6 +12,7 @@ import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { areasAreUntouched, giveAreasIfNone } from '../engine/areas-default.ts';
+import { READ_JOBS } from '../engine/read-job.ts';
 import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
 import { START_JOBS, startTalk } from '../engine/start-job.ts';
 import { giveTeamIfNone, teamIsUntouched } from '../engine/team.ts';
@@ -112,14 +113,17 @@ function readProject(db: DatabaseSync, id: string): Row | null {
   return { ...stored, owner_only_paths: JSON.parse(p.owner_only_paths), loop: loop?.state ?? null };
 }
 
+/** What setting a project up asks a computer: the rounds of the start talk and the readings of its code. */
+const SETUP_JOBS = `((${START_JOBS}) OR (${READ_JOBS}))`;
+
 /**
- * Takes away the start talk of a draft project: its rounds go, and their model runs stay with no project and no job, so
- * the money spent still counts. A round running on a machine is work, so it keeps the project. Call in a transaction.
+ * Takes away the start talk and the readings of a draft project: the jobs go, and their model runs stay with no project and
+ * no job, so the money spent still counts. One running on a machine is work, so it keeps the project. Call in a transaction.
  */
 function removeStartTalk(db: DatabaseSync, id: string): void {
-  if (db.prepare(`SELECT 1 FROM jobs WHERE project_id=? AND ${START_JOBS} AND state='leased'`).get(id)) throw refusal(409, 'project_has_work');
-  db.prepare(`UPDATE model_runs SET job_id=NULL, project_id=NULL WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${START_JOBS})`).run(id);
-  db.prepare(`DELETE FROM jobs WHERE project_id=? AND ${START_JOBS}`).run(id);
+  if (db.prepare(`SELECT 1 FROM jobs WHERE project_id=? AND ${SETUP_JOBS} AND state='leased'`).get(id)) throw refusal(409, 'project_has_work');
+  db.prepare(`UPDATE model_runs SET job_id=NULL, project_id=NULL WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${SETUP_JOBS})`).run(id);
+  db.prepare(`DELETE FROM jobs WHERE project_id=? AND ${SETUP_JOBS}`).run(id);
 }
 
 function writeProject(db: DatabaseSync, id: string, row: Row | null): void {

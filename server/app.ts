@@ -42,6 +42,7 @@ import { taskStartRoutes } from './routes/task-start.ts';
 import { taskHintRoutes } from './routes/task-hint.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { projectStartRoutes } from './routes/project-start.ts';
+import { projectReadRoutes } from './routes/project-read.ts';
 import { questionRoutes } from './routes/questions.ts';
 import { machineRoutes } from './routes/machines.ts';
 import { runnerJoinRoute, runnerRoutes } from './routes/runner.ts';
@@ -133,6 +134,7 @@ export function createApp(o: AppOptions) {
   peopleRoutes(app, engine);
   projectRoutes(app, engine);
   projectStartRoutes(app, engine); // the start talk: "What do you want to build?"
+  projectReadRoutes(app, engine); // "Reading the project"
   loopRoutes(app, engine);
   loopSettingsRoutes(app, engine); // a loop's preset, goal and pace
   presetRoutes(app, engine); // the owner's own presets

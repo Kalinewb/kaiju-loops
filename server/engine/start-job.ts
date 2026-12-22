@@ -3,6 +3,8 @@
 // loop or a team. Nothing else is stored: what the talk shows is read from the project's start jobs, and making one starts
 // nothing else (no task, no goal, no change to the loop). claim.ts hands the job out. A queued round says why it waits, and
 // one whose machine has gone away may move to another.
+// Reading the project (read-job.ts) is the other such job, and takes from here the sample machines, the choice of machine
+// and provider, and why a queued job waits.
 import type { DatabaseSync } from 'node:sqlite';
 import type { RoleJobResult, StartPayload } from '../../shared/runner-api.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
@@ -60,17 +62,17 @@ export function sampleMachines(db: DatabaseSync): (id: string) => boolean {
 }
 
 /**
- * The machines a talk may go to: the project's own first, then in the order they joined. A sample machine is never in the
+ * The ready or running machines: the project's own first, then in the order they joined. A sample machine is never in the
  * list, not even the project's own.
  */
-function machinesFor(db: DatabaseSync, own: string | null): string[] {
+export function machinesFor(db: DatabaseSync, own: string | null): string[] {
   const sample = sampleMachines(db);
   const rows = db.prepare("SELECT id FROM machines WHERE state IN ('ready','running') ORDER BY (id IS ?) DESC, rowid")
     .all(own) as { id: string }[];
   return rows.map((m) => m.id).filter((id) => !sample(id));
 }
 
-interface Usable { id: string; kind: string; model: string | null }
+export interface Usable { id: string; kind: string; model: string | null }
 
 /**
  * A provider that can really answer on this machine: a command-line one the machine reported as working, or an address with
@@ -93,7 +95,7 @@ export function providerFor(ctx: EngineContext, machineId: string): Usable | und
 }
 
 /** The first of these machines that has a provider which can answer, with that provider. */
-function placeFor(ctx: EngineContext, machineIds: string[]): { machineId: string; provider: Usable } | undefined {
+export function placeFor(ctx: EngineContext, machineIds: string[]): { machineId: string; provider: Usable } | undefined {
   for (const machineId of machineIds) {
     const provider = providerFor(ctx, machineId);
     if (provider) return { machineId, provider };
@@ -206,17 +208,22 @@ export function moveStartJob(ctx: EngineContext, machineId: string): string | un
   return job.id;
 }
 
-/** Why a queued round has not been picked up, the first that fits: its machine is away, its places for work are taken, or it has not asked yet. */
-function waitOf(db: DatabaseSync, job: JobRow): NonNullable<StartTalk['wait']> {
+/** The three reasons a queued job waits, each in the words of its kind of job. */
+export interface WaitCodes { machine: WordCode; slots: WordCode; pickup: WordCode }
+
+/** Why a queued job has not been picked up, the first that fits: its machine is away, its places for work are taken, or it has not asked yet. */
+export function queuedWait(db: DatabaseSync, job: JobRow, codes: WaitCodes): { code: WordCode; tech: string; plain: string } {
   const machine = db.prepare('SELECT id, name, state, engineer_slots, last_seen_at FROM machines WHERE id=?').get(job.machine_id) as
     { id: string; name: string; state: string; engineer_slots: number; last_seen_at: number | null };
-  const code: WordCode = machine.state === 'asleep' || machine.state === 'offline' ? 'start_wait_machine'
-    : leasedCount(db, machine.id, ['build', 'review', 'role']) >= machine.engineer_slots ? 'start_wait_slots'
-      : 'start_wait_pickup';
+  const code = machine.state === 'asleep' || machine.state === 'offline' ? codes.machine
+    : leasedCount(db, machine.id, ['build', 'review', 'role']) >= machine.engineer_slots ? codes.slots
+      : codes.pickup;
   const since = machine.last_seen_at === null ? undefined : timeOfDay(machine.last_seen_at);
   const { tech, plain } = words(code, { machineName: machine.name, since });
   return { code, tech, plain };
 }
+
+const START_WAITS: WaitCodes = { machine: 'start_wait_machine', slots: 'start_wait_slots', pickup: 'start_wait_pickup' };
 
 /** Where the start talk of a project stands: its newest round, and what all rounds have cost. */
 export function startTalk(db: DatabaseSync, projectId: string): StartTalk {
@@ -225,6 +232,6 @@ export function startTalk(db: DatabaseSync, projectId: string): StartTalk {
   const { talk } = JSON.parse(job.payload) as Stored;
   const { usd } = db.prepare(`SELECT COALESCE(sum(cost_usd), 0) AS usd FROM model_runs WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${START_JOBS})`)
     .get(projectId) as { usd: number };
-  const wait = job.state === 'queued' ? { wait: waitOf(db, job) } : {};
+  const wait = job.state === 'queued' ? { wait: queuedWait(db, job, START_WAITS) } : {};
   return { ...outcomeOf(job), ...wait, idea: talk.idea, answered: talk.answered, cost_usd: usd };
 }
