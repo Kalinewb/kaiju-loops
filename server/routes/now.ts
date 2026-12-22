@@ -15,6 +15,7 @@ import { detectStuck } from '../../shared/stuck.ts';
 import type { StuckLimits } from '../../shared/stuck.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
+import { localTime } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { checkDurations, median, queuedChecks } from '../engine/queue.ts';
 import { loopStuckLimits } from '../engine/stuck-limits.ts';
@@ -31,13 +32,15 @@ const LAST_MOMENT = 8.64e15;
 
 type BoardStage = 'triage' | 'held' | 'dropped' | 'ready' | 'building' | 'tests' | 'review' | 'merging' | 'merged';
 
-/** The columns that say how a task's loop is doing; `p` is the project and `l` its loop. */
+/** The columns that say how a task's loop and computer are doing; `p` is the project, `l` its loop and `m` its machine. */
 export const LOOP_FIELDS = `p.setup_state, l.state AS loop_state, l.engineers_max,
-  l.state_reason_code AS loop_code, l.state_reason_tech AS loop_tech, l.state_reason_plain AS loop_plain`;
+  l.state_reason_code AS loop_code, l.state_reason_tech AS loop_tech, l.state_reason_plain AS loop_plain,
+  m.name AS machine_name, m.state AS machine_state, m.last_seen_at AS machine_seen_at`;
 
 export interface LoopFields {
   setup_state: LoopRow['setup_state']; loop_state: string | null; engineers_max: number | null;
   loop_code: string | null; loop_tech: string | null; loop_plain: string | null;
+  machine_name: string | null; machine_state: string | null; machine_seen_at: number | null;
 }
 
 export interface TaskRow extends LoopFields {
@@ -69,7 +72,7 @@ const TASK_COLUMNS = `SELECT t.id, t.title, t.kind, t.stage, t.stage_since, t.pr
       ph.phase, ph.started_at AS phase_since, ph.cause_code, ph.cause_tech, ph.cause_plain,
       pe.name AS person_name, pe.template AS person_template, pe.model_tier AS person_tier,
       (SELECT max(n) FROM attempts WHERE task_id=t.id) AS attempt_n, a.fail_code, a.fail_tech, a.fail_plain
-    FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.project_id=t.project_id LEFT JOIN goals g ON g.id=t.goal_id LEFT JOIN people pe ON pe.id=t.assignee_person_id
+    FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.project_id=t.project_id LEFT JOIN machines m ON m.id=p.machine_id LEFT JOIN goals g ON g.id=t.goal_id LEFT JOIN people pe ON pe.id=t.assignee_person_id
       LEFT JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
       LEFT JOIN attempts a ON a.id=(SELECT id FROM attempts WHERE task_id=t.id AND ended_at IS NOT NULL ORDER BY n DESC LIMIT 1)`;
 
@@ -113,6 +116,23 @@ export function loopWhy(t: LoopFields): Words | null {
   return { tech: w.tech, plain: w.plain };
 }
 
+/** A shaping task with one of these recorded does not start when the computer is back, so it keeps its own words. */
+const NOT_WAITING_FOR_MACHINE = ['triage_stopped', 'triage_machine_stopped'];
+
+/**
+ * Why a task waits when its computer stopped answering ('asleep'; one that is 'offline' never said hello and changes
+ * nothing), or null when it does not wait for that. Worked out when read, never stored. A ready or shaping task needs a
+ * running loop; started work that waits for its tests or review also goes on in a loop that is stopping.
+ */
+export function awayWhy(t: LoopFields & { stage: string; assignee_owner: number; cause_code: string | null }, now: number): Words | null {
+  if (t.machine_state !== 'asleep' || t.assignee_owner || t.cause_code === 'asleep') return null;
+  const running = t.loop_state === 'running';
+  const waits = t.stage === 'ready' ? running
+    : t.stage === 'triage' ? running && !NOT_WAITING_FOR_MACHINE.includes(t.cause_code ?? '')
+    : (t.stage === 'tests' || t.stage === 'review') && (t.cause_code === 'waiting_tests' || t.cause_code === 'waiting_review') && (running || t.loop_state === 'stopping');
+  return waits ? say('waiting_machine_away', { machineName: t.machine_name ?? undefined, since: t.machine_seen_at === null ? undefined : localTime(t.machine_seen_at, now) }) : null;
+}
+
 const causeOf = (t: TaskRow) => recorded(t.cause_code, t.cause_tech, t.cause_plain);
 const waitOf = (t: TaskRow): Words => causeOf(t) ?? say('waiting_start');
 
@@ -142,7 +162,7 @@ function statusOf(t: TaskRow, now: number, ahead = 0): Words {
   // A ready task of a loop that is not running is not waiting for its turn: the loop is why.
   const waitsForTurn = !causeOf(t) || t.cause_code === 'waiting_start';
   const loop = t.stage === 'ready' ? loopWhy(t) : null;
-  const wait = loop ?? (t.stage === 'ready' && ahead >= 1 && waitsForTurn ? say('waiting_start', { ahead }) : waitOf(t)), lasted = say('status_lasted', { minutes });
+  const wait = awayWhy(t, now) ?? loop ?? (t.stage === 'ready' && ahead >= 1 && waitsForTurn ? say('waiting_start', { ahead }) : waitOf(t)), lasted = say('status_lasted', { minutes });
   return { tech: `${wait.tech} · ${lasted.tech}`, plain: `${wait.plain} ${lasted.plain}` };
 }
 
@@ -187,18 +207,21 @@ function redLines(db: DatabaseSync, now: number, project: string | null = null):
   }));
 }
 
-/** How many tasks are in this wait, with the recorded cause of the one that has waited longest. */
-function waiting(tasks: TaskRow[], stage: BoardStage, phase: string, only: (t: TaskRow) => boolean = () => true): Waiting {
+/** How many tasks are in this wait, with the cause of the one that has waited longest, one whose computer answers first. */
+function waiting(tasks: TaskRow[], now: number, stage: BoardStage, phase: string, only: (t: TaskRow) => boolean = () => true): Waiting {
   const all = tasks.filter((t) => t.stage === stage && t.phase === phase && !t.assignee_owner && only(t)).sort((a, b) => a.phase_since! - b.phase_since!);
-  return { count: all.length, cause: all.length ? waitOf(all[0]) : say('waiting_nothing') };
+  const first = all.find((t) => !awayWhy(t, now)) ?? all[0];
+  return { count: all.length, cause: first ? awayWhy(first, now) ?? waitOf(first) : say('waiting_nothing') };
 }
 
 /** Why nobody is at work. `tasks` has the ready ones in the order they are taken. */
-export function idleWhy(db: DatabaseSync, tasks: TaskRow[], project: string | null = null): Words {
+export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words {
   const states = (db.prepare('SELECT DISTINCT state FROM loops WHERE (? IS NULL OR project_id=?)').all(project, project) as { state: string }[]).map((l) => l.state);
   if (!states.includes('running')) return say(states.includes('stopping') ? 'loop_stopping' : 'idle_no_loop');
-  const next = tasks.find((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
-  return next ? waitOf(next) : say('idle_nothing_ready');
+  const ready = tasks.filter((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
+  // One whose computer answers says more about what happens next than one whose computer is away.
+  const next = ready.find((t) => t.machine_state !== 'asleep') ?? ready[0];
+  return next ? awayWhy(next, now) ?? waitOf(next) : say('idle_nothing_ready');
 }
 
 /**
@@ -208,10 +231,10 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], project: string | nu
 export const atWorkOf = (tasks: TaskRow[]) =>
   tasks.filter((t) => (t.loop_state === 'running' || t.loop_state === 'stopping') && (t.stage === 'building' || t.stage === 'review') && !causeOf(t)).length;
 
-/** The machine of the projects in scope with the most queued test runs, and what its queue says. */
+/** The answering machine of the projects in scope with the most queued test runs, and what its queue says. */
 function testNote(db: DatabaseSync, project: string | null) {
   const machines = db.prepare(`SELECT DISTINCT m.id, m.name, m.test_slots FROM machines m JOIN projects p ON p.machine_id=m.id
-    WHERE (? IS NULL OR p.id=?) ORDER BY m.name, m.id`).all(project, project) as { id: string; name: string; test_slots: number }[];
+    WHERE m.state <> 'asleep' AND (? IS NULL OR p.id=?) ORDER BY m.name, m.id`).all(project, project) as { id: string; name: string; test_slots: number }[];
   let best: { m: (typeof machines)[number]; queued: string[] } | null = null;
   for (const m of machines) {
     const queued = queuedChecks(db, m.id).filter((j) => project === null || j.projectId === project).map((j) => j.projectId);
@@ -226,19 +249,19 @@ function testNote(db: DatabaseSync, project: string | null) {
   });
 }
 
-function figures(db: DatabaseSync, tasks: TaskRow[], project: string | null = null): NowFigures {
+function figures(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): NowFigures {
   const atWork = atWorkOf(tasks);
-  // Loops on one machine share its places.
+  // Loops on one machine share its places. A machine that is away has none to give.
   const { engineers } = db.prepare(`SELECT coalesce(sum(n), 0) AS engineers FROM (SELECT min(sum(l.engineers_max), m.engineer_slots) AS n
-    FROM loops l JOIN projects p ON p.id=l.project_id JOIN machines m ON m.id=p.machine_id WHERE l.state='running' AND (? IS NULL OR l.project_id=?) GROUP BY m.id)`).get(project, project) as { engineers: number };
+    FROM loops l JOIN projects p ON p.id=l.project_id JOIN machines m ON m.id=p.machine_id WHERE l.state='running' AND m.state <> 'asleep' AND (? IS NULL OR l.project_id=?) GROUP BY m.id)`).get(project, project) as { engineers: number };
   const note = testNote(db, project);
   return {
     atWork, engineers, ...(note && { note }),
     // With engineers at work only in loops that are stopping, idleWhy says they are stopping.
-    idle: atWork && db.prepare("SELECT 1 FROM loops WHERE state='running' AND (? IS NULL OR project_id=?)").get(project, project) ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks, project),
-    tests: waiting(tasks, 'tests', 'waiting_tests'),
-    // A ready task whose loop is not running waits for its loop, which its card says; it is not waiting for an engineer.
-    slot: waiting(tasks, 'ready', 'waiting_slot', (t) => loopWhy(t) === null),
+    idle: atWork && db.prepare("SELECT 1 FROM loops WHERE state='running' AND (? IS NULL OR project_id=?)").get(project, project) ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks, now, project),
+    tests: waiting(tasks, now, 'tests', 'waiting_tests'),
+    // A ready task whose loop is not running, or whose computer is away, waits for that, which its card says; not for an engineer.
+    slot: waiting(tasks, now, 'ready', 'waiting_slot', (t) => loopWhy(t) === null && !awayWhy(t, now)),
     mergedToday: tasks.filter((t) => t.stage === 'merged').length,
   };
 }
@@ -300,7 +323,7 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
     const limits = (id: string) => { let l = limitsOf.get(id); if (!l) limitsOf.set(id, l = loopStuckLimits(db, id)); return l; };
     const answer: NowAnswer = {
       projects: (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n,
-      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id), stuckOf(attempts, t, now, limits(t.project_id)))), red: redLines(db, now, project), figures: figures(db, tasks, project), moves: moves(db, project),
+      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id), stuckOf(attempts, t, now, limits(t.project_id)))), red: redLines(db, now, project), figures: figures(db, tasks, now, project), moves: moves(db, project),
     };
     const stopped = stoppedTasks(db, project);
     if (stopped.length) answer.stopped = stopped;

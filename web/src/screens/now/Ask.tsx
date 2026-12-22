@@ -23,7 +23,7 @@ import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Field } from '../../components/Field.tsx';
 
-const TOPICS = ['tasks', 'loops', 'events'] as const;
+const TOPICS = ['tasks', 'loops', 'events', 'machines'] as const;
 /** Titles shown before "and N more", and the titles on a page in E-ink. */
 const SHOWN = 5;
 const SENDING: Words = { tech: 'sending the idea', plain: 'Sending…' };

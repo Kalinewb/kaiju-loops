@@ -533,6 +533,14 @@ const T = {
       return `Running, but its computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. Work goes on when it is back.`;
     },
   },
+  // A task waits for its computer, which stopped answering. tech: since (already formatted).  plain: machineName, since.
+  waiting_machine_away: {
+    tech: (p) => `machine asleep${since(p.since)}`,
+    plain: (p) => {
+      const name = text(p.machineName, '');
+      return `Waits for the computer${name ? ` "${name}"` : ''}, which has not answered${since(p.since)}. Work goes on when it is back.`;
+    },
+  },
   loop_stopping: {
     tech: () => 'stopping · finishing started tasks',
     plain: () => 'Stopping: it finishes the tasks it has already started, and starts nothing new.',
