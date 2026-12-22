@@ -98,16 +98,3 @@ test('a damaged line in a spool file is skipped and the reports after it are sti
   assert.deepEqual(of(w.taken, 'j2'), ['POST j2/events']);
   assert.equal(w.client.pending(), 0);
 });
-
-test('a damaged line in the middle of a flush does not stop the reports after it', async (t) => {
-  const w = world(t);
-  await fill(w);
-  const file = join(w.dir, 'j1.jsonl');
-  const [first, ...rest] = readFileSync(file, 'utf8').split('\n').filter(Boolean);
-  writeFileSync(file, `${[first, 'not a report', ...rest].join('\n')}\n`);
-
-  w.st.answer = () => 200;
-  assert.equal(await w.client.flush(), true);
-  assert.deepEqual(w.taken, ['POST j1/events', 'PUT j1/log', 'POST j1/finish', 'POST j2/events']);
-  assert.equal(w.client.pending(), 0);
-});
