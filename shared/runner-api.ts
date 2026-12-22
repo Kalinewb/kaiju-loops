@@ -217,7 +217,26 @@ export interface PlainPayload {
   max_seconds: number;
   max_usd: number | null;
 }
-export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | StartPayload | PlainPayload | BatchPayload | BisectPayload | DeployPayload;
+/**
+ * A look-around: a person with a schedule reads the main line and answers with a list. It has no task of its own. An AI that
+ * cannot open files is given file text in the prompt by the runner.
+ */
+export interface LookPayload {
+  kind: 'role';
+  role_name: 'look';
+  person_id: string;
+  project: ProjectInfo;
+  prompt: string;
+  schema: object;
+  role: RoleInfo;
+  max_seconds: number;
+  max_usd: number | null;
+  /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
+  instructions?: string;
+  /** The paths changed since the person's last look; empty when there is none to go by. */
+  files: string[];
+}
+export type JobPayload = LookPayload | BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | StartPayload | PlainPayload | BatchPayload | BisectPayload | DeployPayload;
 
 /**
  * Where a provider is and how to get in, for a build, review or role job whose provider needs it. Added when the job is
@@ -225,10 +244,10 @@ export type JobPayload = BuildPayload | ChecksPayload | ReviewPayload | MergePay
  */
 export interface ProviderConnection { base_url?: string; api_key?: string }
 /**
- * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, start, plain, batch, bisect and deploy jobs (the lead, the start questions and the plain-words job have no task).
+ * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, look-around, start, plain, batch, bisect and deploy jobs (the lead, the look-around, the start questions and the plain-words job have no task).
  * Reading `payload.task` stays safe on the default. The runner reads it as ClaimedJob<JobPayload>, since it can be handed any kind.
  */
-export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload | StartPayload | PlainPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
+export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload | LookPayload | StartPayload | PlainPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
 
 // ---------- results ----------
 export interface BuildResult {
@@ -333,7 +352,7 @@ export type FinishRequest = { result: JobResult } | { error: string };
 export interface FinishResponse { ok: true; ignored: boolean }
 
 // ---------- events and log ----------
-export type ModelRunRole = 'build' | 'review' | 'pm' | 'lead';
+export type ModelRunRole = 'build' | 'review' | 'pm' | 'lead' | 'look';
 export interface ModelRunReport {
   role: ModelRunRole;
   provider_kind: string | null; model_id: string | null; effort: string | null;
@@ -553,7 +572,7 @@ export function parseEvent(raw: unknown): Parsed<RunnerEvent> {
       if (!okLimits) return bad(`The usage figures are not in the right shape. Send at most ${MAX_LIMITS_PER_RUN}, each with a window, a percent used and, if known, a reset time.`);
       limits = (list as LimitReport[]).map((l) => ({ window: l.window, used_pct: l.used_pct, ...(l.resets_at !== undefined ? { resets_at: l.resets_at } : {}) }));
     }
-    if (!oneOf(d.role, ['build', 'review', 'pm', 'lead'] as const) || !okTimes || !okUsage || !okText || typeof d.cost_estimated !== 'boolean' || !oneOf(d.state, ['ok', 'error', 'limit', 'timeout', 'budget', 'aborted', 'env_failed'] as const)) return bad('The model run is not in the right shape.');
+    if (!oneOf(d.role, ['build', 'review', 'pm', 'lead', 'look'] as const) || !okTimes || !okUsage || !okText || typeof d.cost_estimated !== 'boolean' || !oneOf(d.state, ['ok', 'error', 'limit', 'timeout', 'budget', 'aborted', 'env_failed'] as const)) return bad('The model run is not in the right shape.');
     return { ok: true, value: { id: raw.id, kind: 'model_run', data: {
       role: d.role, provider_kind: (d.provider_kind as string | null | undefined) ?? null, model_id: (d.model_id as string | null | undefined) ?? null, effort: (d.effort as string | null | undefined) ?? null,
       started_at: d.started_at as number, ended_at: d.ended_at as number, cost_usd: (d.cost_usd as number | null | undefined) ?? null, cost_estimated: d.cost_estimated,
