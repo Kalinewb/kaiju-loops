@@ -2,7 +2,7 @@
 // heartbeats every 15 s, claims jobs, runs them and reports. `node runner/index.ts --join CODE --server URL` joins once,
 // and so does VIBMNGR_JOIN_CODE=CODE in the environment; after that `node runner/index.ts` runs the loop.
 // Once the token file exists, a code left in the environment is ignored; an explicit --join still joins again.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, hostname, platform, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -77,8 +77,15 @@ export function configFromArgs(argv: string[], env: Record<string, string | unde
 
 /** Trades a join code for the machine token and keeps it in the token file (readable by this user only). */
 export async function joinServer(config: RunnerConfig, code: string): Promise<void> {
+  // The code can be used once: make sure the token has somewhere to go before it is sent.
+  const folder = dirname(config.tokenFile);
+  try {
+    mkdirSync(folder, { recursive: true });
+    accessSync(folder, constants.W_OK);
+  } catch {
+    throw new Error(`I cannot write to the runner's folder ${folder}, so the join code has not been used. Choose a folder you may write to with --home DIR or the VIBMNGR_RUNNER_HOME setting, and run the join again.`);
+  }
   const made = await RunnerClient.join(config.server, { code, name: config.name, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), version: RUNNER_VERSION }, config.fetch);
-  mkdirSync(dirname(config.tokenFile), { recursive: true });
   writeFileSync(config.tokenFile, `${made.token}\n`, { mode: 0o600 });
   chmodSync(config.tokenFile, 0o600);
 }
