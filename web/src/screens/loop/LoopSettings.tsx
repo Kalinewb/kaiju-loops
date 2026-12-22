@@ -54,7 +54,7 @@ export function LoopSettings({ project }: { project: string }) {
   // When the week's reset passes, read the meters again so the goal line does not name a reset that has happened.
   useRedrawAt([meters.data?.week?.resetsAt], meters.reload);
 
-  if (!answer) return <LoadState error={settings.error} onRetry={settings.reload} />;
+  if (!answer) return <LoadState what="the settings" error={settings.error} onRetry={settings.reload} />;
 
   // The server's answer is the stored record; a refusal says why and returns false, so the stored value comes back.
   const change = async (what: SettingsChange): Promise<boolean> => {
@@ -74,6 +74,7 @@ export function LoopSettings({ project }: { project: string }) {
   const props = { kind: 'loop' as const, values: answer.values, choices: { presets: answer.choices.presets }, onChange: change };
   return (
     <>
+      {settings.error && <LoadState what="the settings" error={settings.error} onRetry={settings.reload} />}
       {view === 'guided'
         ? <Wizard key={project} {...props} onDone={() => toast('Everything is saved.')} />
         : <SettingsForm key={project} {...props} />}

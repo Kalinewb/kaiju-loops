@@ -133,7 +133,7 @@ export function LoopScreen() {
       <LoopSettings project={project} />
       <MyPresets key={project} project={project} />
       <StageRisk project={project} />
-      {(rules.error || !rows) && <LoadState error={rules.error} onRetry={rules.reload} />}
+      {(rules.error || !rows) && <LoadState what="the rules" error={rules.error} onRetry={rules.reload} />}
       {rows && <Rules rows={rows} onMove={move} onRemove={remove} onAdd={() => setForm('new')} onEdit={setForm} />}
       {rows && people.data && (form === 'new' || editing) && (
         <RuleForm key={form} rule={editing} people={people.data.people} areas={(areas.data?.areas ?? []).map((a) => a.name)}
@@ -141,9 +141,9 @@ export function LoopScreen() {
       )}
       <Approvals project={project} />
       <Checks project={project} />
-      {(areas.error || !areas.data) && <LoadState error={areas.error} onRetry={areas.reload} />}
+      {(areas.error || !areas.data) && <LoadState what="the sensitive areas" error={areas.error} onRetry={areas.reload} />}
       {areas.data && <Areas rows={areas.data.areas} onRemove={removeArea} onAdd={addArea} />}
-      {(people.error || !people.data) && <LoadState error={people.error} onRetry={people.reload} />}
+      {(people.error || !people.data) && <LoadState what="the people" error={people.error} onRetry={people.reload} />}
       {people.data && <People rows={people.data.people} choices={people.data.choices} onChange={change} />}
       {people.data && <AddPerson choices={people.data.choices} onAdd={add} />}
     </Page>

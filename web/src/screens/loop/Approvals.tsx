@@ -30,7 +30,7 @@ export function Approvals({ project }: { project: string }) {
   const queue = useRef<Promise<void>>(Promise.resolve());
   // Nothing is being saved and the stored answer has been read again: the stored answer is the truth once more.
   if (pending.current === 0 && !answer.refreshing) newest.current = null;
-  if (!chosen) return <LoadState error={answer.error} onRetry={answer.reload} />;
+  if (!chosen) return <LoadState what="the approvals" error={answer.error} onRetry={answer.reload} />;
 
   // While a save runs (or its answer is not yet read again) the boxes show the newest list, so a tick shows at once.
   const shown = newest.current ?? chosen;
@@ -60,19 +60,22 @@ export function Approvals({ project }: { project: string }) {
   };
 
   return (
-    <section aria-labelledby={heading} className="box space-y-3 p-4">
-      <h2 id={heading} className="text-lg font-semibold">What waits for your OK</h2>
-      <p className="text-sm text-mut">A change that waits is in Needs you until you say "Merge it".</p>
-      <div className="space-y-1">
-        {APPROVAL_KINDS.map((kind) => (
-          <label key={kind} className="flex min-h-target items-center gap-3">
-            <input type="checkbox" className="size-5" checked={shown.includes(kind)} onChange={(e) => void change(kind, e.target.checked)} />
-            <span>{LABELS[kind]}</span>
-          </label>
-        ))}
-      </div>
-      {saving && <p role="status" className="text-sm text-mut">Saving…</p>}
-      {shown.length === 0 && <p className="text-sm text-mut">Nothing waits for you. Changes merge on their own after their tests and review.</p>}
-    </section>
+    <>
+      {answer.error && <LoadState what="the approvals" error={answer.error} onRetry={answer.reload} />}
+      <section aria-labelledby={heading} className="box space-y-3 p-4">
+        <h2 id={heading} className="text-lg font-semibold">What waits for your OK</h2>
+        <p className="text-sm text-mut">A change that waits is in Needs you until you say "Merge it".</p>
+        <div className="space-y-1">
+          {APPROVAL_KINDS.map((kind) => (
+            <label key={kind} className="flex min-h-target items-center gap-3">
+              <input type="checkbox" className="size-5" checked={shown.includes(kind)} onChange={(e) => void change(kind, e.target.checked)} />
+              <span>{LABELS[kind]}</span>
+            </label>
+          ))}
+        </div>
+        {saving && <p role="status" className="text-sm text-mut">Saving…</p>}
+        {shown.length === 0 && <p className="text-sm text-mut">Nothing waits for you. Changes merge on their own after their tests and review.</p>}
+      </section>
+    </>
   );
 }

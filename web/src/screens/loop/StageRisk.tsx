@@ -56,7 +56,7 @@ export function StageRisk({ project }: { project: string }) {
   const queue = useRef<Promise<void>>(Promise.resolve());
   if (pending.current === 0 && !answer.refreshing) newest.current = null;
 
-  if (!answer.data) return <LoadState error={answer.error} onRetry={answer.reload} />;
+  if (!answer.data) return <LoadState what="the stage" error={answer.error} onRetry={answer.reload} />;
   if (!stored) return null;
   const chosen = newest.current ?? stored;
 
@@ -85,40 +85,43 @@ export function StageRisk({ project }: { project: string }) {
   const cell = (stage: Stage) => cx('border-t border-line p-2 align-top', stage === chosen && 'border-x-2 border-x-acc');
 
   return (
-    <section aria-labelledby={heading} className="box space-y-3 p-4">
-      <h2 id={heading} className="text-lg font-semibold">Stage and risk</h2>
-      <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0">
-        <legend className="p-0 font-medium">{FIELD.label}</legend>
-        <div className="grid gap-3 wide:grid-cols-3">
-          {OPTIONS.map((o) => (
-            <SelectCard key={o.value} name={name} value={String(o.value)} checked={chosen === o.value} title={o.label} onSelect={() => choose(o.value as Stage)}>
-              {o.help}
-            </SelectCard>
-          ))}
-        </div>
-      </fieldset>
-      <table className="w-full border-collapse text-left text-sm">
-        <caption className="sr-only">What each stage means for a change</caption>
-        <thead>
-          <tr>
-            <td className="p-2" />
-            {columns.map((s) => (
-              <th key={s} scope="col" className={cx(cell(s), 'font-semibold')}>
-                {title(s)}
-                {s === chosen && <span className="block font-medium text-acc">Selected</span>}
-              </th>
+    <>
+      {answer.error && <LoadState what="the stage" error={answer.error} onRetry={answer.reload} />}
+      <section aria-labelledby={heading} className="box space-y-3 p-4">
+        <h2 id={heading} className="text-lg font-semibold">Stage and risk</h2>
+        <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0">
+          <legend className="p-0 font-medium">{FIELD.label}</legend>
+          <div className="grid gap-3 wide:grid-cols-3">
+            {OPTIONS.map((o) => (
+              <SelectCard key={o.value} name={name} value={String(o.value)} checked={chosen === o.value} title={o.label} onSelect={() => choose(o.value as Stage)}>
+                {o.help}
+              </SelectCard>
             ))}
-          </tr>
-        </thead>
-        <tbody>
-          {ROWS.map(([label, words]) => (
-            <tr key={label}>
-              <th scope="row" className="border-t border-line p-2 align-top font-medium">{label}</th>
-              {columns.map((s) => <td key={s} className={cell(s)}>{words(s)}</td>)}
+          </div>
+        </fieldset>
+        <table className="w-full border-collapse text-left text-sm">
+          <caption className="sr-only">What each stage means for a change</caption>
+          <thead>
+            <tr>
+              <td className="p-2" />
+              {columns.map((s) => (
+                <th key={s} scope="col" className={cx(cell(s), 'font-semibold')}>
+                  {title(s)}
+                  {s === chosen && <span className="block font-medium text-acc">Selected</span>}
+                </th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
+          </thead>
+          <tbody>
+            {ROWS.map(([label, words]) => (
+              <tr key={label}>
+                <th scope="row" className="border-t border-line p-2 align-top font-medium">{label}</th>
+                {columns.map((s) => <td key={s} className={cell(s)}>{words(s)}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </>
   );
 }

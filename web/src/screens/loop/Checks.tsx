@@ -92,25 +92,28 @@ export function Checks({ project }: { project: string }) {
   const path = `/projects/${encodeURIComponent(project)}/checks`;
   const answer = useResource<Answer>(`/api${path}`, ['loops']);
   const data = answer.data;
-  if (!data) return <LoadState error={answer.error} onRetry={answer.reload} />;
+  if (!data) return <LoadState what="the checks" error={answer.error} onRetry={answer.reload} />;
   const m = minutesOf(data.timeout_s);
 
   return (
-    <section aria-labelledby={heading} className="box space-y-3 p-4">
-      <h2 id={heading} className="text-lg font-semibold">How it is tested</h2>
-      <p>Quick checks on every change: {data.static.length}.</p>
-      <p>Whole-project checks before changes merge together: {data.full.length}.</p>
-      <p>A test run stops after {m === 1 ? '1 minute' : `${m} minutes`}.</p>
-      <p className="text-sm text-mut">Each task's own checks run too.</p>
-      {advanced && (
-        <>
-          <Commands title="Quick checks" rows={data.static} />
-          <Commands title="Whole-project checks" rows={data.full} />
-          {open
-            ? <Form stored={data} path={path} onClose={() => setOpen(false)} onSaved={answer.reload} />
-            : <Button aria-label="Change how it is tested" onClick={() => setOpen(true)}>Change</Button>}
-        </>
-      )}
-    </section>
+    <>
+      {answer.error && <LoadState what="the checks" error={answer.error} onRetry={answer.reload} />}
+      <section aria-labelledby={heading} className="box space-y-3 p-4">
+        <h2 id={heading} className="text-lg font-semibold">How it is tested</h2>
+        <p>Quick checks on every change: {data.static.length}.</p>
+        <p>Whole-project checks before changes merge together: {data.full.length}.</p>
+        <p>A test run stops after {m === 1 ? '1 minute' : `${m} minutes`}.</p>
+        <p className="text-sm text-mut">Each task's own checks run too.</p>
+        {advanced && (
+          <>
+            <Commands title="Quick checks" rows={data.static} />
+            <Commands title="Whole-project checks" rows={data.full} />
+            {open
+              ? <Form stored={data} path={path} onClose={() => setOpen(false)} onSaved={answer.reload} />
+              : <Button aria-label="Change how it is tested" onClick={() => setOpen(true)}>Change</Button>}
+          </>
+        )}
+      </section>
+    </>
   );
 }
