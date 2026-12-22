@@ -38,8 +38,8 @@ test('the split line names the parts the dropped task was split into', () => {
 
 test('the line about a stronger model is on a task that failed twice before its open attempt', () => {
   const db = filled();
-  const events = all<Event>(db, "SELECT * FROM events WHERE kind='escalated'");
-  assert.equal(events.length, 1);
+  const events = all<Event & { kind: string }>(db, "SELECT * FROM events WHERE text_code='assign_escalated'");
+  assert.deepEqual(events.map((e) => e.kind), ['escalated']);
   const [e] = events;
   const attempts = all<{ outcome: string | null; counted: number; ended_at: number | null; tier: string }>(db, 'SELECT * FROM attempts WHERE task_id=? ORDER BY n', e.task_id);
   const failed = attempts.filter((a) => a.outcome === 'checks_failed' && a.counted === 1 && a.ended_at !== null && a.ended_at < e.at);

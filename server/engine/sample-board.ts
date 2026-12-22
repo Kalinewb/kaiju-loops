@@ -202,8 +202,6 @@ function play(db: DatabaseSync, project: Project, task: Made, machine: { id: str
       // A history that does not fit the engine's rules is a mistake here: nothing is written.
       if (!applyEvent(ctx, new Outbox(), id, next)) throw new Error(`sample history of ${id}: ${step} does not fit`);
     }
-    // The line about a stronger model is one the sample talk writes (sample-talk.ts), so the feed has it once.
-    db.prepare("DELETE FROM events WHERE task_id=? AND kind='escalated'").run(id);
     // No machine may be handed work of a made-up task, and there is nothing to undo about a history.
     db.prepare('DELETE FROM jobs WHERE task_id=?').run(id);
     db.prepare("DELETE FROM changes WHERE table_name='tasks' AND row_id=?").run(id);
