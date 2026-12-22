@@ -1,7 +1,9 @@
 // The loop settings routes (the 'loop' kind of shared/setup-schema.ts): read and change a loop's preset, goal, finish
 // date, share of the week and pace. Built like server/routes/projects.ts: a change is checked with the schema, writes one
 // undo line and tells the open screens; sending what is stored changes nothing and leaves no line. Undo puts back
-// these ten columns only, never the loop's state or its reason, so undoing after a Stop does not start the loop again.
+// these ten columns, never the loop's state or its reason, so undoing after a Stop does not start the loop again.
+// Choosing another preset also changes a finished project's people (server/engine/team.ts). That is still one line:
+// its `team` holds each touched person before and after, so the same Undo takes the people back with the settings.
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import { SETUP, isShown, validateChange } from '../../shared/setup-schema.ts';
@@ -11,9 +13,11 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { swapTeam } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
+import { personUndo } from './people.ts';
 
 export interface LoopSettingsValues {
   preset_id: string | null; goal: string; finish_by: number | null; week_share: number;
@@ -53,6 +57,21 @@ function readSettings(db: DatabaseSync, project: string): Row | null {
   return row ? { ...row } : null;
 }
 
+/** People by id, each as their whole stored row, or null when the person is not there. */
+type Team = Record<string, Row | null>;
+
+const readTeam = (db: DatabaseSync, ids: string[]): Team => Object.fromEntries(ids.map((id) => [id, personUndo.read(db, id)]));
+
+const wholeTeam = (db: DatabaseSync, project: string): Team =>
+  readTeam(db, (db.prepare('SELECT id FROM people WHERE project_id=? ORDER BY sort, rowid').all(project) as { id: string }[]).map((p) => p.id));
+
+/** What Undo compares with a recorded line: the settings, and the same people when the line has people. */
+function readRecorded(db: DatabaseSync, project: string, recorded?: Row | null): Row | null {
+  const row = readSettings(db, project);
+  if (!row || !recorded?.team) return row;
+  return { ...row, team: readTeam(db, Object.keys(recorded.team as Team)) };
+}
+
 function writeSettings(db: DatabaseSync, project: string, row: Row | null): void {
   if (row === null) return; // the loop itself is not made or removed here
   if (row.preset_id !== null && row.preset_id !== undefined && !db.prepare('SELECT 1 FROM presets WHERE id=?').get(row.preset_id as string)) {
@@ -62,8 +81,10 @@ function writeSettings(db: DatabaseSync, project: string, row: Row | null): void
     db.prepare(`UPDATE loops SET ${FIELDS.map((f) => `${f}=?`).join(', ')} WHERE project_id=?`)
       .run(...FIELDS.map((f) => row[f] as SQLInputValue), project);
   } catch { throw refusal(409, 'restore_team_gone'); }
+  // Undo runs in one transaction, so a person who cannot be taken away leaves the settings as they were too.
+  for (const [id, person] of Object.entries((row.team ?? {}) as Team)) personUndo.write(db, id, person);
 }
-registerUndoable(UNDO_TABLE, { topic: 'loops', read: readSettings, write: writeSettings });
+registerUndoable(UNDO_TABLE, { topic: 'loops', read: readRecorded, write: writeSettings });
 
 function find(db: DatabaseSync, project: string): Row {
   const row = readSettings(db, project);
@@ -98,10 +119,26 @@ export function loopSettingsRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db'
         }
       }
       if (keys.length) db.prepare(`UPDATE loops SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE project_id=?`).run(...keys.map((k) => given[k] as SQLInputValue), project);
+      const teamBefore: Team = {};
+      const teamAfter: Team = {};
+      if (Object.hasOwn(given, 'preset_id') && given.preset_id !== before.preset_id) {
+        const was = wholeTeam(db, project);
+        swapTeam(db, project, before.preset_id as string | null, given.preset_id as string | null, !Object.hasOwn(given, 'engineers_max'));
+        for (const [id, person] of Object.entries(wholeTeam(db, project))) {
+          if (JSON.stringify(person) === JSON.stringify(was[id] ?? null)) continue;
+          teamBefore[id] = was[id] ?? null;
+          teamAfter[id] = person;
+        }
+      }
       const after = find(db, project);
       // Sending what is already stored changes nothing, so it leaves no line to undo.
       if (JSON.stringify(before) === JSON.stringify(after)) return null;
-      return record(db, { actor: c.get('actor'), via: c.get('via'), table: UNDO_TABLE, rowId: project, before, after });
+      const touched = Object.keys(teamAfter).length > 0;
+      return record(db, {
+        actor: c.get('actor'), via: c.get('via'), table: UNDO_TABLE, rowId: project,
+        before: touched ? { ...before, team: teamBefore } : before,
+        after: touched ? { ...after, team: teamAfter } : after,
+      });
     });
     if (changeId) {
       ctx.publish({ topic: 'loops' });

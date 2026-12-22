@@ -5,7 +5,7 @@ import type { Context, Hono } from 'hono';
 import { defaultsOf, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, Problem, SettingsChange } from '../../shared/setup-schema.ts';
 import { record, registerUndoable } from '../changes.ts';
-import type { Row } from '../changes.ts';
+import type { Row, Undoable } from '../changes.ts';
 import { transaction } from '../db.ts';
 import { readSampleMarker } from '../engine/sample-projects.ts';
 import { insertPerson } from '../engine/team.ts';
@@ -45,7 +45,8 @@ const inUse = (db: DatabaseSync, id: string): boolean =>
   || !!db.prepare('SELECT 1 FROM attempts WHERE person_id=?').get(id)
   || !!db.prepare('SELECT 1 FROM model_runs WHERE person_id=?').get(id);
 
-registerUndoable('people', {
+/** How Undo reads and writes one person. A preset change (server/routes/loop-settings.ts) takes its people back with it too. */
+export const personUndo: Undoable = {
   topic: 'loops',
   read: readPerson,
   write(db, id, row) {
@@ -60,7 +61,8 @@ registerUndoable('people', {
       else db.prepare(`INSERT INTO people (id, ${COLUMNS.join(', ')}) VALUES (?,${COLUMNS.map(() => '?').join(',')})`).run(id, ...values);
     } catch { throw refusal(409, 'restore_need_gone'); }
   },
-});
+};
+registerUndoable('people', personUndo);
 
 /** The providers a person of this project can be given. No machine can run a sample provider, so only sample projects offer it. */
 function providersOf(db: DatabaseSync, project: string): Option[] {

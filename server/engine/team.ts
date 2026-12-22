@@ -1,5 +1,6 @@
 // The people of a preset (docs/UX.md, "Presets carry the complexity"): a project gets its team when its setup is
-// finished. `addPersonFromTemplate` is the one function that adds a person from a ready-made job.
+// finished, and choosing another preset afterwards changes the team (`swapTeam`). Nobody is deleted: a job the new preset
+// does not have rests. `addPersonFromTemplate` is the one function that adds a person from a ready-made job.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { BUILTIN_PRESETS, PERSON_TEMPLATES, personFromTemplate } from '../../shared/presets.ts';
@@ -59,6 +60,64 @@ function membersOf(db: DatabaseSync, presetId: string): TeamMember[] {
   const row = db.prepare('SELECT people FROM presets WHERE id=?').get(presetId) as { people: string } | undefined;
   if (row) return JSON.parse(row.people) as TeamMember[];
   return [...(BUILTIN_PRESETS.find((p) => p.id === presetId)?.people ?? [])];
+}
+
+/** The known people of a preset, in its order. None for no preset, or for a people list that is empty or cannot be read. */
+function knownMembersOf(db: DatabaseSync, presetId: string | null): TeamMember[] {
+  if (presetId === null) return [];
+  try {
+    const list: unknown = membersOf(db, presetId);
+    return Array.isArray(list)
+      ? (list as (TeamMember | null)[]).filter((m): m is TeamMember => !!m && Object.hasOwn(PERSON_TEMPLATES, m.template) && Number.isInteger(m.count) && m.count >= 1)
+      : [];
+  } catch { return []; }
+}
+
+/** How many of each job a preset has, in the preset's order. */
+function countsOf(members: TeamMember[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const m of members) counts.set(m.template, (counts.get(m.template) ?? 0) + m.count);
+  return counts;
+}
+
+const engineersWorking = (db: DatabaseSync, projectId: string): number =>
+  (db.prepare("SELECT coalesce(sum(count), 0) AS n FROM people WHERE project_id=? AND template='engineer' AND working=1").get(projectId) as { n: number }).n;
+
+/**
+ * Changes a finished project's team from one preset's to another's. A job of the new preset that nobody has is added; one
+ * that somebody has is kept with everything the owner changed (when none of them works, the first works again, and a
+ * single person whose count is still the old preset's gets the new count). A job only the old preset has rests. Everybody
+ * else is left alone. A project still being set up, and a preset without people, change nobody.
+ *
+ * With `followTeam`, the loop's "Engineers at most" moves with the team when it was the number of working engineers
+ * before and the new team has engineers; any other number is the owner's and is kept.
+ */
+export function swapTeam(db: DatabaseSync, projectId: string, fromPresetId: string | null, toPresetId: string | null, followTeam: boolean): void {
+  if (!db.prepare("SELECT 1 FROM projects WHERE id=? AND setup_state='ready'").get(projectId)) return;
+  const members = knownMembersOf(db, toPresetId);
+  if (!members.length) return;
+  const was = countsOf(knownMembersOf(db, fromPresetId));
+  const will = countsOf(members);
+  const engineersBefore = engineersWorking(db, projectId);
+  const people = db.prepare('SELECT id, template, working, count FROM people WHERE project_id=? ORDER BY sort, rowid')
+    .all(projectId) as { id: string; template: string; working: number; count: number }[];
+
+  for (const [template, count] of will) {
+    const have = people.filter((p) => p.template === template);
+    if (!have.length) {
+      for (const m of members) if (m.template === template) addPersonFromTemplate(db, projectId, template, m.count);
+      continue;
+    }
+    if (!have.some((p) => p.working === 1)) db.prepare('UPDATE people SET working=1 WHERE id=?').run(have[0].id);
+    if (have.length === 1 && have[0].count === was.get(template)) db.prepare('UPDATE people SET count=? WHERE id=?').run(count, have[0].id);
+  }
+  for (const p of people) if (was.has(p.template) && !will.has(p.template)) db.prepare('UPDATE people SET working=0 WHERE id=?').run(p.id);
+
+  const engineers = engineersWorking(db, projectId);
+  if (followTeam && engineers > 0) {
+    db.prepare('UPDATE loops SET engineers_max=? WHERE project_id=? AND engineers_max=?')
+      .run(Math.min(engineers, TEAM_MAX), projectId, Math.min(engineersBefore, TEAM_MAX));
+  }
 }
 
 /** Adds the people of a preset to a project, in the preset's order. Returns how many rows were added. */
