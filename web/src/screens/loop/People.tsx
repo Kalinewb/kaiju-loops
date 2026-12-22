@@ -12,7 +12,10 @@ import { SettingsForm } from '../../setup/SettingsForm.tsx';
 function modelLine(providerId: string | null | undefined, tier: string, choices?: Choices): string {
   const word = wordOf('model_tier', tier);
   const provider = providerId ? choices?.providers?.find((o) => o.value === providerId) : undefined;
-  return provider ? `${provider.label} · ${word}` : word;
+  if (provider) return `${provider.label} · ${word}`;
+  // A provider that is set but no longer listed: say so, never show its id.
+  if (providerId && Array.isArray(choices?.providers)) return `${word} · ${PROVIDER_REMOVED}`;
+  return word;
 }
 
 /** One person as GET /api/projects/:project/people gives them. */
@@ -24,6 +27,7 @@ export interface PersonRow {
 }
 
 export const NOBODY = 'Nobody is in this loop yet.';
+export const PROVIDER_REMOVED = 'its AI provider was removed. Press Change to pick another.';
 export const RESTING_NOTE = 'Resting. Nothing is lost; turn Working on to bring them back.';
 
 const FIELDS = SETUP.person.fields;
