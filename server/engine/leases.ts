@@ -2,6 +2,7 @@
 // `lost`, which does not count against the task, and the task waits as "asleep" with the cause in both wordings.
 // A machine with no job holds no lease, so the sweep also shows as asleep any ready or running machine that has sent no
 // heartbeat for a whole lease. Its next heartbeat makes it ready again. Sample machines have no one to send one.
+// A lost start talk job also tells the open screens to read the talk again ('loops'), so they show that it failed.
 import type { EngineContext } from './context.ts';
 import { applyEvent, inTransaction } from './apply.ts';
 import { endLostBatches } from './batch-job.ts';
@@ -19,6 +20,7 @@ export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow
     const { db } = ctx;
     const lost = expireJobs(db, at);
     for (const job of lost) {
+      if (job.kind === 'role' && (JSON.parse(job.payload) as { role_name?: string }).role_name === 'start') ob.add('loops');
       const machine = job.machine_id ? db.prepare('SELECT id, name, last_seen_at FROM machines WHERE id=?').get(job.machine_id) as { id: string; name: string; last_seen_at: number | null } | undefined : undefined;
       if (machine) {
         db.prepare("UPDATE machines SET state='asleep' WHERE id=? AND state <> 'offline'").run(machine.id);
