@@ -17,10 +17,16 @@ export interface ProviderHold extends Hold { provider: string | null }
 
 
 /** A reset time that had already passed when the limit was hit says nothing, so it counts as none given. */
-function limitHold(endedAt: number, resetsAt: number | null, window: string | null): Hold {
+export function limitHold(endedAt: number, resetsAt: number | null, window: string | null): Hold {
   const given = resetsAt !== null && resetsAt > endedAt;
   const params = { window: window ?? undefined, until: given ? timeOfDay(resetsAt) : undefined };
   return { until: given ? resetsAt : endedAt + LIMIT_FALLBACK_MS, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params } } };
+}
+
+/** The wait after something on the machine failed: rest for RETRY_AFTER_MS from when it ended. */
+export function retryHold(endedAt: number): Hold {
+  const until = endedAt + RETRY_AFTER_MS;
+  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(until) } } } };
 }
 
 const later = <T extends Hold>(a: T | undefined, b: T | undefined): T | undefined => (a && b ? (b.until > a.until ? b : a) : a ?? b);
@@ -51,8 +57,7 @@ function attemptHold(db: DatabaseSync, taskId: string): Hold | undefined {
   if (!a || a.ended_at === null) return undefined;
   if (a.outcome === 'limit') return limitHold(a.ended_at, a.resets_at, a.window);
   if (a.outcome !== 'env_failed') return undefined;
-  const until = a.ended_at + RETRY_AFTER_MS;
-  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(until) } } } };
+  return retryHold(a.ended_at);
 }
 
 /** Why a ready task may not be claimed at `now`: its own last attempt, or its provider's limit, whichever lasts longer. */

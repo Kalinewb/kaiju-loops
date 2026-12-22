@@ -16,14 +16,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP, attemptsQuestion } from '../../shared/flow.ts';
 import type { Cause, PhaseSpec } from '../../shared/flow.ts';
 import type { RoleJobResult, RolePayload } from '../../shared/runner-api.ts';
-import { timeOfDay } from '../../shared/time-of-day.ts';
 import { words } from '../../shared/words.ts';
 import type { WordParams } from '../../shared/words.ts';
 import { record } from '../changes.ts';
 import { eventRow, getTask, setPhase, writeQuestion } from './apply.ts';
 import type { TaskRow } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { LIMIT_FALLBACK_MS, RETRY_AFTER_MS } from './hold.ts';
+import { limitHold, retryHold } from './hold.ts';
 import type { Hold } from './hold.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import { latestEndedJob, machineFailedInRow as sharedMachineFailedInRow, openJobs } from './machine-failed.ts';
@@ -69,8 +68,8 @@ export function splitMachineFailedInRow(db: DatabaseSync, taskId: string): numbe
 export function splitHold(db: DatabaseSync, task: { id: string }, now: number): Hold | undefined {
   const last = latestEndedJob(db, task.id, SPLIT_JOBS);
   if (!last || last.ended_at === null || !(last.state === 'failed' || (last.state === 'done' && last.outcome === 'env_failed'))) return undefined;
-  const until = last.ended_at + RETRY_AFTER_MS;
-  return until > now ? { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(until) } } } } : undefined;
+  const hold = retryHold(last.ended_at);
+  return hold.until > now ? hold : undefined;
 }
 
 /** The oldest task of the project that waits for a split and may be given to the product manager now. */
@@ -172,11 +171,9 @@ export function finishSplit(ctx: EngineContext, ob: Outbox, job: JobRow, done: D
 /** The wait after a split job that could not run: the limit's own (until its reset, or a quarter of an hour), or a short rest. */
 function waitAfter(result: RoleJobResult | undefined, ended: number): PhaseSpec {
   if (result?.outcome === 'limit') {
-    const given = result.limit?.resets_at !== undefined && result.limit.resets_at > ended;
-    const until = given ? result.limit!.resets_at! : ended + LIMIT_FALLBACK_MS;
-    return { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: result.limit?.window, until: given ? timeOfDay(until) : undefined } } };
+    return limitHold(ended, result.limit?.resets_at ?? null, result.limit?.window ?? null).phase;
   }
-  return { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(ended + RETRY_AFTER_MS) } } };
+  return retryHold(ended).phase;
 }
 
 /** The failure of the task's latest counted attempt, in the engine's own technical words. */

@@ -11,13 +11,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { PhaseSpec } from '../../shared/flow.ts';
-import { timeOfDay } from '../../shared/time-of-day.ts';
 import type { RoleInfo, RoleJobResult, RolePayload, Tier, Effort } from '../../shared/runner-api.ts';
 import { record } from '../changes.ts';
 import { getTask, setPhase } from './apply.ts';
 import type { TaskRow } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { LIMIT_FALLBACK_MS, RETRY_AFTER_MS } from './hold.ts';
+import { limitHold, retryHold } from './hold.ts';
 import type { Hold } from './hold.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import { latestEndedJob, machineFailedInRow as sharedMachineFailedInRow, openJobs } from './machine-failed.ts';
@@ -97,13 +96,11 @@ export function triageHold(db: DatabaseSync, task: { id: string; project_id: str
     WHERE project_id=? AND ${TRIAGE_JOBS} AND state='done' AND json_extract(result,'$.outcome')='limit' ORDER BY ended_at DESC, rowid DESC LIMIT 5`)
     .all(task.project_id) as { ended_at: number; resets_at: number | null; window: string | null }[];
   for (const l of limits) {
-    const given = l.resets_at !== null && l.resets_at > l.ended_at;
-    later({ until: given ? l.resets_at! : l.ended_at + LIMIT_FALLBACK_MS, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params: { window: l.window ?? undefined, until: given ? timeOfDay(l.resets_at!) : undefined } } } });
+    later(limitHold(l.ended_at, l.resets_at, l.window));
   }
   const last = latestEndedJob(db, task.id, TRIAGE_JOBS);
   if (last && last.ended_at !== null && (last.state === 'failed' || (last.state === 'done' && last.outcome === 'env_failed'))) {
-    const until = last.ended_at + RETRY_AFTER_MS;
-    later({ until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(until) } } } });
+    later(retryHold(last.ended_at));
   }
   return hold;
 }
