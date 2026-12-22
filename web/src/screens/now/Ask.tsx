@@ -64,9 +64,8 @@ function Answer({ answer }: { answer: AskAnswer }) {
 }
 
 /** The answer to one question, read while it is open on the topics that change it. A failed read shows its reason and touches nothing else. */
-function Panel({ q, since, onClose }: { q: AskQuestion; since: number; onClose: () => void }) {
+function Panel({ q, since, scope, onClose }: { q: AskQuestion; since: number; scope: string; onClose: () => void }) {
   // The top bar's choice goes along, so the answer covers the same projects as the board beside it.
-  const [scope] = useScope();
   const project = scope === ALL_PROJECTS ? '' : `&project=${encodeURIComponent(scope)}`;
   const { data, error, reload } = useResource<AskAnswer>(`/api/ask?q=${q}&since=${since}${project}`, TOPICS);
   return (
@@ -81,6 +80,8 @@ function Panel({ q, since, onClose }: { q: AskQuestion; since: number; onClose: 
 
 export function Ask({ since }: { since: number }) {
   const heading = useId();
+  // The top bar's choice: questions ask about it and an idea goes to it.
+  const [scope] = useScope();
   const [shown, setShown] = useState<AskQuestion | null>(null);
   const [text, setText] = useState('');
   // What the input holds right now, for the code that runs when an answer arrives long after the press.
@@ -105,7 +106,7 @@ export function Ask({ since }: { since: number }) {
     if (!sent) return;
     setProblem('');
     try {
-      const { changeId } = await api.sendIdea({ text: sent });
+      const { changeId } = await api.sendIdea(scope === ALL_PROJECTS ? { text: sent } : { text: sent, project: scope });
       // Only what was sent is cleared away: other words in the input were not sent, so they stay and nothing says "Saved".
       if (typed.current !== idea) return;
       write(''); setAsked(false); setNote(''); setShown(null); setSaved(true); setBack('');
@@ -159,7 +160,7 @@ export function Ask({ since }: { since: number }) {
         <p aria-live="polite" aria-atomic="true" className="min-w-0 [overflow-wrap:anywhere]">{back && <>Your idea: {back}</>}</p>
         {back && <Button onClick={() => { write(typed.current.trim() ? `${typed.current} ${back}` : back); setBack(''); input.current?.focus(); }}>Put it back</Button>}
       </div>
-      {shown && <Panel q={shown} since={since} onClose={close(shown)} />}
+      {shown && <Panel q={shown} since={since} scope={scope} onClose={close(shown)} />}
     </section>
   );
 }

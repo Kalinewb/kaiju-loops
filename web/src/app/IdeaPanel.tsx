@@ -7,18 +7,36 @@ import { SidePanel } from '../components/SidePanel.tsx';
 import type { FeedbackChoices } from '../../../shared/feedback.ts';
 import { ApiError, api } from '../lib/api.ts';
 import { useResource } from '../lib/resource.ts';
+import { ALL_PROJECTS, useProjectChoices, useScope } from '../lib/scope.ts';
 import { offerUndo, undoChange } from '../lib/undo.ts';
 import { useOnce } from '../lib/ui.ts';
 
 export const NOT_BUILT = 'This is not built yet.';
 export const IDEA_SAVED = 'Saved. The product manager is shaping it: it gets a size, a risk level and its checks, then joins the queue.';
 
-/** What the Idea and Feedback panels choose from. Not readable (a server that does not offer it yet): the panels offer what they always did. */
+/** What the Idea and Feedback panels choose from. When it cannot be read, each panel says so and offers 'Try again'; an idea can still be sent, to the project the select shows. */
 export const CHOICES_URL = '/api/feedback/choices';
 
 export function IdeaPanel({ onClose }: { onClose: () => void }) {
-  const { data: choices } = useResource<FeedbackChoices>(CHOICES_URL, ['plan']);
-  const [text, setText] = useState(''); const [project, setProject] = useState('all');
+  const { data: choices, error, refreshing, reload } = useResource<FeedbackChoices>(CHOICES_URL, ['plan']);
+  // The select starts on the top bar's choice and follows it until the person picks one here (Jakob's Law). A project
+  // the panel's list does not hold is offered by the name the top bar knows; one nobody can name shows "All projects".
+  // What is sent is always what the select shows.
+  const [scope] = useScope();
+  const { projects: named } = useProjectChoices();
+  const [picked, setPicked] = useState<string | null>(null);
+  const listed = choices?.projects ?? [];
+  const offered = [...listed, ...named.filter((p) => (p.id === scope || p.id === picked) && !listed.some((l) => l.id === p.id))];
+  const wanted = picked ?? scope;
+  const project = offered.some((p) => p.id === wanted) ? wanted : ALL_PROJECTS;
+  const select = useRef<HTMLSelectElement>(null);
+  // A read after a failure keeps the failure and its button on screen, so the keyboard keeps its place when the list is
+  // read again by itself. Only a press of "Try again" shows the loading line, and the button leaves: focus moves first.
+  const [retrying, setRetrying] = useState(false);
+  useEffect(() => { if (!refreshing) setRetrying(false); }, [refreshing]);
+  const loading = !choices && (!error || retrying);
+  const retry = () => { select.current?.focus(); setRetrying(true); reload(); };
+  const [text, setText] = useState('');
   const [problem, setProblem] = useState(''); const [saved, setSaved] = useState(false);
   const [busy, once] = useOnce();
   const area = useRef<HTMLTextAreaElement>(null);
@@ -26,7 +44,7 @@ export function IdeaPanel({ onClose }: { onClose: () => void }) {
   const send = () => once(async () => {
     setProblem('');
     try {
-      const { changeId } = await api.sendIdea({ text: text.trim(), project: project === 'all' ? undefined : project });
+      const { changeId } = await api.sendIdea({ text: text.trim(), project: project === ALL_PROJECTS ? undefined : project });
       setSaved(true);
       // Undo takes the idea back and puts the form back with what was written, to change or send again.
       if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); setSaved(false); }, 'Idea taken back.');
@@ -47,10 +65,19 @@ export function IdeaPanel({ onClose }: { onClose: () => void }) {
           </Field>
           <Field label="Project">
             {(c) => (
-              <select {...c} value={project} onChange={(e) => setProject(e.target.value)}>
-                <option value="all">All projects</option>
-                {choices?.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
+              <>
+                <select {...c} ref={select} value={project} onChange={(e) => setPicked(e.target.value)}>
+                  <option value={ALL_PROJECTS}>All projects</option>
+                  {offered.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+                {loading && <p role="status" className="text-sm text-mut">Loading the projects</p>}
+                {!choices && !loading && (
+                  <div className="space-y-1">
+                    <p role="alert" className="text-sm text-mut">The list of projects could not be read.</p>
+                    <Button variant="plain" onClick={retry}>Try again</Button>
+                  </div>
+                )}
+              </>
             )}
           </Field>
           <Button type="submit" variant="filled" disabled={busy || !text.trim()}>{busy ? 'Adding…' : 'Add'}</Button>
