@@ -24,6 +24,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   2: '89fd9ff35d5bff5f71cd4d025955f2abe39dca21fff7d3f44d60c04128256c82',
   3: '128b52ebeba2877e58a0b8eeeba1eba915234b5b1512cda9095ebdd1fa614654',
   4: 'c60137907c321ba384eedaf62cc02ddf7b67f142540ab6fad8913470502a30eb',
+  5: '933b3d498c24309aa920c62f8c17b1f9e92fa208b72b9a19ff9fabe15af28b18',
 };
 
 interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
@@ -119,12 +120,50 @@ const UPGRADES: Record<number, UpgradeCase> = {
       assert.equal(one("SELECT approvals FROM projects WHERE id='p1'").approvals, '[]');
     },
   },
+  // Version 4: a loop with every column set away from its default. Version 5 rebuilds the loops table to widen the goal
+  // list, so the row must come through with every value, the four pace modes must be storable, and a made-up goal must
+  // still be refused.
+  4: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO presets (id, name, line, builtin) VALUES ('pre1', 'Small team', 'A small team', 1);
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000);
+        INSERT INTO loops (project_id, state, preset_id, goal, finish_by, week_share, engineers_max, batch_merges, batch_age_s, max_attempts,
+                           state_reason_code, state_reason_tech, state_reason_plain, state_reason_plain_by)
+          VALUES ('p1', 'running', 'pre1', 'fast', 9000, 75, 3, 7, 100, 4,
+                  'started', 'started by the owner', 'You started it.', 'template');
+      `);
+    },
+    check(db) {
+      const one = (sql: string) => ({ ...db.prepare(sql).get() as Record<string, unknown> });
+      assert.deepEqual(one("SELECT * FROM loops WHERE project_id='p1'"), {
+        project_id: 'p1', state: 'running', preset_id: 'pre1', goal: 'fast', finish_by: 9000, week_share: 75, engineers_max: 3,
+        batch_merges: 7, batch_age_s: 100, max_attempts: 4,
+        state_reason_code: 'started', state_reason_tech: 'started by the owner', state_reason_plain: 'You started it.', state_reason_plain_by: 'template',
+      });
+      // Version 5: the four pace modes can be stored, and any other word is still refused.
+      for (const goal of ['five_hour', 'week', 'half', 'full', 'steady', 'fast']) {
+        db.prepare("UPDATE loops SET goal = ? WHERE project_id='p1'").run(goal);
+        assert.equal(one("SELECT goal FROM loops WHERE project_id='p1'").goal, goal);
+      }
+      assert.throws(() => db.exec("UPDATE loops SET goal = 'turbo' WHERE project_id='p1'"), /CHECK constraint failed/);
+      // A loop made with nothing but its project still gets the old defaults, and the references still hold.
+      db.exec("INSERT INTO projects (id, key, name, created_at) VALUES ('p2', 'M', 'Other', 2000)");
+      db.exec("INSERT INTO loops (project_id) VALUES ('p2')");
+      assert.deepEqual(one("SELECT state, goal, week_share, engineers_max FROM loops WHERE project_id='p2'"),
+        { state: 'setting_up', goal: 'steady', week_share: 50, engineers_max: 2 });
+      assert.throws(() => db.exec("INSERT INTO loops (project_id) VALUES ('nobody')"), /FOREIGN KEY constraint failed/);
+      db.exec("DELETE FROM projects WHERE id='p2'");
+      assert.equal(db.prepare("SELECT count(*) AS n FROM loops WHERE project_id='p2'").get()!.n, 0);
+    },
+  },
 };
 
 const versions = Array.from({ length: LATEST_VERSION }, (_, i) => i + 1);
 const fresh = () => new DatabaseSync(':memory:');
 
-test('the migrations are numbered one, two, three, four in order', () => {
+test('the migrations are numbered one, two, three, four, five in order', () => {
   assert.deepEqual(MIGRATIONS.map((m) => m.version), versions);
 });
 

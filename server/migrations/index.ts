@@ -3,6 +3,7 @@ import * as first from './001-first.ts';
 import * as guardPaths from './002-guard-paths.ts';
 import * as jobKindBisect from './003-job-kind-bisect.ts';
 import * as approvals from './004-approvals.ts';
+import * as paceModes from './005-pace-modes.ts';
 
 export interface Migration { version: number; name: string; up: (db: DatabaseSync) => void }
 
@@ -16,6 +17,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 2, name: 'guard-paths', up: guardPaths.up },
   { version: 3, name: 'job-kind-bisect', up: jobKindBisect.up },
   { version: 4, name: 'approvals', up: approvals.up },
+  { version: 5, name: 'pace-modes', up: paceModes.up },
 ];
 
 export const LATEST_VERSION: number = MIGRATIONS.length;
