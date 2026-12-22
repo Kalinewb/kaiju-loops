@@ -972,6 +972,28 @@ const T = {
     tech: (p) => `goals answer refused: ${text(p.detail, 'no reason given')}`,
     plain: () => 'The product manager looked at your goals, but the answer could not be used, so no task was added.',
   },
+  // ---------- what scheduled people report (server/engine/roles/findings.ts) ----------
+  // tech: n, left_out, detail.  plain: who (the person's name), n. Nothing the model wrote is repeated.
+  findings_tasks: {
+    tech: (p) => `findings answer: ${count(p.n) ?? 0} task(s) made, ${count(p.left_out) ?? 0} left out`,
+    plain: (p) => `${who(p.who, 'A team member')} had a look and added ${count(p.n) === undefined ? 'new tasks' : plural(count(p.n)!, 'new task', 'new tasks')}.`,
+  },
+  findings_ideas: {
+    tech: (p) => `findings answer: ${count(p.n) ?? 0} idea(s) made, ${count(p.left_out) ?? 0} left out`,
+    plain: (p) => `${who(p.who, 'A team member')} had a look and added ${count(p.n) === undefined ? 'new ideas' : plural(count(p.n)!, 'new idea', 'new ideas')}.`,
+  },
+  findings_none: {
+    tech: (p) => `findings answer: nothing made, ${count(p.left_out) ?? 0} left out`,
+    plain: (p) => `${who(p.who, 'A team member')} had a look and found nothing new to report.`,
+  },
+  findings_refused: {
+    tech: (p) => `findings answer refused: ${text(p.detail, 'no reason given')}`,
+    plain: (p) => `${who(p.who, 'A team member')} had a look, but the answer could not be used, so nothing was added.`,
+  },
+  findings_work_started: {
+    tech: () => 'undo refused: the task made from a finding has dependencies, jobs or history, so removing it would lose work',
+    plain: () => 'Work has already started on this task, so it was left as it is. Nothing was changed.',
+  },
 } satisfies Record<string, Template>;
 
 export type WordCode = keyof typeof T;
@@ -1094,3 +1116,6 @@ export const PRESET_REFUSAL_CODES = ['preset_name_taken', 'preset_nobody', 'pres
 
 /** The three things an answer about the goals can come to. */
 export const GOALS_CODES = ['pm_goals_made', 'pm_goals_none', 'pm_goals_refused'] as const satisfies readonly WordCode[];
+
+/** What an answer of a scheduled person can come to, and why its Undo can be refused. */
+export const FINDINGS_CODES = ['findings_tasks', 'findings_ideas', 'findings_none', 'findings_refused', 'findings_work_started'] as const satisfies readonly WordCode[];
