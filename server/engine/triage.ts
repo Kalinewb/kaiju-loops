@@ -24,6 +24,7 @@ import type { JobRow } from './jobs.ts';
 import { jobPriority } from './payload.ts';
 import { PM_SCHEMA, buildTriagePrompt, applyTriage, triageWords } from './roles/pm.ts';
 import type { TriageText } from './roles/pm.ts';
+import { PM_TEMPLATES } from './roles/split.ts';
 
 /** After this many refused or unusable answers in a row a task gets no more triage jobs until it is changed. */
 export const TRIAGE_MAX_REFUSED = 3;
@@ -42,16 +43,20 @@ interface RolePerson { id: string | null; role: RoleInfo }
  * runs both find their person here.
  */
 export function personOfTemplate(db: DatabaseSync, projectId: string, template: string): RolePerson {
+  return personOfAnyTemplate(db, projectId, [template]);
+}
+
+function personOfAnyTemplate(db: DatabaseSync, projectId: string, templates: readonly string[]): RolePerson {
   const p = db.prepare(`SELECT p.id, p.model_id, p.model_tier, p.effort, v.kind, v.models FROM people p LEFT JOIN providers v ON v.id = p.provider_id
-    WHERE p.project_id=? AND p.template=? ORDER BY p.working DESC, p.sort, p.id LIMIT 1`).get(projectId, template) as
+    WHERE p.project_id=? AND p.template IN (${templates.map(() => '?').join(',')}) ORDER BY p.working DESC, p.sort, p.id LIMIT 1`).get(projectId, ...templates) as
     { id: string; model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null } | undefined;
   if (!p) return { id: null, role: { provider_kind: null, model: null, tier: 'standard', effort: 'medium' } };
   const listed = p.models ? (JSON.parse(p.models) as { id: string; tier: Tier }[]).find((m) => m.tier === p.model_tier)?.id : undefined;
   return { id: p.id, role: { provider_kind: p.kind, model: p.model_id ?? listed ?? null, tier: p.model_tier, effort: p.effort } };
 }
 
-/** Who does the triage of a project and with what: its person made from the "pm" template. */
-export const pmPerson = (db: DatabaseSync, projectId: string): RolePerson => personOfTemplate(db, projectId, 'pm');
+/** Who does the triage of a project and with what: its product manager, made from the 'product-manager' template (PM_TEMPLATES). */
+export const pmPerson = (db: DatabaseSync, projectId: string): RolePerson => personOfAnyTemplate(db, projectId, PM_TEMPLATES);
 
 /** How many triage jobs of the project are open (queued, or leased to a machine). */
 export function openTriageJobs(db: DatabaseSync, projectId: string): number {

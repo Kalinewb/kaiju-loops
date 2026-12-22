@@ -17,18 +17,26 @@ export type SplitRefusalCode = 'split_unreadable' | 'split_declined' | 'split_co
 /** `code` and `params` make both wordings (shared/words.ts); `why` is the plain one. */
 export type SplitRead = { ok: true; children: SplitChild[] } | { ok: false; code: SplitRefusalCode; params: WordParams; why: string };
 
+/**
+ * The templates a project's product manager may be made from: the presets use 'product-manager', and 'pm' is the older name
+ * that stored data may still hold. It lives here because triage.ts can import this file, but not the other way round (triage.ts
+ * imports apply.ts, which imports this file).
+ */
+export const PM_TEMPLATES: readonly string[] = ['product-manager', 'pm'];
+
 /** The jobs of the product manager's split. */
 export const SPLIT_JOBS = "kind='role' AND json_extract(payload,'$.role_name')='split'";
 
 /**
  * May the product manager split this task when its tries are used up? Only a task with no parent (the parts of a split are
- * never split again) that the owner has not taken for themselves and that never had a split job, in a project with a working person made from the "pm" template.
+ * never split again) that the owner has not taken for themselves and that never had a split job, in a project with a working product manager (PM_TEMPLATES).
  */
 export function canSplit(db: DatabaseSync, task: { id: string; project_id: string; parent_id?: unknown; assignee_owner?: unknown }): boolean {
   if (task.parent_id !== null && task.parent_id !== undefined) return false;
   if (task.assignee_owner === 1) return false;
   if (db.prepare(`SELECT 1 FROM jobs WHERE task_id=? AND ${SPLIT_JOBS} LIMIT 1`).get(task.id)) return false;
-  return db.prepare("SELECT 1 FROM people WHERE project_id=? AND template='pm' AND working=1 LIMIT 1").get(task.project_id) !== undefined;
+  return db.prepare(`SELECT 1 FROM people WHERE project_id=? AND template IN (${PM_TEMPLATES.map(() => '?').join(',')}) AND working=1 LIMIT 1`)
+    .get(task.project_id, ...PM_TEMPLATES) !== undefined;
 }
 
 export const MIN_CHILDREN = 2;
