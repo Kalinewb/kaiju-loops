@@ -11,6 +11,7 @@ import { addSampleProjects, readSampleMarker, removeSampleData, sampleIsPresent 
 import { DEFAULT_RULES } from '../shared/assign.ts';
 import { BUILTIN_PRESETS } from '../shared/presets.ts';
 import { T0, all, joinMachine, one, seedProject } from './helpers/engine.ts';
+import { setup } from './helpers/server.ts';
 
 function open(): DatabaseSync {
   const db = openDb(':memory:');
@@ -188,6 +189,65 @@ test('an undo line about goals of the owner and of a sample is kept', () => {
   insert(db, 'changes', { ...line, id: 'sample-only', row_id: 'sample-ledger-api-goal-1,sample-ledger-api-goal-2' });
   removeSampleData(db);
   assert.deepEqual(all<{ id: string }>(db, "SELECT id FROM changes WHERE table_name='goal_order'").map((c) => c.id), ['mixed']);
+});
+
+test('the undo lines the app itself writes about sample data all go, also about rows removed before; the owner\'s stay', async (t) => {
+  const s = setup(); t.after(s.close);
+  await s.login();
+  const { db } = s;
+  const lines = () => all<{ id: string }>(db, 'SELECT id FROM changes ORDER BY id').map((c) => c.id);
+  const done = async (method: string, path: string, body?: unknown) => {
+    const r = await s.call(method, path, body);
+    assert.ok(r.status < 300, `${method} ${path}: ${JSON.stringify(r.json)}`);
+    return (r.json.changeId ?? r.headers.get('x-change-id')) as string;
+  };
+  const undone = (changeId: string) => done('POST', `/api/undo/${changeId}`);
+
+  // The owner's own lines: a goal, an idea with no project, and feedback that was taken back again.
+  await done('POST', '/api/goals', { title: 'A goal of mine' });
+  await done('POST', '/api/ideas', { text: 'An idea of mine' });
+  const idea = one<{ id: string }>(db, 'SELECT id FROM ideas').id;
+  await undone(await done('POST', '/api/feedback', { verdict: 'good', about: { kind: 'screen', name: 'Now' } }));
+  const own = lines();
+
+  addSampleProjects(db, T0);
+  const project = 'sample-ledger-api';
+  const first = (table: string) => one<{ id: string }>(db, `SELECT id FROM ${table} WHERE project_id=? ORDER BY sort LIMIT 1`, project).id;
+  // Rows removed before the sample data is: an area, a rule that was also moved, a goal, an idea, and two notes.
+  await done('DELETE', `/api/areas/${first('sensitive_areas')}`);
+  const rule = first('assign_rules');
+  await done('POST', `/api/rules/${rule}/move`, { to: 2 });
+  await done('DELETE', `/api/rules/${rule}`);
+  await undone(await done('POST', '/api/goals', { title: 'Taken back', project }));
+  await undone(await done('POST', '/api/ideas', { text: 'Taken back', project }));
+  insert(db, 'tasks', { id: 'LA-1', project_id: project, seq: 1, title: 'A task', stage: 'held', stage_since: T0, created_at: T0, updated_at: T0,
+    checks: JSON.stringify([{ cmd: 'true', expect: 'exit0' }]) });
+  await undone(await done('POST', '/api/feedback', { verdict: 'good', about: { kind: 'task', id: 'LA-1' } }));
+  await undone(await done('POST', '/api/feedback', { verdict: 'bad', about: { kind: 'task', id: 'LA-1' } }));
+  // An answer that moves a held task and ends its attempt is recorded under `question/task/attempt`.
+  insert(db, 'attempts', { id: 'sample-attempt', task_id: 'LA-1', n: 1, started_at: T0 });
+  insert(db, 'questions', { id: 'sample-question', project_id: project, task_id: 'LA-1', kind: 'question', created_at: T0,
+    choices: JSON.stringify([{ label: 'Try again', action: 'retry', primary: true }]) });
+  await done('POST', '/api/questions/sample-question/answer', { choice: 'Try again' });
+  assert.equal(one<{ row_id: string }>(db, "SELECT row_id FROM changes WHERE table_name='questions'").row_id, 'sample-question/LA-1/sample-attempt');
+  // The owner's idea made into a task of a sample project, moved to the top, and both taken back: the task is gone again.
+  const shaped = await done('POST', `/api/ideas/${idea}/shape`, { project });
+  const made = one<Record<string, SQLInputValue>>(db, "SELECT * FROM tasks WHERE source='idea'");
+  const task = made.id as string;
+  db.prepare("UPDATE tasks SET stage='ready', checks=(SELECT checks FROM tasks WHERE id='LA-1') WHERE id=?").run(task);
+  db.prepare("UPDATE tasks SET queue_pin=5 WHERE id='LA-1'").run();
+  const top = await done('POST', `/api/tasks/${task}/top`, {});
+  await undone(top);
+  // Back to exactly what making the task recorded, so that it can be undone.
+  db.prepare('UPDATE tasks SET stage=?, checks=?, queue_pin=?, updated_at=? WHERE id=?')
+    .run(made.stage, made.checks, made.queue_pin, made.updated_at, task);
+  await undone(shaped);
+  assert.equal(all(db, 'SELECT 1 FROM tasks WHERE id=?', task).length, 0);
+  assert.ok(lines().length > own.length + 15);
+
+  assert.equal(removeSampleData(db), true);
+  assert.deepEqual(lines(), own);
+  assert.deepEqual(all(db, 'PRAGMA foreign_key_check'), []);
 });
 
 test('with no sample data, removing changes nothing', () => {

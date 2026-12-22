@@ -144,6 +144,43 @@ function sampleRows(db: DatabaseSync, marker: SampleMarker, links: Link[], keys:
   return { picked, keyOf, values, referring };
 }
 
+/** A value and every object inside it. */
+function* objectsIn(value: unknown): Generator<Record<string, unknown>> {
+  if (value === null || typeof value !== 'object') return;
+  yield value as Record<string, unknown>;
+  for (const inner of Object.values(value)) yield* objectsIn(inner);
+}
+
+/**
+ * Deletes every line of the undo log about sample data. A line is known by the rows it names (`question/task/attempt`,
+ * or `goal,goal` for an order: all of them have to be sample) or by the sample project or task written in what it
+ * recorded, which is all that is left of a row that was already removed. `gone` holds the ids of the sample rows.
+ */
+function forgetSampleChanges(db: DatabaseSync, projects: Set<unknown>, gone: Set<unknown>): void {
+  const stored = db.prepare('SELECT id, row_id, before, after FROM changes').all() as
+    { id: string; row_id: string; before: string | null; after: string | null }[];
+  const lines = stored.map((c) => ({
+    id: c.id, names: c.row_id.split(/[,/]/), recorded: [c.before, c.after].map((text) => JSON.parse(text ?? 'null') as unknown),
+  }));
+  // First learn what was removed earlier, so that the lines which only name such a row go too.
+  for (const { names, recorded } of lines) {
+    for (const row of recorded) {
+      for (const o of objectsIn(row)) {
+        if (!projects.has(o.project_id)) continue;
+        // At the top it is the named row itself. Further in it is another row, such as the task made from an idea.
+        // Only a real id is learned: an `undefined` in `gone` would match every line without a task.
+        for (const id of o === row ? names : [o.id]) if (typeof id === 'string') gone.add(id);
+      }
+    }
+  }
+  const forget = db.prepare('DELETE FROM changes WHERE id=?');
+  for (const { id, names, recorded } of lines) {
+    const sample = names.every((name) => gone.has(name))
+      || [...objectsIn(recorded)].some((o) => projects.has(o.project_id) || gone.has(o.task_id));
+    if (sample) forget.run(id);
+  }
+}
+
 /**
  * Removes all sample data in one transaction. A row of the owner that points at a sample row (a project moved to the
  * sample machine, say) is kept and only loses that pointer. Returns false when there was no sample data.
@@ -174,11 +211,7 @@ export function removeSampleData(db: DatabaseSync): boolean {
     }
 
     // The undo log and the settings have no foreign keys. An Undo left behind could bring a sample row back.
-    // A line about several rows (the order of goals) goes only when all of them are sample.
-    const forget = db.prepare('DELETE FROM changes WHERE id=?');
-    for (const c of db.prepare('SELECT id, row_id FROM changes').all() as { id: string; row_id: string }[]) {
-      if (c.row_id.split(',').every((id) => gone.has(id))) forget.run(c.id);
-    }
+    forgetSampleChanges(db, new Set(marker.projects), gone);
     const unset = db.prepare("DELETE FROM settings WHERE instr(':' || key || ':', ':' || ? || ':') > 0");
     for (const id of [...marker.projects, ...marker.machines, ...marker.providers]) unset.run(id);
     db.prepare('DELETE FROM settings WHERE key=?').run(MARKER);
