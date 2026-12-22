@@ -14,8 +14,6 @@ const subs = new Set<() => void>();
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export const touchUpdated = () => { updated = Date.now(); subs.forEach((f) => f()); };
 export const useUpdated = () => useSyncExternalStore(subscribe, () => updated, () => updated);
-const two = (n: number) => String(n).padStart(2, '0');
-export const clock = (ms: number) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 
 /** Reads everything on screen again, then notes the time. */
 export async function updateNow() { refreshAll(); await reloadMe(); touchUpdated(); }

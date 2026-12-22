@@ -2,6 +2,7 @@
 // and the team's moves. Pure: the caller passes every time and the server words every line; this only orders and labels.
 import type { Words } from './api.ts';
 import { dayMonth } from './day-month.ts';
+import { timeOfDay } from './time-of-day.ts';
 
 /** A project whose main line fails its tests. `status` is the recorded line (its plain wording names the project). */
 export interface RedMain {
@@ -57,11 +58,8 @@ export function nowFigures(f: NowFigures): Figure[] {
 /** Newest first; moves made at the same moment keep the order they came in. */
 export const newestFirst = (moves: readonly TeamMove[]): TeamMove[] => [...moves].sort((a, b) => b.at - a.at);
 
-const two = (n: number) => String(n).padStart(2, '0');
-
 /** "16:12" for a move made today, "19 Dec 16:12" for an older one, so yesterday is not read as today. */
 export function moveTime(at: number, startOfDay: number): string {
-  const d = new Date(at);
-  const time = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  const time = timeOfDay(at);
   return at >= startOfDay ? time : `${dayMonth(at)} ${time}`;
 }

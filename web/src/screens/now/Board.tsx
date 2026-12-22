@@ -10,7 +10,7 @@ import { Chip } from '../../components/Chip.tsx';
 import type { Tone } from '../../components/Chip.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { useAppearance } from '../../lib/appearance.ts';
-import { clock } from '../../lib/live.ts';
+import { timeOfDay } from '../../../../shared/time-of-day.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useNarrow } from '../../lib/narrow.ts';
 import { useNewCards } from '../../lib/seen-cards.ts';
@@ -38,7 +38,7 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (id: string) => void 
       <span className="mt-1 block font-medium">{card.title}</span>
       <span className="mt-1 block text-sm text-mut">
         {card.projectName} · {say(card.status)}
-        {card.stage === 'merged' && card.mergedAt !== undefined && <span className="figures"> · {clock(card.mergedAt)}</span>}
+        {card.stage === 'merged' && card.mergedAt !== undefined && <span className="figures"> · {timeOfDay(card.mergedAt)}</span>}
       </span>
       {card.assignee && <span className="mt-1 block text-sm text-mut" data-pick="who has it">{say(card.assignee)}</span>}
       {card.problem && <span className="mt-1 block text-sm text-bad">Problem: {say(card.problem)}</span>}
