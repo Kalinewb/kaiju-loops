@@ -13,11 +13,12 @@ import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { areasAreUntouched, giveAreasIfNone } from '../engine/areas-default.ts';
 import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
-import { START_JOBS } from '../engine/start-job.ts';
+import { START_JOBS, startTalk } from '../engine/start-job.ts';
 import { giveTeamIfNone, teamIsUntouched } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
+import { words } from '../../shared/words.ts';
 
 /** The project fields of the settings schema, as stored. */
 export interface ProjectValues {
@@ -176,13 +177,13 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
   const by = (c: Context<Env>) => ({ actor: c.get('actor'), via: c.get('via') });
 
   /** Makes one change in a transaction, tells the screens once it is in, and names its undo line. */
-  function change(c: Context<Env>, work: () => { id: string; changeId: string | null }, status: 200 | 201 = 200) {
+  function change(c: Context<Env>, work: () => { id: string; changeId: string | null; note?: ReturnType<typeof words> }, status: 200 | 201 = 200) {
     const done = transaction(db, work);
     if (done.changeId) {
       ctx.publish({ topic: 'loops' });
       c.header('X-Change-Id', done.changeId);
     }
-    return c.json(view(find(db, done.id)), status);
+    return c.json({ ...view(find(db, done.id)), ...(done.note && { note: done.note }) }, status);
   }
 
   /** Writes the one undo line of a change to a project that exists. */
@@ -238,7 +239,9 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
       giveAreasIfNone(db, id);
       giveRulesIfNone(db, id);
       const after = readProject(db, id)!;
-      return { id, changeId: JSON.stringify(before) === JSON.stringify(after) ? null : log(c, id, before) };
+      // A round still waiting for a computer is never handed out once the project is ready, so the owner is told.
+      const note = startTalk(db, id).state === 'waiting' ? words('start_talk_not_asked') : undefined;
+      return { id, changeId: JSON.stringify(before) === JSON.stringify(after) ? null : log(c, id, before), note };
     });
   });
 }

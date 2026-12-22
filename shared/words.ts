@@ -1026,6 +1026,11 @@ const T = {
   },
   start_talk_no_machine: { tech: () => 'start talk refused: no machine is ready or running', plain: () => 'No computer is connected right now, so your idea cannot be answered. Connect one or wake it, then send this again. Nothing was asked, and nothing was spent.' },
   start_talk_no_provider: { tech: () => 'start talk refused: the machine has no usable AI provider', plain: () => 'No AI provider is ready on your computer. Set one up, then send this again. Nothing was asked, and nothing was spent.' },
+  // ---------- finishing the setup while a round of the start talk is still waiting (server/routes/projects.ts) ----------
+  start_talk_not_asked: {
+    tech: () => 'setup finished while a start talk round was queued: the round is not handed out',
+    plain: () => 'Your idea was not asked, because the setup was finished first. Nothing was spent. To have it built, send it with "+ Idea".',
+  },
   // ---------- using the summary of the start talk (server/routes/project-start.ts) ----------
   // tech: goals, added, kept.  plain: goals (how many first steps are on Plan), kept (the owner's own name stays).
   start_talk_no_summary: { tech: () => 'start talk use refused: the talk has no summary', plain: () => 'There is no summary to use yet. Nothing was changed.' },

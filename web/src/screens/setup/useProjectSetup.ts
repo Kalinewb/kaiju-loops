@@ -74,8 +74,8 @@ export function useProjectSetup() {
     } catch (x) { return fail(x); }
   }
 
-  /** Finishes the setup. The project's id when it is ready, null when it could not be finished. */
-  async function finish(): Promise<string | null> {
+  /** Finishes the setup. The project's id when it is ready, with the server's note if it sent one; null when it could not be finished. */
+  async function finish(): Promise<{ id: string; note?: Words } | null> {
     if (making.current) await making.current.catch(() => {});
     const id = made.current?.id ?? draftId.current;
     if (!id) {
@@ -84,11 +84,11 @@ export function useProjectSetup() {
       return null;
     }
     try {
-      const { reply, changeId } = await recorded<unknown>('POST', `/projects/${encodeURIComponent(id)}/finish`, {});
+      const { reply, changeId } = await recorded<{ note?: Words } | null>('POST', `/projects/${encodeURIComponent(id)}/finish`, {});
       if (!reply) throw new Error(BAD_ANSWER);
       made.current = null; seen.current = false;
       saved(changeId, 'The project is set up and its loop can start.');
-      return id;
+      return { id, note: reply.note };
     } catch (x) { fail(x); return null; }
   }
 

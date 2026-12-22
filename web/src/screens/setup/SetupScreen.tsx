@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
+import type { Words as Wording } from '../../../../shared/api.ts';
 import type { LoopsAnswer } from '../../../../shared/loops.ts';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
 import { Words } from '../../components/Words.tsx';
@@ -21,7 +22,7 @@ export function SetupScreen() {
   const navigate = useNavigate();
   const s = useProjectSetup();
   const [busy, setBusy] = useState(false);
-  const [finished, setFinished] = useState<{ id: string; name: string } | null>(null);
+  const [finished, setFinished] = useState<{ id: string; name: string; note?: Wording } | null>(null);
   // A project that was set up but whose loop never started: offer the Start step again (Zeigarnik effect).
   // Loading or unreadable adds nothing and never blocks the page.
   const loops = useResource<LoopsAnswer>('/api/loops', ['loops']);
@@ -31,15 +32,15 @@ export function SetupScreen() {
   const sayNeeds = !hasDraft && !busy; // why Finish is off, on the one-page view
   const done = async () => {
     const name = typeof s.values.name === 'string' && s.values.name.trim() ? s.values.name.trim() : 'The project';
-    const id = await s.finish();
-    if (id) setFinished({ id, name });
+    const ready = await s.finish();
+    if (ready) setFinished({ ...ready, name });
   };
   const finishHere = async () => { setBusy(true); try { await done(); } finally { setBusy(false); } };
   const props = { kind: 'project' as const, values: s.values, choices: s.choices, onChange: s.change };
   if (finished) {
     return (
       <Page title="Add a project">
-        <StartStep projectId={finished.id} name={finished.name} onStarted={() => navigate('/now')} />
+        <StartStep projectId={finished.id} name={finished.name} note={finished.note} onStarted={() => navigate('/now')} />
       </Page>
     );
   }
