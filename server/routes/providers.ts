@@ -7,6 +7,9 @@
 // database, so DELETE is the way back.
 // POST /api/providers/connect: the owner (or a full token) adds an openai-compat address, with one Undo. An address
 // that could carry a key is refused, so no key reaches the database through it.
+// PATCH and DELETE /api/providers/:id: the owner (or a full token) corrects such a provider's name or address, or removes
+// it, with one Undo. A provider that people, open work or recorded work point at is not removed. Removing one removes its
+// saved key too, and Undo does not bring the key back.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Hono } from 'hono';
@@ -37,9 +40,11 @@ const readProvider = (db: DatabaseSync, id: string): Row | null => {
   const row = db.prepare(`SELECT ${COLUMNS.join(', ')} FROM providers WHERE id=?`).get(id) as Row | undefined;
   return row ? { ...row } : null;
 };
-const addressTaken = (db: DatabaseSync, address: string): boolean => !!db.prepare('SELECT 1 FROM providers WHERE base_url=?').get(address);
+/** True when a provider other than `except` has this address. */
+const addressTaken = (db: DatabaseSync, address: string, except = ''): boolean =>
+  !!db.prepare('SELECT 1 FROM providers WHERE base_url=? AND id<>?').get(address, except);
 
-// Only adding is recorded, so a write either removes the row or puts a removed one back.
+// Adding and removing are recorded, so a write either removes the row or puts a removed one back.
 registerUndoable('providers', {
   topic: 'loops',
   needs: 'full', // like adding one: see /api/providers/connect in auth.ts
@@ -55,15 +60,32 @@ registerUndoable('providers', {
   },
 });
 
-function parseName(v: unknown): string {
+/** What a correction records: the name and address only, so a later change of the models does not stop its Undo. */
+const readDetails = (db: DatabaseSync, id: string): Row | null => {
+  const row = db.prepare('SELECT name, base_url FROM providers WHERE id=?').get(id) as Row | undefined;
+  return row ? { ...row } : null;
+};
+
+registerUndoable('provider_details', {
+  topic: 'loops',
+  needs: 'full', // like the change itself: see OWNER_ONLY in auth.ts
+  read: readDetails,
+  write(db, id, row) {
+    if (!row) return; // a correction always records both sides
+    if (row.base_url !== null && addressTaken(db, String(row.base_url), id)) throw refusal(409, 'restore_newer_work');
+    db.prepare('UPDATE providers SET name=?, base_url=? WHERE id=?').run(row.name as string, row.base_url as string | null, id);
+  },
+});
+
+function parseName(v: unknown, code: 'provider_connect_no_name' | 'provider_change_no_name' = 'provider_connect_no_name'): string {
   const name = typeof v === 'string' ? v.trim() : '';
-  if (!name || name.length > MAX_NAME_LENGTH || /[\r\n\u2028\u2029]/.test(name)) throw refusal(400, 'provider_connect_no_name');
+  if (!name || name.length > MAX_NAME_LENGTH || /[\r\n\u2028\u2029]/.test(name)) throw refusal(400, code);
   return name;
 }
 
-function parseAddress(v: unknown): string {
+function parseAddress(v: unknown, code: 'provider_connect_bad_address' | 'provider_change_bad_address' = 'provider_connect_bad_address'): string {
   const address = typeof v === 'string' ? v.trim() : '';
-  const bad = () => refusal(400, 'provider_connect_bad_address');
+  const bad = () => refusal(400, code);
   // The text itself is searched: new URL reports an empty query or fragment as none, and drops tabs and line breaks,
   // so what it judged would not be what is stored.
   if (!address || address.length > MAX_ADDRESS_LENGTH || /[\s\p{Cc}?#]/u.test(address)) throw bad();
@@ -80,10 +102,27 @@ function requireKeyProvider(ctx: EngineContext, id: string): void {
   if (row.kind !== 'openai-compat') throw refusal(409, 'provider_key_not_needed');
 }
 
+/** The provider, or a refusal when there is none or it was not added by its address, so it is not changed or removed here. */
+function requireAddressProvider(ctx: EngineContext, id: string): { name: string; base_url: string | null } {
+  const row = ctx.db.prepare('SELECT kind, name, base_url FROM providers WHERE id = ?').get(id) as { kind: string; name: string; base_url: string | null } | undefined;
+  if (!row) throw refusal(404, 'provider_key_no_provider');
+  if (row.kind !== 'openai-compat') throw refusal(409, 'provider_change_not_here');
+  return row;
+}
+
+/** Refuses while a person or open work uses the provider, and when work was recorded for it. */
+function requireUnused(db: DatabaseSync, id: string, name: string): void {
+  const { n } = db.prepare('SELECT COUNT(*) AS n FROM people WHERE provider_id=?').get(id) as { n: number };
+  const open = db.prepare("SELECT 1 FROM jobs WHERE state IN ('queued','leased') AND json_extract(payload, '$.provider_id')=?").get(id);
+  if (n > 0 || open) throw refusal(409, 'provider_in_use', { name, count: n });
+  const worked = db.prepare('SELECT 1 FROM model_runs WHERE provider_id=?1 UNION ALL SELECT 1 FROM attempts WHERE provider_id=?1 LIMIT 1').get(id);
+  if (worked) throw refusal(409, 'provider_has_history', { name });
+}
+
 /** Runs a change to the secrets file; a file that stops it becomes a refusal that says what to do. */
-function changeKeyFile(change: () => void): void {
+function changeKeyFile<T>(change: () => T): T {
   try {
-    change();
+    return change();
   } catch (e) {
     if (e instanceof KeyFileError) throw refusal(503, `provider_keys_${e.reason}`);
     throw e;
@@ -144,6 +183,45 @@ export function providerRoutes(app: Hono<Env>, ctx: EngineContext) {
     ctx.publish({ topic: 'loops' });
     c.header('X-Change-Id', changeId);
     return c.json({ changeId, id, note: words('provider_added', { name }) }, 201);
+  });
+
+  app.patch('/api/providers/:id', async (c) => {
+    const body = await jsonObject(c);
+    const id = c.req.param('id');
+    const { changeId, note } = transaction(ctx.db, () => {
+      const row = requireAddressProvider(ctx, id);
+      if (body.name === undefined && body.base_url === undefined) throw refusal(400, 'provider_change_nothing');
+      const name = body.name === undefined ? row.name : parseName(body.name, 'provider_change_no_name');
+      const address = body.base_url === undefined ? row.base_url : parseAddress(body.base_url, 'provider_change_bad_address');
+      const addressChanged = address !== row.base_url;
+      if (name === row.name && !addressChanged) return { changeId: null, note: words('provider_change_same') };
+      if (addressChanged && address !== null && addressTaken(ctx.db, address, id)) throw refusal(409, 'provider_connect_same_address');
+      const before = readDetails(ctx.db, id);
+      ctx.db.prepare('UPDATE providers SET name=?, base_url=? WHERE id=?').run(name, address, id);
+      const line = record(ctx.db, { actor: c.get('actor'), via: c.get('via'), table: 'provider_details', rowId: id, before, after: readDetails(ctx.db, id) });
+      const hasKey = providerKey(ctx.dataDir, id) !== undefined;
+      return { changeId: line, note: words('provider_changed', { name, addressChanged, hasKey }) };
+    });
+    if (changeId) { ctx.publish({ topic: 'loops' }); c.header('X-Change-Id', changeId); }
+    return c.json({ changeId, note });
+  });
+
+  app.delete('/api/providers/:id', (c) => {
+    const id = c.req.param('id');
+    const { changeId, note } = transaction(ctx.db, () => {
+      const { name } = requireAddressProvider(ctx, id);
+      requireUnused(ctx.db, id, name);
+      const before = readProvider(ctx.db, id);
+      ctx.db.prepare('DELETE FROM providers WHERE id=?').run(id);
+      const line = record(ctx.db, { actor: c.get('actor'), via: c.get('via'), table: 'providers', rowId: id, before, after: null });
+      const keyRemoved = providerKey(ctx.dataDir, id) !== undefined;
+      // Last, so that a key file that cannot be changed takes the removal and its line back with it.
+      changeKeyFile(() => removeProviderKey(ctx.dataDir, id));
+      return { changeId: line, note: words('provider_removed', { name, keyRemoved }) };
+    });
+    ctx.publish({ topic: 'loops' });
+    c.header('X-Change-Id', changeId);
+    return c.json({ changeId, note });
   });
 
   app.put('/api/providers/:id/key', async (c) => {

@@ -91,6 +91,8 @@ const LEVELS: Record<string, TokenScope> = {
   'POST /api/providers/connect': 'full',
   'PUT /api/providers/:id/key': 'full',
   'DELETE /api/providers/:id/key': 'full',
+  'PATCH /api/providers/:id': 'full',
+  'DELETE /api/providers/:id': 'full',
   // a machine's own token
   'POST /api/runner/hello': 'runner',
   'POST /api/runner/heartbeat': 'runner',

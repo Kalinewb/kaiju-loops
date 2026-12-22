@@ -161,6 +161,14 @@ const routes = [
     unchanged: '[]', changed: '[{"id":"one","tier":"small","label":"one"}]',
   },
   {
+    name: 'PATCH /api/providers/:id',
+    method: 'PATCH', path: () => '/api/providers/api1', body: { name: 'Bolt' },
+    ok: 200, again: { path: '/api/providers/api1', body: { name: 'Core' }, changed: 'Core' },
+    seed: (s: Server) => { s.db.prepare("INSERT INTO providers (id, kind, name, created_at) VALUES ('api1','openai-compat','Acme',0)").run(); },
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM providers'),
+    unchanged: 'Acme', changed: 'Bolt',
+  },
+  {
     // A round of the start talk is a queued job and writes no undo line. The second request is for another draft, because
     // one round at a time is asked for each project.
     name: 'POST /api/projects/:id/start-talk',
