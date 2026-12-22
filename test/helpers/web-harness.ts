@@ -129,7 +129,9 @@ export async function mount(t: TestContext, element: () => ReactElement, opts: {
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'; const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     net.sent.push({ method, path: url, body });
-    const custom = net.routes.get(`${method} ${url}`);
+    // A route whose `since` is another day still answers: the screen reads today's midnight anew, and the day can change mid-test.
+    const anyDay = (k: string) => k.replace(/since=\d+/, 'since=');
+    const custom = net.routes.get(`${method} ${url}`) ?? [...net.routes].find(([k]) => anyDay(k) === anyDay(`${method} ${url}`))?.[1];
     if (custom) { const r = await custom(body); return r instanceof Response ? r : json(200, r); }
     if (method === 'GET' && url === '/api/me') return net.me ? json(200, net.me) : json(401, { error: 'Log in to continue.' });
     if (method === 'PATCH' && url === '/api/me/prefs') { net.me = { ...net.me!, ...body }; return json(200, net.me); }
