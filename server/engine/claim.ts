@@ -90,12 +90,15 @@ function localTime(ms: number, now: number): string {
   return d.toDateString() === new Date(now).toDateString() ? hhmm : `${hhmm} on ${WEEKDAYS[d.getDay()]}`;
 }
 
-/** The latest figure of a window for a provider kind, or, for no kind, the highest of each provider's latest. Needs a reset time. */
+/**
+ * The latest figure of a window for a provider kind, or, for no kind, the highest of each provider's latest. Needs a reset
+ * time. A sample provider's figures are made up (sample-runs.ts), so they never hold real work.
+ */
 function latestSample(db: DatabaseSync, kind: string | null, window: 'week' | 'five_hour'): { used_pct: number; resets_at: number } | undefined {
   const row = kind !== null
     ? db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s JOIN providers p ON p.id = s.provider_id
-        WHERE p.kind=? AND s."window"=? ORDER BY s.at DESC, s.rowid DESC LIMIT 1`).get(kind, window)
-    : db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s WHERE s."window"=? AND s.resets_at IS NOT NULL
+        WHERE p.kind=? AND s."window"=? AND p.id NOT LIKE 'sample-%' ORDER BY s.at DESC, s.rowid DESC LIMIT 1`).get(kind, window)
+    : db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s WHERE s."window"=? AND s.resets_at IS NOT NULL AND s.provider_id NOT LIKE 'sample-%'
         AND s.rowid = (SELECT x.rowid FROM limit_samples x WHERE x.provider_id = s.provider_id AND x."window"=? ORDER BY x.at DESC, x.rowid DESC LIMIT 1)
         ORDER BY s.used_pct DESC LIMIT 1`).get(window, window);
   const r = row as { used_pct: number; resets_at: number | null } | undefined;
