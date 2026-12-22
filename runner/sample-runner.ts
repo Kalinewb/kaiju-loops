@@ -188,7 +188,6 @@ export async function startSampleRunner(o: SampleRunnerOptions): Promise<SampleR
   runner.begin();
   return {
     origin, runner, adapters,
-    // Twice: a job that was being handed out while the first stop ran is stopped by the second.
-    stop: async () => { await runner.stop(); await runner.stop(); },
+    stop: () => runner.stop(),
   };
 }

@@ -2,7 +2,7 @@
 // (shared/runner-api.ts); the runner reports it. Nothing here knows how a provider works: it talks to the
 // ProviderAdapter contract only.
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { signInFor } from './adapters/index.ts';
@@ -324,6 +324,23 @@ async function withEmptyFolder<T>(env: JobEnv, work: (dir: string) => Promise<T>
     mkdirSync(join(own, 'work'), { recursive: true });
     return await work(realpathSync(join(own, 'work')));
   } finally { rmSync(own, { recursive: true, force: true }); }
+}
+
+/**
+ * Removes what withEmptyFolder could not: the folders of a runner that was killed during a run. Only for a start, when
+ * nothing of this runner's is running. A folder that will not go is reported and left.
+ */
+export function removeLeftoverTalks(home: RunnerHome): void {
+  const talks = join(home.root, 'talks');
+  const report = (e: unknown) => console.error(`removing old talk folders: ${(e as Error).message}`);
+  let names: string[];
+  try { names = readdirSync(talks); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') report(e);
+    return;
+  }
+  for (const name of names) {
+    try { rmSync(join(talks, name), { recursive: true, force: true }); } catch (e) { report(e); }
+  }
 }
 
 /** What a role job reports for how its run ended. `who` names the role in the sentences. */

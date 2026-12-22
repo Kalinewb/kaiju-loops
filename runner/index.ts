@@ -11,7 +11,7 @@ import type { AdapterRegistry } from './adapters/index.ts';
 import { connectionEnvFor, defaultAdapters } from './adapters/index.ts';
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { RunnerHome, pruneAllAttemptRefs } from './git.ts';
-import { runJob } from './jobs.ts';
+import { removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
 import { makeLogHider, redact, redactDeep, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
@@ -174,9 +174,10 @@ export class Runner {
     return { free_engineer_slots: Math.max(0, this.config.engineerSlots - used(['build', 'review', 'role'])), free_test_slots: Math.max(0, this.config.testSlots - used(['checks', 'batch', 'bisect', 'deploy'])) };
   }
 
-  /** Asks for one job and starts it. Returns the job's promise, or null when there was nothing (or no room). */
+  /** Asks for one job and starts it. Returns the job's promise, or null when there was nothing, no room, or the runner is stopping. */
   async claimOne(): Promise<Active | null> {
     if (!this.connected) await this.connect();
+    if (this.stopped) return null; // stop() came while this was saying hello
     const room = this.free();
     if (room.free_engineer_slots + room.free_test_slots === 0) return null;
     const { job } = await this.client.claim(room);
@@ -195,6 +196,8 @@ export class Runner {
     const abort = new AbortController();
     const active: Active = { kind: job.payload.kind, abort, done: Promise.resolve() };
     this.active.set(job.id, active);
+    // Claimed before stop() and answered after it: the job is ours now, so it runs already stopped and is reported.
+    if (this.stopped) abort.abort();
     active.done = this.execute(job, abort).finally(() => { this.active.delete(job.id); });
     return active;
   }
@@ -263,6 +266,7 @@ export class Runner {
     this.stopped = false;
     this.loopDone = (async () => {
       await pruneAllAttemptRefs(this.home, this.now()).catch(() => []);
+      removeLeftoverTalks(this.home);
       while (!this.stopped) {
         try {
           const a = await this.claimOne();
@@ -277,14 +281,14 @@ export class Runner {
     })();
   }
 
-  /** Stops claiming, aborts what is running, and waits for it to report. */
+  /** Stops claiming, aborts what is running or still arriving, and waits for it to report. */
   async stop(): Promise<void> {
     this.stopped = true;
     this.stopSignal.abort();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     for (const a of this.active.values()) a.abort.abort();
-    await Promise.allSettled([...this.active.values()].map((a) => a.done));
-    await this.loopDone;
+    await this.loopDone; // a claim already sent may still bring a job
+    await this.idle();
   }
 
   /** Waits until nothing is running. */
