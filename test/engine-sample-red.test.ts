@@ -49,9 +49,12 @@ test('the repair is a critical card in the tests column, with a person and a pla
   assert.equal(column.name, 'Tests');
   assert.equal(column.cards.find((c) => c.id === id)!.priority, 'critical');
   const detail = await get(`/api/tasks/${id}`);
-  assert.ok(detail.assigned && detail.assignees.some((a: { value: string }) => a.value === detail.assigned), 'no person');
-  assert.ok(detail.reason.plain, 'no reason');
-  assert.ok(one<{ person: string | null }>(s.db, 'SELECT assignee_person_id AS person FROM tasks WHERE id=?', id).person);
+  const recorded = one<{ person: string | null; plain: string | null }>(s.db,
+    'SELECT assignee_person_id AS person, assign_reason_plain AS plain FROM tasks WHERE id=?', id);
+  assert.ok(recorded.person, 'no person');
+  assert.ok(detail.assignees.some((a: { value: string }) => a.value === recorded.person), 'the detail does not offer the person');
+  assert.ok(recorded.plain, 'no recorded reason');
+  assert.equal(detail.reason.plain, recorded.plain);
   const open = all<{ phase: string }>(s.db, 'SELECT phase FROM phases WHERE task_id=? AND ended_at IS NULL', id);
   assert.deepEqual(open.map((p) => p.phase), ['tests']);
 });
