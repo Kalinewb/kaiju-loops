@@ -263,8 +263,12 @@ function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
   return null;
 }
 
-/** Starts a new attempt for the best ready task this machine may take, or says nothing can start. */
-function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
+/**
+ * Starts a new attempt for the best ready task this machine may take, or says nothing can start. `leased` is the number of
+ * engineer jobs already leased to the machine when that alone fills its stored slots (the owner may have lowered them below the
+ * work running): then nothing starts, but each ready task is marked just as it is when its project's engineers are all busy.
+ */
+function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>, leased?: number): JobRow | null {
   const { db } = ctx;
   const loops = db.prepare(`SELECT l.project_id, l.engineers_max FROM loops l JOIN projects p ON p.id = l.project_id
     WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number }[];
@@ -295,10 +299,11 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     }
     if (!ready.length) continue;
     // A review held by a limit or by the pace takes no engineer; one that is running, or queued only for a free slot, does. So does a triage, split or lead run.
-    const building = busyEngineers(db, loop.project_id, held);
+    const building = Math.max(busyEngineers(db, loop.project_id, held), leased ?? 0);
     const max = Math.min(loop.engineers_max, machine.engineer_slots);
     if (building >= max) {
-      for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'waiting_slot', params: { busy: building, max } } }, ctx.now());
+      // Never "3 of 1 busy": slots lowered below the work running show as all busy.
+      for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'waiting_slot', params: { busy: Math.min(building, max), max } } }, ctx.now());
       continue;
     }
     // A task waits for the tasks it depends on to be merged.
@@ -350,7 +355,8 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     const machine = db.prepare('SELECT id, engineer_slots, test_slots FROM machines WHERE id=?').get(machineId) as MachineRow | undefined;
     if (!machine) return null;
     endLostBatches(ctx);
-    const engineerFree = req.free_engineer_slots > 0 && leasedCount(db, machineId, ['build', 'review', 'role']) < machine.engineer_slots;
+    const engineerLeased = leasedCount(db, machineId, ['build', 'review', 'role']);
+    const engineerFree = req.free_engineer_slots > 0 && engineerLeased < machine.engineer_slots;
     const testFree = req.free_test_slots > 0 && leasedCount(db, machineId, ['checks', 'batch', 'bisect', 'deploy']) < machine.test_slots;
     let job: JobRow | null = takeQueued(ctx, ob, machineId, ['merge']);
     if (!job && testFree) {
@@ -363,6 +369,8 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
       const held = new Set<string>();
       job = takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held);
     }
+    // The runner has room but the stored slots are used up (the owner lowered them): the ready tasks still say why they wait.
+    if (!job && !engineerFree && req.free_engineer_slots > 0) startAttempt(ctx, ob, machine, providerHolds(db, machineId, ctx.now()), new Set<string>(), engineerLeased);
     if (job) db.prepare("UPDATE machines SET state='running' WHERE id=?").run(machineId);
     return job ? claimed(ctx, job) : null;
   });
