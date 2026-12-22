@@ -129,11 +129,15 @@ function outcomeOf(job: JobRow): Outcome {
 
 /**
  * Which round a new job is: the first while nothing is answered; after that one more than the last job's when it asked
- * questions, and the same when it did not (the same round is being tried again).
+ * questions, and the same when it did not (the same round is being tried again). One case differs: when the last job's
+ * questions had all been answered before, the model has nothing left to ask, and the same prompt would most likely bring
+ * the same answer. The new job is then the last round, which takes only a summary, and `repeated` says why.
  */
-function roundOf(previous: JobRow | undefined, answered: number): number {
-  if (!answered || !previous) return 1;
-  return (JSON.parse(previous.payload) as Stored).round + (outcomeOf(previous).state === 'questions' ? 1 : 0);
+function roundOf(previous: JobRow | undefined, answered: number): { round: number; repeated: boolean } {
+  if (!answered || !previous) return { round: 1, repeated: false };
+  const { state, failure } = outcomeOf(previous);
+  if (failure?.code === 'start_repeated') return { round: MAX_ROUNDS, repeated: true };
+  return { round: (JSON.parse(previous.payload) as Stored).round + (state === 'questions' ? 1 : 0), repeated: false };
 }
 
 /**
@@ -154,10 +158,10 @@ export function makeStartJob(ctx: EngineContext, ob: Outbox, projectId: string, 
   const place = placeFor(ctx, machines);
   if (!place) return { ok: false, missing: 'provider' };
   const { machineId, provider } = place;
-  const round = roundOf(newestJob(db, projectId), answered.length);
+  const { round, repeated } = roundOf(newestJob(db, projectId), answered.length);
   const payload: Stored = {
     kind: 'role', role_name: 'start', person_id: null, provider_id: provider.id, project,
-    prompt: startPrompt({ idea, answered, round }), schema: START_SCHEMA,
+    prompt: startPrompt({ idea, answered, round, repeated }), schema: START_SCHEMA,
     role: { provider_kind: provider.kind, model: provider.model, tier: 'small', effort: 'low' },
     max_seconds: START_MAX_SECONDS, max_usd: START_MAX_USD, talk: { idea, answered }, round,
   };
