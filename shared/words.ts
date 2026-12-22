@@ -512,6 +512,14 @@ const T = {
       return `Running with up to ${plural(max, 'engineer', 'engineers')}${slots === undefined ? '' : ', the most its machine takes at once'}.`;
     },
   },
+  // tech: since (already formatted).  plain: machineName, since.
+  loop_machine_away: {
+    tech: (p) => `running · machine asleep${since(p.since)}`,
+    plain: (p) => {
+      const name = text(p.machineName, '');
+      return `Running, but its computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. Work goes on when it is back.`;
+    },
+  },
   loop_stopping: {
     tech: () => 'stopping · finishing started tasks',
     plain: () => 'Stopping: it finishes the tasks it has already started, and starts nothing new.',
@@ -894,7 +902,7 @@ export const ATTEMPT_FAILURE_CODES = ['checks_failed', 'review_blocked', 'guard_
 export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'ramp_growing', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'held_stopped', 'held_for_ok', 'waiting_pace', 'waiting_machine', 'waiting_reader', 'waiting_retry', 'waiting_pm', 'waiting_triage', 'triage_stopped', 'triage_machine_stopped', 'split_waiting', 'split_machine_stopped'] as const satisfies readonly WordCode[];
 /** The codes of the split step: the wait, the event, why an answer was refused, and the question when it cannot be split. */
 export const SPLIT_CODES = ['split_waiting', 'split_machine_stopped', 'split_done', 'split_unreadable', 'split_declined', 'split_count', 'split_part_title', 'split_part_checks', 'split_part_files', 'split_overlap', 'split_failed', 'question_cannot_split'] as const satisfies readonly WordCode[];
-export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished'] as const satisfies readonly WordCode[];
+export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away'] as const satisfies readonly WordCode[];
 export const RED_MAIN_CODES = ['red_main_prototype', 'red_main_development', 'red_main_maintained'] as const satisfies readonly WordCode[];
 export const BISECT_CODES = ['no_green', 'moved_by_hand', 'flaky', 'could_not_run', 'outside_code', 'several_suspects', 'not_a_task', 'culprit_found', 'reverted', 'revert_conflict', 'already_gone', 'main_rewritten', 'push_failed', 'error'] as const satisfies readonly WordCode[];
 /** The four reasons Undo is refused. */

@@ -89,7 +89,7 @@ const FIVE_HOURS_MS = 5 * 3_600_000;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** A time as a person reads it: HH:MM in the server's local time, rounded up to the minute, with the weekday when it is not today. */
-function localTime(ms: number, now: number): string {
+export function localTime(ms: number, now: number): string {
   const d = new Date(Math.ceil(ms / 60_000) * 60_000);
   const hhmm = timeOfDay(Math.ceil(ms / 60_000) * 60_000);
   return d.toDateString() === new Date(now).toDateString() ? hhmm : `${hhmm} on ${WEEKDAYS[d.getDay()]}`;

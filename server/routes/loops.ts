@@ -4,6 +4,7 @@
 // tests, in review or merging, Stop writes 'stopping' (the loop finishes them and starts nothing new) and the engine
 // writes 'stopped' when the last one has left those stages (server/engine/apply.ts, settleStoppingLoop). Stop on a
 // 'stopping' loop writes 'stopped' at once, the owner's way out; Start on a 'stopping' loop moves it back to running.
+// A running loop whose machine is asleep answers that its computer is away; the stored reason is not changed.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import type { Words } from '../../shared/api.ts';
@@ -14,7 +15,7 @@ import { words } from '../../shared/words.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
-import { loopRamp } from '../engine/claim.ts';
+import { localTime, loopRamp } from '../engine/claim.ts';
 import { hasStartedTask, settleStoppingLoop } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
@@ -27,9 +28,11 @@ export interface LoopRow {
   goal?: string | null; preset?: string | null; started_at?: number | null;
   /** How many engineers the project's machine takes at once; null or absent when there is no machine to limit them. */
   engineer_slots?: number | null;
+  machine_state?: string | null;
+  machine_seen_at?: number | null;
 }
 
-const SELECT = `SELECT p.id, p.name, p.stage, p.setup_state, p.machine_id, m.name AS machine, m.engineer_slots, l.state, l.engineers_max,
+const SELECT = `SELECT p.id, p.name, p.stage, p.setup_state, p.machine_id, m.name AS machine, m.engineer_slots, m.state AS machine_state, m.last_seen_at AS machine_seen_at, l.state, l.engineers_max,
   l.state_reason_code AS code, l.state_reason_tech AS tech, l.state_reason_plain AS plain,
   l.goal AS goal, l.started_at AS started_at, pr.name AS preset
   FROM projects p LEFT JOIN loops l ON l.project_id=p.id LEFT JOIN presets pr ON pr.id=l.preset_id LEFT JOIN machines m ON m.id=p.machine_id`;
@@ -62,15 +65,19 @@ function entry(r: LoopRow, ctx: Pick<EngineContext, 'now'>): LoopEntry {
   const state = r.state ?? 'setting_up';
   const goal = r.goal ? GOALS.find((o) => o.value === r.goal)?.label : undefined;
   const max = capacity(r).max ?? 0;
-  const decision = state === 'running' ? loopRamp(ctx, { engineers_max: max, goal: r.goal ?? '', started_at: r.started_at ?? null }) : null;
+  const away = state === 'running' && r.machine_state === 'asleep';
+  const decision = state === 'running' && !away ? loopRamp(ctx, { engineers_max: max, goal: r.goal ?? '', started_at: r.started_at ?? null }) : null;
   const p = decision?.reason.params;
   const ramp = decision && decision.reason.code === 'ramp_growing' && decision.nextAt !== undefined && p
     ? words('ramp_growing', { allowed: p.allowed, max: p.max, step: p.step, next: timeOfDay(decision.nextAt) }) as Words & { code: 'ramp_growing' }
     : undefined;
+  const reason = away
+    ? words('loop_machine_away', { machineName: r.machine ?? undefined, since: r.machine_seen_at == null ? undefined : localTime(r.machine_seen_at, ctx.now()) })
+    : reasonOf(r, state);
   return {
     preset: r.preset ?? null, ...(goal ? { goal } : {}),
     project_id: r.id, name: r.name, stage: r.stage, setup_state: r.setup_state, state,
-    engineers_max: r.engineers_max ?? 0, machine: r.machine, reason: reasonOf(r, state),
+    engineers_max: r.engineers_max ?? 0, machine: r.machine, reason,
     ...(ramp ? { ramp } : {}),
   };
 }

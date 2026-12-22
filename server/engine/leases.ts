@@ -1,5 +1,7 @@
 // A lease that runs out means the machine stopped answering (asleep, offline, crashed). The job and its attempt end as
 // `lost`, which does not count against the task, and the task waits as "asleep" with the cause in both wordings.
+// A machine with no job holds no lease, so the sweep also shows as asleep any ready or running machine that has sent no
+// heartbeat for a whole lease. Its next heartbeat makes it ready again. Sample machines have no one to send one.
 import type { EngineContext } from './context.ts';
 import { applyEvent, inTransaction } from './apply.ts';
 import { endLostBatches } from './batch-job.ts';
@@ -8,7 +10,8 @@ import type { JobRow } from './jobs.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
 
 /**
- * Marks every job whose lease ran out before `at` as lost and sends its task back to ready. Callable with a fixed
+ * Marks every job whose lease ran out before `at` as lost and sends its task back to ready, and every machine that has
+ * been quiet for a lease as asleep. Returns the lost jobs. Callable with a fixed
  * clock from tests; the server runs it on a timer (and once when it starts).
  */
 export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow[] {
@@ -30,6 +33,9 @@ export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow
     }
     // A whole-suite run whose job was lost has no one to report it: end it as not run so the main line is tested again.
     if (lost.some((j) => j.kind === 'batch')) endLostBatches(ctx);
+    const quiet = db.prepare("UPDATE machines SET state='asleep' WHERE state IN ('ready','running') AND last_seen_at < ? AND id NOT LIKE 'sample-%'")
+      .run(at - ctx.leaseMs);
+    if (quiet.changes) ob.add('machines');
     return lost;
   });
 }
