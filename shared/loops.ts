@@ -13,6 +13,10 @@ export interface LoopEntry {
   engineers_max: number;
   /** The name of the machine the project runs on; null when none is chosen. */
   machine: string | null;
+  /** The name of the preset the loop started from; null when none. */
+  preset?: string | null;
+  /** The goal's name as the Loop page offers it, e.g. 'Stay steady'. */
+  goal?: string;
   reason: Words & { code: string };
 }
 export interface LoopsAnswer { loops: LoopEntry[] }

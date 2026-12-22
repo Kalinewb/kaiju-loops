@@ -36,11 +36,13 @@ function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; 
   const base = `/loops/${encodeURIComponent(loop.project_id)}`;
   const heading = `loop-${loop.project_id}`;
   const running = loop.state === 'running' || loop.state === 'stopping';
+  const team = [loop.preset, loop.goal, loop.engineers_max > 0 ? `${loop.engineers_max} ${loop.engineers_max === 1 ? 'engineer' : 'engineers'}` : null].filter(Boolean).join(' · ');
   return (
     <li>
       <section aria-labelledby={heading} className="box space-y-3 p-5">
         <h2 id={heading} className="text-lg">{loop.name}</h2>
         <p className="text-mut">{STAGE[loop.stage]}{loop.machine ? ` · Runs on ${loop.machine}` : ''}</p>
+        {team && <p className="text-mut">{team}</p>}
         <Words t={loop.reason} />
         {!loop.machine && (
           <div className="space-y-2">
