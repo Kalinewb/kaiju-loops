@@ -1,6 +1,7 @@
 // One project's loop: the Guided / All settings switch and "Who gets what", the rules the lead follows when it assigns
 // work. Move and Remove act at once and offer Undo (UX: Flow); a failed call says why and leaves the list as it was.
 // Add a person, Add a rule and Edit each open a form under their list (never a dialog); a save is one recorded change.
+import type { LoopsAnswer } from '../../../../shared/loops.ts';
 import type { SettingsChange, Choices } from '../../../../shared/setup-schema.ts';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -29,6 +30,9 @@ interface Changed { changeId: string | null; note: { plain: string } }
 
 export function LoopScreen() {
   const { project = '' } = useParams();
+  // The page is titled with the project's name, never its id: just "Loop" until the name is known.
+  const loops = useResource<LoopsAnswer>('/api/loops', TOPICS);
+  const name = loops.data?.loops.find((l) => l.project_id === project)?.name;
   const url = `/api/projects/${encodeURIComponent(project)}/rules`;
   const rules = useResource<{ rules: (RuleRow & RuleFull)[] }>(url, TOPICS);
   // null: no form; 'new': adding; otherwise the id of the rule being edited.
@@ -115,7 +119,7 @@ export function LoopScreen() {
   const editing = form && form !== 'new' ? rules.data?.rules.find((r) => r.id === form) : undefined;
 
   return (
-    <Page title={`${project} · loop`}>
+    <Page title={name ? `${name} · loop` : 'Loop'}>
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
       <SetupViewSwitch />
       <LoopSettings project={project} />

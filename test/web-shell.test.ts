@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createMemoryRouter } from 'react-router-dom';
-import { byText, choose, createElement, dialogs, filled, find, fireWindow, json, mount, press, props, resize, store } from './helpers/web-harness.ts';
+import { byText, choose, createElement, dialogs, eventSources, filled, find, fireWindow, json, mount, press, props, resize, store } from './helpers/web-harness.ts';
 import type { Mounted, Node_ } from './helpers/web-harness.ts';
 import { until } from './helpers/settle.ts';
 import { assertBefore } from './helpers/text-order.ts';
@@ -56,6 +56,9 @@ test('each place has its heading and an honest empty state', async (t) => {
 
 test('setup and loop pages have the Guided / All settings switch, wired to the preference', async (t) => {
   const m = await app(t, { me: { user: { id: 'u', name: 'O' }, mode: 'simple', setup: 'guided' } }, '/loop/notch');
+  m.net.on('GET /api/loops', () => ({ loops: [{ project_id: 'notch', name: 'notch' }] }));
+  await act(async () => { eventSources[0].onmessage!({ data: JSON.stringify({ topic: 'loops' }) }); });
+  await m.settle();
   assert.equal(find(m.box, (n) => n.nodeName === 'H1')?.textContent, 'notch · loop');
   assert.ok(byText(m.box, 'label', 'Guided') && byText(m.box, 'label', 'All settings'));
   const all = find(m.box, (n) => n.nodeName === 'INPUT' && props(n)?.value === 'all')!;
