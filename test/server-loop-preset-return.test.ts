@@ -114,6 +114,39 @@ test('after Audit only was undone and chosen again, the Engineer still comes bac
   assert.deepEqual(await p.state(), [id, true, 6, 6]);
 });
 
+test('Release push, Undo, Release push again: the same Engineer works with 6, and Engineers at most is 6', async (t) => {
+  const p = await project(t);
+  const { id } = await p.engineer();
+  await p.choose('audit-only');
+  await p.undo(await p.choose('release-push'));
+  await p.choose('release-push');
+  assert.deepEqual(await p.state(), [id, true, 6, 6]);
+});
+
+test('an Audit only made again by Undo of its Undo still counts, also after other changes in between', async (t) => {
+  const p = await project(t);
+  const { id } = await p.engineer();
+  const undone = await p.undo(await p.choose('audit-only'));
+  await p.choose('release-push');
+  await p.choose('product-team');
+  await p.undo(undone);
+  assert.deepEqual(await p.state(), [id, false, 3, 3]);
+  await p.choose('release-push');
+  assert.deepEqual(await p.state(), [id, true, 6, 6]);
+});
+
+test('an Audit only undone, made again and undone again leaves nothing behind', async (t) => {
+  const p = await project(t);
+  const { id } = await p.engineer();
+  await p.undo(await p.undo(await p.undo(await p.choose('audit-only'))));
+  assert.deepEqual(await p.state(), [id, true, 3, 3]);
+  // The owner turns the Engineer off by hand: no standing change put them to rest, so their count is theirs.
+  await p.edit(id, { working: false });
+  await p.choose('audit-only');
+  await p.choose('release-push');
+  assert.deepEqual(await p.state(), [id, true, 3, 3]);
+});
+
 const DAMAGED = JSON.stringify([
   { template: 'engineer', count: 1.5 }, { template: 'wizard', count: 1 }, null,
   { template: 'engineer', count: 2 }, { template: 'lead', count: 1 },
