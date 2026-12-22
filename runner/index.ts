@@ -75,16 +75,21 @@ export function configFromArgs(argv: string[], env: Record<string, string | unde
   };
 }
 
-/** Trades a join code for the machine token and keeps it in the token file (readable by this user only). */
-export async function joinServer(config: RunnerConfig, code: string): Promise<void> {
-  // The code can be used once: make sure the token has somewhere to go before it is sent.
-  const folder = dirname(config.tokenFile);
+/** Makes the folder if needed and checks it can be written; otherwise throws one plain sentence that names it and says what to do.
+ *  `because` and `then` finish the sentence for the caller (joining by hand, or starting the runner). */
+export function ensureWritableFolder(folder: string, because: string, then: string): void {
   try {
     mkdirSync(folder, { recursive: true });
     accessSync(folder, constants.W_OK);
   } catch {
-    throw new Error(`I cannot write to the runner's folder ${folder}, so the join code has not been used. Choose a folder you may write to with --home DIR or the VIBMNGR_RUNNER_HOME setting, and run the join again.`);
+    throw new Error(`I cannot write to the runner's folder ${folder}, ${because}. Choose a folder you may write to with --home DIR or the VIBMNGR_RUNNER_HOME setting, and ${then}.`);
   }
+}
+
+/** Trades a join code for the machine token and keeps it in the token file (readable by this user only). */
+export async function joinServer(config: RunnerConfig, code: string): Promise<void> {
+  // The code can be used once: make sure the token has somewhere to go before it is sent.
+  ensureWritableFolder(dirname(config.tokenFile), 'so the join code has not been used', 'run the join again');
   let made;
   try {
     made = await RunnerClient.join(config.server, { code, name: config.name, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), version: RUNNER_VERSION }, config.fetch);
@@ -294,6 +299,7 @@ async function main() {
     return;
   }
   if (!hasToken(config.tokenFile)) throw new Error(`This machine has not joined yet: ${config.tokenFile} is missing or empty. Run once with --join CODE, or with VIBMNGR_JOIN_CODE set (from "Add a machine").`);
+  ensureWritableFolder(config.home, 'so the runner has not started', 'start it again');
   const runner = new Runner(config);
   runner.begin();
   const quit = () => { void runner.stop().then(() => process.exit(0)); };
