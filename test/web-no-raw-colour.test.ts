@@ -3,19 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { holdsRawColour } from './helpers/raw-colour.ts';
 
 const root = new URL('..', import.meta.url).pathname;
 const webSrc = join(root, 'web/src');
-
-// A hex colour (3, 4, 6 or 8 digits), except a `#` that opens an href (an anchor such as href="#top").
-const HEX = /(?<!href=["'{`])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})\b/i;
-const FUNCTIONS = /\b(?:rgba?|hsla?|oklch)\(/i;
-const ARBITRARY = /\b[a-z-]+-\[(?:#|rgba?|hsla?|oklch)/i;
-
-/** True when the line holds a raw colour. */
-export function holdsRawColour(line: string): boolean {
-  return HEX.test(line) || FUNCTIONS.test(line) || ARBITRARY.test(line);
-}
 
 function tsxFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
