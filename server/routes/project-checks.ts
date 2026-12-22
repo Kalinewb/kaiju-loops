@@ -12,6 +12,7 @@ import { readCheckConfig } from '../engine/payload.ts';
 import type { Env } from '../http/guard.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
+import { projectOf } from './project-of.ts';
 
 const MAX_ITEMS = 20;
 const MAX_CMD = 500;
@@ -32,12 +33,6 @@ registerUndoable('project_checks', {
     if (Number(done.changes) === 0) throw refusal(409, 'restore_need_gone');
   },
 });
-
-function projectOf(db: DatabaseSync, named: string): string {
-  const row = db.prepare('SELECT id FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as { id: string } | undefined;
-  if (!row) throw refusal(404, 'refusal_project_gone');
-  return row.id;
-}
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 

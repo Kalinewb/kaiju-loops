@@ -10,6 +10,7 @@ import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
+import { projectOf } from './project-of.ts';
 
 const readRow = (db: DatabaseSync, id: string): Row | null => {
   const row = db.prepare('SELECT approvals FROM projects WHERE id=?').get(id) as Row | undefined;
@@ -25,12 +26,6 @@ registerUndoable('project_approvals', {
     if (Number(done.changes) === 0) throw refusal(409, 'restore_need_gone');
   },
 });
-
-function projectOf(db: DatabaseSync, named: string): string {
-  const row = db.prepare('SELECT id FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as { id: string } | undefined;
-  if (!row) throw refusal(404, 'refusal_project_gone');
-  return row.id;
-}
 
 const stored = (db: DatabaseSync, id: string): string => (db.prepare('SELECT approvals FROM projects WHERE id=?').get(id) as { approvals: string }).approvals;
 

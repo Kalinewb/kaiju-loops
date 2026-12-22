@@ -12,6 +12,7 @@ import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
+import { projectOf } from './project-of.ts';
 import { words } from '../../shared/words.ts';
 
 /** One rule as the screen shows it: the people come with their names. */
@@ -64,12 +65,6 @@ registerUndoable('assign_rule_order', {
     for (const [id, sort] of Object.entries(row!)) put.run(Number(sort), id);
   },
 });
-
-function projectOf(db: DatabaseSync, named: string): string {
-  const row = db.prepare('SELECT id FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as { id: string } | undefined;
-  if (!row) throw refusal(404, 'refusal_project_gone');
-  return row.id;
-}
 
 function list(db: DatabaseSync, project: string): RuleView[] {
   const rows = db.prepare(`SELECT r.id, r.sort, r.match, r.person_id, p.name AS person, r.tier, r.then_person_id, q.name AS then_person, r.label_tech, r.label_plain

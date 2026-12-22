@@ -12,6 +12,7 @@ import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
+import { projectOf } from './project-of.ts';
 import { words } from '../../shared/words.ts';
 
 /** One sensitive area as the screen shows it. */
@@ -36,12 +37,6 @@ registerUndoable('sensitive_areas', {
     } catch { throw refusal(409, 'restore_need_gone'); }
   },
 });
-
-function projectOf(db: DatabaseSync, named: string): string {
-  const row = db.prepare('SELECT id FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as { id: string } | undefined;
-  if (!row) throw refusal(404, 'refusal_project_gone');
-  return row.id;
-}
 
 function list(db: DatabaseSync, project: string): AreaView[] {
   const rows = db.prepare('SELECT id, name, globs FROM sensitive_areas WHERE project_id=? ORDER BY sort, rowid').all(project) as unknown as { id: string; name: string; globs: string }[];

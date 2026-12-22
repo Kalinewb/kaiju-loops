@@ -13,6 +13,7 @@ import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
+import { projectOf } from './project-of.ts';
 
 /** One person as the screen shows it. */
 export interface PersonView {
@@ -59,12 +60,6 @@ registerUndoable('people', {
     } catch { throw refusal(409, 'restore_need_gone'); }
   },
 });
-
-function projectOf(db: DatabaseSync, named: string): string {
-  const row = db.prepare('SELECT id FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as { id: string } | undefined;
-  if (!row) throw refusal(404, 'refusal_project_gone');
-  return row.id;
-}
 
 const providersOf = (db: DatabaseSync): Option[] =>
   (db.prepare('SELECT id, name FROM providers ORDER BY created_at, rowid').all() as { id: string; name: string }[]).map((p) => ({ value: p.id, label: p.name }));
