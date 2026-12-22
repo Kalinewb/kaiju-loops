@@ -60,6 +60,9 @@ test('the same hint twice changes nothing and gives no change id; a change tells
   assert.equal(topics(), n + 1);
   const again = await s.hint(' x ');
   assert.equal(again.status, 200); assert.equal(again.json.changeId, null); both(again.json.note, 'note');
+  assert.equal(again.json.note.code, 'hint_same');
+  assert.equal(again.json.note.plain, 'This hint is already saved. The next attempt at this task will read it.');
+  assert.equal(again.json.note.tech, 'hint unchanged: the task already holds this text');
   assert.equal(again.headers.get('x-change-id'), null);
   assert.equal(topics(), n + 1);
 });

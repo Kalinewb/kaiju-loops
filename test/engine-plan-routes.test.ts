@@ -172,6 +172,17 @@ test('queue: ready tasks in the order they are taken, saying why when age is not
   assert.deepEqual(await s.queued('?project=K'), []);
 });
 
+test('queue: a task serving a goal with an empty title still says it serves a goal', async (t) => {
+  const s = await start(t);
+  const goal = await s.goal('Later emptied');
+  s.db.prepare("UPDATE goals SET title='' WHERE id=?").run(goal);
+  addTask(s.db, 'N-2', 2, { priority: 'low' });
+  s.db.prepare('UPDATE tasks SET goal_id=? WHERE id=?').run(goal, 'N-2');
+  const why = (await s.queued()).find((x) => x.id === 'N-2').why;
+  assert.equal(why.plain, 'It serves one of your goals.');
+  assert.equal(why.tech, `serves goal ${goal}`);
+});
+
 test('Top: ahead of the tasks like it, with Undo, and the screens are told', async (t) => {
   const s = await start(t);
   addTask(s.db, 'N-2', 2);
