@@ -3,8 +3,9 @@
 // whose time has come (lead-job.ts), the oldest task in triage for the product manager (triage.ts), the oldest task that used
 // up its tries to be split (split.ts), and the best ready task that overlaps nothing running, which becomes a new attempt
 // and its build job. When none of these can start, the product manager of a loop whose queue runs low plans the next tasks from
-// the goals (goals-job.ts). Builds, reviews, the lead, triage, splits and that planning wait while their provider's limit lasts,
-// and a task rests after a failure of the machine (hold.ts).
+// the goals (goals-job.ts). Last of all, an auditor, tester or designer whose time has come looks around (look-job.ts).
+// Builds, reviews, the lead, triage, splits, that planning and that looking wait while their provider's limit lasts, and a task
+// rests after a failure of the machine (hold.ts).
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
@@ -34,6 +35,7 @@ import { getJob, leaseJob, leaseNext, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
 import { leadDue, startLeadJob } from './lead-job.ts';
+import { dueLookers, openLookJobs, startLookJob } from './look-job.ts';
 import { editsKey } from './machines.ts';
 import { reviewRoleNow } from './payload.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
@@ -49,8 +51,8 @@ type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; f
 interface HandedProvider { id: string; kind: string; base_url: string | null }
 
 /**
- * The AI provider a build, review, triage, split, lead, goals or start job is run with: the provider of the person the job is for,
- * when it is the kind the job names. A review, triage, split, lead or goals job names that person in its payload; a start job has no
+ * The AI provider a build, review, triage, split, lead, goals, look-around or start job is run with: the provider of the person the job is for,
+ * when it is the kind the job names. A review, triage, split, lead, goals or look-around job names that person in its payload; a start job has no
  * person and names the provider itself; a build, and a review queued before reviews named one, is for the task's assigned
  * person. Other jobs, and a job whose provider is not known, give undefined.
  */
@@ -287,7 +289,7 @@ function recordRamp(ctx: EngineContext, projectId: string, loop: RampLoop, machi
 /**
  * How many engineers a loop may have at work now: its own count, the machine's slots and, for a loop that has just started, the
  * ramp (shared/ramp.ts: one more every few minutes). A loop with no stored start (started before schema 8), and the goals
- * 'full' and 'fast', keep their whole count. Builds, triage, splits, the lead and the goals planning all measure against this one limit.
+ * 'full' and 'fast', keep their whole count. Builds, triage, splits, the lead, the goals planning and the looking around all measure against this one limit.
  */
 const engineerLimit = (ctx: EngineContext, loop: RampLoop, machine: MachineRow): number =>
   Math.min(loop.engineers_max, machine.engineer_slots, loopRamp(ctx, loop).allowed);
@@ -397,7 +399,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     const ramp = loopRamp(ctx, loop);
     recordRamp(ctx, loop.project_id, loop, machine, ramp);
     if (!ready.length) continue;
-    // A review held by a limit or by the pace takes no engineer; one that is running, or queued only for a free slot, does. So does a triage, split, lead or goals run.
+    // A review held by a limit or by the pace takes no engineer; one that is running, or queued only for a free slot, does. So does a triage, split, lead, goals or look-around run.
     const building = Math.max(busyEngineers(db, loop.project_id, held), leased ?? 0);
     const max = Math.min(loop.engineers_max, machine.engineer_slots);
     if (building >= max) {
@@ -474,6 +476,29 @@ function takeGoals(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
   return null;
 }
 
+/**
+ * Gives an auditor, tester or designer of a running loop on this machine their look-around when their time has come
+ * (look-job.ts), as a job that takes an engineer slot. It comes after every other engineer job, so it never takes a place from
+ * building work. One is open for a project at a time. Not while the project's engineers are all busy; a person whose provider
+ * is held by a usage limit or by the pace is passed over.
+ */
+function takeLook(ctx: EngineContext, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
+  const { db } = ctx;
+  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
+  for (const loop of loops) {
+    if (openLookJobs(db, loop.project_id) > 0) continue;
+    if (busyEngineers(db, loop.project_id, held, 'look') >= engineerLimit(ctx, loop, machine)) continue;
+    for (const person of dueLookers(db, loop.project_id, ctx.now())) {
+      const provider = providerOfWork(db, person.id, person.role.provider_kind);
+      if (providerHold(holds, provider) || paceHold(ctx, loop.project_id, provider)) continue;
+      const job = startLookJob(ctx, loop.project_id, person, machine.id);
+      if (job) return job;
+    }
+  }
+  return null;
+}
+
 /** What a runner gets when it asks. One job at a time, already leased to it. */
 export function claimWork(ctx: EngineContext, machineId: string, req: ClaimRequest): ClaimedJob | null {
   return inTransaction(ctx, (ob) => {
@@ -494,7 +519,7 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
-      job = takeStart(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held);
+      job = takeStart(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held);
     }
     // No engineer can start: the stored slots are used up (the owner lowered them) or the runner itself reports none free. The
     // ready tasks still say why they wait. A runner with no free slot has every one of the machine's slots busy.
