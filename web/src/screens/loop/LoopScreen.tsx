@@ -22,7 +22,7 @@ import { LoopSettings } from './LoopSettings.tsx';
 import { MyPresets } from './MyPresets.tsx';
 import { People } from './People.tsx';
 import type { PersonRow } from './People.tsx';
-import { RuleForm, RuleFormUnread } from './RuleForm.tsx';
+import { RuleForm, RuleFormGone, RuleFormUnread } from './RuleForm.tsx';
 import type { RuleBody, RuleFull } from './RuleForm.tsx';
 import { Rules } from './Rules.tsx';
 import type { RuleRow } from './Rules.tsx';
@@ -40,8 +40,11 @@ export function LoopScreen() {
   const name = loops.data?.loops.find((l) => l.project_id === project)?.name;
   const url = `/api/projects/${encodeURIComponent(project)}/rules`;
   const rules = useResource<{ rules: (RuleRow & RuleFull)[] }>(url, TOPICS);
-  // null: no form; 'new': adding; otherwise the id of the rule being edited.
-  const [form, setForm] = useState<string | null>(null);
+  // null: no form; 'new': adding; otherwise the id of the rule being edited. It belongs to the project it was asked on.
+  const [open, setOpen] = useState<{ project: string; form: string | null }>({ project, form: null });
+  if (open.project !== project) setOpen({ project, form: null });
+  const form = open.project === project ? open.form : null;
+  const setForm = (next: string | null) => setOpen({ project, form: next });
   const rows = rules.data?.rules.map(({ id, labelPlain, labelTech }) => ({ id, labelPlain, labelTech }));
 
   const people = useResource<{ people: PersonRow[]; choices?: Choices }>(`/api/projects/${encodeURIComponent(project)}/people`, TOPICS);
@@ -127,6 +130,8 @@ export function LoopScreen() {
   };
   const editing = form && form !== 'new' ? rules.data?.rules.find((r) => r.id === form) : undefined;
   const asked = rows !== undefined && (form === 'new' || editing !== undefined);
+  // The rule asked for was removed, here or elsewhere. An Undo brings it, and its form, back.
+  const gone = rows !== undefined && form !== null && form !== 'new' && editing === undefined;
   // While it is being read again it counts as loading, so "Try again" is seen to do something.
   const unread = (r: { error: string | null; refreshing: boolean; reload: () => void }) => ({ failed: r.error !== null && !r.refreshing, retry: r.reload });
 
@@ -140,6 +145,7 @@ export function LoopScreen() {
       <StageRisk project={project} />
       {(rules.error || !rows) && <LoadState what="the rules" error={rules.error} onRetry={rules.reload} />}
       {rows && <Rules rows={rows} onMove={move} onRemove={remove} onAdd={() => setForm('new')} onEdit={setForm} />}
+      {gone && <RuleFormGone onClose={() => setForm(null)} />}
       {asked && !people.data && <RuleFormUnread editing={editing !== undefined} people={unread(people)} onClose={() => setForm(null)} />}
       {asked && people.data && (
         <RuleForm key={form} rule={editing} people={people.data.people} areas={areas.data ? areas.data.areas.map((a) => a.name) : unread(areas)}

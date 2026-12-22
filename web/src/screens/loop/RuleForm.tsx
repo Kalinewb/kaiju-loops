@@ -6,6 +6,7 @@
 // every rule gets both its wordings written from what was chosen.
 // A read that is waiting or failed is always said where the answer was asked for (`RuleFormUnread` for the people, a
 // sentence under "Which area" for the sensitive areas), never with a second alert: the page's own section raises that one.
+// Only a press of save that cannot go through is answered with the form's alert.
 import { useState } from 'react';
 import { TIER_OPTIONS, tierWord } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
@@ -30,10 +31,12 @@ type When = 'all' | 'area' | 'failed' | 'words' | 'kept';
 const WHEN: { value: Exclude<When, 'kept'>; label: string }[] = [
   { value: 'all', label: 'Everything else' },
   { value: 'area', label: 'A sensitive area' },
-  { value: 'failed', label: 'A task that failed at least N times' },
+  { value: 'failed', label: 'A task that failed several times' },
   { value: 'words', label: 'Words in the title' },
 ];
 const USUAL = 'Their usual';
+/** A save refused because no area is known yet: its sentence follows the read, and goes when the areas arrive. */
+const NO_AREAS = Symbol('areas unread');
 const field = 'min-h-target w-full rounded-ui border border-field bg-panel px-3';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -64,6 +67,16 @@ export function RuleFormUnread({ editing, people, onClose }: { editing: boolean;
   );
 }
 
+/** Stands where the form was when the rule being edited is no longer there, so it never just disappears. */
+export function RuleFormGone({ onClose }: { onClose: () => void }) {
+  return (
+    <section className="box space-y-3 p-4" aria-label="Edit a rule">
+      <p role="status">This rule was removed, so there is nothing left to change. What you typed was not saved.</p>
+      <Button onClick={onClose}>Close</Button>
+    </section>
+  );
+}
+
 export function RuleForm({ rule, people, areas, onSave, onClose }: {
   /** Given when editing; absent when adding. */
   rule?: RuleFull;
@@ -86,17 +99,21 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
   const [then, setThen] = useState(rule?.thenPersonId ?? '');
   const [more, setMore] = useState(Boolean(rule?.thenPersonId));
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | typeof NO_AREAS | null>(null);
+  const noAreas = Array.isArray(areas) ? null : areas.failed
+    ? 'The sensitive areas cannot be read, so none can be chosen. Press "Try again" under "Which area".'
+    : 'The sensitive areas are still loading. Save again in a moment.';
+  const said = problem === NO_AREAS ? noAreas : problem;
 
   const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? '';
   // A rule whose person left the list still shows its person, so nothing is lost by opening it.
   const options = (id: string) => (id && !people.some((p) => p.id === id) ? [{ id, name: 'Someone no longer here' }, ...people] : people);
 
   /** The match the form describes, or the sentence that says what is missing. */
-  function matchOf(): { match: RuleFull['match'] } | { error: string } {
+  function matchOf(): { match: RuleFull['match'] } | { error: string | typeof NO_AREAS } {
     if (when === 'kept') return { match: start };
     if (when === 'all') return { match: {} };
-    if (when === 'area') return area.trim() ? { match: { area: area.trim() } } : { error: 'Choose which sensitive area.' };
+    if (when === 'area') return area.trim() ? { match: { area: area.trim() } } : { error: names ? 'Choose which sensitive area.' : NO_AREAS };
     if (when === 'failed') {
       const n = Number(failed);
       return failed.trim() !== '' && Number.isInteger(n) && n >= 1 ? { match: { failedMin: n } } : { error: 'Write how many times, as a whole number from 1.' };
@@ -209,7 +226,7 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
           </Field>
         )
         : <Button variant="quiet" aria-expanded={false} onClick={() => setMore(true)}>More choices</Button>}
-      {problem && <p role="alert" className="text-sm text-bad">{problem}</p>}
+      {said && <p role="alert" className="text-sm text-bad">{said}</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="filled" disabled={busy} onClick={(e) => { e.preventDefault(); void save(); }}>{rule ? 'Save this rule' : 'Add this rule'}</Button>
         <Button variant="quiet" onClick={onClose}>Close</Button>
