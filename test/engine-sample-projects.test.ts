@@ -1,0 +1,214 @@
+// Sample data: three made-up projects, and one step that removes them and everything that was added to them.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { openDb } from '../server/db.ts';
+import { seedPresets } from '../server/presets-seed.ts';
+import { areasAreUntouched } from '../server/engine/areas-default.ts';
+import { rulesAreUntouched } from '../server/engine/rules-default.ts';
+import { teamIsUntouched } from '../server/engine/team.ts';
+import { addSampleProjects, readSampleMarker, removeSampleData, sampleIsPresent } from '../server/engine/sample-projects.ts';
+import { DEFAULT_RULES } from '../shared/assign.ts';
+import { BUILTIN_PRESETS } from '../shared/presets.ts';
+import { T0, all, joinMachine, one, seedProject } from './helpers/engine.ts';
+
+function open(): DatabaseSync {
+  const db = openDb(':memory:');
+  seedPresets(db);
+  return db;
+}
+
+const tables = (db: DatabaseSync) => all<{ name: string }>(db, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map((t) => t.name);
+const counts = (db: DatabaseSync) => Object.fromEntries(tables(db).map((t) => [t, one<{ n: number }>(db, `SELECT count(*) AS n FROM "${t}"`).n]));
+/** Every row of every table, to see that nothing at all changed. */
+const dump = (db: DatabaseSync) => Object.fromEntries(tables(db).map((t) => [t, all(db, `SELECT * FROM "${t}"`).map((r) => JSON.stringify(r)).sort()]));
+
+function insert(db: DatabaseSync, table: string, row: Record<string, SQLInputValue>): void {
+  const columns = Object.keys(row);
+  db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(',')})`).run(...Object.values(row));
+}
+
+/** One row in every table of a project's work, the way later work would add them. */
+function addWork(db: DatabaseSync, project: string, machine: string, provider: string): void {
+  const id = (name: string) => `${project}-${name}`;
+  insert(db, 'sensitive_areas', { id: id('area'), project_id: project, name: 'payments' });
+  insert(db, 'people', { id: id('person'), project_id: project, template: 'engineer', name: 'Engineer', provider_id: provider });
+  insert(db, 'assign_rules', { id: id('rule'), project_id: project, person_id: id('person') });
+  insert(db, 'goals', { id: id('goal'), project_id: project, title: 'A goal', created_at: T0 });
+  insert(db, 'ideas', { id: id('idea'), project_id: project, text: 'An idea', created_at: T0 });
+  for (const [name, seq] of [['task', 101], ['other', 102]] as const) {
+    insert(db, 'tasks', { id: id(name), project_id: project, seq, title: 'A task', stage_since: T0, goal_id: id('goal'), assignee_person_id: id('person'), created_at: T0, updated_at: T0 });
+  }
+  insert(db, 'tasks', { id: id('part'), project_id: project, seq: 103, title: 'A part', stage_since: T0, parent_id: id('task'), created_at: T0, updated_at: T0 });
+  insert(db, 'task_deps', { task_id: id('other'), dep_id: id('task') });
+  insert(db, 'attempts', { id: id('attempt'), task_id: id('task'), n: 1, machine_id: machine, person_id: id('person'), provider_id: provider, started_at: T0 });
+  insert(db, 'jobs', { id: id('job'), kind: 'build', task_id: id('task'), attempt_id: id('attempt'), project_id: project, machine_id: machine, created_at: T0 });
+  insert(db, 'phases', { id: id('phase'), task_id: id('task'), attempt_id: id('attempt'), project_id: project, phase: 'building', started_at: T0 });
+  insert(db, 'events', { id: id('event'), at: T0, project_id: project, task_id: id('task'), actor_kind: 'system', kind: 'moved' });
+  insert(db, 'events', { id: id('task-event'), at: T0, task_id: id('task'), actor_kind: 'system', kind: 'moved' });
+  insert(db, 'model_runs', { id: id('run'), job_id: id('job'), attempt_id: id('attempt'), task_id: id('task'), project_id: project, person_id: id('person'), role: 'build', provider_id: provider, started_at: T0 });
+  insert(db, 'model_runs', { id: id('task-run'), task_id: id('task'), role: 'triage', provider_id: provider, started_at: T0 });
+  insert(db, 'batches', { id: id('batch'), project_id: project, sha: 'abc', started_at: T0, culprit_task_id: id('task') });
+  insert(db, 'check_runs', { id: id('job-check'), job_id: id('job'), layer: 'own', cmd: 'true' });
+  insert(db, 'check_runs', { id: id('attempt-check'), attempt_id: id('attempt'), layer: 'own', cmd: 'true' });
+  insert(db, 'check_runs', { id: id('batch-check'), batch_id: id('batch'), layer: 'full', cmd: 'true' });
+  insert(db, 'questions', { id: id('question'), project_id: project, task_id: id('task'), kind: 'question', created_at: T0 });
+  insert(db, 'feedback', { id: id('feedback'), polarity: 'good', about: 'task', task_id: id('task'), created_at: T0 });
+  insert(db, 'lessons', { id: id('lesson'), project_id: project, text: 'A lesson', source: 'learned' });
+  insert(db, 'changes', { id: id('change'), at: T0, actor: 'owner', via: 'login', table_name: 'tasks', row_id: id('task') });
+}
+
+/** What belongs to a machine or a provider and to no project. */
+function addMachineWork(db: DatabaseSync, machine: string, provider: string): void {
+  insert(db, 'machine_providers', { machine_id: machine, provider_id: provider });
+  insert(db, 'api_tokens', { id: `${machine}-token`, name: 'runner', token_hash: `${machine}-hash`, created_at: T0, scope: 'runner', machine_id: machine });
+  insert(db, 'limit_samples', { provider_id: provider, window: 'week', used_pct: 40, at: T0 });
+  insert(db, 'model_runs', { id: `${provider}-run`, role: 'plain', provider_id: provider, started_at: T0 });
+  insert(db, 'settings', { key: `provider_edits:${machine}:claude-code`, value: '1' });
+}
+
+/** A sample provider, listed in the marker the way the task that adds one has to. */
+function addSampleProvider(db: DatabaseSync): void {
+  insert(db, 'providers', { id: 'sample-provider', kind: 'claude-code', name: 'Sample provider', created_at: T0 });
+  const marker = { ...readSampleMarker(db)!, providers: ['sample-provider'] };
+  db.prepare("UPDATE settings SET value=? WHERE key='sample_data'").run(JSON.stringify(marker));
+}
+
+/** A project of the owner with its own machine and provider and a row everywhere. */
+function addOwnProject(db: DatabaseSync): string {
+  const { machine_id } = joinMachine(db);
+  insert(db, 'providers', { id: 'mine', kind: 'claude-code', name: 'Claude', created_at: T0 });
+  seedProject(db, machine_id);
+  addWork(db, 'p1', machine_id, 'mine');
+  addMachineWork(db, machine_id, 'mine');
+  return machine_id;
+}
+
+test('filling gives three projects, each with the people, areas, rules and goals of a finished setup, and the marker', () => {
+  const db = open();
+  assert.equal(sampleIsPresent(db), false);
+  assert.equal(addSampleProjects(db, T0).added, true);
+  assert.equal(sampleIsPresent(db), true);
+
+  assert.deepEqual({ ...one<object>(db, "SELECT name, state FROM machines WHERE id='sample-machine'") }, { name: 'Sample machine', state: 'ready' });
+  const projects = all<Record<string, string>>(db, `SELECT p.id, p.name, p.stage, p.setup_state, p.main_branch, p.machine_id, p.key, l.preset_id, l.state
+    FROM projects p JOIN loops l ON l.project_id=p.id ORDER BY p.created_at DESC`);
+  assert.deepEqual(projects.map((p) => [p.name, p.stage, p.preset_id, p.state]), [
+    ['Northwind Shop', 'development', 'product-team', 'running'],
+    ['Ledger API', 'maintained', 'maintenance-team', 'stopped'],
+    ['Pocket Notes', 'prototype', 'prototype-crew', 'running'],
+  ]);
+  assert.equal(new Set(projects.map((p) => p.key)).size, 3);
+  for (const p of projects) {
+    assert.ok(p.id.startsWith('sample-'));
+    assert.deepEqual([p.setup_state, p.main_branch, p.machine_id], ['ready', 'main', 'sample-machine']);
+    const preset = BUILTIN_PRESETS.find((b) => b.id === p.preset_id)!;
+    const people = all<{ template: string; count: number }>(db, 'SELECT template, count FROM people WHERE project_id=? ORDER BY sort', p.id);
+    assert.deepEqual(people.map((m) => ({ ...m })), preset.people);
+    assert.equal(teamIsUntouched(db, p.id), true);
+    assert.equal(areasAreUntouched(db, p.id), true);
+    assert.equal(rulesAreUntouched(db, p.id), true);
+    assert.equal(one<{ n: number }>(db, 'SELECT count(*) AS n FROM assign_rules WHERE project_id=?', p.id).n, DEFAULT_RULES.length);
+    assert.equal(one<{ n: number }>(db, 'SELECT count(*) AS n FROM goals WHERE project_id=?', p.id).n, 2);
+    assert.equal(one<{ engineers_max: number }>(db, 'SELECT engineers_max FROM loops WHERE project_id=?', p.id).engineers_max,
+      preset.people.find((m) => m.template === 'engineer')!.count);
+  }
+  assert.deepEqual(readSampleMarker(db), {
+    projects: projects.map((p) => p.id), machines: ['sample-machine'], providers: [], live: projects[2].id,
+  });
+});
+
+test('filling twice adds nothing and says so', () => {
+  const db = open();
+  const first = addSampleProjects(db, T0);
+  const before = dump(db);
+  assert.deepEqual(addSampleProjects(db, T0 + 1000), { added: false, marker: first.marker });
+  assert.deepEqual(dump(db), before);
+});
+
+test('a project of the owner that already has a sample key keeps it, and the sample takes another', () => {
+  const db = open();
+  insert(db, 'projects', { id: 'own', key: 'NS', name: 'Night shift', created_at: T0 });
+  addSampleProjects(db, T0);
+  assert.equal(one<{ key: string }>(db, "SELECT key FROM projects WHERE id='own'").key, 'NS');
+  assert.equal(one<{ key: string }>(db, "SELECT key FROM projects WHERE id='sample-northwind-shop'").key, 'NS2');
+});
+
+test('removing brings every table back to what it was, and leaves the owner\'s project exactly as it was', () => {
+  const db = open();
+  addOwnProject(db);
+  const before = dump(db), size = counts(db);
+  addSampleProjects(db, T0);
+  addSampleProvider(db);
+  for (const project of readSampleMarker(db)!.projects) addWork(db, project, 'sample-machine', 'sample-provider');
+  addMachineWork(db, 'sample-machine', 'sample-provider');
+
+  // Every table that refers to a project, a task or an attempt, read from the schema, has sample rows to remove.
+  const referring = tables(db).filter((t) => all<{ table: string }>(db, 'SELECT "table" FROM pragma_foreign_key_list(?)', t)
+    .some((f) => ['projects', 'tasks', 'attempts'].includes(f.table)));
+  assert.ok(referring.length >= 18, `only ${referring.length} tables found: the look at the schema is broken`);
+  const filled = counts(db);
+  assert.deepEqual(referring.filter((t) => filled[t] <= size[t]), [], 'add a row for these tables in addWork');
+
+  assert.equal(removeSampleData(db), true);
+  assert.deepEqual(counts(db), size);
+  assert.deepEqual(dump(db), before);
+  assert.equal(sampleIsPresent(db), false);
+  assert.deepEqual(all(db, 'PRAGMA foreign_key_check'), []);
+});
+
+test('the owner\'s rows that point at the sample machine or provider are kept and only lose the pointer', () => {
+  const db = open();
+  addOwnProject(db);
+  addSampleProjects(db, T0);
+  addSampleProvider(db);
+  const size = counts(db);
+  db.exec("UPDATE projects SET machine_id='sample-machine' WHERE id='p1'");
+  db.exec("UPDATE attempts SET machine_id='sample-machine', provider_id='sample-provider' WHERE id='p1-attempt'");
+  db.exec("UPDATE jobs SET machine_id='sample-machine' WHERE id='p1-job'");
+  db.exec("UPDATE people SET provider_id='sample-provider' WHERE id='p1-person'");
+  db.exec("UPDATE model_runs SET provider_id='sample-provider' WHERE id='p1-run'");
+
+  assert.equal(removeSampleData(db), true);
+  assert.equal(one<{ machine_id: null }>(db, "SELECT machine_id FROM projects WHERE id='p1'").machine_id, null);
+  assert.deepEqual({ ...one<object>(db, "SELECT machine_id, provider_id FROM attempts WHERE id='p1-attempt'") }, { machine_id: null, provider_id: null });
+  assert.equal(one<{ machine_id: null }>(db, "SELECT machine_id FROM jobs WHERE id='p1-job'").machine_id, null);
+  assert.equal(one<{ provider_id: null }>(db, "SELECT provider_id FROM people WHERE id='p1-person'").provider_id, null);
+  assert.equal(one<{ provider_id: null }>(db, "SELECT provider_id FROM model_runs WHERE id='p1-run'").provider_id, null);
+  for (const t of ['attempts', 'jobs', 'model_runs', 'check_runs', 'tasks']) assert.equal(counts(db)[t], size[t], t);
+  assert.deepEqual(all<{ id: string }>(db, 'SELECT id FROM projects').map((p) => p.id), ['p1']);
+});
+
+test('an undo line about goals of the owner and of a sample is kept', () => {
+  const db = open();
+  addOwnProject(db);
+  addSampleProjects(db, T0);
+  const line = { at: T0, actor: 'owner', via: 'login', table_name: 'goal_order' };
+  insert(db, 'changes', { ...line, id: 'mixed', row_id: 'p1-goal,sample-ledger-api-goal-1' });
+  insert(db, 'changes', { ...line, id: 'sample-only', row_id: 'sample-ledger-api-goal-1,sample-ledger-api-goal-2' });
+  removeSampleData(db);
+  assert.deepEqual(all<{ id: string }>(db, "SELECT id FROM changes WHERE table_name='goal_order'").map((c) => c.id), ['mixed']);
+});
+
+test('with no sample data, removing changes nothing', () => {
+  const db = open();
+  addOwnProject(db);
+  const before = dump(db);
+  assert.equal(removeSampleData(db), false);
+  assert.deepEqual(dump(db), before);
+});
+
+test('a fill or a removal that fails part way leaves everything as it was', () => {
+  const db = open();
+  const empty = dump(db);
+  db.exec("CREATE TRIGGER stop_fill BEFORE INSERT ON goals BEGIN SELECT RAISE(ABORT, 'stop'); END");
+  assert.throws(() => addSampleProjects(db, T0), /stop/);
+  assert.deepEqual(dump(db), empty);
+
+  db.exec('DROP TRIGGER stop_fill');
+  addSampleProjects(db, T0);
+  const filled = dump(db);
+  db.exec("CREATE TRIGGER stop_removal BEFORE DELETE ON settings BEGIN SELECT RAISE(ABORT, 'stop'); END");
+  assert.throws(() => removeSampleData(db), /stop/);
+  assert.deepEqual(dump(db), filled);
+});
