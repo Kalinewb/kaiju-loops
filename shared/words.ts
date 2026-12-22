@@ -208,6 +208,15 @@ const T = {
     tech: (p) => `provider check threw${p.detail ? `: ${text(p.detail, '')}` : ''}`,
     plain: () => 'This provider could not be checked.',
   },
+  // The Loops screen's provider list. tech: machines.  plain: machines.
+  provider_connected: {
+    tech: (p) => `provider ready on ${plural(count(p.machines) ?? 0, 'machine', 'machines')}`,
+    plain: (p) => `Connected on ${plural(count(p.machines) ?? 0, 'machine', 'machines')}.`,
+  },
+  provider_not_connected: {
+    tech: () => 'provider not ready: no machine reports it ok',
+    plain: () => 'Not connected: no machine has it ready.',
+  },
   // The product manager said it cannot be split.
   split_declined: {
     tech: () => 'split answer: can_split is false',

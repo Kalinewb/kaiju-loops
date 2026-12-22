@@ -15,6 +15,7 @@ const LEVELS: Record<string, TokenScope> = {
   'GET /api/feedback/choices': 'read',
   'GET /api/insights': 'read',
   'GET /api/meters': 'read',
+  'GET /api/providers': 'read',
   'GET /api/jobs/:id/log': 'read',
   'GET /api/loops/:project/settings': 'read',
   'GET /api/loops': 'read',
