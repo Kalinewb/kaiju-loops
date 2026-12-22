@@ -88,6 +88,6 @@ test('a task in triage is not on the board, and its detail says it waits to be s
   const board = await s.call('GET', `/api/now?since=${T0 - 600 * MIN}`);
   assert.equal((board.json as NowAnswer).cards.some((c) => c.id === 'N-5'), false);
   const detail = await s.call('GET', '/api/tasks/N-5');
-  const w = words('waiting_triage');
+  const w = words('waiting_pm');
   assert.deepEqual((detail.json as TaskDetail).status, { tech: w.tech, plain: w.plain });
 });

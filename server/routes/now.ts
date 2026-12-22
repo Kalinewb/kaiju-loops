@@ -19,6 +19,7 @@ import { localTime } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { checkDurations, median, queuedChecks } from '../engine/queue.ts';
 import { loopStuckLimits } from '../engine/stuck-limits.ts';
+import { TRIAGE_JOBS } from '../engine/triage.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 import { reasonOf } from './loops.ts';
@@ -101,6 +102,7 @@ export function boardTasks(db: DatabaseSync, since: number, project: string | nu
 export function taskStatus(db: DatabaseSync, id: string, now: number): Words | null {
   const t = db.prepare(`${TASK_COLUMNS} WHERE t.id=?`).get(id) as unknown as TaskRow | undefined;
   if (!t) return null;
+  if (t.stage === 'triage') return statusOf(t, now, 0, !!db.prepare(`SELECT 1 FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS} AND state='leased'`).get(t.id));
   if (t.stage !== 'ready') return statusOf(t, now);
   const queue = db.prepare(`${TASK_COLUMNS} WHERE t.stage='ready' AND t.project_id=? ORDER BY t.stage_since, t.id`).all(t.project_id) as unknown as TaskRow[];
   return statusOf(t, now, placesAhead(readyInOrder(queue)).get(t.id));
@@ -148,11 +150,17 @@ function placesAhead(tasks: TaskRow[]): Map<string, number> {
 }
 const minutesSince = (at: number, now: number) => Math.max(0, Math.floor((now - at) / 60_000));
 
+/** Why a task being shaped waits, the first that fits, as Ask orders it; `shaping` says the product manager has its job now. */
+function triageStatus(t: TaskRow, now: number, shaping: boolean): Words {
+  if (t.assignee_owner) return say('assign_owner');
+  return awayWhy(t, now) ?? (shaping ? say('status_triage') : loopWhy(t) ?? causeOf(t) ?? say('waiting_pm'));
+}
+
 /** What is happening to a task and for how long. The board adds the project's name and, once merged, the time. */
-function statusOf(t: TaskRow, now: number, ahead = 0): Words {
+function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false): Words {
   // These are not on the board, but the task's detail says them.
   if (t.stage === 'held') return causeOf(t) ?? say('held');
-  if (t.stage === 'triage') return say('waiting_triage');
+  if (t.stage === 'triage') return triageStatus(t, now, shaping);
   if (t.stage === 'dropped') return say('status_dropped');
   if (t.stage === 'merged') return say('status_merged', { sha: t.merged_sha ?? undefined });
   if (t.stage === 'ready' && t.assignee_owner) return say('assign_owner');
@@ -214,14 +222,25 @@ function waiting(tasks: TaskRow[], now: number, stage: BoardStage, phase: string
   return { count: all.length, cause: first ? awayWhy(first, now) ?? waitOf(first) : say('waiting_nothing') };
 }
 
+/**
+ * Why started work stands still when all of it, in loops that run or are stopping, waits for a computer that is away: the
+ * reason of the one that has waited longest. Null when there is none, or when any of it does not wait for that.
+ */
+function startedAway(tasks: TaskRow[], now: number): Words | null {
+  const since = (t: TaskRow) => t.phase_since ?? t.stage_since;
+  const reasons = tasks.filter((t) => ['building', 'tests', 'review', 'merging'].includes(t.stage) && (t.loop_state === 'running' || t.loop_state === 'stopping') && !t.assignee_owner)
+    .sort((a, b) => since(a) - since(b)).map((t) => awayWhy(t, now));
+  return reasons.every(Boolean) ? reasons[0] ?? null : null;
+}
+
 /** Why nobody is at work. `tasks` has the ready ones in the order they are taken. */
 export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words {
   const states = (db.prepare('SELECT DISTINCT state FROM loops WHERE (? IS NULL OR project_id=?)').all(project, project) as { state: string }[]).map((l) => l.state);
-  if (!states.includes('running')) return say(states.includes('stopping') ? 'loop_stopping' : 'idle_no_loop');
+  if (!states.includes('running')) return states.includes('stopping') ? startedAway(tasks, now) ?? say('loop_stopping') : say('idle_no_loop');
   const ready = tasks.filter((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
   // One whose computer answers says more about what happens next than one whose computer is away.
   const next = ready.find((t) => t.machine_state !== 'asleep') ?? ready[0];
-  return next ? awayWhy(next, now) ?? waitOf(next) : say('idle_nothing_ready');
+  return next ? awayWhy(next, now) ?? waitOf(next) : startedAway(tasks, now) ?? say('idle_nothing_ready');
 }
 
 /**

@@ -30,7 +30,7 @@ import { Figures, RedLine, TeamMoves } from './Status.tsx';
 
 const TOPICS = ['tasks', 'events', 'loops', 'machines', 'questions'] as const;
 const QUESTION_TOPICS = ['questions', 'tasks'] as const;
-const DETAIL_TOPICS = ['tasks', 'events', 'machines'] as const;
+const DETAIL_TOPICS = ['tasks', 'events', 'loops', 'machines'] as const;
 
 /** The open questions, answered or dismissed at once: each change offers Undo, and a refusal says why. */
 function Questions() {

@@ -448,6 +448,10 @@ const T = {
     tech: (p) => `in review${progressTech(p)}`,
     plain: (p) => `With the reviewer${forPlain(p)}.`,
   },
+  status_triage: {
+    tech: () => 'triage: the product manager is at work',
+    plain: () => 'The product manager is shaping it: it gets a size, a risk level and its checks, then joins the queue.',
+  },
   status_merging: {
     tech: (p) => `merging${progressTech(p)}`,
     plain: (p) => `Being merged into the main line${forPlain(p)}.`,
