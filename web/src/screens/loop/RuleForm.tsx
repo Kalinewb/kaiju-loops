@@ -36,6 +36,8 @@ const WHEN: { value: Exclude<When, 'kept'>; label: string }[] = [
   { value: 'words', label: 'Words in the title' },
 ];
 const USUAL = 'Their usual';
+/** A person the rule names who is not in the list, in the list shown and in both wordings. */
+const GONE = 'Someone no longer here';
 /** A save refused because no area is known yet: its sentence follows the read, and goes when the areas arrive. */
 const NO_AREAS = Symbol('areas unread');
 /** Goes by itself once there is an area to show as chosen. */
@@ -117,9 +119,9 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
     : 'The sensitive areas are still loading. Save again in a moment.';
   const said = problem === NO_AREAS ? noAreas : problem === CHOOSE_AREA && area ? null : problem;
 
-  const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? '';
+  const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? GONE;
   // A rule whose person left the list still shows its person, so nothing is lost by opening it.
-  const options = (id: string) => (id && !people.some((p) => p.id === id) ? [{ id, name: 'Someone no longer here' }, ...people] : people);
+  const options = (id: string) => (id && !people.some((p) => p.id === id) ? [{ id, name: GONE }, ...people] : people);
 
   /** The match the form describes, or the sentence that says what is missing. */
   function matchOf(): { match: RuleFull['match'] } | { error: string | typeof NO_AREAS } {
