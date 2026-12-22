@@ -8,6 +8,7 @@ import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
+import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
 import { Page } from '../Page.tsx';
 import { Charts } from './Charts.tsx';
 
@@ -26,7 +27,10 @@ const startOf = (key: RangeKey) => Math.floor(Date.now() - RANGES.find((r) => r.
 export function InsightsScreen() {
   const [range, setRange] = useState<{ key: RangeKey; since: number }>(() => ({ key: 'week', since: startOf('week') }));
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // The project chosen in the top bar; 'all' adds nothing to the question.
+  const [scope] = useScope();
   const query = new URLSearchParams({ since: String(range.since), tz });
+  if (scope !== ALL_PROJECTS) query.set('project', scope);
   const { data, error, reload, refreshing } = useResource<InsightsAnswer>(`/api/insights?${query}`, TOPICS);
   // The last figures that arrived, so a new range does not blank the page while it is read.
   const last = useRef<InsightsAnswer | undefined>(undefined);
