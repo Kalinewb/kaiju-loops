@@ -77,7 +77,7 @@ test('the usage line says every person, a count, or nobody', async (t) => {
 
 test('with no provider the section says none is known yet', async (t) => {
   const m = await screen(t, { providers: [], people: 0 });
-  assert.match(m.view(), /No AI provider is known yet\. One shows here when a machine that has Claude Code installed joins\./);
+  assert.match(m.view(), /No AI provider is known yet\. One shows here when a machine that has Claude Code installed joins, or connect an address below\./);
 });
 
 test('a failed read shows the section error with Try again and leaves the cards and machines showing', async (t) => {

@@ -5,6 +5,7 @@ import { Chip } from '../../components/Chip.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Words } from '../../components/Words.tsx';
 import { useResource } from '../../lib/resource.ts';
+import { ConnectProvider } from './ConnectProvider.tsx';
 import { ProviderKey } from './ProviderKey.tsx';
 
 export function usage(usedBy: number, people: number): string {
@@ -37,10 +38,16 @@ export function Providers() {
     <section aria-labelledby="providers-heading" className="box space-y-3 p-5">
       <h2 id="providers-heading" className="text-lg">AI providers</h2>
       <p className="text-mut">Each person in a loop can use a different one.</p>
-      {res.state === 'loading' || res.state === 'error' ? <LoadState error={res.error} onRetry={res.reload} /> : list.length === 0 ? (
-        <p className="text-mut">No AI provider is known yet. One shows here when a machine that has Claude Code installed joins.</p>
-      ) : (
-        <ul className="space-y-4">{list.map((p) => <Row key={p.id} p={p} people={people} reload={res.reload} />)}</ul>
+      {res.state === 'loading' || res.state === 'error' ? <LoadState error={res.error} onRetry={res.reload} /> : (
+        // One place for the Connect row, so it keeps the keyboard when the first provider turns the sentence into a list.
+        <>
+          {list.length === 0 ? (
+            <p className="text-mut">No AI provider is known yet. One shows here when a machine that has Claude Code installed joins, or connect an address below.</p>
+          ) : (
+            <ul className="space-y-4">{list.map((p) => <Row key={p.id} p={p} people={people} reload={res.reload} />)}</ul>
+          )}
+          <ConnectProvider reload={res.reload} />
+        </>
       )}
     </section>
   );
