@@ -2,8 +2,8 @@
 // in as props; every change is made at once and offers Undo (UX: Flow, no confirmation dialogs). The queue shows a
 // handful with "Show all" (Miller, Chunking), each list is one region (Common Region), a goal shows how far it is
 // (show progress towards an end) and only an idea's "Shape it" is filled (Von Restorff). E-ink has pages instead of
-// scrolling. A closed goal or a dropped idea takes its button with it, so the keyboard moves to that list's heading
-// (Working Memory: keep the context on screen).
+// scrolling. A closed goal, or a dropped or shaped idea, takes its button with it, so the keyboard moves to that list's
+// heading (Working Memory: keep the context on screen).
 import { useRef, useState } from 'react';
 import type { FormEvent, ReactNode, RefObject } from 'react';
 import type { Words } from '../../../../shared/api.ts';
@@ -109,7 +109,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, 
   const ideasHeading = useRef<HTMLHeadingElement>(null);
   const say = (w: Words) => (simple ? w.plain : <span className="mono">{w.tech}</span>);
 
-  // `focus`: where the keyboard goes once the server has made a change that removes the pressed button's row.
+  // `focus`: where the keyboard goes once the server has made a change that removes the pressed button.
   const change = (job: () => Promise<Changed>, focus?: RefObject<HTMLHeadingElement | null>) => once(async () => {
     try {
       const { changeId, note } = await job();
@@ -190,7 +190,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, 
                         )}
                       </Field>
                     )}
-                    <Button variant="filled" disabled={busy} onClick={() => change(() => onShape(idea.id, ask ? project : undefined))}>Shape it</Button>
+                    <Button variant="filled" disabled={busy} onClick={() => change(() => onShape(idea.id, ask ? project : undefined), ideasHeading)}>Shape it</Button>
                     <Button disabled={busy} onClick={() => change(() => onDrop(idea.id), ideasHeading)}>Drop</Button>
                   </>
                 )}

@@ -1,6 +1,8 @@
 // Plan: steering by goals and ideas, not by single tasks. Reads the goals and ideas and the queue, draws them as three
 // lists and sends each change to the server, which answers with its undo line. Every change offers Undo (UX: Flow).
 // The lists follow the project chosen in the top bar; with 'all' they show every project and a goal moves among them all.
+// When the owner closes or drops the last thing here, the keyboard moves to the empty state's heading.
+import { useEffect, useRef, useState } from 'react';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import type { Changed, Plan, QueueTask } from '../../../../shared/plan.ts';
@@ -33,17 +35,37 @@ export function PlanScreen() {
   const data = plan.data && queue.data ? { ...plan.data, queue: queue.data.tasks } : null;
   const nothing = data !== null && data.goals.length === 0 && data.queue.length === 0 && data.ideas.length === 0;
 
+  // Closing or dropping the last thing replaces the lists, and the heading that had the keyboard goes with them. So the
+  // owner's change is remembered, with what was on screen when the server made it, until a re-read shows the outcome.
+  const [closed, setClosed] = useState<{ ask: string; plan?: Plan; queue?: unknown } | null>(null);
+  const shown = useRef<{ plan?: Plan; queue?: unknown }>({});
+  shown.current = { plan: plan.data, queue: queue.data };
+  const emptyHeading = useRef<HTMLHeadingElement>(null);
+  const remember = async (change: Promise<Changed>) => {
+    const made = await change;
+    setClosed({ ask, ...shown.current });
+    return made;
+  };
+  useEffect(() => {
+    if (!closed) return;
+    const elsewhere = closed.ask !== ask;
+    if (!elsewhere && nothing) emptyHeading.current?.focus();
+    // Both lists read again and something is still there: the change did not empty the Plan.
+    const stillThere = plan.data !== closed.plan && queue.data !== closed.queue;
+    if (elsewhere || nothing || stillThere || error) setClosed(null);
+  }, [closed, ask, nothing, plan.data, queue.data, error]);
+
   return (
     <Page title="Plan">
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
       {(error || !data) && <LoadState error={error} onRetry={reload} />}
       {nothing && (
-        <EmptyState title="Nothing to plan yet.">Your goals in order, the queue of next tasks and the ideas you typed will appear here.</EmptyState>
+        <EmptyState title="Nothing to plan yet." headingRef={emptyHeading}>Your goals in order, the queue of next tasks and the ideas you typed will appear here.</EmptyState>
       )}
       {nothing && <div className="box p-4"><AddGoal onAddGoal={addGoal} onUndo={undoChange} /></div>}
       {data && !nothing && (
         <PlanLists goals={data.goals} queue={data.queue} ideas={data.ideas} projects={data.projects}
-          onAddGoal={addGoal} onRename={renameGoal} onClose={closeGoal} onMove={moveGoal} onTop={topTask} onShape={shapeIdea} onDrop={dropIdea} onUndo={undoChange} />
+          onAddGoal={addGoal} onRename={renameGoal} onClose={(goalId, state) => remember(closeGoal(goalId, state))} onMove={moveGoal} onTop={topTask} onShape={shapeIdea} onDrop={(ideaId) => remember(dropIdea(ideaId))} onUndo={undoChange} />
       )}
     </Page>
   );
