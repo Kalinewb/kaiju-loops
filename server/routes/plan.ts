@@ -16,6 +16,7 @@ import { WAITING_PM } from '../engine/waiting.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
+import { projectOf } from './project-of.ts';
 import type { EngineContext } from '../engine/context.ts';
 // Loading the Plan's routes also registers the one Undo for tasks, so a pin can be undone wherever they are loaded. That
 // file does not import the routes back: the engine depends on no route.
@@ -40,9 +41,8 @@ function projects(db: DatabaseSync): PlanProject[] {
 /** The project a caller names, by id or key. Nothing, or "all", means every project (null). */
 export function projectId(db: DatabaseSync, named: unknown): string | null {
   if (named === undefined || named === null || named === '' || named === 'all') return null;
-  const row = typeof named === 'string' ? db.prepare('SELECT id FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as { id: string } | undefined : undefined;
-  if (!row) throw refusal(404, 'refusal_project_gone');
-  return row.id;
+  if (typeof named !== 'string') throw refusal(404, 'refusal_project_gone');
+  return projectOf(db, named);
 }
 
 interface GoalRow {
