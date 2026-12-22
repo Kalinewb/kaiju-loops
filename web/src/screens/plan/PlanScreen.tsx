@@ -1,10 +1,11 @@
 // Plan: steering by goals and ideas, not by single tasks. Reads the goals and ideas and the queue, draws them as three
 // lists and sends each change to the server, which answers with its undo line. Every change offers Undo (UX: Flow).
-// There is no project chooser yet, so no project is named: the lists show every project and a goal moves among them all.
+// The lists follow the project chosen in the top bar; with 'all' they show every project and a goal moves among them all.
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import type { Changed, Plan, QueueTask } from '../../../../shared/plan.ts';
 import { req } from '../../lib/api.ts';
+import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
 import { useResource } from '../../lib/resource.ts';
 import { undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
@@ -23,8 +24,10 @@ const shapeIdea = (ideaId: string, project?: string) => req<Changed>('POST', `/i
 const dropIdea = (ideaId: string) => req<Changed>('POST', `/ideas/${id(ideaId)}/drop`, {});
 
 export function PlanScreen() {
-  const plan = useResource<Plan>('/api/plan', TOPICS);
-  const queue = useResource<{ tasks: QueueTask[] }>('/api/queue', TOPICS);
+  const [scope] = useScope();
+  const ask = scope === ALL_PROJECTS ? '' : `?project=${id(scope)}`;
+  const plan = useResource<Plan>(`/api/plan${ask}`, TOPICS);
+  const queue = useResource<{ tasks: QueueTask[] }>(`/api/queue${ask}`, TOPICS);
   const error = plan.error ?? queue.error;
   const reload = () => { plan.reload(); queue.reload(); };
   const data = plan.data && queue.data ? { ...plan.data, queue: queue.data.tasks } : null;
