@@ -11,6 +11,12 @@ import { byText, createElement, json, mount, press } from './helpers/web-harness
 import type { Node_ } from './helpers/web-harness.ts';
 import type { Mode } from '../shared/api.ts';
 import type { ProviderEntry } from '../shared/providers.ts';
+import {
+  attemptsMergedShare, costPerMergedTask, failureReasons, mergedPerDay, mergedPerProject, spendByTemplate,
+  spendOnUnmergedWork, timeByPhase,
+} from '../server/insights.ts';
+import type { InsightsData } from '../shared/insights.ts';
+import { setup } from './helpers/server.ts';
 
 const { InsightsScreen } = await import('../web/src/screens/insights/InsightsScreen.tsx');
 const { Ask } = await import('../web/src/screens/now/Ask.tsx');
@@ -32,7 +38,9 @@ interface Screen {
   name: string;
   /** The read that fails, matched from the start of the address. */
   url: string;
-  answer: object;
+  answer: object | ((t: TestContext) => object);
+  /** Words the screen's own content holds once its read is answered. */
+  drawn: string;
   element: () => ReactElement;
   /** What has to be pressed before the screen reads. */
   open?: string;
@@ -45,28 +53,41 @@ const provider: ProviderEntry = {
   status: { code: 'provider_needs_key', tech: 'no key kept', plain: 'Needs a key.' }, note: null,
 };
 
+/** Real figures of an empty store, so the screen can draw them. */
+function figures(t: TestContext): InsightsData {
+  const s = setup(); t.after(s.close);
+  const r = { since: Date.now() - 7 * 86_400_000, until: Date.now() };
+  return {
+    merged: mergedPerProject(s.db, r), share: attemptsMergedShare(s.db, r), cost: costPerMergedTask(s.db, r),
+    unmerged: spendOnUnmergedWork(s.db, r), time: timeByPhase(s.db, r, { asleep: false }), perDay: mergedPerDay(s.db, r),
+    failures: failureReasons(s.db, r), spend: spendByTemplate(s.db, r),
+  };
+}
+
 const INSIGHTS: Screen = {
   name: 'Insights', url: '/api/insights?',
-  answer: { since: 0, until: 1, asleep: false, jobNames: {}, data: { merged: [], share: [], cost: [], unmerged: [], time: [], perDay: [], failures: [], spend: [] } },
+  answer: (t) => ({ since: 0, until: Date.now(), asleep: false, jobNames: {}, data: figures(t) }),
+  drawn: "Where does an attempt's time go?",
   element: () => createElement(InsightsScreen),
 };
 const ASK: Screen = {
-  name: 'Ask', url: '/api/ask?', answer: { q: 'waiting', lead: { tech: 'none', plain: 'Nothing is waiting.' }, groups: [] },
+  name: 'Ask', url: '/api/ask?', answer: { q: 'waiting', lead: { tech: 'Nothing is waiting.', plain: 'Nothing is waiting.' }, groups: [] },
+  drawn: 'Nothing is waiting.',
   element: () => createElement(Ask, { since: 0 }), open: 'Why is it waiting?',
 };
 const SECTIONS: Screen[] = [
-  { name: 'the Loop page settings', url: '/api/loops/p1/settings', answer: { values: { preset_id: 'product', goal: 'steady' }, choices: { presets: [{ value: 'product', label: 'Product team' }] } }, element: () => createElement(LoopSettings, { project: 'p1' }) },
-  { name: 'the checks', url: '/api/projects/p1/checks', answer: { static: [], full: [], timeout_s: 600 }, element: () => createElement(Checks, { project: 'p1' }) },
-  { name: 'the approvals', url: '/api/projects/p1/approvals', answer: { approvals: ['high_risk'] }, element: () => createElement(Approvals, { project: 'p1' }) },
-  { name: 'the stage', url: '/api/projects', answer: { projects: [{ id: 'p1', values: { stage: 'development' } }] }, element: () => createElement(StageRisk, { project: 'p1' }) },
+  { name: 'the Loop page settings', drawn: 'Product team', url: '/api/loops/p1/settings', answer: { values: { preset_id: 'product', goal: 'steady' }, choices: { presets: [{ value: 'product', label: 'Product team' }] } }, element: () => createElement(LoopSettings, { project: 'p1' }) },
+  { name: 'the checks', drawn: 'How it is tested', url: '/api/projects/p1/checks', answer: { static: [], full: [], timeout_s: 600 }, element: () => createElement(Checks, { project: 'p1' }) },
+  { name: 'the approvals', drawn: 'What waits for your OK', url: '/api/projects/p1/approvals', answer: { approvals: ['high_risk'] }, element: () => createElement(Approvals, { project: 'p1' }) },
+  { name: 'the stage', drawn: 'Stage and risk', url: '/api/projects', answer: { projects: [{ id: 'p1', values: { stage: 'development' } }] }, element: () => createElement(StageRisk, { project: 'p1' }) },
 ];
-const MACHINES: Screen = { name: 'the machines', url: '/api/machines', answer: { machines: [] }, element: () => createElement(Machines) };
+const MACHINES: Screen = { name: 'the machines', url: '/api/machines', answer: { machines: [] }, drawn: 'No machine has joined yet.', element: () => createElement(Machines) };
 const LOOPS: Screen = {
-  name: 'the loops', url: '/api/loops', answer: { loops: [] }, element: () => createElement(LoopsScreen),
+  name: 'the loops', url: '/api/loops', answer: { loops: [] }, drawn: 'No loops yet.', element: () => createElement(LoopsScreen),
   others: { '/api/projects': { projects: [], choices: { machines: [] } }, '/api/providers': { providers: [], people: 0 }, '/api/machines': { machines: [] } },
 };
 const MODELS: Screen = {
-  name: 'the models of a provider', url: '/api/providers/p/models', answer: { models: [] },
+  name: 'the models of a provider', url: '/api/providers/p/models', answer: { models: [] }, drawn: 'Save models',
   element: () => createElement(ProviderModels, { p: provider, reload: () => {} }), open: 'Models',
 };
 
@@ -81,12 +102,13 @@ async function draw(t: TestContext, screen: Screen, mode: Mode, down: () => bool
   const m = await mount(t, () => createElement(RouterProvider, { router }), { me });
   for (const [url, answer] of Object.entries(screen.others ?? {})) m.net.on(`GET ${url}`, () => answer);
   // Some addresses carry a time, so the failing read is matched by how it starts.
+  const answer = typeof screen.answer === 'function' ? screen.answer(t) : screen.answer;
   const inner = globalThis.fetch;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     const at = String(url);
     if (screen.url.endsWith('?') ? at.startsWith(screen.url) : at === screen.url) {
       m.net.sent.push({ method: 'GET', path: at, body: undefined });
-      return down() ? json(500, { error: PLAIN, tech: TECH }) : json(200, screen.answer);
+      return down() ? json(500, { error: PLAIN, tech: TECH }) : json(200, answer);
     }
     return inner(url as never, init);
   }) as typeof fetch;
@@ -108,12 +130,14 @@ async function bothReachable(box: Node_, mode: Mode) {
   assert.ok(alert.textContent.includes(other), 'one press brings the other one');
 }
 
-async function retry(m: { box: Node_; settle: () => Promise<void>; reads: () => number }) {
+async function retry(m: { box: Node_; settle: () => Promise<void>; reads: () => number; view: () => string }, drawn: string) {
   const before = m.reads();
   await press(byText(alerts(m.box)[0]!, 'button', 'Try again'));
   await m.settle();
   assert.equal(m.reads(), before + 1);
   assert.equal(alerts(m.box).length, 0, 'the alert goes');
+  // A screen that crashed has no alert either, so look for what it draws.
+  assert.ok(m.view().includes(drawn), `the screen draws "${drawn}"`);
 }
 
 for (const screen of [INSIGHTS, ASK, ...SECTIONS, MACHINES, LOOPS, MODELS]) {
@@ -123,7 +147,7 @@ for (const screen of [INSIGHTS, ASK, ...SECTIONS, MACHINES, LOOPS, MODELS]) {
       const m = await draw(t, screen, mode, () => down);
       await bothReachable(m.box, mode);
       down = false;
-      await retry(m);
+      await retry(m, screen.drawn);
     });
   }
 }
@@ -134,6 +158,7 @@ for (const screen of SECTIONS) {
       let down = false;
       const m = await draw(t, screen, mode, () => down);
       assert.equal(alerts(m.box).length, 0);
+      assert.ok(m.view().includes(screen.drawn));
       const drawn = m.view();
       down = true;
       await act(async () => { markStale(); });
@@ -141,7 +166,7 @@ for (const screen of SECTIONS) {
       assert.ok(m.view().includes(drawn), 'the kept data stays');
       await bothReachable(m.box, mode);
       down = false;
-      await retry(m);
+      await retry(m, screen.drawn);
       assert.equal(m.view(), drawn);
     });
   }
