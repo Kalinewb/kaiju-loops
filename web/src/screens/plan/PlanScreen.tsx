@@ -1,7 +1,8 @@
 // Plan: steering by goals and ideas, not by single tasks. Reads the goals and ideas and the queue, draws them as three
 // lists and sends each change to the server, which answers with its undo line. Every change offers Undo (UX: Flow).
 // The lists follow the project chosen in the top bar; with 'all' they show every project and a goal moves among them all.
-// When the owner closes or drops the last thing here, the keyboard moves to the empty state's heading.
+// When the owner closes or drops the last thing here, the keyboard moves to the empty state's heading. Goals marked done or
+// dropped are folded away under the lists, and under the empty state (ClosedGoals.tsx).
 import { useEffect, useRef, useState } from 'react';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -12,10 +13,12 @@ import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
 import { useResource } from '../../lib/resource.ts';
 import { undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
+import { ClosedGoals } from './ClosedGoals.tsx';
 import { AddGoal, PlanLists } from './PlanLists.tsx';
 
 // A goal's place and a task's pin both change the queue, and Top and the engine's stage changes publish only `tasks`.
-const TOPICS = ['plan', 'tasks'] as const;
+// Undo of "Use this summary" takes goals away and announces only `loops`.
+const TOPICS = ['plan', 'tasks', 'loops'] as const;
 
 const id = encodeURIComponent;
 const addGoal = (title: string) => req<Changed>('POST', '/goals', { title });
@@ -24,6 +27,7 @@ const closeGoal = (goalId: string, state: 'done' | 'dropped') => req<Changed>('P
 const moveGoal = (goalId: string, dir: 'up' | 'down') => req<Changed>('POST', `/goals/${id(goalId)}/move`, { dir });
 const topTask = (taskId: string) => req<Changed>('POST', `/tasks/${id(taskId)}/top`, {});
 const shapeIdea = (ideaId: string, project?: string) => req<Changed>('POST', `/ideas/${id(ideaId)}/shape`, project ? { project } : {});
+const reopenGoal = (goalId: string) => req<Changed>('PATCH', `/goals/${id(goalId)}`, { state: 'open' });
 const dropIdea = (ideaId: string) => req<Changed>('POST', `/ideas/${id(ideaId)}/drop`, {});
 
 export function PlanScreen() {
@@ -42,6 +46,9 @@ export function PlanScreen() {
   const shown = useRef<{ plan?: Plan; queue?: unknown }>({});
   shown.current = { plan: plan.data, queue: queue.data };
   const emptyHeading = useRef<HTMLHeadingElement>(null);
+  // The goals heading is the first one in the lists.
+  const lists = useRef<HTMLDivElement>(null);
+  const goalsHeading = () => lists.current?.querySelector<HTMLElement>('h2') ?? null;
   const remember = async (change: Promise<Changed>) => {
     const made = await change;
     setClosed({ ask, ...shown.current });
@@ -66,9 +73,12 @@ export function PlanScreen() {
       )}
       {nothing && <div className="box p-4"><AddGoal onAddGoal={addGoal} onUndo={undoChange} /></div>}
       {data && !nothing && (
-        <PlanLists goals={data.goals} queue={data.queue} ideas={data.ideas} projects={data.projects}
-          onAddGoal={addGoal} onRename={renameGoal} onClose={(goalId, state) => remember(closeGoal(goalId, state))} onMove={moveGoal} onTop={topTask} onShape={shapeIdea} onDrop={(ideaId) => remember(dropIdea(ideaId))} onUndo={undoChange} />
+        <div ref={lists}>
+          <PlanLists goals={data.goals} queue={data.queue} ideas={data.ideas} projects={data.projects}
+            onAddGoal={addGoal} onRename={renameGoal} onClose={(goalId, state) => remember(closeGoal(goalId, state))} onMove={moveGoal} onTop={topTask} onShape={shapeIdea} onDrop={(ideaId) => remember(dropIdea(ideaId))} onUndo={undoChange} />
+        </div>
       )}
+      {data && <ClosedGoals goals={data.closed ?? []} onReopen={reopenGoal} onUndo={undoChange} goalsHeading={goalsHeading} />}
     </Page>
   );
 }

@@ -875,6 +875,7 @@ const T = {
   goal_renamed: { tech: (p) => `goal ${String(p.id ?? '')} renamed`, plain: () => 'Goal renamed.' },
   goal_finished: { tech: (p) => `goal ${String(p.id ?? '')} marked done`, plain: () => 'Goal marked done.' },
   goal_dropped: { tech: (p) => `goal ${String(p.id ?? '')} dropped`, plain: () => 'Goal dropped.' },
+  goal_reopened: { tech: (p) => `goal ${String(p.id ?? '')} opened again`, plain: () => 'Goal opened again.' },
   goal_at_end: { tech: (p) => `goal ${String(p.id ?? '')} is already ${String(p.end ?? '')}`, plain: (p) => `This goal is already ${String(p.end ?? '')}.` },
   goal_moved: { tech: (p) => `goal ${String(p.id ?? '')} moved ${String(p.dir ?? '')}`, plain: (p) => `Goal moved ${String(p.dir ?? '')}.` },
   task_already_top: { tech: (p) => `${String(p.id ?? '')} already has the highest queue_pin`, plain: () => 'You already moved this one ahead. Repairs, Critical tasks, your goals and priority still come first.' },

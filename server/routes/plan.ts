@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import type { Words } from '../../shared/api.ts';
-import type { Changed, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../shared/plan.ts';
+import type { Changed, ClosedGoal, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../shared/plan.ts';
 import { compareTasks } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import { words } from '../../shared/words.ts';
@@ -30,9 +30,10 @@ import { refusal } from '../http/refusal.ts';
 import { jsonObject, optionalBody } from '../http/errors.ts';
 
 // The shapes the routes answer live in shared/plan.ts, so the web app can use them; they are exported here too.
-export type { Changed, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../shared/plan.ts';
+export type { Changed, ClosedGoal, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../shared/plan.ts';
 
 const TITLE_MAX = 200;
+const CLOSED_MAX = 50;
 
 // ---------- reading ----------
 
@@ -62,6 +63,13 @@ function openGoals(db: DatabaseSync): GoalRow[] {
 
 /** A project's view holds its own goals and those of every project. */
 const inScope = (scope: string | null) => (g: { project_id: string | null }) => scope === null || g.project_id === null || g.project_id === scope;
+
+/** The goals marked done or dropped, the newest created first. */
+function closedGoals(db: DatabaseSync, scope: string | null): ClosedGoal[] {
+  const rows = db.prepare(`SELECT g.id, g.project_id, g.title, g.state, p.name AS project FROM goals g LEFT JOIN projects p ON p.id=g.project_id
+    WHERE g.state IN ('done','dropped') ORDER BY g.created_at DESC, g.rowid DESC`).all() as unknown as (ClosedGoal & { project_id: string | null })[];
+  return rows.filter(inScope(scope)).slice(0, CLOSED_MAX).map((g) => ({ id: g.id, title: g.title, project: g.project, state: g.state }));
+}
 
 /** The line under a goal: what was recorded, or else counted from its tasks. */
 function progressOf(g: GoalRow): Words {
@@ -221,7 +229,8 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
   app.get('/api/plan', (c) => {
     const scope = projectId(db, c.req.query('project'));
     const goals: PlanGoal[] = openGoals(db).filter(inScope(scope)).map((g) => ({ id: g.id, title: g.title, project: g.project, progress: progressOf(g), merged: g.merged, total: g.total }));
-    return c.json({ goals, ideas: ideas(db, scope), projects: projects(db) } satisfies Plan);
+    const closed = closedGoals(db, scope);
+    return c.json({ goals, ideas: ideas(db, scope), projects: projects(db), ...(closed.length && { closed }) } satisfies Plan);
   });
 
   app.get('/api/queue', (c) => c.json({ tasks: queue(db, projectId(db, c.req.query('project'))) }));
@@ -242,8 +251,18 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
     const id = c.req.param('id');
     const body = await jsonObject(c);
     const close = body.title === undefined && (body.state === 'done' || body.state === 'dropped') ? body.state : null;
-    const title = close ? '' : goalTitle(body.title);
+    const reopen = body.title === undefined && body.state === 'open';
+    const title = close || reopen ? '' : goalTitle(body.title);
     return change(c, () => {
+      if (reopen) {
+        const before = readGoal(db, id);
+        if (!before) throw refusal(404, 'plan_no_goal');
+        // Nothing to open again: an open goal asked about without a title is a rename that lacks one.
+        if (before.state === 'open') throw refusal(400, 'plan_goal_no_title');
+        db.prepare("UPDATE goals SET state='open', rank=? WHERE id=?").run(nextRank(db), id);
+        const changeId = record(db, { ...by(c), table: 'goals', rowId: id, before, after: readGoal(db, id) });
+        return { changeId, note: words('goal_reopened', { id }) };
+      }
       openGoal(db, id);
       const before = readGoal(db, id)!;
       if (close) {
