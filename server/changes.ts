@@ -24,10 +24,11 @@ export interface ChangeInput {
  * How one table reads and writes its rows for Undo. A table's `rowId` and row shape are whatever the table's own
  * route records; `read` must give the same shape that was recorded, or null when the row is not there. A table whose
  * changes record more than one shape gets the recorded `after` row as a third argument, to read the same shape as it.
+ * `write` gets the data folder last, when the caller of undo() gave one, for a table that also keeps something in a file.
  */
 export interface Undoable {
   read(db: DatabaseSync, rowId: string, recorded?: Row | null): Row | null;
-  write(db: DatabaseSync, rowId: string, row: Row | null): void;
+  write(db: DatabaseSync, rowId: string, row: Row | null, dataDir?: string): void;
   /** The screens to tell, after an undo, that something changed. */
   topic?: StreamMessage['topic'];
   /** Further screens to tell after the main topic, when one change also touches what another screen shows. */
@@ -73,9 +74,10 @@ const parse = (s: string | null): Row | null => (s === null ? null : JSON.parse(
  * Puts the row back as it was before the change. Refuses, in plain words, when the change was already undone or
  * the row has changed since (undoing it then would lose the newer change). Returns the id of the new log line.
  * `scope` is the level of whoever asks over the API (`owner` for a login): a table that needs a full token refuses any
- * other level. Calls from inside the server give no scope. The log never holds it.
+ * other level. Calls from inside the server give no scope. The log never holds it, nor `dataDir`, the data folder that is
+ * handed to the table's write.
  */
-export function undo(db: DatabaseSync, changeId: string, by: { actor: string; via: string; scope?: string } = { actor: 'owner', via: 'login' }): { changeId: string; table: string } {
+export function undo(db: DatabaseSync, changeId: string, by: { actor: string; via: string; scope?: string } = { actor: 'owner', via: 'login' }, dataDir?: string): { changeId: string; table: string } {
   const { scope, ...who } = by;
   return transaction(db, () => {
     const c = db.prepare('SELECT * FROM changes WHERE id=?').get(changeId) as ChangeRow | undefined;
@@ -90,7 +92,7 @@ export function undo(db: DatabaseSync, changeId: string, by: { actor: string; vi
     if (!how) throw refusal(409, 'undo_unknown_table', { table: c.table_name });
     const before = parse(c.before), after = parse(c.after);
     if (!same(how.read(db, c.row_id, after), after)) throw refusal(409, 'undo_changed_since', { table: c.table_name });
-    how.write(db, c.row_id, before);
+    how.write(db, c.row_id, before, dataDir);
     const next = record(db, { ...who, table: c.table_name, rowId: c.row_id, before: after, after: before });
     db.prepare('UPDATE changes SET undone_by=? WHERE id=?').run(next, c.id);
     return { changeId: next, table: c.table_name };

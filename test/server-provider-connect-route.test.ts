@@ -90,7 +90,7 @@ test('once a person uses it, its Undo is refused and it stays', async (t) => {
   const lines = count('changes');
   const undone = await s.call('POST', `/api/undo/${r.json.changeId}`);
   assert.equal(undone.status, 409, JSON.stringify(undone.json));
-  assert.equal(undone.json.code, 'restore_newer_work');
+  assert.equal(undone.json.code, 'provider_in_use');
   assert.equal((await listed()).length, 1);
   assert.equal(count('changes'), lines);
 });

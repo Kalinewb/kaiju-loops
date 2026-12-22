@@ -85,7 +85,7 @@ export function createApp(o: AppOptions) {
   });
   app.get('/api/stream', streamHandler(hub));
   app.post('/api/undo/:changeId', (c) => {
-    const done = undo(db, c.req.param('changeId'), { actor: c.get('actor'), via: c.get('via'), scope: c.get('scope') });
+    const done = undo(db, c.req.param('changeId'), { actor: c.get('actor'), via: c.get('via'), scope: c.get('scope') }, o.dataDir);
     const topic = undoableTopic(done.table);
     if (topic) hub.publish({ topic });
     for (const also of undoableAlso(done.table)) hub.publish({ topic: also });

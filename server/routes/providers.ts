@@ -9,7 +9,8 @@
 // that could carry a key is refused, so no key reaches the database through it.
 // PATCH and DELETE /api/providers/:id: the owner (or a full token) corrects such a provider's name or address, or removes
 // it, with one Undo. A provider that people, open work or recorded work point at is not removed. Removing one removes its
-// saved key too, and Undo does not bring the key back.
+// saved key too, and Undo does not bring the key back. An Undo that takes a provider away again (of the adding, or of
+// the Undo of a removal) is a removal and follows the same rules.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Hono } from 'hono';
@@ -44,16 +45,22 @@ const readProvider = (db: DatabaseSync, id: string): Row | null => {
 const addressTaken = (db: DatabaseSync, address: string, except = ''): boolean =>
   !!db.prepare('SELECT 1 FROM providers WHERE base_url=? AND id<>?').get(address, except);
 
-// Adding and removing are recorded, so a write either removes the row or puts a removed one back.
+// Adding and removing are recorded, so a write either removes the row or puts a removed one back. Removing follows the
+// rules of DELETE /api/providers/:id. Putting a row back never brings a key back.
 registerUndoable('providers', {
   topic: 'loops',
   needs: 'full', // like adding one: see /api/providers/connect in auth.ts
   read: readProvider,
-  write(db, id, row) {
-    if (row && addressTaken(db, String(row.base_url))) throw refusal(409, 'restore_newer_work');
+  write(db, id, row, dataDir) {
+    if (row === null) {
+      requireUnused(db, id, String(readProvider(db, id)?.name));
+      db.prepare('DELETE FROM providers WHERE id=?').run(id);
+      // Last, so that a key file that cannot be changed takes the removal back. A caller with no data folder leaves the key.
+      if (dataDir) changeKeyFile(() => removeProviderKey(dataDir, id));
+      return;
+    }
+    if (addressTaken(db, String(row.base_url))) throw refusal(409, 'restore_newer_work');
     try {
-      // A person or a run record that points at the provider makes the delete fail.
-      if (row === null) { db.prepare('DELETE FROM providers WHERE id=?').run(id); return; }
       db.prepare(`INSERT INTO providers (id, ${COLUMNS.join(', ')}) VALUES (?,${COLUMNS.map(() => '?').join(',')})`)
         .run(id, ...COLUMNS.map((c) => row[c] as SQLInputValue));
     } catch { throw refusal(409, 'restore_newer_work'); }
