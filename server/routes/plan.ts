@@ -113,27 +113,25 @@ const queue = (db: DatabaseSync, scope: string | null): QueueTask[] =>
 // Each row shape holds only what its change wrote, so undoing one thing never takes back a newer, unrelated one.
 
 const GOAL_COLUMNS = ['project_id', 'title', 'state', 'progress_code', 'progress_tech', 'progress_plain', 'progress_plain_by', 'created_at'];
-const readGoal = (db: DatabaseSync, id: string): Row | null => {
+export const readGoal = (db: DatabaseSync, id: string): Row | null => {
   const row = db.prepare(`SELECT ${GOAL_COLUMNS.join(', ')} FROM goals WHERE id=?`).get(id) as Row | undefined;
   return row ? { ...row } : null;
 };
-const nextRank = (db: DatabaseSync): number => (db.prepare('SELECT coalesce(max(rank), 0) + 1 AS n FROM goals').get() as { n: number }).n;
+export const nextRank = (db: DatabaseSync): number => (db.prepare('SELECT coalesce(max(rank), 0) + 1 AS n FROM goals').get() as { n: number }).n;
 
-registerUndoable('goals', {
-  topic: 'plan',
-  read: readGoal,
-  write(db, id, row) {
-    if (row === null) {
-      // Removing it would quietly cut its tasks loose.
-      if (db.prepare('SELECT 1 FROM tasks WHERE goal_id=?').get(id)) throw refusal(409, 'plan_goal_in_use');
-      db.prepare('DELETE FROM goals WHERE id=?').run(id);
-      return;
-    }
-    const values = GOAL_COLUMNS.map((c) => row[c] as SQLInputValue);
-    if (readGoal(db, id)) db.prepare(`UPDATE goals SET ${GOAL_COLUMNS.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
-    else db.prepare(`INSERT INTO goals (id, rank, ${GOAL_COLUMNS.join(', ')}) VALUES (?,?,${GOAL_COLUMNS.map(() => '?').join(',')})`).run(id, nextRank(db), ...values);
-  },
-});
+/** Writes a goal's row as given: a new goal goes to the end of the list, and null removes it. */
+export function writeGoal(db: DatabaseSync, id: string, row: Row | null): void {
+  if (row === null) {
+    // Removing it would quietly cut its tasks loose.
+    if (db.prepare('SELECT 1 FROM tasks WHERE goal_id=?').get(id)) throw refusal(409, 'plan_goal_in_use');
+    db.prepare('DELETE FROM goals WHERE id=?').run(id);
+    return;
+  }
+  const values = GOAL_COLUMNS.map((c) => row[c] as SQLInputValue);
+  if (readGoal(db, id)) db.prepare(`UPDATE goals SET ${GOAL_COLUMNS.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
+  else db.prepare(`INSERT INTO goals (id, rank, ${GOAL_COLUMNS.join(', ')}) VALUES (?,?,${GOAL_COLUMNS.map(() => '?').join(',')})`).run(id, nextRank(db), ...values);
+}
+registerUndoable('goals', { topic: 'plan', read: readGoal, write: writeGoal });
 
 // A move renumbers several goals, and one Undo must put all of them back: the row is { goal id: rank } and the row id
 // lists the goals it holds.

@@ -1,14 +1,20 @@
 // The start talk routes (docs/PRODUCT.md "Starting a project" and "Dry run"): read where the talk stands, and send the
 // idea, the answers to the open questions, or ask a failed round again. A round is one question job (server/engine/
-// start-job.ts) and nothing else is made, so there is no undo line here: taking back the draft project takes the talk too
-// (server/routes/projects.ts).
+// start-job.ts) and nothing else is made, so a round has no undo line: taking back the draft project takes the talk too
+// (server/routes/projects.ts). Using the summary fills in the project and makes its first steps goals, with one undo line.
+import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
+import { words } from '../../shared/words.ts';
 import type { WordCode } from '../../shared/words.ts';
+import { record, registerUndoable } from '../changes.ts';
+import type { Row } from '../changes.ts';
 import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { MAX_ANSWER, MAX_IDEA } from '../engine/roles/start.ts';
 import { makeStartJob, startTalk } from '../engine/start-job.ts';
+import { readGoal, writeGoal } from './plan.ts';
+import { DRAFT_NAME } from './projects.ts';
 import type { StartTalk, StartTalkInput } from '../engine/start-job.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
@@ -20,6 +26,9 @@ export const PROJECT_START_REFUSAL_CODES = [
   'start_talk_idea_empty', 'start_talk_idea_long', 'start_talk_answer_count', 'start_talk_answer_empty', 'start_talk_answer_long',
   'start_talk_no_machine', 'start_talk_no_provider',
 ] as const satisfies readonly WordCode[];
+
+/** The reasons using the summary is refused, besides a project that is gone or already set up. */
+export const START_USE_REFUSAL_CODES = ['start_talk_no_summary'] as const satisfies readonly WordCode[];
 
 type Sent = { idea: string } | { answers: string[] } | { again: true };
 
@@ -70,6 +79,55 @@ function stillSettingUp(db: DatabaseSync, id: string): void {
   if (setupState(db, id) !== 'setting_up') throw refusal(409, 'start_talk_project_ready');
 }
 
+// ---------- using the summary, and its Undo ----------
+
+/** What one use changes: the project's name and stage, and each goal it made (null while that goal is not there). */
+type Used = Row & { name: string; stage: string; goals: Record<string, Row | null> };
+
+/** Reads the same goals as the recorded row holds. A goal renamed since then makes Undo refuse. */
+function readUse(db: DatabaseSync, projectId: string, recorded?: Row | null): Used | null {
+  const p = db.prepare('SELECT name, stage FROM projects WHERE id=?').get(projectId) as { name: string; stage: string } | undefined;
+  if (!p) return null;
+  const ids = Object.keys((recorded as Used).goals);
+  return { name: p.name, stage: p.stage, goals: Object.fromEntries(ids.map((id) => [id, readGoal(db, id)])) };
+}
+
+/** The goals are written in the recorded order, so bringing them back keeps the order of the summary. */
+function writeUse(db: DatabaseSync, projectId: string, row: Row | null): void {
+  const { name, stage, goals } = row as Used;
+  for (const [id, goal] of Object.entries(goals)) writeGoal(db, id, goal);
+  db.prepare('UPDATE projects SET name=?, stage=? WHERE id=?').run(name, stage, projectId);
+}
+
+registerUndoable('start_use', { topic: 'loops', read: readUse, write: writeUse });
+
+/** Fills the project in from the talk's summary. Call in a transaction. Makes no task, idea or job. */
+function useSummary(db: DatabaseSync, projectId: string, by: { actor: string; via: string }, now: number) {
+  stillSettingUp(db, projectId);
+  const { state, summary } = startTalk(db, projectId);
+  if (state !== 'summary' || !summary) throw refusal(409, 'start_talk_no_summary');
+  const old = db.prepare('SELECT name, stage FROM projects WHERE id=?').get(projectId) as { name: string; stage: string };
+  const name = old.name === DRAFT_NAME ? summary.name : old.name;
+  const has = db.prepare("SELECT 1 FROM goals WHERE project_id=? AND state='open' AND title=?");
+  const steps = new Set(summary.first_steps.map((step) => step.replace(/\s+/g, ' ')));
+  const made: Record<string, Row> = {};
+  for (const title of steps) {
+    if (has.get(projectId, title)) continue;
+    const id = randomUUID();
+    writeGoal(db, id, {
+      project_id: projectId, title, state: 'open', progress_code: null, progress_tech: null, progress_plain: null, progress_plain_by: null, created_at: now,
+    });
+    made[id] = readGoal(db, id)!;
+  }
+  const ids = Object.keys(made);
+  if (!ids.length && name === old.name && summary.stage === old.stage) return { changeId: null, note: words('start_talk_used_same') };
+  db.prepare('UPDATE projects SET name=?, stage=? WHERE id=?').run(name, summary.stage, projectId);
+  const before: Used = { ...old, goals: Object.fromEntries(ids.map((id) => [id, null])) };
+  const after: Used = { name, stage: summary.stage, goals: made };
+  const changeId = record(db, { ...by, table: 'start_use', rowId: projectId, before, after });
+  return { changeId, note: words('start_talk_used', { goals: steps.size, added: ids.length, kept: name !== summary.name }) };
+}
+
 export function projectStartRoutes(app: Hono<Env>, ctx: EngineContext): void {
   const { db } = ctx;
 
@@ -90,5 +148,17 @@ export function projectStartRoutes(app: Hono<Env>, ctx: EngineContext): void {
       return startTalk(db, id);
     });
     return c.json(view);
+  });
+
+  // Takes no body.
+  app.post('/api/projects/:id/start-talk/use', (c) => {
+    const id = c.req.param('id');
+    const done = inTransaction(ctx, () => useSummary(db, id, { actor: c.get('actor'), via: c.get('via') }, ctx.now()));
+    if (done.changeId) {
+      ctx.publish({ topic: 'loops' });
+      ctx.publish({ topic: 'plan' });
+      c.header('X-Change-Id', done.changeId);
+    }
+    return c.json(done);
   });
 }
