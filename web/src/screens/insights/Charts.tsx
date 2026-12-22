@@ -1,8 +1,8 @@
-// The Insights charts: four tiles and five charts, each titled with the question it answers and each with its words and
+// The Insights charts: four tiles and four charts, each titled with the question it answers and each with its words and
 // figures written out beside the drawing. UX: a chart's title is the question and it says how much it rests on
 // (Cognitive Bias); figures come in groups of four or fewer (Chunking); never state by colour alone (Von Restorff), so
 // every group has its word, its figure and a line style of its own; Simple mode has no ids or technical wording.
-// The data comes in as props (no fetch) and the screen that mounts this is a later task.
+// The data comes in as props (no fetch) and InsightsScreen mounts it with the data as props.
 import { useId } from 'react';
 import type { ReactNode } from 'react';
 import type { Figure, InsightsData, Note, ProjectRef, TimeGroup } from '../../../../shared/insights.ts';

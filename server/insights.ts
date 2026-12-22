@@ -4,6 +4,10 @@
 // made-up zero share or average, and `note` says so in both wordings.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Words } from '../shared/api.ts';
+import type { Figure, Note, ProjectRef, TimeGroup } from '../shared/insights.ts';
+
+export type { Figure, Note, TimeGroup };
+export type Project = ProjectRef;
 
 export interface InsightsRange {
   /** Epoch ms, both ends included. `until` is the caller's "now": a phase still open is counted up to it. */
@@ -12,17 +16,6 @@ export interface InsightsRange {
   /** Only this project. Left out: every project. */
   projectId?: string;
 }
-
-export type Note = Words & { code: string };
-
-export interface Figure {
-  /** How many records the figure rests on. */
-  basis: number;
-  /** Set when there are none. */
-  note: Note | null;
-}
-
-export interface Project { projectId: string; name: string }
 
 const NO_DATA = {
   no_merges: { tech: 'no tasks with merged_at in range', plain: 'Nothing has been merged in this time.' },
@@ -118,7 +111,6 @@ export function spendOnUnmergedWork(db: DatabaseSync, r: InsightsRange) {
   };
 }
 
-export type TimeGroup = 'waiting' | 'building' | 'tests' | 'review' | 'held' | 'asleep';
 const TIME_GROUPS: readonly TimeGroup[] = ['waiting', 'building', 'tests', 'review', 'held', 'asleep'];
 
 /** The design's bar: every `waiting_*` phase not named here is "waiting". Merging runs checks, so it is with the tests. */
