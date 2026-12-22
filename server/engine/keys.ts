@@ -14,10 +14,10 @@ export const SECRETS_FILE = 'secrets.json';
 export function providerKey(dataDir: string, providerId: string): string | undefined {
   if (!dataDir) return undefined; // an engine with no folder keeps nothing; never look in the current folder instead
   try {
-    const file: unknown = JSON.parse(readFileSync(join(dataDir, SECRETS_FILE), 'utf8'));
-    const providers = (file as { providers?: unknown } | null)?.providers;
-    if (typeof providers !== 'object' || providers === null || Array.isArray(providers) || !Object.hasOwn(providers, providerId)) return undefined;
-    const key = ((providers as Record<string, { api_key?: unknown } | null>)[providerId])?.api_key;
+    const providers = readForChange(join(dataDir, SECRETS_FILE))?.providers;
+    if (!isPlain(providers) || !Object.hasOwn(providers, providerId)) return undefined;
+    const entry = providers[providerId];
+    const key = isPlain(entry) ? entry.api_key : undefined;
     return typeof key === 'string' && key.trim() !== '' ? key.trim() : undefined;
   } catch {
     return undefined; // missing, unreadable or not JSON: no key, and nothing said about why
