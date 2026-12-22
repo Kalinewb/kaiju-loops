@@ -72,6 +72,7 @@ test('with no project the answer holds MOVES_MAX moves, the newest across both p
   assert.equal(m.length, MOVES_MAX);
   const top = ids('p2', MOVES_MAX + 3, MOVES_MAX + 12); // 10 newest are p2's
   const rest = ids('p1', MOVES_MAX + 2 - (MOVES_MAX - 10) + 1, MOVES_MAX + 2); // then the rest of p1, newest first
-  assert.deepEqual(m.map((x) => x.text.tech), [...top.tech, ...rest.tech]);
+  // a move of no task names its project (key) when all projects are shown
+  assert.deepEqual(m.map((x) => x.text.tech), [...top.tech.map((x) => `O: ${x}`), ...rest.tech.map((x) => `N: ${x}`)]);
   assert.deepEqual(m.map((x) => x.at), [...top.at, ...rest.at]);
 });

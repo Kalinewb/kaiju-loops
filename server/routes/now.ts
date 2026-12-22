@@ -245,13 +245,19 @@ function figures(db: DatabaseSync, tasks: TaskRow[], project: string | null = nu
 
 /** The newest moves. A recorded text does not say which task it is about, so that is put in front. */
 function moves(db: DatabaseSync, project: string | null = null): TeamMove[] {
-  const rows = db.prepare(`SELECT e.at, e.kind, e.text_code, e.text_tech, e.text_plain, t.id AS task_id, t.title
-    FROM events e LEFT JOIN tasks t ON t.id=e.task_id WHERE (? IS NULL OR e.project_id=?) ORDER BY e.at DESC, e.rowid DESC LIMIT ?`).all(project, project, MOVES_MAX) as unknown as {
-    at: number; kind: string; text_code: string | null; text_tech: string | null; text_plain: string | null; task_id: string | null; title: string | null;
+  const rows = db.prepare(`SELECT e.at, e.kind, e.text_code, e.text_tech, e.text_plain, t.id AS task_id, t.title, p.key AS project_key, p.name AS project_name
+    FROM events e LEFT JOIN tasks t ON t.id=e.task_id LEFT JOIN projects p ON p.id=e.project_id WHERE (? IS NULL OR e.project_id=?) ORDER BY e.at DESC, e.rowid DESC LIMIT ?`).all(project, project, MOVES_MAX) as unknown as {
+    at: number; kind: string; text_code: string | null; text_tech: string | null; text_plain: string | null; task_id: string | null; title: string | null; project_key: string | null; project_name: string | null;
   }[];
   return rows.map((e) => {
     const text = recorded(e.text_code ?? e.kind, e.text_tech, e.text_plain)!;
-    return { at: e.at, text: e.task_id ? { tech: `${e.task_id}: ${text.tech}`, plain: `${e.title}: ${text.plain}` } : text };
+    if (e.task_id) return { at: e.at, text: { tech: `${e.task_id}: ${text.tech}`, plain: `${e.title}: ${text.plain}` } };
+    // With all projects shown, a move of no task says which project it is about (unless its plain words already do).
+    if (project === null && e.project_key && e.project_name) {
+      const named = text.plain.toLowerCase().includes(e.project_name.toLowerCase());
+      return { at: e.at, text: { ...text, tech: `${e.project_key}: ${text.tech}`, plain: named ? text.plain : `${e.project_name}: ${text.plain}` } };
+    }
+    return { at: e.at, text };
   });
 }
 

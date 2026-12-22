@@ -27,7 +27,8 @@ async function world(t: { after: (f: () => void) => void }) {
     assert.equal(r.status, 200, JSON.stringify(r.json));
     return (r.json as NowAnswer).moves.map((x) => x.text.tech).sort();
   };
-  return { moves };
+  const plains = async (query = '') => ((await s.call('GET', `/api/now?since=${DAY}${query}`)).json as NowAnswer).moves.map((x) => x.text.plain);
+  return { moves, plains, ev };
 }
 
 test('a chosen project shows its task-less events as well as its task events, and none of another project', async (t) => {
@@ -42,5 +43,15 @@ test('a chosen project shows its task-less events as well as its task events, an
 
 test('with no project all four moves are there', async (t) => {
   const w = await world(t);
-  assert.deepEqual(await w.moves(), ['N-1: tech e1', 'O-1: tech e3', 'tech e2', 'tech e4']);
+  assert.deepEqual(await w.moves(), ['N-1: tech e1', 'N: tech e2', 'O-1: tech e3', 'O: tech e4']);
+});
+
+test('with no project a task-less move names its project unless its words already do', async (t) => {
+  const w = await world(t);
+  w.ev('e5', T0 + 5, 'p1', null, 'One more engineer may work now: 2 of 3.');
+  const all = await w.plains();
+  assert.ok(all.includes('Notch: One more engineer may work now: 2 of 3.'), JSON.stringify(all));
+  assert.ok(all.includes('Notch main line is red.'), JSON.stringify(all));
+  const one = await w.plains('&project=p1');
+  assert.ok(one.includes('One more engineer may work now: 2 of 3.'), JSON.stringify(one));
 });
