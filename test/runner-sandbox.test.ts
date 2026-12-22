@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { Access } from '../runner/adapters/types.ts';
-import { SandboxError, bwrapArgv, createSandboxSpawner, passThroughSpawner, sandboxAvailable, sandboxStatus } from '../runner/sandbox.ts';
+import { SandboxError, bwrapArgv, createSandboxSpawner, passThroughSpawner, sandboxStatus } from '../runner/sandbox.ts';
 import type { SandboxMachine } from '../runner/sandbox.ts';
 
 const MACHINE: SandboxMachine = { home: '/home/ada', uid: 1234, hidden: [] };
@@ -137,7 +137,7 @@ test('without bwrap, reading runs, other systems and allowed runs start the proc
   assert.equal(createSandboxSpawner(access(), { ...MISSING, allowUnsandboxed: true }), passThroughSpawner);
   for (const platform of ['darwin', 'win32'] as const) {
     assert.equal(createSandboxSpawner(access(), { platform, available: () => true }), passThroughSpawner);
-    assert.equal(sandboxAvailable({ platform, available: () => true }), false);
+    assert.equal(sandboxStatus({ platform, available: () => true }).sandboxed, false);
   }
 });
 
@@ -186,8 +186,8 @@ console.log('bubblewrap 0.0.0');
 `);
   await chmod(bwrap, 0o755);
   const check = { platform: 'linux', bwrap } as const;
-  assert.equal(sandboxAvailable(check), false);
   const status = sandboxStatus(check);
+  assert.equal(status.sandboxed, false);
   assert.equal(status.code, 'sandbox_off');
   assert.match(status.tech, /No permissions to create a new namespace/);
   assert.equal(status.plain, sandboxStatus(MISSING).plain);
@@ -227,7 +227,8 @@ test('a working folder under /tmp stays visible, read-only unless the run may wr
 
 // ---------- with a real sandbox ----------
 
-const real = { skip: !sandboxAvailable() && `bwrap cannot start a sandbox here: ${sandboxStatus().tech}` };
+const here = sandboxStatus();
+const real = { skip: !here.sandboxed && `bwrap cannot start a sandbox here: ${here.tech}` };
 const repository = fileURLToPath(new URL('..', import.meta.url));
 
 function node(spawner: ReturnType<typeof createSandboxSpawner>, script: string, args: string[], options: SpawnOptions = {}): ChildProcess {

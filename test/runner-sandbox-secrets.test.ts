@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Access } from '../runner/adapters/types.ts';
-import { SandboxError, bwrapArgv, createSandboxSpawner, sandboxAvailable, sandboxStatus } from '../runner/sandbox.ts';
+import { SandboxError, bwrapArgv, createSandboxSpawner, sandboxStatus } from '../runner/sandbox.ts';
 import type { SandboxOptions } from '../runner/sandbox.ts';
 
 const FOLDERS = ['.ssh', '.aws', '.gnupg', '.azure', '.config/gcloud', '.config/gh', '.kube', '.claude', '.codex', '.gemini'];
@@ -215,7 +215,8 @@ test('this machine\'s container sockets are hidden where there are any', scripte
 
 // ---------- with a real sandbox ----------
 
-const real = { skip: !sandboxAvailable() && `bwrap cannot start a sandbox here: ${sandboxStatus().tech}` };
+const here = sandboxStatus();
+const real = { skip: !here.sandboxed && `bwrap cannot start a sandbox here: ${here.tech}` };
 
 test('inside the sandbox a planted key cannot be read and a hidden socket does not answer', real, async (t) => {
   const home = await fakeHome(t);

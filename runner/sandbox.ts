@@ -243,10 +243,6 @@ function probe(check: SandboxCheck): { ok: boolean; why: string } {
   return { ok: false, why: `bubblewrap (bwrap) cannot start a sandbox: ${pathFree(reason || `ended by ${run.signal ?? run.status}`, home)}` };
 }
 
-export function sandboxAvailable(check: SandboxCheck = {}): boolean {
-  return probe(check).ok;
-}
-
 /** Which of the two this machine does, for the screen that shows it. */
 export function sandboxStatus(check: SandboxCheck = {}): SandboxStatus {
   return statusOf(probe(check), check);

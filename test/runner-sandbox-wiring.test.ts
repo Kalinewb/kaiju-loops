@@ -18,7 +18,7 @@ import type { ProviderAdapter, RoleRun } from '../runner/adapters/types.ts';
 import { Runner, configFromArgs, joinServer } from '../runner/index.ts';
 import type { RunnerConfig } from '../runner/index.ts';
 import { passThroughSpawner as theOne } from '../runner/process.ts';
-import { passThroughSpawner, sandboxAvailable, sandboxStatus } from '../runner/sandbox.ts';
+import { passThroughSpawner, sandboxStatus } from '../runner/sandbox.ts';
 import type { SandboxOptions } from '../runner/sandbox.ts';
 import { makeRemote, sh } from './helpers/git.ts';
 import { all, one, seedProject } from './helpers/engine.ts';
@@ -268,7 +268,8 @@ for (const [what, refused, tech, plain] of [
 
 // ---------- with a real sandbox ----------
 
-const real = { skip: !sandboxAvailable() && `bwrap cannot start a sandbox here: ${sandboxStatus().tech}` };
+const here = sandboxStatus();
+const real = { skip: !here.sandboxed && `bwrap cannot start a sandbox here: ${here.tech}` };
 
 test('in a real sandbox a build commits, and cannot change the git files, plant owner settings or read the token', real, async (t) => {
   const home = claudeHome(t, false);
