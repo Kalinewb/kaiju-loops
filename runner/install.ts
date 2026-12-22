@@ -8,10 +8,17 @@
 //   - When the change itself adds or alters package files, the command runs again on the change's committed files. That
 //     does run the change's code (install scripts) with the internet on. It is the known limit; the owner's help text and
 //     the job log say it, and the reviewer is told that the change changes packages.
-// Every install starts from committed files only: files nobody committed are removed, ignored ones too. The worktree's
-// index is made again first, because the engineer may write it, and a mark in it could keep a file from being reset.
+// Every install starts from committed files only: files nobody committed are removed, ignored ones too, also in a folder
+// that a commit lists as a submodule. The worktree's index is thrown away first, because the engineer may write it, and a
+// mark in it could keep a file from being reset. The engineer may write the whole git folder of the worktree, so the
+// marker of what is installed is read only when it is a small ordinary file.
+//
+// A project may have the command before it has any package file, and the task that adds the first one must be built. So
+// while the main line holds no package file (shared/package-files.ts), an install on its files that fails, or that leaves
+// files for git, does not stop the work: what it left is removed and the job log says so. This is the limit: when the change
+// adds package files, the install on its files has to work, and as soon as the main line holds one, every failure stops.
 import { createHash } from 'node:crypto';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { InstallSpec } from '../shared/runner-api.ts';
 import { isPackageFile } from '../shared/package-files.ts';
@@ -31,18 +38,32 @@ export interface InstallEnv {
   signal?: AbortSignal;
 }
 
-/** Kept in the worktree's own git folder, so it goes when the worktree goes and no check can write it. */
+/** Kept in the worktree's own git folder, so it goes when the worktree goes and no check can write it. A build can. */
 const MARKER = 'vibmngr-installed';
+/** The marker holds 64 characters. Something bigger was not written here. */
+const MARKER_BYTES = 200;
 /** How much of the output and how many file names a failure carries, within the result's limit of 4,000 characters. */
 const OUTPUT_CHARS = 3000;
 const NAMES_SHOWN = 20;
 const BIG = 64 * 1024 * 1024;
 
+/** What the marker says was installed, or null. A link is not followed, and a named pipe, which would block, is not opened. */
+function readMarker(marker: string): string | null {
+  try {
+    const found = lstatSync(marker);
+    return found.isFile() && found.size <= MARKER_BYTES ? readFileSync(marker, 'utf8') : null;
+  } catch { return null; }
+}
+
+/** The package files a commit holds, each with what is in it. */
+async function packageEntries(dir: string, commit: string): Promise<string[]> {
+  const list = (await git(dir, ['ls-tree', '-r', '-z', commit], { maxBytes: BIG })).out.split('\0');
+  return list.filter((entry) => isPackageFile(entry.slice(entry.indexOf('\t') + 1)));
+}
+
 /** The command and the package files of a commit, as one value: it changes when what would be installed changes. */
 async function installedKey(dir: string, commit: string, cmd: string): Promise<string> {
-  const list = (await git(dir, ['ls-tree', '-r', '-z', commit], { maxBytes: BIG })).out.split('\0');
-  const packages = list.filter((entry) => isPackageFile(entry.slice(entry.indexOf('\t') + 1)));
-  return createHash('sha256').update(JSON.stringify([cmd, packages])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([cmd, await packageEntries(dir, commit)])).digest('hex');
 }
 
 /** Changed tracked files and new files git does not ignore. Submodules are not looked into: git would obey their config. */
@@ -54,13 +75,20 @@ async function leftForGit(dir: string): Promise<string[]> {
 
 const sameFiles = (dir: string, commit: string) => git(dir, ['-c', 'submodule.recurse=false', 'read-tree', '--reset', '-u', commit]);
 
+/**
+ * Leaves the worktree with the files of `commit` and nothing else (its HEAD stays). Without an index git clean takes every
+ * file for one nobody committed. With one it would skip a folder listed as a submodule, and whatever lies in it.
+ */
+async function onlyCommitted(dir: string, commit: string): Promise<void> {
+  rmSync((await git(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])).out, { recursive: true, force: true });
+  await git(dir, ['clean', '-ffdxq']);
+  await sameFiles(dir, commit);
+}
+
 /** Runs the command on the files of `commit` (the worktree's HEAD stays). Returns why it did not work, or null. */
 async function runOn(env: InstallEnv, dir: string, head: string, commit: string, install: InstallSpec): Promise<string | null> {
-  rmSync((await git(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])).out, { force: true });
-  await git(dir, ['-c', 'submodule.recurse=false', 'reset', '--hard', '--quiet']);
-  await git(dir, ['clean', '-ffdxq']);
-  if (commit !== head) await sameFiles(dir, commit);
   try {
+    await onlyCommitted(dir, commit);
     const { result, runs } = await runChecks([{ cmd: install.cmd, expect: 'exit0' }], {
       cwd: dir, sandbox: installSandbox(env), timeoutS: install.timeout_s, signal: env.signal, log: env.log, label: 'install',
     });
@@ -83,25 +111,37 @@ async function runOn(env: InstallEnv, dir: string, head: string, commit: string,
 /**
  * Makes sure the packages of the worktree at `dir` are installed, running the project's install command only when this
  * worktree has not run it for these package files yet. Returns why it did not work (technical, at most 4,000 characters),
- * or null. A failure says nothing about the change: the caller reports a failure of the machine.
+ * or null. A failure says nothing about the change: the caller reports a failure of the machine. Null also when a project
+ * with no package files yet goes on without packages (see the top of this file).
  */
 export async function installPackages(env: InstallEnv, dir: string, mainBranch: string, install: InstallSpec): Promise<string | null> {
   try {
     const marker = join((await git(dir, ['rev-parse', '--absolute-git-dir'])).out, MARKER);
     const head = (await git(dir, ['rev-parse', 'HEAD'])).out;
-    let done: string | null = null;
-    try { done = readFileSync(marker, 'utf8'); } catch { /* not installed here yet */ }
+    const done = readMarker(marker);
     const wanted = await installedKey(dir, head, install.cmd);
     if (done === wanted) return null;
     const base = (await git(dir, ['merge-base', head, `refs/remotes/origin/${mainBranch}`])).out;
     const touched = (await changedFiles(dir, base, head)).filter(isPackageFile);
+    const mainHasNone = !(await packageEntries(dir, base)).length;
+    const removeMarker = () => rmSync(marker, { recursive: true, force: true });
 
     const run = async (commit: string): Promise<string | null> => {
       // Gone first: an install that stops half way must not count as done.
-      rmSync(marker, { force: true });
+      removeMarker();
       const failed = await runOn(env, dir, head, commit, install);
-      if (!failed) writeFileSync(marker, await installedKey(dir, commit, install.cmd));
-      return failed;
+      if (!failed) {
+        const key = await installedKey(dir, commit, install.cmd);
+        // Again, and only as a new file: without a sandbox the command could have put something in its place.
+        removeMarker();
+        writeFileSync(marker, key, { flag: 'wx' });
+        return null;
+      }
+      // A job that was stopped stays stopped.
+      if (commit !== base || !mainHasNone || env.signal?.aborted) return failed;
+      await onlyCommitted(dir, head);
+      env.log(`${failed}\ninstall: this project has no package files yet, so the work goes on without packages\n`);
+      return null;
     };
 
     let failed: string | null = null;
