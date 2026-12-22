@@ -81,6 +81,17 @@ export interface InsightsData {
   spend: SpendFigures;
 }
 
+/** A project's typical test run and the test slots of its machine; every machine field is null with no machine. */
+export interface TestRun {
+  projectId: string;
+  /** Median whole minutes of a finished test run (at least 1), or null with no history. */
+  minutes: number | null;
+  samples: number;
+  machineId: string | null;
+  machineName: string | null;
+  testSlots: number | null;
+}
+
 /** The body of GET /api/insights: the range the figures cover, whether sleeping time is counted, the figures, and job labels. */
 export interface InsightsAnswer {
   since: number;
@@ -89,6 +100,8 @@ export interface InsightsAnswer {
   data: InsightsData;
   /** Each person template value, with its plain label ('engineer' is 'Engineer'). */
   jobNames: Record<string, string>;
+  /** Each project's typical test run, ordered by project name. */
+  testRuns?: TestRun[];
 }
 
 /** The first thing a chart says when there is no project at all. */

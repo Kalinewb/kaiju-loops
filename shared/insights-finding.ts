@@ -1,6 +1,7 @@
 // The one finding Insights puts above its charts: where an attempt's time goes, said in a sentence. Pure functions, no I/O.
-import type { TimeFigures, TimeGroup } from './insights.ts';
+import type { TestRun, TimeFigures, TimeGroup } from './insights.ts';
 import { MODEL_WORK_GROUPS, percent } from './insights.ts';
+import { testRunLine } from './now-status.ts';
 
 export interface InsightsFinding {
   projectId: string;
@@ -31,7 +32,7 @@ function largest(p: TimeProject): TimeGroup | null {
 }
 
 /** Null, or the project in which checks and tests take at least 40% of an attempt's time and are its largest part (largest share wins). */
-export function insightsFinding(time: TimeFigures): InsightsFinding | null {
+export function insightsFinding(time: TimeFigures, runs?: readonly TestRun[]): InsightsFinding | null {
   let best: { p: TimeProject; share: number } | null = null;
   for (const p of time.projects) {
     if (p.note || !(p.totalMs > 0) || largest(p) !== 'tests') continue;
@@ -42,10 +43,14 @@ export function insightsFinding(time: TimeFigures): InsightsFinding | null {
   const { p, share } = best;
   const model = percent(modelWorkShare(p) ?? 0)!;
   const tests = percent(share)!;
+  const run = runs?.find((r) => r.projectId === p.projectId);
+  const cause = run && run.minutes !== null && run.testSlots !== null && run.testSlots >= 1
+    ? testRunLine(run.minutes, run.testSlots) : null;
+  const sentence = cause ? ` ${cause[0]!.toUpperCase()}${cause.slice(1)}.` : '';
   return {
     projectId: p.projectId,
     code: 'insight_tests_bottleneck',
     tech: `${p.name}: group tests is the largest, ${tests} of ${p.totalMs} ms; building+review ${model}`,
-    plain: `Tests are the bottleneck in ${p.name}. ${model} of an attempt's time is model work and ${tests} is checks and tests.`,
+    plain: `Tests are the bottleneck in ${p.name}. ${model} of an attempt's time is model work and ${tests} is checks and tests.${sentence}`,
   };
 }

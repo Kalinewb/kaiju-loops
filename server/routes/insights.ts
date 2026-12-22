@@ -1,13 +1,15 @@
 // GET /api/insights (docs/ARCHITECTURE.md section 6): the figures of the Insights charts for any project and time range.
 // Reads only: nothing is written and nothing is sent on the stream. The figures come from server/insights.ts.
 import type { Hono } from 'hono';
-import type { InsightsAnswer } from '../../shared/insights.ts';
+import type { InsightsAnswer, TestRun } from '../../shared/insights.ts';
 import { SETUP } from '../../shared/setup-schema.ts';
 import {
   attemptsMergedShare, costPerMergedTask, failureReasons, mergedPerDay, mergedPerProject, spendByTemplate,
   spendOnUnmergedWork, timeByPhase,
 } from '../insights.ts';
 import type { InsightsRange } from '../insights.ts';
+import { checkDurations, median } from '../engine/queue.ts';
+import type { DatabaseSync } from 'node:sqlite';
 import type { EngineContext } from '../engine/context.ts';
 import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
@@ -18,6 +20,21 @@ const WEEK = 7 * 86_400_000;
 function jobNames(): Record<string, string> {
   const field = SETUP.person.fields.find((f) => f.key === 'template');
   return Object.fromEntries((field?.options ?? []).map((o) => [String(o.value), o.label]));
+}
+
+/** Each project's typical test run (median of its finished runs) and its machine's test slots, ordered by project name. */
+function testRuns(db: DatabaseSync, projectId?: string): TestRun[] {
+  const rows = db.prepare(`SELECT p.id, m.id AS machine_id, m.name AS machine_name, m.test_slots FROM projects p
+    LEFT JOIN machines m ON m.id = p.machine_id WHERE (?1 IS NULL OR p.id = ?1) ORDER BY p.name, p.id`).all(projectId ?? null) as
+    { id: string; machine_id: string | null; machine_name: string | null; test_slots: number | null }[];
+  return rows.map((r) => {
+    const all = checkDurations(db, r.id);
+    const mid = median(all);
+    return {
+      projectId: r.id, minutes: mid === null ? null : Math.max(1, Math.round(mid / 60_000)), samples: all.length,
+      machineId: r.machine_id, machineName: r.machine_name, testSlots: r.test_slots,
+    };
+  });
 }
 
 export function insightsRoutes(app: Hono<Env>, ctx: EngineContext) {
@@ -57,6 +74,7 @@ export function insightsRoutes(app: Hono<Env>, ctx: EngineContext) {
         spend: spendByTemplate(db, range),
       },
       jobNames: jobNames(),
+      testRuns: testRuns(db, range.projectId),
     };
     return c.json(answer);
   });
