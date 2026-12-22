@@ -26,6 +26,8 @@ export interface RunSandbox {
   access: Access;
   /** The files that hold the runner's own credentials. */
   secretFiles: string[];
+  /** The server's data folder as the server gave it (runner/index.ts), hidden when it is on this computer. */
+  serverData?: string;
   /** What the run sees of its provider's sign-in. */
   signIn: Placed[];
   /** What a test replaces. */
@@ -36,13 +38,14 @@ export interface RunSandbox {
 const DEFAULT_SERVER_DATA = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'data');
 
 /** Everything kept from a run or a check besides the keys and sign-ins that runner/sandbox.ts hides by itself. */
-export function hiding(home: RunnerHome, secretFiles: string[], options: SandboxOptions): string[] {
+export function hiding(home: RunnerHome, secretFiles: string[], options: SandboxOptions, serverData?: string): string[] {
   // The first two are there as soon as any task has files. The others are made now: a folder that appears after the
   // sandbox was set up would not be hidden from it.
   const scratch = ['talks', 'spool', 'cache'].map((name) => resolve(home.root, name));
   for (const path of scratch) mkdirSync(path, { recursive: true });
   const own = [resolve(home.root, 'repos'), resolve(home.root, 'worktrees'), ...scratch];
-  const data = [process.env.VIBMNGR_DATA, DEFAULT_SERVER_DATA].flatMap((path) => (path ? [resolve(path)] : []));
+  // An installed runner has no VIBMNGR_DATA and is not beside the server's code, so what the server said counts too.
+  const data = [process.env.VIBMNGR_DATA, DEFAULT_SERVER_DATA, serverData].flatMap((path) => (path ? [resolve(path)] : []));
   return [...secretFiles, ...own, ...data, ...(options.extraSecrets ?? [])];
 }
 
@@ -60,7 +63,7 @@ async function gitFolders(cwd: string): Promise<{ worktree: string; clone: strin
 const beside = (worktree: string) => readdirSync(dirname(worktree)).filter((name) => name.startsWith('.')).map((name) => join(dirname(worktree), name));
 
 /** The Spawner for one run, and the status of the check that chose it. Throws a SandboxError when the run may not start on this machine. */
-export async function spawnerForRun({ cwd, runnerHome, access, secretFiles, signIn, options = {} }: RunSandbox): Promise<{ spawn: Spawner; status: SandboxStatus }> {
+export async function spawnerForRun({ cwd, runnerHome, access, secretFiles, serverData, signIn, options = {} }: RunSandbox): Promise<{ spawn: Spawner; status: SandboxStatus }> {
   const { worktree, clone, own } = await gitFolders(cwd);
   const changes = access.mode === 'write';
 
@@ -75,7 +78,7 @@ export async function spawnerForRun({ cwd, runnerHome, access, secretFiles, sign
   return spawnerWithStatus({ ...access, writable, network: true }, {
     ...options,
     extraReadonly: [...readonly, ...(options.extraReadonly ?? [])],
-    extraSecrets: hiding(runnerHome, secretFiles, options),
+    extraSecrets: hiding(runnerHome, secretFiles, options, serverData),
     placed: [...signIn, ...(options.placed ?? [])],
     lateReadonly: () => beside(worktree),
   });
@@ -99,14 +102,14 @@ const CHECK_CACHES: Record<string, string> = {
  * It may not write the clone (its config and hooks, and the worktree's own git folder, are in it) or the worktree's .git
  * file. It gets no provider's sign-in. On Linux without a sandbox nothing runs, unless allowUnsandboxed says otherwise.
  */
-export function checkSandbox({ home, secretFiles = [], sandbox: options = {} }: { home: RunnerHome; secretFiles?: string[]; sandbox?: SandboxOptions }): CheckSandbox {
+export function checkSandbox({ home, secretFiles = [], serverData, sandbox: options = {} }: { home: RunnerHome; secretFiles?: string[]; serverData?: string; sandbox?: SandboxOptions }): CheckSandbox {
   return async (cwd) => {
     const { worktree, clone } = await gitFolders(cwd);
     // The network stays open for now, because a check may install packages. A later task closes it.
     const { spawn, status } = spawnerWithStatus({ mode: 'write', writable: [worktree], tools: [], network: true }, {
       ...options,
       extraReadonly: [clone, join(worktree, '.git'), ...(options.extraReadonly ?? [])],
-      extraSecrets: hiding(home, secretFiles, options),
+      extraSecrets: hiding(home, secretFiles, options, serverData),
     });
     if (!status.sandboxed) return { spawn, status };
     return { spawn: (command, args, o) => spawn(command, args, { ...o, env: { ...o.env, ...CHECK_CACHES } }), status };

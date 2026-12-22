@@ -4,7 +4,7 @@
 // Once the token file exists, a code left in the environment is ignored; an explicit --join still joins again.
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, hostname, platform, totalmem } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import type { AdapterRegistry } from './adapters/index.ts';
@@ -112,6 +112,9 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
 /** `attempt`: the task and number of the attempt the job works on, when it works on one. */
 interface Active { kind: ClaimedJob<JobPayload>['payload']['kind']; attempt?: string; abort: AbortController; done: Promise<void> }
 
+/** The server's data folder as hello gave it, or nothing when that is not an absolute path to a folder below the top one. */
+const serverDataFolder = (sent: unknown): string | undefined => (typeof sent === 'string' && isAbsolute(sent) && resolve(sent) !== resolve('/') ? sent : undefined);
+
 const attemptName = (taskId: string, n: number) => `${taskId}-a${n}`;
 
 /** Why a report was not sent or kept: the error's code, or its message. Never the report itself. */
@@ -128,6 +131,8 @@ export class Runner {
   private now: () => number;
   private active = new Map<string, Active>();
   private connected = false;
+  /** Where the server keeps its data, from the latest hello. Hidden from every job, never written anywhere. */
+  private serverData?: string;
   private stopped = false;
   private heartbeatTimer?: NodeJS.Timeout;
   private loopDone?: Promise<void>;
@@ -155,6 +160,7 @@ export class Runner {
     };
     const res = await this.client.hello(req);
     for (const id of res.discard) this.active.get(id)?.abort.abort();
+    this.serverData = serverDataFolder(res.data_folder);
     this.connected = true;
     this.startHeartbeat();
     await this.client.flush().catch(() => false);
@@ -261,7 +267,7 @@ export class Runner {
         buffer += hider.push(t);
         if (buffer.length >= MAX_LOG_CHUNK) flushing = flushing.then(flushLog);
       }, signal: abort.signal, now: this.now,
-      sandbox: this.config.sandbox, secretFiles: [this.config.tokenFile],
+      sandbox: this.config.sandbox, secretFiles: [this.config.tokenFile], serverData: this.serverData,
     };
     let body: FinishRequest;
     try {

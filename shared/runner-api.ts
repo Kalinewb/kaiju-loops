@@ -49,6 +49,8 @@ export interface HelloResponse {
   resume: string[];
   /** Jobs the runner must drop. Its attempt's commits are kept under refs/attempts. */
   discard: string[];
+  /** The server's own absolute data folder, so that a runner on the same computer can hide it. */
+  data_folder?: string;
 }
 
 /** An attempt whose worktree the runner still has, by the folder's names: the project's key, the task and the attempt's number. */

@@ -1,12 +1,13 @@
 // The runner protocol (docs/ARCHITECTURE.md section 2): `/api/runner/*`. A machine's own token reaches these and
 // nothing else; the guard refuses every other login and token. Only `join` is open, because it is how the token is made.
+import { resolve } from 'node:path';
 import type { Hono } from 'hono';
 import { jsonObject, recheckCaller } from '../http/errors.ts';
 import type { Env, PublicTools } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 import { isPrivateIp } from '../auth.ts';
 import { MAX_EVENTS, parseClaim, parseHeartbeat, parseHello, parseJoin, parseWorktrees } from '../../shared/runner-api.ts';
-import type { ClaimResponse, EventsResponse, FinishRequest, HeartbeatResponse, LogResponse, WorktreesResponse } from '../../shared/runner-api.ts';
+import type { ClaimResponse, EventsResponse, FinishRequest, HeartbeatResponse, HelloResponse, LogResponse, WorktreesResponse } from '../../shared/runner-api.ts';
 import { claimWork } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { endedAttempts, hello, heartbeat, machineOfToken, registerMachine, spendJoinCode } from '../engine/machines.ts';
@@ -49,7 +50,8 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
     if (!body.ok) throw refusal(400, 'runner_hello_bad_body', { problem: body.problem });
     const { response, stateChanged } = hello(ctx.db, id, body.value, ctx.now(), ctx.leaseMs);
     if (stateChanged) ctx.publish({ topic: 'machines' });
-    return c.json(response);
+    // The data folder holds the login, the database and the AI keys: a runner on this computer must keep its agents out.
+    return c.json({ ...response, ...(ctx.dataDir ? { data_folder: resolve(ctx.dataDir) } : {}) } satisfies HelloResponse);
   });
 
   app.post('/api/runner/heartbeat', async (c) => {

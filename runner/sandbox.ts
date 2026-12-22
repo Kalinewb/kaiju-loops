@@ -88,7 +88,7 @@ export class SandboxError extends Error implements Words {
 const HOME_SECRETS = [
   '.ssh', '.aws', '.gnupg', '.azure', '.config/gcloud', '.config/gh', '.netrc', '.git-credentials', '.config/git/credentials',
   '.npmrc', '.docker/config.json', '.kube', '.claude', '.claude.json', '.codex', '.gemini',
-  '.cargo/credentials', '.cargo/credentials.toml', '.pypirc', '.config/pip', '.yarnrc', '.yarnrc.yml', '.gem/credentials',
+  '.cargo/credentials', '.cargo/credentials.toml', '.pypirc', '.config/pip', '.yarnrc', '.yarnrc.yml', '.gem/credentials', '.local/share/gem/credentials',
   '.composer/auth.json', '.config/composer/auth.json', '.m2/settings.xml', '.gradle/gradle.properties',
   '.nuget/NuGet/NuGet.Config', '.terraform.d/credentials.tfrc.json', '.vault-token', '.config/hub', '.config/glab-cli',
   '.config/op', '.password-store', '.local/share/keyrings', '.pgpass', '.my.cnf',

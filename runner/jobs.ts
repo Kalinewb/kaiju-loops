@@ -42,6 +42,8 @@ export interface JobEnv {
   now: () => number;
   /** The files that hold the runner's own credentials: no provider process and no check can read them. */
   secretFiles?: string[];
+  /** The server's data folder, when the server said where it is: hidden like the files above, in case it is on this computer. */
+  serverData?: string;
   /** For tests only: replaces parts of how provider processes and checks are kept in. */
   sandbox?: SandboxOptions;
 }
@@ -133,7 +135,7 @@ async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vibmngr-run-')));
   try {
     const { spawn, status } = await open({
-      cwd: work.cwd, runnerHome: env.home, access: work.access, secretFiles: env.secretFiles ?? [],
+      cwd: work.cwd, runnerHome: env.home, access: work.access, secretFiles: env.secretFiles ?? [], serverData: env.serverData,
       signIn: signInFor(adapter.kind, env.sandbox?.home ?? homedir(), scratch), options: env.sandbox,
     });
     env.log(`${role}: ${status.code}: ${status.tech}\n`);
@@ -310,11 +312,11 @@ async function withCheckout<T>(env: JobEnv, ref: ProjectRef, work: (dir: string)
  * The sandbox of a run in a plain folder, which is no git checkout: the folder and the one around it (an adapter may write
  * its settings file there) are read-only. As in spawnerForRun, the provider's process has the network to reach its model.
  */
-async function openPlainFolder({ cwd, runnerHome, access, secretFiles, signIn, options = {} }: RunSandbox): ReturnType<typeof spawnerForRun> {
+async function openPlainFolder({ cwd, runnerHome, access, secretFiles, serverData, signIn, options = {} }: RunSandbox): ReturnType<typeof spawnerForRun> {
   return spawnerWithStatus({ ...access, writable: [], network: true }, {
     ...options,
     extraReadonly: [dirname(cwd), cwd, ...(options.extraReadonly ?? [])],
-    extraSecrets: hiding(runnerHome, secretFiles, options),
+    extraSecrets: hiding(runnerHome, secretFiles, options, serverData),
     placed: [...signIn, ...(options.placed ?? [])],
   });
 }
