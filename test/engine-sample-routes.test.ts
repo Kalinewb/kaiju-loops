@@ -5,7 +5,7 @@ import type { TestContext } from 'node:test';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../server/db.ts';
 import { seedPresets } from '../server/presets-seed.ts';
-import { fillSampleData, removeSampleData } from '../server/engine/sample.ts';
+import { fillSampleData, recordSampleChoice, removeSampleData } from '../server/engine/sample.ts';
 import type { StreamMessage } from '../shared/api.ts';
 import { words } from '../shared/words.ts';
 import { all, joinMachine, one, seedProject } from './helpers/engine.ts';
@@ -89,6 +89,7 @@ test('a second fill is refused and changes nothing', async (t) => {
 test('removing takes every sample row and keeps a real project; filling again works', async (t) => {
   const { s, heard } = await served(t);
   seedProject(s.db, joinMachine(s.db).machine_id);
+  recordSampleChoice(s.db); // stays after a removal, so it is part of what is compared
   const before = counts(s.db);
   for (const round of [1, 2]) {
     assert.equal((await s.call('POST', '/api/sample')).status, 201, `fill ${round}`);

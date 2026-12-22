@@ -3,9 +3,9 @@
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
-import { openDataOrStop, isBusy, details, BUSY_WORDS } from './db.ts';
+import { openDataOrStop, isBusy, details, transaction, BUSY_WORDS } from './db.ts';
 import { Auth, MIN_PASSWORD } from './auth.ts';
-import { fillSampleData, removeSampleData, sampleCounts, sampleIsPresent } from './engine/sample.ts';
+import { fillSampleData, recordSampleChoice, removeSampleData, sampleCounts, sampleIsPresent } from './engine/sample.ts';
 import { readSampleMarker } from './engine/sample-projects.ts';
 
 const COMMANDS = 'Commands: set-password, sample, sample --remove, sample --status';
@@ -104,7 +104,15 @@ if (action) {
   }
 } else if (command === 'set-password') {
   const pw = process.env.VIBMNGR_NEW_PASSWORD || await askPassword();
-  try { auth.setPassword(pw); console.log('Password saved. All existing logins were signed out.'); }
+  try {
+    transaction(db, () => {
+      // A first password means a new installation, which the next start must leave empty.
+      const first = !auth.hasPassword();
+      auth.setPassword(pw);
+      if (first) recordSampleChoice(db);
+    });
+    console.log('Password saved. All existing logins were signed out.');
+  }
   catch (e) {
     console.error(isBusy(e) ? `No password was saved. ${BUSY_WORDS} Then run this command again.` : (e as Error).message);
     process.exit(1);

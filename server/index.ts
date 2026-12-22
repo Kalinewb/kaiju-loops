@@ -14,6 +14,7 @@ import { dailyCopies } from './daily-copies.ts';
 import { Hub } from './stream.ts';
 import { startLeaseSweeper } from './engine/leases.ts';
 import { startLiveSample } from './engine/sample-live.ts';
+import { fillOnFirstStart } from './engine/sample.ts';
 import { PASSWORD_HELP_TEXT } from '../shared/passwordHelp.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -45,6 +46,8 @@ const version: string = JSON.parse(readFileSync(join(root, 'package.json'), 'utf
 const auth = new Auth(db, Number(process.env.VIBMNGR_SESSION_DAYS ?? DEFAULT_SESSION_DAYS));
 const sessionNotice = sessionDaysNotice(process.env.VIBMNGR_SESSION_DAYS);
 if (sessionNotice) console.warn(sessionNotice);
+// An installation that was in use before gets the sample data once; a new one stays empty.
+fillOnFirstStart(db, { hasPassword: auth.hasPassword(), now: Date.now() });
 const copies = dailyCopies({ db, dataDir });
 const hub = new Hub();
 const app = createApp({

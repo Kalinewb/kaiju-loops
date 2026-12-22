@@ -16,7 +16,7 @@ import { serve } from '@hono/node-server';
 import { sampleIdeas } from '../runner/sample-runner.ts';
 import { openData } from '../server/db.ts';
 import { seedPresets } from '../server/presets-seed.ts';
-import { fillSampleData, removeSampleData } from '../server/engine/sample.ts';
+import { fillSampleData, recordSampleChoice, removeSampleData } from '../server/engine/sample.ts';
 import { addSampleBoard } from '../server/engine/sample-board.ts';
 import { addLiveSample, IDEA_COUNT, IDEA_EVERY_MS, LIVE_FOLDER, startLiveSample } from '../server/engine/sample-live.ts';
 import type { LiveSample, LiveSampleOptions } from '../server/engine/sample-live.ts';
@@ -112,6 +112,7 @@ test('filling makes the live project on a scratch repository and joins its machi
 
 test('three ideas become tasks, the first is merged on the scratch repository, and removal leaves nothing', async (t) => {
   const { s, clock, start, folder } = await world(t, { http: true });
+  recordSampleChoice(s.db); // stays after a removal, so it is part of what is compared
   const before = counts(s.db);
   const live = start();
   await live.sync();
@@ -241,6 +242,7 @@ test('each turn of the timer raises the made-up usage a little, and it is low ag
 test('removal while a job is running ends it quietly and takes the folder', async (t) => {
   const { s, clock, start } = await world(t, { http: true });
   const said = [t.mock.method(console, 'error', () => {}), t.mock.method(console, 'warn', () => {})];
+  recordSampleChoice(s.db); // stays after a removal, so it is part of what is compared
   const before = counts(s.db);
   fillSampleData(s.db, clock.now());
   const live = start({ workMs: 60_000 });
@@ -258,6 +260,7 @@ test('removal while a job is running ends it quietly and takes the folder', asyn
 
 test('removal without a server running takes the scratch folder at once', async (t) => {
   const { s } = await world(t);
+  recordSampleChoice(s.db); // stays after a removal, so it is part of what is compared
   const before = counts(s.db);
   fillSampleData(s.db, Date.now());
   assert.equal(removeSampleData(s.db), true);
