@@ -69,9 +69,9 @@ export const editsKey = (machineId: string, kind: string): string => `provider_e
 const PROVIDER_NAMES: Record<string, string> = { 'claude-code': 'Claude', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', opencode: 'OpenCode' };
 
 /** Saves what the machine says about itself and its providers, and answers which of its jobs it may go on with. */
-export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, now: number, leaseMs: number): { response: HelloResponse; stateChanged: boolean } {
+export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, now: number, leaseMs: number): { response: HelloResponse; stateChanged: boolean; versionChanged: boolean } {
   return transaction(db, () => {
-    const before = (db.prepare('SELECT state FROM machines WHERE id=?').get(machineId) as { state: string }).state;
+    const before = db.prepare('SELECT state, version FROM machines WHERE id=?').get(machineId) as { state: string; version: string | null };
     db.prepare('UPDATE machines SET cores=?, mem_mb=?, labels=?, version=?, os=?, last_seen_at=? WHERE id=?')
       .run(req.cores, req.mem_mb, JSON.stringify(req.labels ?? []), req.version, req.os, now, machineId);
     for (const p of req.providers) {
@@ -98,7 +98,7 @@ export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, no
     extendLeases(db, machineId, resume, now, leaseMs);
     const state = machineState(db, machineId);
     db.prepare('UPDATE machines SET state=? WHERE id=?').run(state, machineId);
-    return { response: { machine_id: machineId, heartbeat_s: HEARTBEAT_SECONDS, lease_s: Math.round(leaseMs / 1000) || LEASE_SECONDS, resume, discard }, stateChanged: before !== state };
+    return { response: { machine_id: machineId, heartbeat_s: HEARTBEAT_SECONDS, lease_s: Math.round(leaseMs / 1000) || LEASE_SECONDS, resume, discard }, stateChanged: before.state !== state, versionChanged: before.version !== req.version };
   });
 }
 

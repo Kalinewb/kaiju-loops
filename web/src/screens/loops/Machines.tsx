@@ -2,6 +2,7 @@
 // the new computer. The line is shown on the page (no dialog) with Copy. Adding a machine is one command (loop.ceo);
 // the page shows only what the person needs and accepts what a browser can do (Jakob's Law, Postel's Law).
 import { useEffect, useRef, useState } from 'react';
+import type { Ref } from 'react';
 import { SLOT_MAX, SLOT_REFUSAL_CODE, isSlotCount } from '../../../../shared/machines.ts';
 import type { JoinCodeAnswer, MachineEntry, MachinesAnswer } from '../../../../shared/machines.ts';
 import { Button } from '../../components/Button.tsx';
@@ -45,11 +46,6 @@ export function Machines() {
     catch (x) { setJoin(null); setRefusal(bothWords(x)); setRefusals((n) => n + 1); }
     finally { setBusy(false); }
   }
-  async function copy(command: string) {
-    try { await navigator.clipboard.writeText(command); toast('Copied.'); }
-    catch { toast('Could not copy. Select the line and copy it yourself.', { tone: 'bad' }); }
-  }
-
   return (
     <section aria-labelledby="machines-heading" className="box space-y-3 p-5">
       <h2 id="machines-heading" className="text-lg">Where the loops run.</h2>
@@ -67,16 +63,68 @@ export function Machines() {
       {join && (
         <div className="space-y-2">
           {!runOut && <p>{join.note}</p>}
-          <div className="flex flex-wrap items-center gap-2">
-            <input ref={commandRef} readOnly aria-label="The line to run on the new computer" value={join.command} className="mono min-h-target min-w-0 flex-1" onFocus={(e) => e.currentTarget.select()} />
-            {!runOut && <Button onClick={() => void copy(join.command)}>Copy</Button>}
-          </div>
+          <CommandLine inputRef={commandRef} label="The line to run on the new computer" command={join.command} canCopy={!runOut} />
           {runOut
             ? <p role="status" className="text-mut">{words('machine_join_run_out').plain}</p>
             : <p className="text-mut">{words('machine_join_lifetime').plain}</p>}
         </div>
       )}
     </section>
+  );
+}
+
+async function copy(command: string) {
+  try { await navigator.clipboard.writeText(command); toast('Copied.'); }
+  catch { toast('Could not copy. Select the line and copy it yourself.', { tone: 'bad' }); }
+}
+
+/** A line to run on a computer, in a field that selects itself when it gets the keyboard, with Copy. */
+function CommandLine({ inputRef, label, command, canCopy }: { inputRef: Ref<HTMLInputElement>; label: string; command: string; canCopy: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <input ref={inputRef} readOnly aria-label={label} value={command} className="mono min-h-target min-w-0 flex-1" onFocus={(e) => e.currentTarget.select()} />
+      {canCopy && <Button onClick={() => void copy(command)}>Copy</Button>}
+    </div>
+  );
+}
+
+// A computer that runs older code: says so, and gives the line that updates it. Running the installer again is the
+// update; it keeps the computer's token, so the line's code is not used and has no run-out text here. One press gets one
+// line (Tesler's Law: the server makes the line, the person only pastes it). No dialog.
+function Outdated({ name, said }: { name: string; said: NonNullable<MachineEntry['outdated']> }) {
+  const [line, setLine] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
+  // A ref, not state: a second press must be seen before the page draws again.
+  const asking = useRef(false);
+  const lineRef = useRef<HTMLInputElement>(null);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  // Keyboard place: the line when one arrives, the refusal when it is refused.
+  const [lines, setLines] = useState(0);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => { if (lines > 0) lineRef.current?.focus(); }, [lines]);
+  useEffect(() => { if (refusals > 0) alertRef.current?.focus(); }, [refusals]);
+
+  async function show() {
+    if (asking.current) return;
+    asking.current = true;
+    setRefusal(null);
+    try { setLine((await req<JoinCodeAnswer>('POST', '/machines/join-code', {})).command); setLines((n) => n + 1); }
+    catch (x) { setLine(null); setRefusal(bothWords(x)); setRefusals((n) => n + 1); }
+    finally { asking.current = false; }
+  }
+
+  return (
+    <div className="space-y-2">
+      <Words t={said} />
+      <div><Button aria-label={`Show the update line for ${name}`} onClick={() => void show()}>Show the update line</Button></div>
+      {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad"><Said {...refusal} /></p>}
+      {line !== null && (
+        <div className="space-y-2">
+          <p>{words('machine_update_note', { machineName: name }).plain}</p>
+          <CommandLine inputRef={lineRef} label={`The line to run on ${name}`} command={line} canCopy />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -135,6 +183,7 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
     <li className="space-y-1">
       <p className="font-medium">{m.name}</p>
       <Words t={m.status} />
+      {m.outdated && <Outdated name={m.name} said={m.outdated} />}
       {m.detail && <p className="text-mut">{m.detail}</p>}
       <p className="text-mut">{m.runs.length ? `Runs ${m.runs.join(', ')}` : 'Runs no project yet.'}</p>
       <p className="text-mut">{`Up to ${plural(m.engineerSlots, 'task')} and ${plural(m.testSlots, 'test run')} at once.`}</p>

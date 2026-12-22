@@ -8,28 +8,13 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Hono } from 'hono';
 import type { Env, PublicTools } from '../http/guard.ts';
+import { PACKAGE_ENTRIES, codeMark, isExcluded } from '../../runner/code-mark.ts';
 
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-/** The only things the package holds, as paths from the repo root. */
-export const PACKAGE_ENTRIES = ['runner', 'shared', 'package.json'] as const;
+// What goes in and what is left out lives in runner/code-mark.ts, because the runner works out its own mark from it.
+export { PACKAGE_ENTRIES, isExcluded };
 const MISSING = 'The runner package is not on this server. Ask whoever set up VibMngr to update it.';
 const FAILED = 'The runner package could not be made just now. Try the same line again in a minute, or ask whoever set up VibMngr.';
-
-// Folders (at any depth) that never go in: dependencies, tests, build output, history, and the data folder.
-const EXCLUDED_DIRS = new Set(['node_modules', 'test', 'tests', 'dist', 'data', '.git']);
-
-/**
- * True when a name must never be in the package. Takes the path from the repo root ("runner/x.sqlite"). It looks at
- * every part of the path, so a folder that is left out takes everything under it, and compares case-insensitively.
- */
-export function isExcluded(path: string): boolean {
-  const parts = path.split(/[\\/]+/).filter(Boolean).map((p) => p.toLowerCase());
-  return parts.some((name) =>
-    EXCLUDED_DIRS.has(name)
-    || name === '.env' || name.startsWith('.env.') || name.endsWith('.env')
-    || /\.(db|db3|sqlite|sqlite3|pem|key)$/.test(name)
-    || /-(wal|shm|journal)$/.test(name));
-}
 
 interface Listing { files: string[]; stamp: string }
 
@@ -105,6 +90,23 @@ async function pack(root: string, files: string[]): Promise<Buffer> {
   }
   parts.push(Buffer.alloc(1024)); // end of archive
   return gzipSync(Buffer.concat(parts));
+}
+
+/**
+ * The mark (runner/code-mark.ts) of the code this server hands out now. It is kept until a file changes, so the files are
+ * not read on every call. Answers null when there is no runner to hand out or the files cannot be read.
+ */
+export function servedCodeMark(root: string = APP_ROOT): () => Promise<string | null> {
+  let kept: { stamp: string; mark: string | null } | undefined;
+  return async () => {
+    try {
+      const { stamp } = await list(root);
+      if (kept?.stamp !== stamp) kept = { stamp, mark: codeMark(root) };
+      return kept.mark;
+    } catch {
+      return null;
+    }
+  };
 }
 
 export interface RunnerPackageOptions {

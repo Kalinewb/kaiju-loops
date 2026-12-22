@@ -29,6 +29,8 @@ export interface MachineEntry {
   engineerSlots: number;
   /** How many test runs it does at once (machines.test_slots). */
   testSlots: number;
+  /** Present only when the computer runs older code than this server, in both wordings (machine_outdated). */
+  outdated?: Words & { code: string };
 }
 export interface MachinesAnswer { machines: MachineEntry[] }
 

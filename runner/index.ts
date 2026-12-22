@@ -6,10 +6,11 @@ import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, 
 import { cpus, hostname, platform, totalmem } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AdapterRegistry } from './adapters/index.ts';
 import { connectionEnvFor, defaultAdapters } from './adapters/index.ts';
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
+import { codeMark } from './code-mark.ts';
 import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs } from './git.ts';
 import { removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
@@ -20,6 +21,18 @@ import { HEARTBEAT_SECONDS, MAX_KEPT_ATTEMPTS, MAX_LOG_CHUNK } from '../shared/r
 import type { ClaimedJob, FinishRequest, HelloRequest, JobPayload, KeptAttempt, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
 
 export const RUNNER_VERSION = '0.1.0';
+/**
+ * What join and hello send: RUNNER_VERSION, a '+' and the mark of this runner's own folder, so the server can tell older
+ * code. Worked out once, now: the files can be replaced while this process still runs the old ones.
+ */
+const SENT_VERSION = (() => {
+  try {
+    const mark = codeMark(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
+    return mark ? `${RUNNER_VERSION}+${mark}` : RUNNER_VERSION;
+  } catch {
+    return RUNNER_VERSION; // a file that cannot be read must not stop the runner; the server then shows it as older
+  }
+})();
 /** The server takes no longer list of jobs in a heartbeat. */
 const MAX_LISTED_JOBS = 200;
 
@@ -94,7 +107,7 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
   ensureWritableFolder(dirname(config.tokenFile), 'so the join code has not been used', 'run the join again');
   let made;
   try {
-    made = await RunnerClient.join(config.server, { code, name: config.name, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), version: RUNNER_VERSION }, config.fetch);
+    made = await RunnerClient.join(config.server, { code, name: config.name, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), version: SENT_VERSION }, config.fetch);
   } catch (e) {
     if (e instanceof Unreachable) {
       throw new Error(`VibMngr did not answer at ${config.server}. Check that the address is right and that VibMngr is running, then run the join again. If this code no longer works, make a new one with "Add a machine".`);
@@ -155,7 +168,7 @@ export class Runner {
       providers.push({ kind: a.kind, ...c, edits: a.capabilities.edits });
     }
     const req: HelloRequest = {
-      version: RUNNER_VERSION, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), providers,
+      version: SENT_VERSION, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), providers,
       in_flight: this.held().map((job_id) => ({ job_id })),
     };
     const res = await this.client.hello(req);

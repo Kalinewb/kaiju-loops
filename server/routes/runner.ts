@@ -48,8 +48,9 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
     const id = machine(c);
     const body = parseHello(await jsonObject(c));
     if (!body.ok) throw refusal(400, 'runner_hello_bad_body', { problem: body.problem });
-    const { response, stateChanged } = hello(ctx.db, id, body.value, ctx.now(), ctx.leaseMs);
-    if (stateChanged) ctx.publish({ topic: 'machines' });
+    const { response, stateChanged, versionChanged } = hello(ctx.db, id, body.value, ctx.now(), ctx.leaseMs);
+    // A new version too: the notice about an older computer goes from an open page once it is updated.
+    if (stateChanged || versionChanged) ctx.publish({ topic: 'machines' });
     // The data folder holds the login, the database and the AI keys: a runner on this computer must keep its agents out.
     return c.json({ ...response, ...(ctx.dataDir ? { data_folder: resolve(ctx.dataDir) } : {}) } satisfies HelloResponse);
   });

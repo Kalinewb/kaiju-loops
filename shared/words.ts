@@ -741,6 +741,19 @@ const T = {
   machine_running: { tech: () => 'running', plain: () => 'Working on a task.' },
   machine_asleep: { tech: () => 'asleep', plain: () => 'Asleep. Work resumes when it wakes.' },
   machine_offline: { tech: () => 'offline', plain: () => 'Not connected right now.' },
+  // A computer whose installed code is not the code this server hands out. tech: version, mark.  plain: none.
+  machine_outdated: {
+    tech: (p) => `runner version ${text(p.version, 'unknown')} does not carry this server's code mark ${text(p.mark, 'unknown')}`,
+    plain: () => 'This computer runs an older version of VibMngr. Newer fixes, safety fixes too, are missing there.',
+  },
+  // Shown with the line that updates such a computer.  plain: machineName.
+  machine_update_note: {
+    tech: () => 'running the install line again: the installer replaces the files, keeps the token, leaves the join code unused and restarts the service',
+    plain: (p) => {
+      const name = text(p.machineName, '');
+      return `Run this line on ${name ? `"${name}"` : 'that computer'}, as the same user as before. It updates VibMngr there and starts it again. The computer keeps its place and its settings. Work that is running there is cut off and starts again.`;
+    },
+  },
   // Shown with the one-time line for adding a machine.
   // Refused before any join code is made: the address in the request could not be pasted safely into a shell.
   // A piece of the job log was refused by the server for good; the runner leaves this note in its place. No params.
