@@ -209,18 +209,23 @@ export const loopRamp = (ctx: Pick<EngineContext, 'now'>, loop: RampLoop) =>
   rampEngineers({ max: loop.engineers_max, since: loop.started_at, now: ctx.now(), full: fullByRule(loop) });
 /**
  * Says in the project's history that the gradual start let one more engineer work: one 'ramp' line for each count a start
- * reaches (the first engineer is no news, so from two). The same start (the loop's `started_at`) and count never write a
- * second line, however often a runner asks; a loop started again has a new `started_at` and so writes its steps again. A
- * loop on the goals 'full' and 'fast', or with no stored start, never ramps and writes nothing. The decision itself is not
- * touched: this only records it.
+ * reaches (the first engineer is no news, so from two). The count never passes what the machine takes at once: when its
+ * engineer slots are fewer than the loop's engineers, the line that reaches them says so. The same start (the loop's
+ * `started_at`) and count never write a second line, however often a runner asks; a loop started again has a new
+ * `started_at` and so writes its steps again. A loop on the goals 'full' and 'fast', or with no stored start, never ramps
+ * and writes nothing. The decision itself is not touched: this only records it.
  */
-function recordRamp(ctx: EngineContext, projectId: string, loop: RampLoop, ramp: ReturnType<typeof loopRamp>): void {
+function recordRamp(ctx: EngineContext, projectId: string, loop: RampLoop, machine: MachineRow, ramp: ReturnType<typeof loopRamp>): void {
   const { db } = ctx;
-  if (fullByRule(loop) || ramp.allowed < 2) return;
+  const cap = Math.min(loop.engineers_max, machine.engineer_slots);
+  const shown = Math.min(ramp.allowed, cap);
+  if (fullByRule(loop) || shown < 2) return;
   if (db.prepare("SELECT 1 FROM events WHERE project_id=? AND kind='ramp' AND json_extract(data, '$.started') = ? AND json_extract(data, '$.allowed') = ?")
-    .get(projectId, loop.started_at, ramp.allowed)) return;
-  const text = ramp.allowed === loop.engineers_max ? words('ramp_full', { max: loop.engineers_max }) : words('ramp_step', { allowed: ramp.allowed, max: loop.engineers_max });
-  systemEvent(db, { at: ctx.now(), projectId, taskId: null, kind: 'ramp', text, data: { started: loop.started_at, allowed: ramp.allowed } });
+    .get(projectId, loop.started_at, shown)) return;
+  const text = shown < cap ? words('ramp_step', { allowed: shown, max: cap })
+    : cap < loop.engineers_max ? words('ramp_full_slots', { allowed: cap, max: loop.engineers_max })
+    : words('ramp_full', { max: loop.engineers_max });
+  systemEvent(db, { at: ctx.now(), projectId, taskId: null, kind: 'ramp', text, data: { started: loop.started_at, allowed: shown } });
 }
 
 /**
@@ -332,7 +337,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     }
     // The gradual start is worked out before the loop is skipped for having nothing ready, so its steps reach the history even then.
     const ramp = loopRamp(ctx, loop);
-    recordRamp(ctx, loop.project_id, loop, ramp);
+    recordRamp(ctx, loop.project_id, loop, machine, ramp);
     if (!ready.length) continue;
     // A review held by a limit or by the pace takes no engineer; one that is running, or queued only for a free slot, does. So does a triage, split or lead run.
     const building = Math.max(busyEngineers(db, loop.project_id, held), leased ?? 0);
@@ -345,7 +350,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     // A loop that has just started adds engineers one at a time (shared/ramp.ts). A loop with no stored start (started before
     // schema 8), and the goals 'full' and 'fast', keep their whole count.
     if (building >= ramp.allowed && ramp.allowed < max) {
-      for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'ramp_growing', params: { allowed: ramp.allowed, max: loop.engineers_max, step: RAMP_STEP_MIN, next: timeOfDay(ramp.nextAt!) } } }, ctx.now());
+      for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'ramp_growing', params: { allowed: ramp.allowed, max, step: RAMP_STEP_MIN, next: timeOfDay(ramp.nextAt!) } } }, ctx.now());
       continue;
     }
     // A task waits for the tasks it depends on to be merged.

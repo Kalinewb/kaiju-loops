@@ -312,10 +312,20 @@ const T = {
     plain: (p) => `For now ${text(p.allowed, 'some')} of ${text(p.max, 'all')} engineers may work. One more is added every ${text(p.step, '10')} minutes${p.next ? `; the next at ${text(p.next, '')}` : ''}.`,
   },
   // The line in a project's story when the gradual start lets one more engineer work (server/engine/claim.ts). Params: allowed, max.
-  // The step that reaches the full count says ramp_full instead.
+  // The step that reaches the full count says ramp_full instead, or ramp_full_slots when the machine takes fewer.
   ramp_step: {
     tech: (p) => `ramp: ${text(p.allowed, '?')}/${text(p.max, '?')} engineers allowed`,
     plain: (p) => `One more engineer may work now: ${text(p.allowed, 'some')} of ${text(p.max, 'all')}.`,
+  },
+  // The line when the gradual start reaches all the machine takes at once, fewer than the loop's engineers. Params: allowed, max.
+  ramp_full_slots: {
+    tech: (p) => `ramp: full at ${text(p.allowed, '?')}, capped by the machine's engineer slots (loop count ${text(p.max, '?')})`,
+    plain: (p) => {
+      const allowed = count(p.allowed);
+      const max = count(p.max);
+      if (allowed === undefined || max === undefined) return 'The machine takes fewer engineers at once than this loop has.';
+      return `${allowed} of ${max} engineers may work: the machine takes only ${allowed} at once.`;
+    },
   },
   ramp_full: {
     tech: (p) => `ramp: full count ${text(p.max, '?')}`,
