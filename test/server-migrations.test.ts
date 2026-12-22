@@ -20,16 +20,17 @@ import { PHASES } from '../server/migrations/001-first.ts';
 
 /** The pinned fingerprint of the whole schema as each version left it. */
 const SCHEMA_HASHES: Record<number, string> = {
-  1: '4aa79d326a52cfc484d81ce99ca5d04f085d8b312b6ed960d07030803ea78915',
-  2: '89fd9ff35d5bff5f71cd4d025955f2abe39dca21fff7d3f44d60c04128256c82',
-  3: '128b52ebeba2877e58a0b8eeeba1eba915234b5b1512cda9095ebdd1fa614654',
-  4: 'c60137907c321ba384eedaf62cc02ddf7b67f142540ab6fad8913470502a30eb',
-  5: '933b3d498c24309aa920c62f8c17b1f9e92fa208b72b9a19ff9fabe15af28b18',
-  6: '8b3e05eeb57e51e9ecbdd4cbf938a0d8dd32bb53e4947103e8551cce874cf567',
-  7: '47ae46f7ba62e053bab6564b345da2330543dd0822a0907bb6f170c20d1d89cb',
-  8: '218c8a0e09bdffdc91487f364adea241b0147211c668f4be36cd001d3f06eeeb',
-  9: '14373993510be788f01d94544191647bdbf4a15ae09dcfbc7be5348b9533bf41',
-  10: '3ec31c55e8be76232ea0a29946d608157398be8098b0b55ed50a043002981bc7',
+  1: '0ffd8651afd1a7c8b4f8e41e65ae57cc99dd6f9752de5c850721850351d05f01',
+  2: '657ae8b79cbb7123130affff55295d3b03d702a8a83f040ed0bfd7dbaeeb9371',
+  3: '347655cf87245cdfcc3f6e66c969ce58b3a5123c550fb72f94878b5459653eac',
+  4: '467c322500a6aca3aaa96cfa4405edbcf61b1e77aaa12a720b93cf99c23a37fb',
+  5: '7d6b021bdd77f353e831ed8b7aade782c52b6a886327da8b473a2a13a5f7519d',
+  6: '106844b7b05ebfcf0f9fd86b7a7337df50e273b5ce6d3205b13981e05c9b500d',
+  7: '81f7945c29ad37218e32a071307cb24c0bc341e6d9b9bd050124056a5e18c53f',
+  8: '0fcea0f8b7bda12e0747dd60bbc7c9e1077be48bb559ae0a348d3b7d8ffe0b47',
+  9: '96dc041c1902ce4863bfdd9c2fba04a00396e064f650663a075eea9e1d6b1747',
+  10: 'f34b7b0adc7280651b8d099ef5f30202efc39760b7a376c5701f5a8d54ee37e5',
+  11: '43411753c0720962e569189bf4376f4569f275b18852732813021d7a886d8ac6',
 };
 
 interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
@@ -309,12 +310,49 @@ const UPGRADES: Record<number, UpgradeCase> = {
       assert.deepEqual(rows('SELECT id, person_id, loop_id FROM attempts ORDER BY id'), [{ id: 'a1', person_id: 'pe1', loop_id: 'p1' }, { id: 'a2', person_id: 'pe2', loop_id: null }]);
     },
   },
+  // Version 10: two projects, the Build loop and a second loop, and people and attempts with and without a loop. Version 11
+  // only indexes `loop_id`, so every row keeps it, and removing the second loop empties it for that loop's rows alone.
+  10: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000), ('p2', 'V', 'Vibe', 'm1', 1000);
+        INSERT INTO loops (project_id) VALUES ('p1'), ('p2');
+        INSERT INTO loops (id, project_id, name, job, sort) VALUES ('l2', 'p1', 'Upkeep', 'maintain', 1);
+        INSERT INTO people (id, project_id, template, name, loop_id)
+          VALUES ('pe1', 'p1', 'engineer', 'Ada', 'p1'), ('pe2', 'p1', 'engineer', 'Bo', 'l2'), ('pe3', 'p2', 'engineer', 'Cy', NULL);
+        INSERT INTO tasks (id, project_id, seq, title, stage_since, created_at, updated_at)
+          VALUES ('N-1', 'p1', 1, 'First task', 1000, 1000, 1000), ('V-1', 'p2', 1, 'Other task', 1000, 1000, 1000);
+        INSERT INTO attempts (id, task_id, n, person_id, started_at, loop_id)
+          VALUES ('a1', 'N-1', 1, 'pe1', 1000, 'p1'), ('a2', 'N-1', 2, 'pe2', 2000, 'l2'), ('a3', 'V-1', 1, 'pe3', 1000, NULL);
+      `);
+    },
+    check(db) {
+      const rows = (sql: string) => db.prepare(sql).all().map((r) => ({ ...r }));
+      const people = () => rows('SELECT id, name, loop_id FROM people ORDER BY id');
+      const attempts = () => rows('SELECT id, task_id, n, person_id, started_at, loop_id FROM attempts ORDER BY id');
+      assert.deepEqual(rows('SELECT id, project_id, name, job, sort FROM loops ORDER BY id'), [
+        { id: 'l2', project_id: 'p1', name: 'Upkeep', job: 'maintain', sort: 1 },
+        { id: 'p1', project_id: 'p1', name: 'Build', job: 'build', sort: 0 },
+        { id: 'p2', project_id: 'p2', name: 'Build', job: 'build', sort: 0 },
+      ]);
+      assert.deepEqual(people(), [{ id: 'pe1', name: 'Ada', loop_id: 'p1' }, { id: 'pe2', name: 'Bo', loop_id: 'l2' }, { id: 'pe3', name: 'Cy', loop_id: null }]);
+      assert.deepEqual(attempts(), [
+        { id: 'a1', task_id: 'N-1', n: 1, person_id: 'pe1', started_at: 1000, loop_id: 'p1' },
+        { id: 'a2', task_id: 'N-1', n: 2, person_id: 'pe2', started_at: 2000, loop_id: 'l2' },
+        { id: 'a3', task_id: 'V-1', n: 1, person_id: 'pe3', started_at: 1000, loop_id: null },
+      ]);
+      db.exec("DELETE FROM loops WHERE id='l2'");
+      assert.deepEqual(people().map((r) => r.loop_id), ['p1', null, null]);
+      assert.deepEqual(attempts().map((r) => r.loop_id), ['p1', null, null]);
+    },
+  },
 };
 
 const versions = Array.from({ length: LATEST_VERSION }, (_, i) => i + 1);
 const fresh = () => new DatabaseSync(':memory:');
 
-test('the migrations are numbered one, two, three, four, five, six, seven, eight, nine, ten in order', () => {
+test('the migrations are numbered in order', () => {
   assert.deepEqual(MIGRATIONS.map((m) => m.version), versions);
 });
 

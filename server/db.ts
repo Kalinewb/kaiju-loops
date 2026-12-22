@@ -218,7 +218,7 @@ export function transaction<T>(db: DatabaseSync, work: () => T): T {
   }
 }
 
-/** A hash of everything the schema is made of (tables, columns, keys, indexes), so a change to it is noticed. */
+/** A hash of everything the schema is made of (tables, columns, keys, indexes, triggers), so a change to it is noticed. */
 export function schemaHash(db: DatabaseSync): string {
   const hash = createHash('sha256');
   const objects = db.prepare("SELECT type, name, tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all() as { type: string; name: string; tbl_name: string }[];
@@ -232,6 +232,8 @@ export function schemaHash(db: DatabaseSync): string {
   }
   // The checks and defaults are part of the table's own text.
   for (const r of db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { sql: string }[]) hash.update(r.sql.replace(/\s+/g, ' '));
+  // So are an index's UNIQUE, expressions and WHERE, and a trigger's body. SQLite's own indexes have no text.
+  for (const r of db.prepare("SELECT sql FROM sqlite_master WHERE type IN ('index','trigger') AND sql IS NOT NULL ORDER BY type, name").all() as { sql: string }[]) hash.update(r.sql.replace(/\s+/g, ' '));
   return hash.digest('hex');
 }
 
