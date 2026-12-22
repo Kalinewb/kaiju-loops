@@ -7,6 +7,9 @@ import { count } from '../../../../shared/insights.ts';
 import type { InsightsAnswer } from '../../../../shared/insights.ts';
 import { insightsFinding } from '../../../../shared/insights-finding.ts';
 import { Button } from '../../components/Button.tsx';
+import { recorded } from '../../lib/api.ts';
+import { toast } from '../../lib/toast.ts';
+import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { LoadState } from '../../components/LoadState.tsx';
 import { useAsleep } from '../../lib/insights-asleep.ts';
 import { useMode } from '../../lib/mode.ts';
@@ -54,7 +57,26 @@ export function InsightsScreen() {
   const shown = data ?? last.current;
 
   const advanced = useMode() !== 'simple';
-  const finding = shown ? insightsFinding(shown.data.time) : null;
+  const finding = shown ? insightsFinding(shown.data.time, shown.testRuns) : null;
+  const run = finding ? shown?.testRuns?.find((r) => r.projectId === finding.projectId) : undefined;
+  const [trying, setTrying] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const canTry = !!run && !!run.machineId && run.testSlots === 1;
+
+  async function tryTwo() {
+    if (!run?.machineId) return;
+    setTrying(true); setRefusal(null);
+    try {
+      const { changeId } = await recorded('PATCH', `/machines/${encodeURIComponent(run.machineId)}`, { test_slots: 2 });
+      if (changeId) offerUndo(`${run.machineName ?? 'The machine'} now takes two test runs at once.`, () => undoChange(changeId));
+      else toast('Nothing was changed.');
+      reload();
+    } catch (x) {
+      const text = (x as Error).message;
+      setRefusal(text);
+      toast(text, { tone: 'bad' });
+    } finally { setTrying(false); }
+  }
 
   return (
     <Page title="Insights">
@@ -75,6 +97,8 @@ export function InsightsScreen() {
           <h2 className="text-lg">What stands out</h2>
           <p>{finding.plain}</p>
           {advanced && <p className="mono text-sm text-mut [overflow-wrap:anywhere]">{finding.tech}</p>}
+          {canTry && <div><Button disabled={trying} onClick={() => void tryTwo()}>Try two test runs at once</Button></div>}
+          {refusal && <p role="alert">{refusal}</p>}
         </section>
       )}
       {shown ? <div aria-busy={refreshing}><Charts data={shown.data} jobNames={shown.jobNames} /></div> : !error && <LoadState error={null} />}
