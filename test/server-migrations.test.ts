@@ -23,6 +23,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   1: '4aa79d326a52cfc484d81ce99ca5d04f085d8b312b6ed960d07030803ea78915',
   2: '89fd9ff35d5bff5f71cd4d025955f2abe39dca21fff7d3f44d60c04128256c82',
   3: '128b52ebeba2877e58a0b8eeeba1eba915234b5b1512cda9095ebdd1fa614654',
+  4: 'c60137907c321ba384eedaf62cc02ddf7b67f142540ab6fad8913470502a30eb',
 };
 
 interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
@@ -93,12 +94,37 @@ const UPGRADES: Record<number, UpgradeCase> = {
       db.exec("INSERT INTO jobs (id, kind, project_id, created_at) VALUES ('j-bisect', 'bisect', 'p1', 2000)");
     },
   },
+  // Version 3: a project with a name, a stage and protected paths, and a task. Version 4 adds the approvals list, which
+  // every project must get as the default and which only takes JSON.
+  3: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, stage, protected_paths, created_at)
+          VALUES ('p1', 'N', 'Notch', 'm1', 'maintained', '["server/**","docs/**"]', 1000);
+        INSERT INTO tasks (id, project_id, seq, title, stage, stage_since, checks, created_at, updated_at)
+          VALUES ('N-1', 'p1', 1, 'First task', 'ready', 1000, '[{"cmd":"npm test","expect":"exit0"}]', 1000, 1000);
+      `);
+    },
+    check(db) {
+      const one = (sql: string) => ({ ...db.prepare(sql).get() as Record<string, unknown> });
+      assert.deepEqual(one("SELECT key, name, machine_id, stage, protected_paths, created_at FROM projects WHERE id='p1'"),
+        { key: 'N', name: 'Notch', machine_id: 'm1', stage: 'maintained', protected_paths: '["server/**","docs/**"]', created_at: 1000 });
+      assert.equal(one("SELECT approvals FROM projects WHERE id='p1'").approvals, '["high_risk"]');
+      assert.equal(one("SELECT title FROM tasks WHERE id='N-1'").title, 'First task');
+      // Version 4: only JSON is stored, and an empty list (approvals off) is a value like any other.
+      assert.throws(() => db.exec("UPDATE projects SET approvals = 'high_risk' WHERE id='p1'"), /CHECK constraint failed/);
+      assert.equal(one("SELECT approvals FROM projects WHERE id='p1'").approvals, '["high_risk"]');
+      db.exec("UPDATE projects SET approvals = '[]' WHERE id='p1'");
+      assert.equal(one("SELECT approvals FROM projects WHERE id='p1'").approvals, '[]');
+    },
+  },
 };
 
 const versions = Array.from({ length: LATEST_VERSION }, (_, i) => i + 1);
 const fresh = () => new DatabaseSync(':memory:');
 
-test('the migrations are numbered one, two, three in order', () => {
+test('the migrations are numbered one, two, three, four in order', () => {
   assert.deepEqual(MIGRATIONS.map((m) => m.version), versions);
 });
 
