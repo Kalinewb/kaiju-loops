@@ -47,6 +47,30 @@ These come from the owner's draft summary of the product and replace anything ab
 - **License:** AGPL, the license most self-hosted apps use, once a lawyer has checked it. Until then the repo stays MIT.
 - **Open:** whether the review agent can be turned off (on by default either way).
 
+## Projects and loops (the owner's decisions, 2026-12-22)
+
+Two modules in one app: creating and managing projects, and creating and managing loops. These replace anything else in
+this document, `ARCHITECTURE.md` or `design/screens.md` that disagrees. The code still has one loop per project; the tasks named "Several loops per project" change that step by step. Do not start it inside another task.
+
+- **The project is the main thing.** A loop always belongs to a project; a project can have several loops.
+- **A loop is four choices:** its job, when it wakes, its team and its limits. People have no schedule of their own: the
+  loop decides when work happens.
+- **Each loop is paused on its own**, so building can stop while maintenance goes on.
+- **Ideas are still shaped into tasks when the loops are paused.**
+- **When a slice is ready and the owner has not looked at it yet,** only safe work goes on by default. Each project can
+  change this to waiting for the owner, or carrying on with the next slice.
+
+### Proposed, not decided (do not build these until the owner confirms them)
+
+- **What the project owns:** one product manager, the plan, the approvals, the review rules and one merge queue. All its
+  loops share them, and no loop can loosen them.
+- **The lead** is mostly replaced by ordinary code (order, overlap, limits). An AI steps in only when something is stuck.
+- **A new project starts with two loops:** "Build", on, and "Look after", off until the first release.
+- **The confirmed mock becomes items in the plan.** Agents may suggest dropping an item, but only the owner can drop one.
+  This would replace "Everything in the confirmed mock must be built" below.
+- **Safe work means** fixing bugs in what is already built, adding missing tests, and security updates. No new features,
+  screens or data changes. When it runs out, the loop goes quiet.
+
 ## Ideas to build (the owner's draft, 2026-12-22; they join the build order, they do not reorder it)
 
 - **First run:** a welcome that shows one screen at a time: owner account, AI provider and GitHub, pace, then "Start
@@ -91,7 +115,7 @@ These come from the owner's draft summary of the product and replace anything ab
 
 ## Words the product uses
 
-Plain names, the same everywhere: **loop** (a team working on one project), **person** (one AI agent with a job),
+Plain names, the same everywhere: **loop** (a team with one job on a project), **person** (one AI agent with a job),
 **engineer**, **reviewer**, **lead**, **product manager**, **task**, **attempt**, **tests**, **main line** (the branch
 everything merges into), **stage** (Prototype, In development, Maintained), **preset** (a ready-made team),
 **machine** (where a loop runs), **provider** (whose AI a person uses). Never: oracle, gate, lane, runner (in the UI).
