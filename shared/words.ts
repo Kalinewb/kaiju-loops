@@ -239,6 +239,9 @@ const T = {
     tech: () => 'provider not ready: no machine reports it ok',
     plain: () => 'Not connected: no machine has it ready.',
   },
+  // The same list's state of an openai-compat provider, which needs a key and not a machine's check.
+  provider_key_ready: { tech: () => 'openai-compat provider has an address and a saved key', plain: () => 'Connected: its key is saved on this server.' },
+  provider_needs_key: { tech: () => 'openai-compat provider is not ready: it needs an address and a saved key', plain: () => 'Not connected: save its key to connect it.' },
   // Saving and removing an AI provider's key. No wording here takes a parameter, so none can ever quote a key.
   provider_key_saved: { tech: () => 'provider key saved in the secrets file, not in the database', plain: () => 'Key saved. It is kept only on this server, never in the database.' },
   provider_key_removed: { tech: () => 'no provider key is kept for this provider in the secrets file now', plain: () => 'Key removed.' },

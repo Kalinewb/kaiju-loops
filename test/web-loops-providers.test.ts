@@ -15,7 +15,7 @@ const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const w = (code: string, tech: string, plain: string) => ({ code, tech, plain });
 const loop = (): LoopEntry => ({ project_id: 'p1', name: 'Notch', stage: 'development', setup_state: 'ready', state: 'running', engineers_max: 2, machine: 'Laptop', reason: w('loop_running', 'running', 'Running: 2 engineers are at work.') });
 const provider = (o: Partial<ProviderEntry> = {}): ProviderEntry => ({
-  id: 'claude', kind: 'claude', name: 'Claude', how: 'Claude · your Claude plan', connected: true, machines: 1, usedBy: 3,
+  id: 'claude', kind: 'claude', name: 'Claude', how: 'Claude · your Claude plan', connected: true, machines: 1, hasKey: false, usedBy: 3,
   status: w('provider_connected', 'connected: 1 machine ready', 'Connected and ready.'), note: null, ...o,
 });
 const gone = provider({ id: 'other', name: 'Other', connected: false, usedBy: 0, machines: 0,

@@ -10,6 +10,8 @@ export type ProviderEntry = {
   how: string;
   connected: boolean;
   machines: number;
+  /** Whether a key is saved for this openai-compat provider; false for every other kind. Never the key itself. */
+  hasKey: boolean;
   /** How many people have chosen this provider. */
   usedBy: number;
   status: Words & { code: string };
