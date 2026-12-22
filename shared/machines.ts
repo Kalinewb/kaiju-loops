@@ -18,6 +18,10 @@ export interface MachineEntry {
   /** The names of the projects pinned to this machine, in order. */
   runs: string[];
   lastSeenAt: number | null;
+  /** How many tasks it builds or reviews at once (machines.engineer_slots). */
+  engineerSlots: number;
+  /** How many test runs it does at once (machines.test_slots). */
+  testSlots: number;
 }
 export interface MachinesAnswer { machines: MachineEntry[] }
 

@@ -14,7 +14,7 @@ import type { Row as ChangeRow } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { DatabaseSync } from 'node:sqlite';
 
-interface Row { id: string; name: string; state: MachineState; cores: number | null; mem_mb: number | null; last_seen_at: number | null }
+interface Row { id: string; name: string; state: MachineState; cores: number | null; mem_mb: number | null; last_seen_at: number | null; engineer_slots: number; test_slots: number }
 
 /** "8 cores, 16 GB", "8 cores", "16 GB", or null when the machine has not said. */
 function sizeLine(cores: number | null, memMb: number | null): string | null {
@@ -51,13 +51,13 @@ export function machineRoutes(app: Hono<Env>, ctx: EngineContext): void {
   const { db } = ctx;
 
   app.get('/api/machines', (c) => {
-    const rows = db.prepare('SELECT id, name, state, cores, mem_mb, last_seen_at FROM machines ORDER BY name COLLATE NOCASE, id').all() as unknown as Row[];
+    const rows = db.prepare('SELECT id, name, state, cores, mem_mb, last_seen_at, engineer_slots, test_slots FROM machines ORDER BY name COLLATE NOCASE, id').all() as unknown as Row[];
     const projects = db.prepare('SELECT machine_id, name FROM projects WHERE machine_id IS NOT NULL ORDER BY name COLLATE NOCASE, id').all() as { machine_id: string; name: string }[];
     const machines: MachineEntry[] = rows.map((r) => ({
       id: r.id, name: r.name, state: r.state, status: words(`machine_${r.state}`),
       detail: sizeLine(r.cores, r.mem_mb),
       runs: projects.filter((p) => p.machine_id === r.id).map((p) => p.name),
-      lastSeenAt: r.last_seen_at,
+      lastSeenAt: r.last_seen_at, engineerSlots: r.engineer_slots, testSlots: r.test_slots,
     }));
     const answer: MachinesAnswer = { machines };
     return c.json(answer);

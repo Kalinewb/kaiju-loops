@@ -15,7 +15,7 @@ const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const w = (code: string, tech: string, plain: string) => ({ code, tech, plain });
 const loop = (): LoopEntry => ({ project_id: 'p1', name: 'Notch', stage: 'development', setup_state: 'ready', state: 'running', engineers_max: 2, machine: 'Laptop', reason: w('loop_running', 'running', 'Running: 2 engineers are at work.') });
-const machine = (o: Partial<MachineEntry>): MachineEntry => ({ id: 'm1', name: 'Server', state: 'ready', status: w('machine_ready', 'ready', 'Ready for work.'), detail: '8 cores, 16 GB', runs: ['Kaiju Planner', 'Notch'], lastSeenAt: 1, ...o });
+const machine = (o: Partial<MachineEntry>): MachineEntry => ({ id: 'm1', name: 'Server', state: 'ready', status: w('machine_ready', 'ready', 'Ready for work.'), detail: '8 cores, 16 GB', runs: ['Kaiju Planner', 'Notch'], lastSeenAt: 1, engineerSlots: 1, testSlots: 1, ...o });
 const COMMAND = 'curl -fsSL http://vibmngr/install-runner.sh | bash -s -- --join abc123';
 const NOTE = 'Run this on the computer you want to add. It works once, for 10 minutes.';
 
