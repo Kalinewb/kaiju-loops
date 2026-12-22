@@ -12,6 +12,7 @@ import { applyEvent, inTransaction } from './apply.ts';
 import { finishBisect } from './bisect-finish.ts';
 import { finishBatch } from './batch-job.ts';
 import type { EngineContext } from './context.ts';
+import { finishGoals } from './goals-job.ts';
 import { finishLead } from './lead-job.ts';
 import { finishJob, getJob } from './jobs.ts';
 import { machineState } from './machines.ts';
@@ -67,14 +68,15 @@ export function finishWork(ctx: EngineContext, machineId: string, jobId: string,
     const { first } = finishJob(ctx.db, jobId, machineId, state, result, ctx.now());
     if (!first) return { ok: true, ignored: true };
     // A role job has no attempt: its own finish decides what its answer means, and it never reaches the flow's merge.
-    // Triage and a split are both the product manager's, the lead's run has no task and a start job's answer is only read when
-    // the talk is shown (start-job.ts); the payload says which one this was.
+    // Triage, a split and planning from the goals are the product manager's, the lead's run and the planning have no task and a
+    // start job's answer is only read when the talk is shown (start-job.ts); the payload says which one this was.
     if (job.kind === 'role') {
       const done = 'error' in req ? { error: req.error } : { result: result as RoleJobResult };
       const role = (JSON.parse(job.payload) as { role_name?: string }).role_name;
       if (role === 'start') ob.add('loops');
       else if (role === 'split') finishSplit(ctx, ob, job, done);
       else if (role === 'lead') finishLead(ctx, ob, job, done);
+      else if (role === 'goals') finishGoals(ctx, ob, job, done);
       else finishTriage(ctx, ob, job, done);
     }
     else if (job.kind === 'batch') finishBatch(ctx, ob, job, 'error' in req ? { error: req.error } : { result: result as BatchResult });

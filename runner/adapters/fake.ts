@@ -3,8 +3,8 @@
 // verdict when asked, and can report cost and tokens or simulate a limit, an error or a timeout.
 //
 // The script is JSON, found (first match wins) in the run's environment (`VIBMNGR_FAKE_SCRIPT`), then in the prompt
-// as a line `FAKE-SCRIPT: {...}`. It is either one script, or `{ "build": {...}, "review": {...}, "triage": {...}, "split": {...}, "lead": {...}, "start": {...}, "plain": {...}, "look": {...} }` to script the
-// roles. A triage run (recognised by the `decision` property of its schema), a split run (by `can_split`), a lead run (by `updates`), a start run (by `questions` and `summary`) and a plain-words run (by `plain`, its only property) and a look-around (by `findings_found`) answer without writing anything. With no script a build writes one file and commits it, and a review passes.
+// as a line `FAKE-SCRIPT: {...}`. It is either one script, or `{ "build": {...}, "review": {...}, "triage": {...}, "split": {...}, "lead": {...}, "goals": {...}, "start": {...}, "plain": {...}, "look": {...} }` to script the
+// roles. A triage run (recognised by the `decision` property of its schema), a split run (by `can_split`), a lead run (by `updates`), a goals run (by `new_tasks`), a start run (by `questions` and `summary`) and a plain-words run (by `plain`, its only property) and a look-around (by `findings_found`) answer without writing anything. With no script a build writes one file and commits it, and a review passes.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import type { ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Usage } from './types.ts';
@@ -22,6 +22,8 @@ export interface FakeScript {
   split?: Record<string, unknown>;
   /** What a lead run (the lead's moves on the tasks) says. Without it, a lead answers with no updates. */
   lead?: Record<string, unknown>;
+  /** What a goals run (the product manager planning from the goals) says. Without it, it answers with no new tasks. */
+  goals?: Record<string, unknown>;
   /** What a start run (the question agent) says. Without it, it answers with no questions and no summary. */
   start?: Record<string, unknown>;
   /** What a plain-words run says. Without it, it answers with a fixed sentence. */
@@ -38,7 +40,7 @@ export interface FakeScript {
   /** Wait this long before answering. */
   delayMs?: number;
 }
-interface Scripts { build?: FakeScript; review?: FakeScript; triage?: FakeScript; split?: FakeScript; lead?: FakeScript; start?: FakeScript; plain?: FakeScript; look?: FakeScript }
+interface Scripts { build?: FakeScript; review?: FakeScript; triage?: FakeScript; split?: FakeScript; lead?: FakeScript; goals?: FakeScript; start?: FakeScript; plain?: FakeScript; look?: FakeScript }
 
 const MARK = 'FAKE-SCRIPT:';
 const DEFAULT_USAGE: Usage = { tokensIn: 1200, tokensOut: 340, tokensCache: 80, costUsd: 0.0123, costEstimated: false };
@@ -59,6 +61,12 @@ function isSplit(schema: unknown): boolean {
 function isLead(schema: unknown): boolean {
   const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
   return !!props && typeof props === 'object' && 'updates' in props;
+}
+
+/** The goals schema is the only one with a `new_tasks` property. */
+function isGoals(schema: unknown): boolean {
+  const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  return !!props && typeof props === 'object' && 'new_tasks' in props;
 }
 
 /** The question agent's schema is the only one with both a `questions` and a `summary` property. */
@@ -105,11 +113,15 @@ export function readScript(run: Pick<RoleRun, 'env' | 'prompt' | 'output'>): Fak
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { problem: 'The fake script must be a JSON object.' };
   const both = parsed as Scripts & FakeScript;
   const title = (run.output?.schema as { title?: string } | undefined)?.title;
-  const role: 'build' | 'review' | 'triage' | 'split' | 'lead' | 'start' | 'plain' | 'look' = isLook(run.output?.schema) ? 'look' : isPlain(run.output?.schema) ? 'plain' : isStart(run.output?.schema) ? 'start' : isLead(run.output?.schema) ? 'lead' : isTriage(run.output?.schema) ? 'triage' : isSplit(run.output?.schema) ? 'split' : title === 'review' ? 'review' : 'build';
-  if (!both.build && !both.review) return both; // one script; its `triage`, `split`, `lead`, `start`, `plain` and `look` fields are the answers
+  const role: 'build' | 'review' | 'triage' | 'split' | 'lead' | 'goals' | 'start' | 'plain' | 'look' = isGoals(run.output?.schema) ? 'goals' : isLook(run.output?.schema) ? 'look' : isPlain(run.output?.schema) ? 'plain' : isStart(run.output?.schema) ? 'start' : isLead(run.output?.schema) ? 'lead' : isTriage(run.output?.schema) ? 'triage' : isSplit(run.output?.schema) ? 'split' : title === 'review' ? 'review' : 'build';
+  if (!both.build && !both.review) return both; // one script; its `triage`, `split`, `lead`, `goals`, `start`, `plain` and `look` fields are the answers
   if (role === 'lead') { // the `lead` key is a script of its own, or the answer itself
     const ld = both.lead as (FakeScript & { updates?: unknown }) | undefined;
     return (ld && typeof ld === 'object' ? ('updates' in ld ? { lead: ld as Record<string, unknown> } : ld) : {}) as FakeScript;
+  }
+  if (role === 'goals') { // the `goals` key is a script of its own, or the answer itself
+    const gl = both.goals as (FakeScript & { new_tasks?: unknown }) | undefined;
+    return (gl && typeof gl === 'object' ? ('new_tasks' in gl ? { goals: gl as Record<string, unknown> } : gl) : {}) as FakeScript;
   }
   if (role === 'look') { // the `look` key is a script of its own, or the answer itself
     const lk = both.look as (FakeScript & { findings_found?: unknown }) | undefined;
@@ -206,6 +218,12 @@ export const fakeAdapter: ProviderAdapter = {
       const structured = structuredClone(script.lead ?? { updates: [] }); // a fresh copy: a caller may change it
       r.log('fake lead: answered\n');
       return done('ok', { text: script.text ?? 'The lead has nothing to change.', structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
+    }
+
+    if (isGoals(r.output?.schema)) {
+      const structured = structuredClone(script.goals ?? { new_tasks: [] }); // a fresh copy: a caller may change it
+      r.log('fake goals: answered\n');
+      return done('ok', { text: script.text ?? 'No new tasks.', structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
     }
 
     if (isTriage(r.output?.schema)) {

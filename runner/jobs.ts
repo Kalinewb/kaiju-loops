@@ -25,7 +25,7 @@ import { layersToRun } from '../shared/check-layers.ts';
 import { checkGuard } from '../shared/guard.ts';
 import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
 import type {
-  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, LeadPayload, LookPayload, RoleJobResult, RolePayload, RunnerEvent, StartPayload, PlainPayload,
+  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, GoalsPayload, LeadPayload, LookPayload, RoleJobResult, RolePayload, RunnerEvent, StartPayload, PlainPayload,
 } from '../shared/runner-api.ts';
 
 /** What a job may use. The runner builds one per job. */
@@ -436,12 +436,12 @@ async function runLook(env: JobEnv, p: LookPayload, adapter: ProviderAdapter, wo
 
 /**
  * The work of a role that changes nothing: it has no network for its tools and no way to change anything, and it answers as
- * data. It works with a provider that cannot edit: the prompt holds what it needs. The product manager, the lead and a
- * look-around read a checkout of the main line; the question agent and the plain-words writer have no repository and run in
- * an empty folder.
+ * data. It works with a provider that cannot edit: the prompt holds what it needs. The product manager (triage, a split,
+ * planning from the goals), the lead and a look-around read a checkout of the main line; the question agent and the
+ * plain-words writer have no repository and run in an empty folder.
  * The answer is returned as it came; the server checks it.
  */
-export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload | LookPayload | StartPayload | PlainPayload): Promise<RoleJobResult> {
+export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload | GoalsPayload | LookPayload | StartPayload | PlainPayload): Promise<RoleJobResult> {
   const chosen = pick(env, p.role);
   if (typeof chosen === 'string') return { outcome: 'env_failed', detail: chosen };
   const work = (cwd: string, system: string): Work => ({

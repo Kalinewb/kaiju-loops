@@ -131,6 +131,25 @@ export interface LeadPayload {
   instructions?: string;
 }
 /**
+ * The product manager's planning from the goals: it reads the main line and answers as data (the next tasks). It has no task,
+ * so this has no `task` field; the prompt holds everything it needs.
+ */
+export interface GoalsPayload {
+  kind: 'role';
+  role_name: 'goals';
+  person_id: string | null;
+  project: ProjectInfo;
+  prompt: string;
+  schema: object;
+  role: RoleInfo;
+  max_seconds: number;
+  max_usd: number | null;
+  /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
+  instructions?: string;
+  /** The open goals the run was asked about: the server compares them with those of a later time. */
+  goals: { id: string; title: string }[];
+}
+/**
  * The questions before a project exists: what a person with an idea wants to build. There is no repository, no task and no
  * person yet, so the runner works in an empty folder of its own. The prompt holds everything the run needs.
  */
@@ -236,7 +255,7 @@ export interface LookPayload {
   /** The paths changed since the person's last look; empty when there is none to go by. */
   files: string[];
 }
-export type JobPayload = LookPayload | BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | StartPayload | PlainPayload | BatchPayload | BisectPayload | DeployPayload;
+export type JobPayload = LookPayload | BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | GoalsPayload | StartPayload | PlainPayload | BatchPayload | BisectPayload | DeployPayload;
 
 /**
  * Where a provider is and how to get in, for a build, review or role job whose provider needs it. Added when the job is
@@ -244,10 +263,10 @@ export type JobPayload = LookPayload | BuildPayload | ChecksPayload | ReviewPayl
  */
 export interface ProviderConnection { base_url?: string; api_key?: string }
 /**
- * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, look-around, start, plain, batch, bisect and deploy jobs (the lead, the look-around, the start questions and the plain-words job have no task).
+ * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, goals, look-around, start, plain, batch, bisect and deploy jobs (the lead, the goals planning, the look-around, the start questions and the plain-words job have no task).
  * Reading `payload.task` stays safe on the default. The runner reads it as ClaimedJob<JobPayload>, since it can be handed any kind.
  */
-export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload | LookPayload | StartPayload | PlainPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
+export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload | GoalsPayload | LookPayload | StartPayload | PlainPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
 
 // ---------- results ----------
 export interface BuildResult {
