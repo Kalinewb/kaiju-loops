@@ -82,3 +82,19 @@ test('each checkbox label is at least 44 px tall', async (t) => {
   }
   assert.ok(m.view().includes(EMPTY));
 });
+
+test('two quick ticks both reach the server: the second change is built on the first', async (t) => {
+  const m = await page(t, ['high_risk']);
+  const every = input(m, 'Every change');
+  const sensitive = input(m, 'Changes in a sensitive area');
+  await act(async () => {
+    props(every).onChange({ target: { checked: true }, currentTarget: { checked: true } });
+    props(sensitive).onChange({ target: { checked: true }, currentTarget: { checked: true } });
+  });
+  await m.settle();
+  const sent = patches(m);
+  assert.deepEqual(sent[sent.length - 1]!.body, { approvals: ['every_change', 'high_risk', 'sensitive_area'] });
+  assert.equal(checked(m, 'Every change'), true);
+  assert.equal(checked(m, 'High-risk changes'), true);
+  assert.equal(checked(m, 'Changes in a sensitive area'), true);
+});

@@ -1,7 +1,7 @@
 // What waits for the owner's OK in one project: three plain choices that save at once and offer Undo. It reads its own
 // answer and sends the whole new list on each change. UX: Hick's law (three choices); Visibility of system status (the
 // line says what happens when nothing is chosen); every target is 44 px (Fitts's law).
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { APPROVAL_KINDS } from '../../../../shared/approvals.ts';
 import type { ApprovalKind } from '../../../../shared/approvals.ts';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -21,19 +21,34 @@ export function Approvals({ project }: { project: string }) {
   const path = `/projects/${encodeURIComponent(project)}/approvals`;
   const answer = useResource<{ approvals: ApprovalKind[] }>(`/api${path}`, ['loops']);
   const chosen = answer.data?.approvals;
+  // The newest list: the stored answer plus every tick already sent and not yet refused. A ref, so a second tick before
+  // the first save comes back is built on the first. Saves go one after another, so the last one the server gets holds all.
+  const newest = useRef<ApprovalKind[] | null>(null);
+  const pending = useRef(0);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  // Nothing is being saved and the stored answer has been read again: the stored answer is the truth once more.
+  if (pending.current === 0 && !answer.refreshing) newest.current = null;
   if (!chosen) return <LoadState error={answer.error} onRetry={answer.reload} />;
 
   // The server's answer is the stored list; a refusal says why and the boxes show the stored value again.
-  const change = async (kind: ApprovalKind, on: boolean) => {
-    const approvals = APPROVAL_KINDS.filter((k) => (k === kind ? on : chosen.includes(k)));
-    try {
-      const { changeId } = await recorded('PATCH', path, { approvals });
-      if (changeId) offerUndo('Changed what waits for your OK.', () => undoChange(changeId));
-      else toast('Nothing was changed.');
-    } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
-    }
-    answer.reload();
+  const change = (kind: ApprovalKind, on: boolean) => {
+    const base = newest.current ?? chosen;
+    const approvals = APPROVAL_KINDS.filter((k) => (k === kind ? on : base.includes(k)));
+    newest.current = approvals;
+    pending.current++;
+    queue.current = queue.current.then(async () => {
+      try {
+        const { changeId } = await recorded('PATCH', path, { approvals });
+        if (changeId) offerUndo('Changed what waits for your OK.', () => undoChange(changeId));
+        else toast('Nothing was changed.');
+      } catch (x) {
+        newest.current = null;
+        toast((x as Error).message, { tone: 'bad' });
+      }
+      pending.current--;
+      if (pending.current === 0) answer.reload();
+    });
+    return queue.current;
   };
 
   return (
