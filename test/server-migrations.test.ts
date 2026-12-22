@@ -29,6 +29,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   7: '47ae46f7ba62e053bab6564b345da2330543dd0822a0907bb6f170c20d1d89cb',
   8: '218c8a0e09bdffdc91487f364adea241b0147211c668f4be36cd001d3f06eeeb',
   9: '14373993510be788f01d94544191647bdbf4a15ae09dcfbc7be5348b9533bf41',
+  10: '3ec31c55e8be76232ea0a29946d608157398be8098b0b55ed50a043002981bc7',
 };
 
 interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
@@ -146,6 +147,7 @@ const UPGRADES: Record<number, UpgradeCase> = {
         batch_merges: 7, batch_age_s: 100, max_attempts: 4,
         state_reason_code: 'started', state_reason_tech: 'started by the owner', state_reason_plain: 'You started it.', state_reason_plain_by: 'template',
         stuck_failures: null, stuck_hours: null, started_at: null,
+        id: 'p1', name: 'Build', job: 'build', wakes: 'always', wakes_arg: null, reserve_pct: 0, sort: 0,
       });
       // Version 5: the four pace modes can be stored, and any other word is still refused.
       for (const goal of ['five_hour', 'week', 'half', 'full', 'steady', 'fast']) {
@@ -185,6 +187,7 @@ const UPGRADES: Record<number, UpgradeCase> = {
         batch_merges: 7, batch_age_s: 100, max_attempts: 4,
         state_reason_code: 'stopped', state_reason_tech: 'stopped by the owner', state_reason_plain: 'You stopped it.', state_reason_plain_by: 'template',
         stuck_failures: null, stuck_hours: null, started_at: null,
+        id: 'p1', name: 'Build', job: 'build', wakes: 'always', wakes_arg: null, reserve_pct: 0, sort: 0,
       });
       // Version 6: both limits can be set to whole numbers, and can be emptied again.
       db.exec("UPDATE loops SET stuck_failures = 3, stuck_hours = 12 WHERE project_id='p1'");
@@ -284,12 +287,34 @@ const UPGRADES: Record<number, UpgradeCase> = {
       assert.throws(() => db.exec("INSERT INTO events (id, at, task_id, actor_kind, kind) VALUES ('e6', 1, 'nobody', 'system', 'ramp')"), /FOREIGN KEY constraint failed/);
     },
   },
+  // Version 9: a project had one loop, keyed by its project. Version 10 gives the loop its own id, name, job and wake-up rule, and
+  // points people and attempts at it. A project without a loop row leaves its people and attempts without one.
+  9: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000), ('p2', 'V', 'Vibe', 'm1', 1000);
+        INSERT INTO loops (project_id, state, started_at, stuck_failures, stuck_hours) VALUES ('p1', 'running', 5000, 4, 12);
+        INSERT INTO people (id, project_id, template, name) VALUES ('pe1', 'p1', 'engineer', 'Ada'), ('pe2', 'p2', 'engineer', 'Bo');
+        INSERT INTO tasks (id, project_id, seq, title, stage_since, created_at, updated_at)
+          VALUES ('N-1', 'p1', 1, 'First task', 1000, 1000, 1000), ('V-1', 'p2', 1, 'Other task', 1000, 1000, 1000);
+        INSERT INTO attempts (id, task_id, n, person_id, started_at) VALUES ('a1', 'N-1', 1, 'pe1', 1000), ('a2', 'V-1', 1, 'pe2', 1000);
+      `);
+    },
+    check(db) {
+      const rows = (sql: string) => db.prepare(sql).all().map((r) => ({ ...r }));
+      assert.deepEqual(rows('SELECT id, project_id, state, started_at, stuck_failures, stuck_hours, name, job, wakes FROM loops'),
+        [{ id: 'p1', project_id: 'p1', state: 'running', started_at: 5000, stuck_failures: 4, stuck_hours: 12, name: 'Build', job: 'build', wakes: 'always' }]);
+      assert.deepEqual(rows('SELECT id, name, loop_id FROM people ORDER BY id'), [{ id: 'pe1', name: 'Ada', loop_id: 'p1' }, { id: 'pe2', name: 'Bo', loop_id: null }]);
+      assert.deepEqual(rows('SELECT id, person_id, loop_id FROM attempts ORDER BY id'), [{ id: 'a1', person_id: 'pe1', loop_id: 'p1' }, { id: 'a2', person_id: 'pe2', loop_id: null }]);
+    },
+  },
 };
 
 const versions = Array.from({ length: LATEST_VERSION }, (_, i) => i + 1);
 const fresh = () => new DatabaseSync(':memory:');
 
-test('the migrations are numbered one, two, three, four, five, six, seven, eight, nine in order', () => {
+test('the migrations are numbered one, two, three, four, five, six, seven, eight, nine, ten in order', () => {
   assert.deepEqual(MIGRATIONS.map((m) => m.version), versions);
 });
 
