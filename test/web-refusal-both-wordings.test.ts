@@ -43,8 +43,18 @@ const other = (n: Node_) => find(n, (b) => 'data-other' in b.attributes);
 /** What the message says before anything is opened: its text without the wording button and the dismiss button. */
 const said = (n: Node_) => n.textContent.replace(/(Show|Hide) (technical detail|plain wording)/, '').replace(/(Undo|Try again)?×$/, '');
 
-/** The message holds both wordings: the mode's own one first, the other after one press, and it closes on Dismiss. */
-async function both(m: Mounted, mode: Mode, plain: string, tech: string) {
+/** Makes the refusal under a fake clock, so a closing timer set for its message would be one the test can run out. The
+ *  screen cannot be settled while that clock stands still: this waits for the refusal's message itself. */
+async function refused(t: TestContext, m: Mounted, send: () => Promise<unknown>) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await send();
+  const shown = () => messages(m).some((n) => n.attributes.role === 'alert');
+  for (let i = 0; i < 500 && !shown(); i++) await act(() => new Promise<void>((r) => { setImmediate(r); }));
+}
+
+/** The message holds both wordings: the mode's own one first, the other after one press. It stays while that is open,
+ *  and closes on Dismiss. */
+async function both(t: TestContext, m: Mounted, mode: Mode, plain: string, tech: string) {
   const box = message(m);
   assert.equal(box.attributes.role, 'alert');
   const [first, second] = mode === 'simple' ? [plain, tech] : [tech, plain];
@@ -55,6 +65,8 @@ async function both(m: Mounted, mode: Mode, plain: string, tech: string) {
   await press(open);
   assert.equal(other(message(m))?.textContent, second);
   assert.equal(props(wording(message(m))!)['aria-expanded'], true);
+  await act(async () => { t.mock.timers.tick(60_000); });
+  assert.equal(other(message(m))?.textContent, second, 'still open a minute later');
   await press(find(message(m), (b) => b.attributes['aria-label'] === 'Dismiss'));
   assert.equal(messages(m).length, 0);
 }
@@ -105,16 +117,9 @@ for (const s of SCREENS) {
   for (const mode of ['simple', 'advanced'] as const) {
     test(`${s.name}, ${mode}: a refusal carries both wordings and the message stays until dismissed`, async (t) => {
       const m = await screen(t, mode, s.element, { ...s.reads, [s.write]: refuse });
-      await s.act(m);
-      await m.settle();
+      await refused(t, m, () => s.act(m));
       s.stored?.(m);
-      t.mock.timers.enable({ apis: ['setTimeout'] });
-      await press(wording(message(m)));
-      await act(async () => { t.mock.timers.tick(60_000); });
-      assert.equal(other(message(m))?.textContent, mode === 'simple' ? TECH : PLAIN);
-      await press(wording(message(m)));
-      t.mock.timers.reset();
-      await both(m, mode, PLAIN, TECH);
+      await both(t, m, mode, PLAIN, TECH);
     });
   }
 
@@ -143,20 +148,20 @@ for (const s of SCREENS) {
 for (const mode of ['simple', 'advanced'] as const) {
   test(`${mode}: a failed Undo says "Could not undo." before both wordings, and a server fault can be tried again`, async (t) => {
     const m = await screen(t, mode, () => null, { 'POST /api/undo/c1': () => json(500, { error: PLAIN, tech: TECH }) });
-    await act(async () => { offerUndo('Changed.', () => undoChange('c1')); });
-    one(m, 'Changed.');
-    await press(byText(m.box, 'button', 'Undo'));
-    await m.settle();
+    await refused(t, m, async () => {
+      await act(async () => { offerUndo('Changed.', () => undoChange('c1')); });
+      one(m, 'Changed.');
+      await press(byText(m.box, 'button', 'Undo'));
+    });
     assert.ok(byText(message(m), 'button', 'Try again'));
-    await both(m, mode, `Could not undo. ${PLAIN}`, `Could not undo. ${TECH}`);
+    await both(t, m, mode, `Could not undo. ${PLAIN}`, `Could not undo. ${TECH}`);
   });
 
   for (const [name, save] of [['patchPrefs', patchPrefs], ['patchPrefsRecorded', patchPrefsRecorded]] as const) {
     test(`${mode}: ${name} refused says "Not saved." before both wordings`, async (t) => {
       const m = await screen(t, mode, () => null, { 'PATCH /api/me/prefs': refuse });
-      await act(async () => { await save({ setup: 'guided' }); });
-      await m.settle();
-      await both(m, mode, `Not saved. ${PLAIN}`, `Not saved. ${TECH}`);
+      await refused(t, m, () => act(async () => { await save({ setup: 'guided' }); }));
+      await both(t, m, mode, `Not saved. ${PLAIN}`, `Not saved. ${TECH}`);
     });
   }
 }
