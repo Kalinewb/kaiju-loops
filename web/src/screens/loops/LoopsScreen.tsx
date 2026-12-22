@@ -1,5 +1,6 @@
 // Loops: one card per project with its loop's state and why, and the one button that moves it on. Start and Stop act at
 // once and offer Undo (no confirmation). A project with no machine says so and offers the choice, saved like any setting.
+// "No machine has joined yet" is said only once the list of machines has been read; before that the card says why not.
 import { useState } from 'react';
 import type { LoopEntry, LoopsAnswer } from '../../../../shared/loops.ts';
 import type { Option } from '../../../../shared/setup-schema.ts';
@@ -31,7 +32,37 @@ async function change(method: string, path: string, body: unknown, saying: strin
   finally { setBusy(false); }
 }
 
-function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; machines: Option[] }) {
+/** The machines to choose from. `list` is undefined until it has been read once; a later failed read keeps it. */
+interface Machinery { list: Option[] | undefined; error: string | null; reading: boolean; retry: () => void }
+
+/** "Runs on" for a project with no machine, or what stands in its place: still looking, could not be read, none joined. */
+function MachineChoice({ loop, id, machines: { list, error, reading, retry }, busy, setBusy }: { loop: LoopEntry; id: string; machines: Machinery; busy: boolean; setBusy: (b: boolean) => void }) {
+  if (!list) {
+    if (!error) return <p role="status" className="text-mut">Looking for your machines…</p>;
+    return (
+      <div className="space-y-2">
+        <div role="alert">
+          <p>The machines could not be read.</p>
+          <p>{error}</p>
+        </div>
+        <Button disabled={reading} onClick={retry}>Try again</Button>
+      </div>
+    );
+  }
+  if (!list.length) return <p className="text-mut">No machine has joined yet. Add one, then choose it here.</p>;
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="block font-medium">Runs on</label>
+      <select id={id} value="" disabled={busy}
+        onChange={(e) => e.target.value && void change('PATCH', `/projects/${encodeURIComponent(loop.project_id)}`, { machine_id: e.target.value }, `${loop.name} now runs on ${list.find((m) => m.value === e.target.value)?.label ?? 'that machine'}.`, setBusy)}>
+        <option value="">Choose a machine</option>
+        {list.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; machines: Machinery }) {
   const [busy, setBusy] = useState(false);
   const base = `/loops/${encodeURIComponent(loop.project_id)}`;
   const heading = `loop-${loop.project_id}`;
@@ -48,16 +79,7 @@ function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; 
         {!loop.machine && (
           <div className="space-y-2">
             <p>No machine is chosen for this project yet.</p>
-            {machines.length === 0 ? <p className="text-mut">No machine has joined yet. Add one, then choose it here.</p> : (
-              <div className="space-y-1">
-                <label htmlFor={`${heading}-machine`} className="block font-medium">Runs on</label>
-                <select id={`${heading}-machine`} value="" disabled={busy}
-                  onChange={(e) => e.target.value && void change('PATCH', `/projects/${encodeURIComponent(loop.project_id)}`, { machine_id: e.target.value }, `${loop.name} now runs on ${machines.find((m) => m.value === e.target.value)?.label ?? 'that machine'}.`, setBusy)}>
-                  <option value="">Choose a machine</option>
-                  {machines.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-                </select>
-              </div>
-            )}
+            <MachineChoice loop={loop} id={`${heading}-machine`} machines={machines} busy={busy} setBusy={setBusy} />
           </div>
         )}
         <div className="flex flex-wrap gap-2">
@@ -75,7 +97,7 @@ export function LoopsScreen() {
   const loops = useResource<LoopsAnswer>('/api/loops', ['loops', 'machines']);
   const projects = useResource<{ choices: { machines: Option[] } }>('/api/projects', ['loops', 'machines']);
   const list = loops.data?.loops ?? [];
-  const machines = projects.data?.choices?.machines ?? [];
+  const machines: Machinery = { list: projects.data ? projects.data.choices?.machines ?? [] : undefined, error: projects.error, reading: projects.refreshing, retry: projects.reload };
   const firstStart = list.findIndex(canStart);
 
   if (loops.state === 'loading' || loops.state === 'error') {

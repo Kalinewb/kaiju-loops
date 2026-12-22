@@ -22,9 +22,14 @@ const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f
 
 export interface ProjectChoice { id: string; name: string }
 
-/** Every project by name (the server route that lists them, read with the resource cache), and whether the list is known yet. */
+/**
+ * Every project by name (the server route that lists them, read with the resource cache), and whether the list is known yet.
+ * The same answer holds the machines that Loops and the setup offer, and the top bar reads it first. A machine that joins
+ * announces only 'machines', so this listens to it too: otherwise the kept answer is not marked old and those screens open
+ * on a list without the new machine.
+ */
 export function useProjectChoices(): { projects: ProjectChoice[]; known: boolean } {
-  const { data, state } = useResource<{ projects?: { id: string; values: { name: string } }[] }>('/api/projects', ['loops']);
+  const { data, state } = useResource<{ projects?: { id: string; values: { name: string } }[] }>('/api/projects', ['loops', 'machines']);
   const list = Array.isArray(data?.projects) ? data.projects : [];
   const projects = list.map((p) => ({ id: p.id, name: p.values.name })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   return { projects, known: state !== 'loading' };
