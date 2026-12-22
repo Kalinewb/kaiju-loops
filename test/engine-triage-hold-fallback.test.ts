@@ -1,19 +1,17 @@
 // The wait after a triage run (server/engine/triage.ts, triageHold): a usage limit that gave no reset time waits the same
 // 15 minutes the provider is held for (LIMIT_FALLBACK_MS of server/engine/hold.ts), so there is one number; a failure of
 // the machine still waits 5 minutes (RETRY_AFTER_MS).
-import type { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { claimWork } from '../server/engine/claim.ts';
-import { LIMIT_FALLBACK_MS, RETRY_AFTER_MS, providerHolds } from '../server/engine/hold.ts';
+import { LIMIT_FALLBACK_MS, RETRY_AFTER_MS } from '../server/engine/hold.ts';
 import { finishWork } from '../server/engine/report.ts';
 import { nextTriageTask, triageHold } from '../server/engine/triage.ts';
 import type { ClaimedJob, FinishRequest } from '../shared/runner-api.ts';
 import { setup } from './helpers/server.ts';
-import { T0, addTask, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
+import { T0, addTask, clock, joinMachine, makeCtx, one, seedProject, heldUntil } from './helpers/engine.ts';
 process.env.TZ = 'UTC';
 
-const heldUntil = (db: DatabaseSync, machineId: string, kind: string | null, now: number) => providerHolds(db, machineId, now).find((h) => h.provider === kind)?.until;
 
 const MIN = 60_000;
 const N2 = { id: 'N-2', project_id: 'p1' };

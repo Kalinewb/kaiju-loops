@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { engineContext } from '../../server/engine/context.ts';
 import type { EngineContext } from '../../server/engine/context.ts';
 import { createJoinCode, registerMachine, spendJoinCode } from '../../server/engine/machines.ts';
+import { providerHolds } from '../../server/engine/hold.ts';
 import type { StreamMessage } from '../../shared/api.ts';
 
 export const T0 = Date.parse('2026-12-20T10:00:00Z');
@@ -45,3 +46,6 @@ export function addTask(db: DatabaseSync, id: string, seq: number, o: Pick<SeedO
 
 export const one = <T = Record<string, unknown>>(db: DatabaseSync, sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as T;
 export const all = <T = Record<string, unknown>>(db: DatabaseSync, sql: string, ...args: (string | number | null)[]) => db.prepare(sql).all(...args) as T[];
+
+/** Until when a machine holds a provider (a limit reset), or undefined when it is free at `now`. */
+export const heldUntil = (db: DatabaseSync, machineId: string, kind: string | null, now: number) => providerHolds(db, machineId, now).find((h) => h.provider === kind)?.until;

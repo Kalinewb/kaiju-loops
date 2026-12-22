@@ -1,18 +1,15 @@
-import type { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { claimWork } from '../server/engine/claim.ts';
-import { providerHolds } from '../server/engine/hold.ts';
 import { getJob } from '../server/engine/jobs.ts';
 import { finishWork } from '../server/engine/report.ts';
 import type { BuildPayload, ClaimedJob, JobResult } from '../shared/runner-api.ts';
 import { WAIT_CODES } from '../shared/words.ts';
 import { setup } from './helpers/server.ts';
-import { T0, addTask, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
+import { T0, addTask, all, clock, joinMachine, makeCtx, one, seedProject, heldUntil } from './helpers/engine.ts';
 
 process.env.TZ = 'UTC';
 
-const heldUntil = (db: DatabaseSync, machineId: string, kind: string | null, now: number) => providerHolds(db, machineId, now).find((h) => h.provider === kind)?.until;
 
 const MIN = 60_000;
 const RESET = T0 + 90 * MIN; // 11:30
