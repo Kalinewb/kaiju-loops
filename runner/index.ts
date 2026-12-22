@@ -85,9 +85,21 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
   } catch {
     throw new Error(`I cannot write to the runner's folder ${folder}, so the join code has not been used. Choose a folder you may write to with --home DIR or the VIBMNGR_RUNNER_HOME setting, and run the join again.`);
   }
-  const made = await RunnerClient.join(config.server, { code, name: config.name, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), version: RUNNER_VERSION }, config.fetch);
-  writeFileSync(config.tokenFile, `${made.token}\n`, { mode: 0o600 });
-  chmodSync(config.tokenFile, 0o600);
+  let made;
+  try {
+    made = await RunnerClient.join(config.server, { code, name: config.name, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), version: RUNNER_VERSION }, config.fetch);
+  } catch (e) {
+    if (e instanceof Unreachable) {
+      throw new Error(`VibMngr did not answer at ${config.server}. Check that the address is right and that VibMngr is running, then run the join again. If this code no longer works, make a new one with "Add a machine".`);
+    }
+    throw e; // an ApiError already carries the server's plain words
+  }
+  try {
+    writeFileSync(config.tokenFile, `${made.token}\n`, { mode: 0o600 });
+    chmodSync(config.tokenFile, 0o600);
+  } catch {
+    throw new Error(`This machine has joined, but its key could not be saved to ${config.tokenFile}, so the runner cannot start yet. Fix the problem (for example free disk space, or choose a path that is a file and not a folder), then make a new code with "Add a machine" and join again.`);
+  }
 }
 
 interface Active { kind: ClaimedJob<JobPayload>['payload']['kind']; abort: AbortController; done: Promise<void> }
