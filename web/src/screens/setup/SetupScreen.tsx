@@ -1,6 +1,8 @@
 // Add a project: the guided steps or the one-page settings, on the same draft. Opening the page makes nothing; the
 // first answer does. A draft left half-way is picked up again (UX: Zeigarnik effect).
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
 import { useSetupView } from '../../lib/setup-view.ts';
@@ -13,6 +15,10 @@ export function SetupScreen() {
   const view = useSetupView();
   const navigate = useNavigate();
   const s = useProjectSetup();
+  const [busy, setBusy] = useState(false);
+  const hasDraft = Object.keys(s.values).length > 0; // nothing saved yet: nothing to finish
+  const done = async () => { if (await s.finish()) navigate('/now'); };
+  const finishHere = async () => { setBusy(true); try { await done(); } finally { setBusy(false); } };
   const props = { kind: 'project' as const, values: s.values, choices: s.choices, onChange: s.change };
   return (
     <Page title="Add a project">
@@ -22,8 +28,13 @@ export function SetupScreen() {
       {s.waiting
         ? <LoadState error={s.loadError} onRetry={s.reload} />
         : view === 'guided'
-          ? <Wizard {...props} onDone={async () => { if (await s.finish()) navigate('/now'); }} />
-          : <SettingsForm {...props} />}
+          ? <Wizard {...props} onDone={done} />
+          : (
+            <>
+              <SettingsForm {...props} />
+              <Button variant="filled" disabled={!hasDraft || busy} onClick={finishHere}>Finish</Button>
+            </>
+          )}
     </Page>
   );
 }
