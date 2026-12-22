@@ -1,84 +1,13 @@
 // Every screen drawn from a real server over the sample data, in both modes: no failed read, no empty part, no technical
 // text where a person reads plain words. Nothing here depends on the time of day (just after midnight nothing was merged
 // "today", so the Merged today column is not asked to hold a card). The live runner is not started.
-import { Fragment, act, useState } from 'react';
-import { RouterProvider, createMemoryRouter } from 'react-router-dom';
+import { act } from 'react';
 import test from 'node:test';
-import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { createElement, find, mount, press, props } from './helpers/web-harness.ts';
-import type { Node_ } from './helpers/web-harness.ts';
+import { find, press, props } from './helpers/web-harness.ts';
+import { MODES, NAMES, button, buttons, labelled, open, section, tag } from './helpers/sample-walk.ts';
 import { setup } from './helpers/server.ts';
 import { fillSampleData } from '../server/engine/sample.ts';
-import { words } from '../shared/words.ts';
-
-const { AppRoutes } = await import('../web/src/app/router.tsx');
-const { ToastHost } = await import('../web/src/components/Toast.tsx');
-const { setMe } = await import('../web/src/lib/me.ts');
-
-const NAMES = ['Northwind Shop', 'Ledger API', 'Pocket Notes'];
-const MODES = ['simple', 'advanced'] as const;
-type Mode = (typeof MODES)[number];
-
-/** A task id, a uuid, a web address, a command, a file path or pattern, or a model name (from engine-sample-talk.test.ts). */
-const BAD = /\b[A-Z]{2}\d?-\d+\b|[0-9a-f]{8}-[0-9a-f]{4}|sample[-_]|https?:|\b\w+\/[\w./-]+|\*\*|\*\.\w|\w\.(ts|md|json)\b|\b(npm|npx|node|git) [a-z]|claude|opus|sonnet|haiku|fable|gpt|gemini/i;
-
-const els = (box: Node_) => box.all().filter((n) => n.nodeType === 1) as Node_[];
-const tag = (box: Node_, name: string) => els(box).filter((n) => n.nodeName === name);
-const button = (box: Node_, label: string) => find(box, (n) => n.nodeName === 'BUTTON' && n.textContent.trim() === label);
-const buttons = (box: Node_, label: string) => tag(box, 'BUTTON').filter((n) => n.textContent.trim() === label);
-const labelled = (box: Node_, label: string) => els(box).find((n) => n.attributes['aria-label'] === label);
-/** The section under a heading with these words. */
-const section = (box: Node_, title: string) => {
-  const found = tag(box, 'SECTION').find((s) => tag(s, 'H2').some((h) => h.textContent.startsWith(title)));
-  assert.ok(found, `no section "${title}"`);
-  return found;
-};
-/** What a person reads: the text, each element apart from the next, and the names read out or shown on hover. */
-const read = (n: Node_): string => {
-  const own = ['aria-label', 'title', 'placeholder'].map((k) => n.attributes?.[k]).filter(Boolean).join('\n');
-  const inside = n.childNodes.length ? (n.childNodes as Node_[]).map((c) => (c.nodeType === 3 ? c.nodeValue : `\n${read(c)}\n`)).join('') : n.nodeValue;
-  return own ? `${own}\n${inside}` : inside;
-};
-
-async function open(t: TestContext, s: ReturnType<typeof setup>, path: string, mode: Mode) {
-  let show = () => {};
-  const router = createMemoryRouter([{ path: '*', element: createElement(Fragment, null, createElement(AppRoutes), createElement(ToastHost)) }], { initialEntries: [path] });
-  function Later() { const [on, set] = useState(false); show = () => set(true); return on ? createElement(RouterProvider, { router }) : null; }
-  const m = await mount(t, () => createElement(Later));
-  const asked: string[] = [];
-  // From here on the server itself answers; mount() puts the real fetch back when the test ends.
-  globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    const method = init?.method ?? 'GET';
-    const r = await s.call(method, url, init?.body ? JSON.parse(String(init.body)) : undefined);
-    asked.push(`${method} ${url} ${r.status}`);
-    return new Response(JSON.stringify(r.json), { status: r.status });
-  }) as typeof fetch;
-  await act(async () => { setMe({ user: { id: 'u', name: 'Owner' }, mode, setup: mode === 'simple' ? 'guided' : 'all' }); show(); });
-  await m.settle();
-
-  /** Judges what is on screen now. */
-  const check = (where: string) => {
-    assert.ok(asked.length > 0, `${where}: nothing was asked`);
-    assert.deepEqual(asked.filter((a) => Number(a.split(' ').at(-1)) >= 400), [], `${where}: failed requests`);
-    assert.equal(els(m.box).filter((n) => n.attributes.role === 'alert').length, 0, `${where}: a failure is on screen`);
-    // An "Out of reach" question offers "Try again" as its answer; that one is not about a failed read.
-    const questions = tag(m.box, 'ARTICLE').filter((a) => a.attributes['data-state'] === 'needs').flatMap((a) => tag(a, 'BUTTON'));
-    assert.ok([...buttons(m.box, 'Try again'), ...buttons(m.box, 'Check again')].every((b) => questions.includes(b)), `${where}: a read offers to be tried again`);
-
-    const seen = read(m.box);
-    assert.doesNotMatch(seen, /\b(undefined|null|NaN)\b|\[object|Invalid Date|Loading/, where);
-    // A code with no words of its own is shown as itself, with this plain text beside it.
-    assert.ok(!seen.includes(words('no_such_code').plain), `${where}: a text has no words`);
-    assert.doesNotMatch(seen, /\bsample_\w+/, `${where}: a word code`);
-    if (mode === 'advanced') return;
-    // Sensitive-area file patterns and check commands are shown in Advanced mode only, and nothing is typed here, so
-    // the whole text in Simple mode is judged.
-    assert.equal(BAD.exec(seen)?.[0], undefined, `${where}: technical text in "${seen.split('\n').find((l) => BAD.test(l))}"`);
-    assert.doesNotMatch(seen, /\b[a-z]+(_[a-z]+)+\b/, `${where}: a word code`);
-  };
-  return { ...m, check, asked };
-}
 
 test('every screen over the sample data is complete, read without a failure and in plain words', async (t) => {
   const s = setup();
