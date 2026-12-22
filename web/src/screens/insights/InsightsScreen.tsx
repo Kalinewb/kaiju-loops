@@ -2,6 +2,7 @@
 // screen reads GET /api/insights for the chosen time range (three choices, Hick's law) and keeps the old figures on
 // screen while the new ones arrive.
 import { useRef, useState } from 'react';
+import { dayMonth } from '../../../../shared/day-month.ts';
 import { count } from '../../../../shared/insights.ts';
 import type { InsightsAnswer } from '../../../../shared/insights.ts';
 import { insightsFinding } from '../../../../shared/insights-finding.ts';
@@ -27,7 +28,7 @@ const startOf = (key: RangeKey) => Math.floor(Date.now() - RANGES.find((r) => r.
 
 /** The heading line: since when, how many attempts each project rests on, and whether sleeping hours count. */
 export function headingLine(a: InsightsAnswer, tz: string): string {
-  const day = new Date(a.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: tz });
+  const day = dayMonth(a.since, tz);
   const projects = a.data.share.projects.map((p) => `${p.name} ${count(p.attempts)} ${p.attempts === 1 ? 'attempt' : 'attempts'}`);
   return [
     `Since ${day}`,

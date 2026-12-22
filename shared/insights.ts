@@ -2,6 +2,7 @@
 // server/insights.ts return (the test passes those results in, so the compiler checks it), but nothing here imports the
 // server: the web app imports this file only. Pure functions, no I/O.
 import type { Words } from './api.ts';
+import { MONTHS } from './day-month.ts';
 
 /** Why a figure has nothing to rest on, in both wordings. */
 export type Note = Words & { code: string };
@@ -147,7 +148,6 @@ export function duration(ms: number): string {
   return `${Math.round(ms / 1000)} s`;
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** "2026-12-15" as "15 Dec". Anything else comes back as it is. */
 export function shortDay(day: string): string {

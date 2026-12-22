@@ -31,7 +31,7 @@ function figures(t: TestContext, attempts: number[]): InsightsData {
   };
 }
 
-async function mounted(t: TestContext, attempts: number[]) {
+async function mounted(t: TestContext, attempts: number[], since = SINCE) {
   const data = figures(t, attempts);
   const asked: URLSearchParams[] = [];
   let wrapped = false;
@@ -44,7 +44,7 @@ async function mounted(t: TestContext, attempts: number[]) {
         if (String(url).startsWith('/api/insights?')) {
           const q = new URLSearchParams(String(url).split('?')[1]);
           asked.push(q);
-          const answer: InsightsAnswer = { since: SINCE, until: Date.now(), asleep: q.get('asleep') === '1', data, jobNames: {} };
+          const answer: InsightsAnswer = { since, until: Date.now(), asleep: q.get('asleep') === '1', data, jobNames: {} };
           return json(200, answer);
         }
         return inner(url as never, init);
@@ -92,4 +92,9 @@ test('the button sends asleep=1 and the line then says the time includes sleepin
   assert.equal(asked.at(-1)!.get('asleep'), '1');
   assert.equal(byText(m.box, 'button', SWITCH)!.attributes['aria-pressed'], 'true');
   assert.ok(line(m)!.endsWith('the time includes hours a machine slept'));
+});
+
+test('a September day reads Sep, not Sept', async (t) => {
+  const { m } = await mounted(t, [174], Date.UTC(2026, 8, 15, 12));
+  assert.match(line(m)!, /^Since 1[456] Sep · /);
 });
