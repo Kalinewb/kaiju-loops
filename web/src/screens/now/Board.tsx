@@ -42,6 +42,7 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (id: string) => void 
       </span>
       {card.assignee && <span className="mt-1 block text-sm text-mut" data-pick="who has it">{say(card.assignee)}</span>}
       {card.problem && <span className="mt-1 block text-sm text-bad">Problem: {say(card.problem)}</span>}
+      {card.stuck && <span className="mt-1 block text-sm text-warn" data-pick="stuck">{say(card.stuck)}</span>}
     </button>
   );
 }

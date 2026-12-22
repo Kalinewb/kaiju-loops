@@ -16,6 +16,8 @@ export interface BoardCard {
   assignee?: Words;
   /** Why the last attempt failed, when it did. */
   problem?: Words;
+  /** Why the task is not moving, when the stuck detector says so. */
+  stuck?: Words;
   /** Epoch ms, set once merged. */
   mergedAt?: number;
 }

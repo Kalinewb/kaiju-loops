@@ -1,6 +1,6 @@
 // GET /api/now (docs/ARCHITECTURE.md section 6): is it working, what is stuck, what did the team do. Reads only.
 // Everything worded here comes from what the engine recorded or from shared/words.ts, always in both wordings.
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import type { Words } from '../../shared/api.ts';
 import type { LoopState } from '../../shared/loops.ts';
@@ -10,6 +10,7 @@ import type { NowFigures, RedMain, TeamMove, Waiting } from '../../shared/now-st
 import { compareTasks } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import type { ProjectStage } from '../../shared/runner-api.ts';
+import { DEFAULT_STUCK_LIMITS, detectStuck } from '../../shared/stuck.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
@@ -149,12 +150,23 @@ function assigneeOf(t: TaskRow): Words | null {
   return t.stage === 'ready' ? say('assign_none') : null;
 }
 
-function card(t: TaskRow, now: number, ahead = 0): BoardCard {
+/** The stuck detector's verdict for a task, worded in both wordings; null when the task is moving or merged. */
+function stuckOf(read: StatementSync, t: TaskRow, now: number): Words | null {
+  if (t.stage === 'merged') return null;
+  const rows = read.all(t.id) as unknown as { n: number; outcome: string | null; counted: number; fail_code: string | null }[];
+  const verdict = detectStuck({
+    now, stage: t.stage, stageSince: t.stage_since,
+    attempts: rows.map((a) => ({ n: a.n, outcome: a.outcome, counted: a.counted === 1, failCode: a.fail_code })),
+  }, DEFAULT_STUCK_LIMITS);
+  return verdict.stuck ? say(verdict.code, verdict.params) : null;
+}
+
+function card(t: TaskRow, now: number, ahead = 0, stuck: Words | null = null): BoardCard {
   const problem = t.stage === 'merged' ? null : recorded(t.fail_code, t.fail_tech, t.fail_plain);
   const assignee = assigneeOf(t);
   return {
     id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, now, ahead),
-    ...(assignee && { assignee }), ...(problem && { problem }), ...(t.stage === 'merged' && { mergedAt: t.merged_at! }),
+    ...(assignee && { assignee }), ...(problem && { problem }), ...(stuck && { stuck }), ...(t.stage === 'merged' && { mergedAt: t.merged_at! }),
   };
 }
 
@@ -239,9 +251,10 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
     const project = projectId(db, c.req.query('project'));
     const tasks = boardTasks(db, since, project);
     const ahead = placesAhead(tasks);
+    const attempts = db.prepare('SELECT n, outcome, counted, fail_code FROM attempts WHERE task_id=? ORDER BY n');
     const answer: NowAnswer = {
       projects: (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n,
-      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id))), red: redLines(db, now, project), figures: figures(db, tasks), moves: moves(db, project),
+      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id), stuckOf(attempts, t, now))), red: redLines(db, now, project), figures: figures(db, tasks), moves: moves(db, project),
     };
     const stopped = stoppedTasks(db, project);
     if (stopped.length) answer.stopped = stopped;
