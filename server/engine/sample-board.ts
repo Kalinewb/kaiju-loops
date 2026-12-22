@@ -1,6 +1,8 @@
 // Sample data, the work: tasks on the sample projects, so that the board, a card's detail and Needs you show every state.
 // Each history is replayed through the engine's own applyEvent with a made-up clock, so attempts, what counts against a
 // task, both wordings, phases and questions are what the engine itself writes. Nothing runs these tasks.
+// A project with a task that waits for a red main line also gets that red run, recorded through the engine (batch.ts)
+// after its histories, so that the engine writes the red line and the repair task.
 // Every row belongs to a sample project, so removeSampleData (sample-projects.ts) takes it all away.
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -10,6 +12,7 @@ import { words } from '../../shared/words.ts';
 import { transaction } from '../db.ts';
 import { applyEvent, eventRow, getTask, hasStartedTask, setPhase } from './apply.ts';
 import { chooseAssignee } from './assign.ts';
+import { applyBatchResult, startBatch } from './batch.ts';
 import { engineContext, Outbox } from './context.ts';
 import { readSampleMarker } from './sample-projects.ts';
 import { WAITING_PM } from './waiting.ts';
@@ -19,17 +22,19 @@ const DAY_MIN = 24 * 60;
 /** Minutes between two steps of one history, and how long it waited for its turn before the first. */
 const STEP_MIN = 3;
 const QUEUED_MIN = 12;
+/** Minutes before now that the run which found a main line red ended. */
+const RED_MIN = 20;
 
 type Step = 'claim' | 'built' | 'testing' | 'passed' | 'reviewed' | 'merged' | 'tests_fail' | 'rules_broken' | 'review_blocked'
   | 'conflict' | 'env_failed' | 'lost' | 'limit' | 'question' | 'stop' | 'start' | 'red' | 'green';
 /** What an open task waits for, when its history does not already say it. */
-type Wait = 'tests' | 'review' | 'slot' | 'overlap' | 'deps';
+type Wait = 'tests' | 'review' | 'slot' | 'overlap' | 'deps' | 'red';
 
 interface Sample {
   title: string;
   files: string[];
-  kind?: 'feature' | 'fix' | 'test' | 'docs' | 'chore';
-  source?: 'owner' | 'pm' | 'tester';
+  kind?: 'feature' | 'fix' | 'test' | 'docs' | 'chore' | 'repair';
+  source?: 'owner' | 'pm' | 'tester' | 'batch';
   size?: 'S' | 'M' | 'L';
   risk?: 'low' | 'medium' | 'high';
   priority?: 'critical' | 'high' | 'medium' | 'low';
@@ -82,6 +87,7 @@ const SAMPLES: Record<string, Sample[]> = {
     { title: 'Add a spinning wheel of discounts', files: ['src/home/wheel.ts'], priority: 'low', stage: 'dropped', ago: 34 },
     { title: 'Pick the discounts', files: ['src/home/discounts.ts'], priority: 'low', ago: 34, partOf: 'Add a spinning wheel of discounts' },
     { title: 'Show the discounts on the home page', files: ['src/home/discount-list.ts'], priority: 'low', ago: 34, partOf: 'Add a spinning wheel of discounts' },
+    { title: 'Show the opening hours on the contact page', files: ['src/contact/hours.ts'], ago: RED_MIN, wait: 'red' },
   ],
   'sample-ledger-api': [
     { title: 'Export one month of payments as a file', files: ['src/reports/export.ts'], stage: 'triage', ago: 25, source: 'owner' },
@@ -136,13 +142,36 @@ function insertTask(db: DatabaseSync, project: Project, s: Sample, goal: { id: s
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'template',?,?,?,?,?,?)`)
     .run(id, project.id, seq, s.title, s.kind ?? 'feature', s.source ?? 'pm', goal?.id ?? null, stage, made, s.size ?? 'S', s.severity ?? null, priority,
       why.code, why.tech, why.plain, s.pinned ? 1 : 0, s.risk ?? (s.size === 'M' ? 'medium' : 'low'), JSON.stringify(checks), JSON.stringify(s.files), made, made);
+  giveAssignee(db, id);
+  return { id, sample: s, end };
+}
+
+/** Gives a task the person the engine would choose, with the reason why. */
+function giveAssignee(db: DatabaseSync, id: string): void {
   const chosen = chooseAssignee(db, getTask(db, id)!);
   if (chosen) {
     const reason = words(chosen.reason.code, chosen.reason.params);
     db.prepare("UPDATE tasks SET assignee_person_id=?, assign_reason_code=?, assign_reason_tech=?, assign_reason_plain=?, assign_reason_plain_by='template' WHERE id=?")
       .run(chosen.person.id, reason.code, reason.tech, reason.plain, id);
   }
-  return { id, sample: s, end };
+}
+
+/**
+ * Records a run that found the project's main line red and fills in the repair task the engine makes for it, like the
+ * other sample tasks. Its history leaves it in its tests: no more engineers are building than the sample machine takes.
+ */
+function turnRed(db: DatabaseSync, project: Project, machine: { id: string; name: string }, now: number): Made {
+  const ended = now - RED_MIN * MIN;
+  const batch = startBatch(db, project.id, sha(`${project.id}-main`), ended - STEP_MIN * MIN)!;
+  const { repairTaskId: id } = applyBatchResult(db, batch, { result: 'red', failures: [{ cmd: 'npm test', exit: 1 }] }, ended);
+  if (!id) throw new Error(`sample red run of ${project.id}: no repair task was made`);
+  const sample: Sample = { title: getTask(db, id)!.title, files: ['src/checkout/total.ts'], kind: 'repair', source: 'batch', size: 'S', risk: 'low', story: BUILT, ago: 2 };
+  db.prepare('UPDATE tasks SET size=?, risk=?, files=? WHERE id=?').run(sample.size!, sample.risk!, JSON.stringify(sample.files), id);
+  giveAssignee(db, id);
+  const repair = { id, sample, end: now - sample.ago * MIN };
+  // Playing it also removes the undo line the engine wrote when it made the task.
+  play(db, project, repair, machine, now);
+  return repair;
 }
 
 /** Plays one task's history through the engine, one step every few minutes, ending `ago` minutes before now. */
@@ -226,6 +255,10 @@ function waitOf(db: DatabaseSync, project: Project, task: Made, all: Made[]): Ph
       db.prepare('INSERT INTO task_deps (task_id, dep_id) VALUES (?,?)').run(task.id, other!.id);
       return spec('waiting_deps', { deps: other!.id, count: 1 });
     }
+    case 'red': {
+      const { since } = db.prepare('SELECT red_since AS since FROM projects WHERE id=?').get(project.id) as { since: number };
+      return spec('waiting_red', { project: project.name, since: timeOfDay(since) });
+    }
     default: return null;
   }
 }
@@ -286,6 +319,8 @@ export function addSampleBoard(db: DatabaseSync, now: number): { added: boolean;
       const all = (SAMPLES[project.id] ?? []).map((s, i) => insertTask(db, project, s, goals[i % goals.length], i + 1, now));
       setParents(db, all);
       for (const task of all) if (task.sample.story) play(db, project, task, machine, now);
+      // Only now: with the line already red, a history's failed tests would count as the main line's own failure.
+      if (all.some((t) => t.sample.wait === 'red')) all.push(turnRed(db, project, machine, now));
       setWaits(db, project, all);
       markStopping(db, project.id);
       tasks += all.length;
