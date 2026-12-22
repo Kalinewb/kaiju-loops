@@ -83,3 +83,20 @@ test('layers with no command at all give what no checks give today', async (t) =
   assert.deepEqual(layered, plain);
   assert.equal(layered.outcome, 'could_not_run');
 });
+
+test('a second run of the same commit reuses the cached static, own and affected passes and runs the full layer again', async (t) => {
+  const a = await attempt(t, 'web.txt');
+  const layers = () => ({ static: [a.mark('static')], affects: [{ paths: ['web.*'], check: a.mark('affected') }], full: [a.mark('full')] });
+  const first = await a.job([a.mark('own')], layers());
+  assert.equal(first.outcome, 'passed');
+  assert.deepEqual(a.ran().sort(), ['affected', 'full', 'own', 'static']);
+  const seen = a.events.length;
+  const second = await a.job([a.mark('own')], layers());
+  assert.equal(second.outcome, 'passed');
+  assert.deepEqual(a.ran().slice(4), ['full'], 'only the full command ran again');
+  const reports = a.events.slice(seen).map((e) => e.data as { layer: string; cached: boolean });
+  assert.deepEqual(reports.map((r) => [r.layer, r.cached]), [['static', true], ['own', true], ['affected', true], ['full', false]]);
+  // A failing full command still fails the job although the earlier layers come from the cache.
+  const third = await a.job([a.mark('own')], { ...layers(), full: [a.mark('full', 1)] });
+  assert.equal(third.outcome, 'failed');
+});
