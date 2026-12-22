@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server';
+import type { AddressInfo } from 'node:net';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync } from 'node:fs';
@@ -12,6 +13,7 @@ import { safetyCopy as copyNow, listSafetyCopies } from './backup.ts';
 import { dailyCopies } from './daily-copies.ts';
 import { Hub } from './stream.ts';
 import { startLeaseSweeper } from './engine/leases.ts';
+import { startLiveSample } from './engine/sample-live.ts';
 import { PASSWORD_HELP_TEXT } from '../shared/passwordHelp.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -69,5 +71,24 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, () => {
   startLeaseSweeper(app.engine); // jobs left leased by an earlier run are marked lost now, then every 15 s
   void copies.run();
   setInterval(() => void copies.run(), 60 * 60_000).unref();
+  runLiveSample((server.address() as AddressInfo).port);
 });
 server.once('error', cannotListen);
+
+/** The sample data's live project runs inside the server, for as long as the sample data is there and VibMngr runs. */
+function runLiveSample(at: number): void {
+  // Listening everywhere includes this computer's own address.
+  const self = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host;
+  const live = startLiveSample({ db, dataDir, server: `http://${self}:${at}`, publish: (m) => hub.publish(m) });
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(signal, () => {
+      // The sample runner reports what it was doing, then the signal does what it always did. A second one does not wait.
+      const waited = new Promise((done) => setTimeout(done, 5000));
+      void Promise.race([live.stop(), waited]).finally(() => {
+        process.kill(process.pid, signal);
+        // Only reached where the signal is ignored, as for the first program of a container.
+        setTimeout(() => process.exit(0), 500);
+      });
+    });
+  }
+}
