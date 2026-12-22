@@ -1,6 +1,7 @@
 // Now: is it working, what is stuck, what needs me. Until a project exists it says so, and offers the one next step.
-// UX: what is broken comes first, then what needs the owner (Von Restorff: a column beside the board, above it on a narrow
-// screen) and a board that flows left to right (Jakob's Law), the figures and the team's moves.
+// UX: on a wide screen what is broken comes first, then what needs the owner (Von Restorff: a column beside the board) and
+// a board that flows left to right (Jakob's Law), the figures and the team's moves. On a phone what needs the owner comes
+// first and what is broken right after it (Serial Position Effect: the first thing on a small screen is what is seen).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NowAnswer } from '../../../../shared/now.ts';
 import { STOPPABLE } from '../../../../shared/flow.ts';
@@ -8,6 +9,7 @@ import type { TaskDetail } from '../../../../shared/task-detail.ts';
 import type { OpenQuestion } from '../../../../shared/questions.ts';
 import { LoadState } from '../../components/LoadState.tsx';
 import { api, req, recorded } from '../../lib/api.ts';
+import { useNarrow } from '../../lib/narrow.ts';
 import { useResource } from '../../lib/resource.ts';
 import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
 import { toast } from '../../lib/toast.ts';
@@ -149,6 +151,7 @@ export function NowScreen() {
   // Filling or removing the sample data takes the pressed button off the page, so the keyboard goes to the heading.
   const heading = useRef<HTMLHeadingElement>(null);
   const toHeading = useCallback(() => { heading.current?.focus(); }, []);
+  const narrow = useNarrow();
   return (
     <Page title="Now" headingRef={heading}>
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
@@ -158,10 +161,11 @@ export function NowScreen() {
           <SampleBar onAccepted={toHeading} />
           <CopyNotice />
           <TodayLine cards={data.cards} since={since} />
-          <RedLine red={data.red} />
+          {!narrow && <RedLine red={data.red} />}
           <div className="grid items-start gap-4 wide:grid-cols-[18.75rem_minmax(0,1fr)]">
             <div className="min-w-0 space-y-4">
               <Questions />
+              {narrow && <RedLine red={data.red} />}
               <Stopped tasks={data.stopped} reload={reload} />
               <Ask since={since} />
             </div>
