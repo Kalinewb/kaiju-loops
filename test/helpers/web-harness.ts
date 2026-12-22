@@ -134,6 +134,7 @@ export async function mount(t: TestContext, element: () => ReactElement, opts: {
     if (method === 'GET' && url === '/api/me') return net.me ? json(200, net.me) : json(401, { error: 'Log in to continue.' });
     if (method === 'PATCH' && url === '/api/me/prefs') { net.me = { ...net.me!, ...body }; return json(200, net.me); }
     if (method === 'GET' && url.startsWith('/api/now?')) return json(200, NOTHING_YET);
+    if (method === 'GET' && url === '/api/sample') return json(200, { present: false, projects: 0 });
     if (method === 'GET' && url === '/api/loops') return json(200, { loops: [] });
     if (method === 'GET' && url === '/api/questions') return json(200, { questions: [] });
     if (method === 'GET' && url === '/api/plan') return json(200, { goals: [], ideas: [], projects: [] });

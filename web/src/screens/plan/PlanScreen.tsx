@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
+import { SampleNote } from '../../components/SampleNote.tsx';
 import type { Changed, Plan, QueueTask } from '../../../../shared/plan.ts';
 import { req } from '../../lib/api.ts';
 import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
@@ -57,6 +58,7 @@ export function PlanScreen() {
 
   return (
     <Page title="Plan">
+      <SampleNote project={scope === ALL_PROJECTS ? undefined : scope} />
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
       {(error || !data) && <LoadState error={error} onRetry={reload} />}
       {nothing && (

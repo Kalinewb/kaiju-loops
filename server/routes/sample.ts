@@ -1,12 +1,14 @@
-// GET /api/sample says whether the sample data is there. POST fills it and DELETE takes all of it away again; only the
+// GET /api/sample says whether the sample data is there and which projects it is. POST fills it and DELETE takes all of it away again; only the
 // owner (or a full token) may do either. Neither writes an undo line: the way back from a fill is DELETE, and the way
 // back from a removal is POST.
 import type { Context, Hono } from 'hono';
+import type { SampleAnswer } from '../../shared/sample.ts';
 import { tokenMay } from '../auth.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { SAMPLE_TOPICS } from '../engine/sample-live.ts';
-import { fillSampleData, removeSampleData, sampleCounts, sampleIsPresent } from '../engine/sample.ts';
+import { readSampleMarker } from '../engine/sample-projects.ts';
+import { fillSampleData, removeSampleData, sampleCounts } from '../engine/sample.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 
@@ -21,7 +23,18 @@ function requireOwner(c: Context<Env>): void {
 export function sampleRoutes(app: Hono<Env>, ctx: EngineContext) {
   const changed = () => { for (const topic of SAMPLE_TOPICS) ctx.publish({ topic }); };
 
-  app.get('/api/sample', (c) => c.json({ present: sampleIsPresent(ctx.db), projects: sampleCounts(ctx.db).projects }));
+  app.get('/api/sample', (c) => {
+    const marker = readSampleMarker(ctx.db);
+    const answer: SampleAnswer = { present: marker !== null, projects: sampleCounts(ctx.db).projects };
+    if (marker) {
+      const named = ctx.db.prepare('SELECT id, name FROM projects WHERE id=?');
+      answer.list = marker.projects.flatMap((id) => {
+        const row = named.get(id) as { id: string; name: string } | undefined;
+        return row ? [{ id: row.id, name: row.name }] : [];
+      });
+    }
+    return c.json(answer);
+  });
 
   app.post('/api/sample', (c) => {
     requireOwner(c);

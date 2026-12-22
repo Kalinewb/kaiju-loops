@@ -6,6 +6,7 @@ import type { SettingsChange, Choices } from '../../../../shared/setup-schema.ts
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { LoadState } from '../../components/LoadState.tsx';
+import { SampleNote } from '../../components/SampleNote.tsx';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
 import { recorded, req } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
@@ -128,6 +129,7 @@ export function LoopScreen() {
 
   return (
     <Page title={name ? `${name} · loop` : 'Loop'}>
+      <SampleNote project={project} />
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
       <SetupViewSwitch />
       <LoopSettings project={project} />

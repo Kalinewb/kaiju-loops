@@ -7,6 +7,7 @@ import type { Option } from '../../../../shared/setup-schema.ts';
 import { Button, LinkButton } from '../../components/Button.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
+import { SampleNote } from '../../components/SampleNote.tsx';
 import { Words } from '../../components/Words.tsx';
 import { recorded } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
@@ -116,6 +117,7 @@ export function LoopsScreen() {
   }
   return (
     <Page title="Loops">
+      <SampleNote />
       <ul className="space-y-4">
         {list.map((l, i) => <LoopCard key={l.project_id} loop={l} first={i === firstStart} machines={machines} />)}
       </ul>

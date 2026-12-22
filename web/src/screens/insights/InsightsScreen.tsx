@@ -11,6 +11,7 @@ import { recorded } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { LoadState } from '../../components/LoadState.tsx';
+import { SampleNote } from '../../components/SampleNote.tsx';
 import { useAsleep } from '../../lib/insights-asleep.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
@@ -80,6 +81,7 @@ export function InsightsScreen() {
 
   return (
     <Page title="Insights">
+      <SampleNote project={scope === ALL_PROJECTS ? undefined : scope} />
       {shown && <p className="figures">{headingLine(shown, tz)}</p>}
       <p className="text-mut">Each chart is titled with the question it answers and says how much it rests on.</p>
       <div role="group" aria-label="Time range" className="flex flex-wrap gap-2">

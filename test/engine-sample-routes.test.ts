@@ -48,7 +48,14 @@ test('filling says what was added, tells the open screens and offers no Undo', a
   assert.equal(r.json.note.plain, `Sample data was added: 3 projects and ${tasks} tasks.`);
   assert.equal(r.headers.get('x-change-id'), null);
   assert.deepEqual(heard(), TOPICS);
-  assert.deepEqual((await s.call('GET', '/api/sample')).json, { present: true, projects: 3 });
+  assert.deepEqual((await s.call('GET', '/api/sample')).json, {
+    present: true, projects: 3,
+    list: [
+      { id: 'sample-northwind-shop', name: 'Northwind Shop' },
+      { id: 'sample-ledger-api', name: 'Ledger API' },
+      { id: 'sample-pocket-notes', name: 'Pocket Notes' },
+    ],
+  });
 });
 
 test('after a fill, Now, Plan, Insights and the meters answer with data', async (t) => {
