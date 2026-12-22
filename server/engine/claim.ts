@@ -266,7 +266,7 @@ function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
 /**
  * Starts a new attempt for the best ready task this machine may take, or says nothing can start. `leased` is the number of
  * engineer jobs already leased to the machine when that alone fills its stored slots (the owner may have lowered them below the
- * work running): then nothing starts, but each ready task is marked just as it is when its project's engineers are all busy.
+ * work running), or all of them when the runner reports none free: then nothing starts, but each ready task is marked just as it is when its project's engineers are all busy.
  */
 function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>, leased?: number): JobRow | null {
   const { db } = ctx;
@@ -369,8 +369,9 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
       const held = new Set<string>();
       job = takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held);
     }
-    // The runner has room but the stored slots are used up (the owner lowered them): the ready tasks still say why they wait.
-    if (!job && !engineerFree && req.free_engineer_slots > 0) startAttempt(ctx, ob, machine, providerHolds(db, machineId, ctx.now()), new Set<string>(), engineerLeased);
+    // No engineer can start: the stored slots are used up (the owner lowered them) or the runner itself reports none free. The
+    // ready tasks still say why they wait. A runner with no free slot has every one of the machine's slots busy.
+    if (!job && !engineerFree) startAttempt(ctx, ob, machine, providerHolds(db, machineId, ctx.now()), new Set<string>(), req.free_engineer_slots > 0 ? engineerLeased : Math.max(engineerLeased, machine.engineer_slots));
     if (job) db.prepare("UPDATE machines SET state='running' WHERE id=?").run(machineId);
     return job ? claimed(ctx, job) : null;
   });
