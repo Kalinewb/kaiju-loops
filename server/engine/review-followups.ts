@@ -6,6 +6,7 @@ import type { ReviewVerdict } from '../../shared/runner-api.ts';
 import { record } from '../changes.ts';
 import { WAITING_PM } from './waiting.ts';
 import { setPhase } from './apply.ts';
+import { first } from './cut.ts';
 
 /** The most tasks one review makes. */
 export const FOLLOW_UP_CAP = 5;
@@ -16,13 +17,13 @@ export function followUpTitle(text: string): string {
   const flat = text.trim().replace(/\s+/g, ' ');
   const end = flat.search(/[.!?](\s|$)/);
   const sentence = end === -1 ? flat : flat.slice(0, end + 1);
-  if (sentence.length <= TITLE_MAX) return sentence;
-  const space = sentence.slice(0, TITLE_MAX - 1).lastIndexOf(' ');
+  if (first(sentence, TITLE_MAX) === sentence) return sentence;
+  const space = first(sentence, TITLE_MAX - 1).lastIndexOf(' ');
   if (space > 0) {
     const cut = sentence.slice(0, space).replace(/[\s.,;:!?\-–—]+$/u, '');
     if (cut) return `${cut}…`;
   }
-  return sentence.slice(0, TITLE_MAX).trimEnd();
+  return first(sentence, TITLE_MAX).trimEnd();
 }
 
 /**

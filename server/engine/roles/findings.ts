@@ -12,6 +12,7 @@ import type { Row } from '../../changes.ts';
 import { transaction } from '../../db.ts';
 import { refusal } from '../../http/refusal.ts';
 import { setPhase } from '../apply.ts';
+import { first } from '../cut.ts';
 import { restoreIdeaTask } from '../idea-shape.ts';
 import { storedList } from '../stored-list.ts';
 import { insertEvent } from '../system-event.ts';
@@ -65,8 +66,6 @@ const personById = (db: DatabaseSync, id: string) =>
   db.prepare('SELECT id, project_id, template, name, job_line, may, runs FROM people WHERE id=?').get(id) as Person | undefined;
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
-/** The first `max` characters, so that none is split in half. */
-const first = (s: string, max: number) => Array.from(s).slice(0, max).join('');
 /** Two titles are the same finding when their beginnings differ only in case and white space. A title that was cut ends in '…'. */
 const sameAs = (title: string) => first(oneLine(title).replace(/…$/, '').trimEnd(), COMPARED_MAX).trimEnd().toLowerCase();
 /** A title as the prompt names it. */

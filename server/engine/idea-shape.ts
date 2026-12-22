@@ -6,6 +6,7 @@ import { registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { refusal } from '../http/refusal.ts';
 import { setPhase } from './apply.ts';
+import { first } from './cut.ts';
 import { WAITING_PM } from './waiting.ts';
 
 const TASK_TITLE_MAX = 120;
@@ -13,7 +14,7 @@ const TASK_TITLE_MAX = 120;
 /** The first line of an idea, short enough to be a task's title. The whole text stays in the task's description. */
 export function taskTitle(text: string): string {
   const line = text.trim().split('\n')[0].trim();
-  return line.length <= TASK_TITLE_MAX ? line : `${line.slice(0, TASK_TITLE_MAX - 1).trimEnd()}…`;
+  return first(line, TASK_TITLE_MAX) === line ? line : `${first(line, TASK_TITLE_MAX - 1).trimEnd()}…`;
 }
 
 /** Makes the idea's task in the project, waiting for the product manager, and marks the idea as being shaped. Returns the task's id. */
