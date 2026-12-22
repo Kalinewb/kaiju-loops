@@ -2,8 +2,10 @@
 // all in one transaction, with a line in the undo log. The stream is told only after the transaction has committed.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { needsApproval, readApprovals } from '../../shared/approvals.ts';
 import { next } from '../../shared/flow.ts';
 import type { Cause, FlowEvent, PhaseSpec, QuestionSpec, Stage, Transition } from '../../shared/flow.ts';
+import type { Risk } from '../../shared/risk.ts';
 import type { ProjectStage, Tier } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
 import { storedList } from './stored-list.ts';
@@ -47,6 +49,12 @@ export function envFailedInRow(db: DatabaseSync, taskId: string): number {
     if (r.outcome === 'env_failed') n++;
   }
   return n;
+}
+
+/** Is the task held for the owner's OK: held, with its one open wait caused by `held_for_ok`? */
+export function heldForOk(db: DatabaseSync, taskId: string): boolean {
+  const open = db.prepare('SELECT cause_code FROM phases WHERE task_id=? AND ended_at IS NULL').all(taskId) as { cause_code: string | null }[];
+  return open.length === 1 && open[0].cause_code === 'held_for_ok';
 }
 
 /** Has the project a task that was started and has not ended yet? A loop that is stopping waits for these. */
@@ -139,9 +147,16 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   // After the merge the stage only decides whether the text says "reviewed", so it follows what happened, also when the
   // project's stage or areas were changed on the way.
   if (event.type === 'merge_done') stage = !attempt?.review_verdict ? 'prototype' : stage === 'prototype' ? 'development' : stage;
+  // Where the merge would start, the project's approvals say whether the owner's OK comes first: by the risk of the task and
+  // the sensitive areas the files really changed touch (the assessment the review is given, not the planned files).
+  const needsOk = assessed && (event.type === 'review_done' || event.type === 'checks_done')
+    ? needsApproval(readApprovals((db.prepare('SELECT approvals FROM projects WHERE id=?').get(project.id) as { approvals: string }).approvals),
+      { risk: (before.risk as Risk | null) ?? 'medium', sensitive: assessed.hits.length > 0 }) ?? undefined
+    : undefined;
   const t = next(
-    { id: before.id, stage: before.stage, attemptsCount: before.attempts_count, solo: before.solo === 1, envFailedInRow: attempt ? envFailedInRow(db, taskId) : 0 },
-    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3, canSplit: canSplit(db, before) },
+    { id: before.id, stage: before.stage, attemptsCount: before.attempts_count, solo: before.solo === 1, envFailedInRow: attempt ? envFailedInRow(db, taskId) : 0,
+      ...(event.type === 'owner_approve' ? { heldForOk: heldForOk(db, taskId) } : {}) },
+    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3, canSplit: canSplit(db, before), ...(needsOk ? { needsOk } : {}) },
   );
   if (!t) return null;
 
@@ -179,7 +194,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
       t.task.mergedSha ? now : null, t.task.mergedSha ?? null, rc, rt, rp, rb, taskId);
 
   for (const e of t.events) {
-    const byOwner = event.type === 'owner_stop' || event.type === 'owner_start';
+    const byOwner = event.type === 'owner_stop' || event.type === 'owner_start' || event.type === 'owner_approve';
     eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: byOwner ? 'owner' : event.type === 'lease_lost' ? 'system' : 'runner', actorId: byOwner || event.type === 'lease_lost' ? null : machineId, kind: e.kind, text: e.text, data: e.data });
   }
   if (t.question) writeQuestion(db, { projectId: before.project_id, taskId, question: t.question, now });
@@ -194,10 +209,12 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   if (machineId && (event.type === 'checks_started' || t.jobs.some((j) => j.kind === 'checks') && attemptRef)) refreshTestWaits(db, machineId);
 
   const after = getTask(db, taskId)!;
-  // The owner's Stop and Start write their own Undo lines (server/routes/task-stop.ts, task-start.ts).
-  if (event.type !== 'owner_stop' && event.type !== 'owner_start') record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before: before as Record<string, unknown>, after: after as Record<string, unknown> });
-  // A review that passed hands its follow-up findings to the product manager, in the same transaction.
-  if (event.type === 'review_done' && t.stage === 'merging' && event.result.verdict) createFollowUpTasks(db, before, event.result.verdict, now);
+  // The owner's Stop and Start write their own Undo lines (server/routes/task-stop.ts, task-start.ts); the owner's OK has none
+  // (the owner can still press Stop until the merge is being pushed).
+  if (event.type !== 'owner_stop' && event.type !== 'owner_start' && event.type !== 'owner_approve') record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before: before as Record<string, unknown>, after: after as Record<string, unknown> });
+  // A review that passed hands its follow-up findings to the product manager, in the same transaction; also when the change
+  // waits for the owner's OK before it merges.
+  if (event.type === 'review_done' && (t.stage === 'merging' || t.stage === 'held') && event.result.verdict) createFollowUpTasks(db, before, event.result.verdict, now);
   ob.add('tasks', project.key);
   if (t.events.length) ob.add('events', project.key);
   if (t.question) ob.add('questions', project.key);

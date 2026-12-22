@@ -1,14 +1,17 @@
 // The questions the owner is asked ("Needs you"): list the open ones, answer one with a choice, or dismiss it
 // (docs/ARCHITECTURE.md section 6). Answers the server can act on are `retry` (a held task goes back in the queue),
-// `drop` (the task is dropped) and `dismiss`; any other choice is recorded on the question for whoever asked.
-// Each change is one line in the undo log, and Undo puts back the question and, when it moved, its task.
+// `drop` (the task is dropped), `approve` (a task held for the owner's OK starts its merge) and `dismiss`; any other choice
+// is recorded on the question for whoever asked.
+// Each change is one line in the undo log, and Undo puts back the question and, when it moved, its task. A task held for an
+// OK still has its attempt open: `retry` and `drop` end it (stopped, not counted) and Undo opens it again, so the line's row
+// id carries the attempt's id. `approve` leaves no Undo line: the merge starts, and the owner can still press Stop on the card.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import type { OpenQuestion, QuestionChoice, QuestionKind } from '../../shared/questions.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
-import { inTransaction, setPhase } from '../engine/apply.ts';
+import { applyEvent, inTransaction, setPhase } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { words } from '../../shared/words.ts';
 import { jsonObject } from '../http/errors.ts';
@@ -35,7 +38,7 @@ const SELECT = `SELECT q.*, p.key AS project_key, p.name AS project_name, t.titl
 
 const choicesOf = (q: QuestionRow) => JSON.parse(q.choices) as QuestionChoice[];
 /** The task is on hold, and one of this question's answers is what releases it. */
-const holdsTask = (q: QuestionRow) => q.task_stage === 'held' && choicesOf(q).some((c) => c.action === 'retry' || c.action === 'drop');
+const holdsTask = (q: QuestionRow) => q.task_stage === 'held' && choicesOf(q).some((c) => c.action === 'retry' || c.action === 'drop' || c.action === 'approve');
 
 function view(q: QuestionRow): OpenQuestion {
   return {
@@ -47,14 +50,19 @@ function view(q: QuestionRow): OpenQuestion {
 
 // ---------- Undo ----------
 // The row id is the question's id, followed by "/<task id>" when the change also moved that task. Only then is the
-// task part of the row, so later work on a task that was left alone never stands in the way of an Undo.
+// task part of the row, so later work on a task that was left alone never stands in the way of an Undo. It ends with
+// "/<attempt id>" when the change also ended the task's open attempt: that attempt's end is then part of the row.
+
+const ATTEMPT_END = 'ended_at, outcome, counted, fail_code, fail_tech, fail_plain, fail_plain_by';
 
 function readRow(db: DatabaseSync, rowId: string): Row | null {
-  const [id, taskId] = rowId.split('/');
+  const [id, taskId, attemptId] = rowId.split('/');
   const q = db.prepare('SELECT state, answer, answered_at FROM questions WHERE id=?').get(id);
   if (!q) return null;
   if (!taskId) return { ...q };
-  return { ...q, task: { ...db.prepare('SELECT stage, stage_since FROM tasks WHERE id=?').get(taskId) } };
+  const row: Row = { ...q, task: { ...db.prepare('SELECT stage, stage_since FROM tasks WHERE id=?').get(taskId) } };
+  if (attemptId) row.attempt = { ...db.prepare(`SELECT ${ATTEMPT_END} FROM attempts WHERE id=?`).get(attemptId) };
+  return row;
 }
 
 /** Puts the task's open wait in line with the stage it was moved to. */
@@ -81,11 +89,16 @@ registerUndoable('questions', {
   topic: 'questions',
   read: readRow,
   write(db, rowId, row) {
-    const [id, taskId] = rowId.split('/');
+    const [id, taskId, attemptId] = rowId.split('/');
     // A question is never made or removed here, so there is always a row to put back.
-    const r = row as { state: string; answer: string | null; answered_at: number | null; task?: { stage: string; stage_since: number } };
+    const r = row as { state: string; answer: string | null; answered_at: number | null; task?: { stage: string; stage_since: number }; attempt?: Record<string, number | string | null> };
     db.prepare('UPDATE questions SET state=?, answer=?, answered_at=? WHERE id=?').run(r.state, r.answer, r.answered_at, id);
     if (taskId && r.task) moveTask(db, taskId, r.task.stage, r.task.stage_since, Date.now());
+    if (attemptId && r.attempt) {
+      const a = r.attempt;
+      db.prepare(`UPDATE attempts SET ended_at=?, outcome=?, counted=?, fail_code=?, fail_tech=?, fail_plain=?, fail_plain_by=? WHERE id=?`)
+        .run(a.ended_at, a.outcome, a.counted, a.fail_code, a.fail_tech, a.fail_plain, a.fail_plain_by, attemptId);
+    }
   },
 });
 
@@ -98,8 +111,11 @@ function openQuestion(db: DatabaseSync, id: string): QuestionRow {
   return q;
 }
 
-/** Closes a question and, for `retry` or `drop` on a held task, moves the task. Returns the id of the undo line. */
-function close(ctx: EngineContext, by: { actor: string; via: string }, id: string, pick: (q: QuestionRow) => { action: string; answer: string | null }): string {
+/**
+ * Closes a question and, for `retry` or `drop` on a held task, moves the task (and ends its open attempt: stopped, not counted);
+ * for `approve` on a task held for an OK, starts its merge. Returns the id of the undo line, or null when there is none.
+ */
+function close(ctx: EngineContext, by: { actor: string; via: string }, id: string, pick: (q: QuestionRow) => { action: string; answer: string | null }): string | null {
   return inTransaction(ctx, (ob) => {
     const { db } = ctx;
     const now = ctx.now();
@@ -108,10 +124,21 @@ function close(ctx: EngineContext, by: { actor: string; via: string }, id: strin
     if (action === 'dismiss' && holdsTask(q)) throw refusal(409, 'question_holds_task');
     // A task that has since moved on is left where it is.
     const stage = q.task_stage === 'held' ? action === 'retry' ? 'ready' : action === 'drop' ? 'dropped' : null : null;
-    const rowId = stage ? `${q.id}/${q.task_id}` : q.id;
+    // A task held for an OK still has the attempt that passed open; sent back or dropped, it ends there.
+    const open = stage ? db.prepare('SELECT id, n FROM attempts WHERE task_id=? AND ended_at IS NULL ORDER BY n DESC LIMIT 1').get(q.task_id) as { id: string; n: number } | undefined : undefined;
+    const rowId = stage ? `${q.id}/${q.task_id}${open ? `/${open.id}` : ''}` : q.id;
     const before = readRow(db, rowId);
     db.prepare('UPDATE questions SET state=?, answer=?, answered_at=? WHERE id=?').run(action === 'dismiss' ? 'dismissed' : 'answered', answer, now, q.id);
     if (stage) moveTask(db, q.task_id!, stage, now, now);
+    if (open) {
+      const w = words('stopped', { n: open.n, by: 'the owner' });
+      db.prepare("UPDATE attempts SET ended_at=?, outcome='stopped', counted=0, fail_code=?, fail_tech=?, fail_plain=?, fail_plain_by='template' WHERE id=?").run(now, w.code, w.tech, w.plain, open.id);
+    }
+    // "Merge it": the merge starts in the same transaction. No Undo line, the owner can still press Stop on the card.
+    if (action === 'approve' && q.task_stage === 'held' && applyEvent(ctx, ob, q.task_id!, { type: 'owner_approve' })) {
+      ob.add('questions', q.project_key ?? undefined);
+      return null;
+    }
     const changeId = record(db, { ...by, table: 'questions', rowId, before, after: readRow(db, rowId) });
     ob.add('questions', q.project_key ?? undefined);
     if (stage) ob.add('tasks', q.project_key ?? undefined);
@@ -125,7 +152,7 @@ export function questionRoutes(app: Hono<Env>, ctx: EngineContext) {
     questions: (ctx.db.prepare(`${SELECT} WHERE q.state='open' ORDER BY q.created_at, q.rowid`).all() as unknown as QuestionRow[]).map(view),
   }));
 
-  // Both answer with `{ ok, changeId }` and name the line in the undo log in X-Change-Id.
+  // Both answer with `{ ok, changeId }` and name the line in the undo log in X-Change-Id (null, and no header, when the answer has none).
   app.post('/api/questions/:id/answer', async (c) => {
     const { choice } = await jsonObject(c) as { choice?: unknown };
     const changeId = close(ctx, { actor: c.get('actor'), via: c.get('via') }, c.req.param('id'), (q) => {
@@ -134,13 +161,13 @@ export function questionRoutes(app: Hono<Env>, ctx: EngineContext) {
       if (!picked) throw refusal(400, 'question_wrong_choice');
       return { action: picked.action, answer: picked.label };
     });
-    c.header('X-Change-Id', changeId);
+    if (changeId) c.header('X-Change-Id', changeId);
     return c.json({ ok: true, changeId });
   });
 
   app.post('/api/questions/:id/dismiss', (c) => {
     const changeId = close(ctx, { actor: c.get('actor'), via: c.get('via') }, c.req.param('id'), () => ({ action: 'dismiss', answer: null }));
-    c.header('X-Change-Id', changeId);
+    if (changeId) c.header('X-Change-Id', changeId);
     return c.json({ ok: true, changeId });
   });
 }

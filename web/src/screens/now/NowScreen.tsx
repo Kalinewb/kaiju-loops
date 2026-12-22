@@ -43,8 +43,10 @@ function Questions() {
 
   const send = (path: string, body: unknown, done: string) => once(async () => {
     try {
-      const { changeId } = await req<{ changeId: string }>('POST', `/questions/${path}`, body);
-      offerUndo(done, () => undoChange(changeId));
+      const { changeId } = await req<{ changeId: string | null }>('POST', `/questions/${path}`, body);
+      // "Merge it" has no Undo line (the merge has started; Stop is on the card), so only the answer is said.
+      if (changeId) offerUndo(done, () => undoChange(changeId));
+      else toast(done);
     } catch (x) {
       toast((x as Error).message, { tone: 'bad' });
       reload(); // Refused: what is on screen may be out of date.

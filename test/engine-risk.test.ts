@@ -24,6 +24,7 @@ function world(t: test.TestContext, o: Options) {
   const ctx = makeCtx(s.db, clock());
   const m = joinMachine(s.db);
   seedProject(s.db, m.machine_id, { projectStage: o.stage });
+  s.db.prepare("UPDATE projects SET approvals='[]'").run(); // these tests are about the risk rules; the owner's OK is test/engine-approval.test.ts
   if (o.risk) s.db.prepare('UPDATE tasks SET risk=?').run(o.risk);
   (o.areas ?? [AREA]).forEach((a, i) => s.db.prepare('INSERT INTO sensitive_areas (id, project_id, name, globs, sort) VALUES (?,?,?,?,?)').run(`s${i}`, 'p1', a.name, JSON.stringify(a.globs), i));
   const claim = () => claimWork(ctx, m.machine_id, slots)!;

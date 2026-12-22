@@ -72,6 +72,17 @@ test('a press sends the answer, offers Undo and Undo takes it back, with no dial
   assert.match(m.view(), /Needs you \(1\)/);
 });
 
+test('an answer with no Undo line (changeId null) says it was answered and offers no Undo', async (t) => {
+  let open = [question];
+  const m = await now(t, () => ({ questions: open }));
+  m.net.on('POST /api/questions/q1/answer', () => { open = []; return { ok: true, changeId: null }; });
+  await press(button(m, 'Try again')); await changed(m);
+  assert.deepEqual(m.posts(), [['/api/questions/q1/answer', { choice: 'Try again' }]]);
+  assert.match(m.view(), /Answered: Try again\./);
+  assert.match(m.view(), /Nothing needs you\./);
+  assert.equal(button(m, 'Undo'), undefined, 'there is nothing to undo');
+});
+
 test('Dismiss posts to dismiss and offers Undo', async (t) => {
   const m = await now(t, () => ({ questions: [other] }));
   m.net.on('POST /api/questions/q2/dismiss', () => ({ ok: true, changeId: 'c3' }));

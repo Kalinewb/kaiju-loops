@@ -7,10 +7,15 @@
 // the step after `maxAttempts` counted failures: held with the product manager's split under way when the policy allows
 // one (`canSplit`, see server/engine/split.ts), else held with a question. Prototype projects skip the review.
 //
+// A change that needs the owner's OK (docs/PRODUCT.md, decisions of 2026-12-22) stops where the merge would start: the task
+// is held with the cause `held_for_ok`, its attempt stays open, and one question asks the owner. `owner_approve` then moves
+// it to merging with the merge job.
+//
 // Left for later tasks, deliberately (nothing here pretends to do them):
 // - TODO held -> ready on an answered question (KL-028). The owner's Stop is done (`owner_stop`: ready, building, tests,
 //   review or merging -> held, no question), and so is the owner's Start (`owner_start`: held -> ready); their Undo is the tasks table's whole-row Undo (server/engine/task-undo.ts).
 // - TODO merged -> ready on a revert after a red batch (KL-018, KL-019).
+import type { ApprovalKind } from './approvals.ts';
 import { timeOfDay } from './time-of-day.ts';
 import type { WordParams } from './words.ts';
 import type { BuildResult, ChecksResult, JobKind, MergeResult, ProjectStage, ReviewResult, ReviewVerdict, Tier } from './runner-api.ts';
@@ -21,6 +26,8 @@ export type Outcome = 'merged' | 'checks_failed' | 'review_blocked' | 'guard_blo
 
 export interface FlowTask {
   id: string; stage: Stage; attemptsCount: number; solo: boolean;
+  /** The task is held for the owner's OK (its open wait has the cause `held_for_ok`). Absent means no. */
+  heldForOk?: boolean;
   /** How many attempts in a row ended env_failed before the one now ending (the engine reads it; see `ENV_FAILED_CAP`). */
   envFailedInRow?: number;
 }
@@ -33,6 +40,11 @@ export interface FlowPolicy {
    * parent that was never split, in a project with a working product manager; every other task asks the owner at once.
    */
   canSplit?: boolean;
+  /**
+   * The kind of approval this change needs before it merges (shared/approvals.ts `needsApproval`). Absent means it needs none,
+   * so a caller that knows nothing about approvals merges as before.
+   */
+  needsOk?: ApprovalKind;
 }
 
 /** A recorded text before it is written: the code and what its two wordings read (shared/words.ts). */
@@ -55,6 +67,8 @@ export type FlowEvent =
   | { type: 'owner_stop' }
   /** The owner pressed Start on a stopped task (POST /api/tasks/:id/start): a held task goes back to ready, waiting for its turn. */
   | { type: 'owner_start' }
+  /** The owner chose "Merge it" on the question of a task held for an OK: the merge starts. Fits no other task. */
+  | { type: 'owner_approve' }
   /** The lease ran out: the machine stopped answering. `since` and `machineName` are for the words. */
   | { type: 'lease_lost'; machine?: string; machineName?: string; since?: string; lease?: string };
 
@@ -87,6 +101,14 @@ export function attemptsQuestion(body: Cause): QuestionSpec {
   return {
     kind: 'question', blocksText: 'This task waits for your answer. Nothing else on it runs until then.', body,
     choices: [{ label: 'Try again', action: 'retry', primary: true }, { label: 'Drop this task', action: 'drop' }],
+  };
+}
+
+/** The question to the owner when a finished change waits for their OK: merge it, send it back, or drop it. */
+export function approvalQuestion(body: Cause): QuestionSpec {
+  return {
+    kind: 'decision', blocksText: 'This change waits for your OK. Nothing else on it runs until then.', body,
+    choices: [{ label: 'Merge it', action: 'approve', primary: true }, { label: 'Send it back', action: 'retry' }, { label: 'Drop it', action: 'drop' }],
   };
 }
 
@@ -149,6 +171,20 @@ function ended(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, o: Ended): Tr
     }
   }
   return t;
+}
+
+/**
+ * The change passed what it had to pass: it goes to the merge, or waits for the owner's OK first (the policy says which).
+ * A change that waits keeps its attempt open: the merge uses it, and so does "Send it back".
+ */
+function toMerge(attempt: FlowAttempt, policy: FlowPolicy): Transition {
+  const kind = policy.needsOk;
+  if (!kind) return { stage: 'merging', jobs: [{ kind: 'merge' }], phase: { phase: 'merging' }, events: [], task: {} };
+  const body: Cause = { code: 'question_needs_ok', params: { kind } };
+  return {
+    stage: 'held', jobs: [], phase: { phase: 'held', cause: { code: 'held_for_ok', params: { kind } } },
+    events: [{ kind: 'question', text: body, data: { attempt: attempt.n, approval: kind } }], task: {}, question: approvalQuestion(body),
+  };
 }
 
 /** A limit pauses the work: the attempt is not counted, and the task waits for the limit to lift. */
@@ -241,7 +277,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
       if (r.outcome === 'passed') {
         // Prototype skips the review.
         return policy.projectStage === 'prototype'
-          ? { stage: 'merging', jobs: [{ kind: 'merge' }], phase: { phase: 'merging' }, events: [], task: {} }
+          ? toMerge(attempt, policy)
           : { stage: 'review', jobs: [{ kind: 'review' }], phase: { phase: 'review' }, events: [], task: {} };
       }
       if (r.outcome === 'failed') return ended(task, attempt, policy, { outcome: 'checks_failed', code: 'checks_failed', params: { cmd: r.failed?.cmd, exit: r.failed?.exit ?? undefined }, counted: true });
@@ -254,11 +290,16 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
       const r = event.result;
       if (r.outcome === 'limit') return limited(task, attempt, policy, r.limit);
       if (r.outcome !== 'ok' || !r.verdict) return ended(task, attempt, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail ?? 'the review did not finish' }, counted: false });
-      if (r.verdict.pass) return { stage: 'merging', jobs: [{ kind: 'merge' }], phase: { phase: 'merging' }, events: [], attemptSet: { reviewVerdict: r.verdict }, task: {} };
+      if (r.verdict.pass) return { ...toMerge(attempt, policy), attemptSet: { reviewVerdict: r.verdict } };
       const t = ended(task, attempt, policy, { outcome: 'review_blocked', code: 'review_blocked', params: { blocking: r.verdict.blocking, summary: r.verdict.summary }, counted: true });
       t.attemptSet = { reviewVerdict: r.verdict };
       return t;
     }
+
+    case 'owner_approve':
+      // Only a task held for its OK, with the attempt that passed: the merge starts as it would have without the wait.
+      if (task.stage !== 'held' || !task.heldForOk) return null;
+      return { stage: 'merging', jobs: [{ kind: 'merge' }], phase: { phase: 'merging' }, events: [], task: {} };
 
     case 'merge_done': {
       if (task.stage !== 'merging') return null;

@@ -48,6 +48,15 @@ const TASK_PLACE: Record<string, string> = {
   triage: 'an idea being shaped', ready: 'in Ready', building: 'in Building', tests: 'in Tests', review: 'in Review', merging: 'in Review',
   merged: 'in Merged', held: 'on hold', dropped: 'dropped',
 };
+/** Why a finished change waits for the owner's OK, by the kind of approval the project asked for: [technical, plain, after "because"]. */
+const OK_REASON: Record<string, [string, string]> = {
+  every_change: ['the project asks for an OK on every change', 'you asked to approve every change'],
+  high_risk: ['the change is high risk', 'it is a high-risk change'],
+  sensitive_area: ['the change touches a sensitive area', 'it touches a sensitive area'],
+};
+const okTech = (v: unknown) => OK_REASON[text(v, '')]?.[0] ?? 'the project asks for an OK';
+/** "This change is ready. It waits for your OK before it joins the main line, because it is a high-risk change." */
+const okPlain = (v: unknown) => `This change is ready. It waits for your OK before it joins the main line${OK_REASON[text(v, '')] ? `, because ${OK_REASON[text(v, '')]![1]}` : ''}.`;
 /** "a sensitive area: login and tokens". `areas` is the names already listed, `count` how many there are. */
 const sensitive = (p: WordParams) => `${(count(p.count) ?? 1) === 1 ? 'a sensitive area' : 'sensitive areas'}${text(p.areas, '') ? `: ${text(p.areas, '')}` : ''}`;
 
@@ -143,6 +152,12 @@ const T = {
   question_env_cap: {
     tech: (p) => `environment failed ${count(p.n) ?? '?'} attempts in a row; stopped${p.last ? `; last: ${text(p.last, '')}` : ''}`,
     plain: () => 'Something on the computer went wrong several times in a row, so the work has stopped and is not costing any more money. Fix the cause and try again, or drop the task.',
+  },
+
+  // The question asked when a finished change needs the owner's OK before it merges. tech: kind.  plain: kind (every_change, high_risk or sensitive_area).
+  question_needs_ok: {
+    tech: (p) => `waiting for the owner's OK before the merge: ${okTech(p.kind)} (${text(p.kind, 'unknown')})`,
+    plain: (p) => `${okPlain(p.kind)} Merge it, send it back to be done again, or drop it.`,
   },
 
   // ---------- why something waits (phases.cause) ----------
@@ -320,6 +335,12 @@ const T = {
   held: {
     tech: (p) => `held${p.why ? `: ${text(p.why, '')}` : ''}`,
     plain: () => 'On hold until you answer or decide. Nothing runs on it meanwhile.',
+  },
+
+  // A finished change waits for the owner's OK before it merges (shared/approvals.ts). tech: kind.  plain: kind.
+  held_for_ok: {
+    tech: (p) => `held: waiting for the owner's OK before the merge; ${okTech(p.kind)} (${text(p.kind, 'unknown')})`,
+    plain: (p) => okPlain(p.kind),
   },
 
   // The owner stopped the task (POST /api/tasks/:id/stop): the wait it is in, and the line in its history. tech: none.  plain: none.
@@ -634,7 +655,7 @@ const T = {
   prefs_unknown_key: { tech: (p) => `prefs refused: unknown key "${prefKey(p)}"`, plain: (p) => `"${prefKey(p)}" is not a preference VibMngr keeps. ${PREFS_HELP}` },
   prefs_bad_mode: { tech: () => 'prefs refused: mode is not one of simple, advanced', plain: () => 'The mode must be "simple" or "advanced". Nothing was changed.' },
   prefs_bad_setup: { tech: () => 'prefs refused: setup is not one of guided, all', plain: () => 'The setup view must be "guided" or "all". Nothing was changed.' },
-  question_holds_task: { tech: () => "question refused: dismiss on a question whose task is in stage held and whose choices include retry or drop", plain: () => 'A task is on hold until you answer this, so it cannot be dismissed. Nothing was changed. Choose one of the answers instead.' },
+  question_holds_task: { tech: () => "question refused: dismiss on a question whose task is in stage held and whose choices include retry, drop or approve", plain: () => 'A task is on hold until you answer this, so it cannot be dismissed. Nothing was changed. Choose one of the answers instead.' },
   // The token routes and a body that is not a JSON object.
   token_text_needed: { tech: () => 'token refused: "name" or "scope" was present but not a string (400)', plain: () => 'Write the token name and power level as text, then send them again.' },
   token_bad_scope: { tech: (p) => `token refused: "scope" was not one of ${text(p.levels, 'the person levels')} (400); a machine token is made by the join flow`, plain: (p) => `Unknown token power level. Use one of: ${text(p.levels, 'read, operate, full')}. A machine's token is made by adding a machine.` },
@@ -748,7 +769,7 @@ export const WORD_CODES = Object.keys(T) as WordCode[];
 /** The codes that explain why an attempt did not merge: the same names as `attempts.outcome`, without `merged`. */
 export const ATTEMPT_FAILURE_CODES = ['checks_failed', 'review_blocked', 'guard_blocked', 'conflict', 'needs_you', 'stopped', 'lost', 'limit', 'env_failed', 'requeued_red'] as const satisfies readonly WordCode[];
 /** The codes that say why something waits: the same names as the waiting phases, plus asleep and held, plus the five that name their own reason. */
-export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'held_stopped', 'waiting_pace', 'waiting_machine', 'waiting_reader', 'waiting_retry', 'waiting_pm', 'waiting_triage', 'triage_stopped', 'triage_machine_stopped', 'split_waiting', 'split_machine_stopped'] as const satisfies readonly WordCode[];
+export const WAIT_CODES = ['waiting_start', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_slot', 'waiting_overlap', 'waiting_limit', 'waiting_deps', 'asleep', 'held', 'held_stopped', 'held_for_ok', 'waiting_pace', 'waiting_machine', 'waiting_reader', 'waiting_retry', 'waiting_pm', 'waiting_triage', 'triage_stopped', 'triage_machine_stopped', 'split_waiting', 'split_machine_stopped'] as const satisfies readonly WordCode[];
 /** The codes of the split step: the wait, the event, why an answer was refused, and the question when it cannot be split. */
 export const SPLIT_CODES = ['split_waiting', 'split_machine_stopped', 'split_done', 'split_unreadable', 'split_declined', 'split_count', 'split_part_title', 'split_part_checks', 'split_part_files', 'split_overlap', 'split_failed', 'question_cannot_split'] as const satisfies readonly WordCode[];
 export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished'] as const satisfies readonly WordCode[];
