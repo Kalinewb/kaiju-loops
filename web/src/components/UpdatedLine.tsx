@@ -1,0 +1,8 @@
+import { clock, updateNow, useUpdated } from '../lib/live.ts';
+import { Button } from './Button.tsx';
+
+/** E-ink only: nothing refreshes by itself, so the screen says when it last did and offers "Update now". */
+export function UpdatedLine() {
+  const at = useUpdated();
+  return <p className="figures flex flex-wrap items-center gap-2">Updated {clock(at)} · <Button variant="plain" onClick={() => { void updateNow(); }}>Update now</Button></p>;
+}

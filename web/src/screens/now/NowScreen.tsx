@@ -7,11 +7,9 @@ import { STOPPABLE } from '../../../../shared/flow.ts';
 import type { TaskDetail } from '../../../../shared/task-detail.ts';
 import type { OpenQuestion } from '../../../../shared/questions.ts';
 import { LinkButton } from '../../components/Button.tsx';
-import { Button } from '../../components/Button.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { api, req, recorded } from '../../lib/api.ts';
-import { clock, updateNow, useLive, useUpdated } from '../../lib/live.ts';
 import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
@@ -29,12 +27,6 @@ import { Figures, RedLine, TeamMoves } from './Status.tsx';
 const TOPICS = ['tasks', 'events', 'loops', 'machines', 'questions'] as const;
 const QUESTION_TOPICS = ['questions', 'tasks'] as const;
 const DETAIL_TOPICS = ['tasks', 'events'] as const;
-
-/** E-ink only: nothing refreshes by itself, so the screen says when it last did and offers "Update now". */
-function UpdatedLine() {
-  const at = useUpdated();
-  return <p className="figures flex flex-wrap items-center gap-2">Updated {clock(at)} · <Button variant="plain" onClick={() => { void updateNow(); }}>Update now</Button></p>;
-}
 
 function NoProject() {
   return (
@@ -142,7 +134,6 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 export function NowScreen() {
-  const live = useLive();
   // Asked anew on each draw, so a screen left open overnight moves on to the new day.
   const since = new Date().setHours(0, 0, 0, 0);
   const { data, error, reload } = useResource<NowAnswer>(`/api/now?since=${since}`, TOPICS);
@@ -157,7 +148,6 @@ export function NowScreen() {
   }, []);
   return (
     <Page title="Now">
-      {live === 'manual' && <UpdatedLine />}
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
       {(error || !data) && <LoadState error={error} onRetry={reload} />}
       {data && (data.projects === 0 ? <NoProject /> : (
