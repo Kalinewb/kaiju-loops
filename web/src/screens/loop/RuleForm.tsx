@@ -3,7 +3,8 @@
 // behind "More choices". It sends exactly the body the rule routes accept and is given `onSave`, which resolves to the
 // server's plain sentence when it refused (shown beside the form, typed values kept) or null when it was saved.
 // UX: few choices at a time; no dialog (the caller offers Undo). loop.ceo: work is assigned with a stated reason, so
-// every rule gets both its wordings written from what was chosen.
+// every rule gets both its wordings written from what was chosen: a plain sentence, and a technical line made of the
+// stored values. A sensitive area is only ever chosen, never typed: a name that matches nothing would protect nothing.
 // A read that is waiting or failed is always said where the answer was asked for (`RuleFormUnread` for the people, a
 // sentence under "Which area" for the sensitive areas), never with a second alert: the page's own section raises that one.
 // Only a press of save that cannot go through is answered with the form's alert.
@@ -37,6 +38,8 @@ const WHEN: { value: Exclude<When, 'kept'>; label: string }[] = [
 const USUAL = 'Their usual';
 /** A save refused because no area is known yet: its sentence follows the read, and goes when the areas arrive. */
 const NO_AREAS = Symbol('areas unread');
+/** Goes by itself once there is an area to show as chosen. */
+const CHOOSE_AREA = 'Choose which sensitive area.';
 const field = 'min-h-target w-full rounded-ui border border-field bg-panel px-3';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -50,6 +53,15 @@ function whenOf(m: RuleFull['match']): When {
   if (keys.length === 1 && m.failedMin !== undefined) return 'failed';
   if (keys.length === 1 && m.words !== undefined) return 'words';
   return 'kept';
+}
+
+const timesWord = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} or more times`);
+
+/** A match as a technical line, key by key, so one the form cannot express is written the same way. */
+function matchTech(m: RuleFull['match']): string {
+  const parts = Object.entries(m).map(([key, value]) =>
+    key === 'failedMin' ? `failed>=${value}` : `${key}:${Array.isArray(value) ? value.join(', ') : value}`);
+  return parts.join(', ') || 'everything';
 }
 
 /** Stands where the form will be while the people are not read, so "Add a rule" and "Edit" always answer. */
@@ -103,7 +115,7 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
   const noAreas = Array.isArray(areas) ? null : areas.failed
     ? 'The sensitive areas cannot be read, so none can be chosen. Press "Try again" under "Which area".'
     : 'The sensitive areas are still loading. Save again in a moment.';
-  const said = problem === NO_AREAS ? noAreas : problem;
+  const said = problem === NO_AREAS ? noAreas : problem === CHOOSE_AREA && area ? null : problem;
 
   const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? '';
   // A rule whose person left the list still shows its person, so nothing is lost by opening it.
@@ -113,7 +125,7 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
   function matchOf(): { match: RuleFull['match'] } | { error: string | typeof NO_AREAS } {
     if (when === 'kept') return { match: start };
     if (when === 'all') return { match: {} };
-    if (when === 'area') return area.trim() ? { match: { area: area.trim() } } : { error: names ? 'Choose which sensitive area.' : NO_AREAS };
+    if (when === 'area') return area.trim() ? { match: { area: area.trim() } } : { error: names ? CHOOSE_AREA : NO_AREAS };
     if (when === 'failed') {
       const n = Number(failed);
       return failed.trim() !== '' && Number.isInteger(n) && n >= 1 ? { match: { failedMin: n } } : { error: 'Write how many times, as a whole number from 1.' };
@@ -127,12 +139,13 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
     const to = `${who}${how ? ` on ${how}` : ''}${then ? `, then ${nameOf(then)}` : ''}`;
     const cond = when === 'all' ? 'Everything else'
       : when === 'area' ? `Work in ${area.trim()}`
-      : when === 'failed' ? `A task that failed ${match.failedMin} or more times`
+      : when === 'failed' ? `A task that failed ${timesWord(match.failedMin!)}`
       : when === 'words' ? `Words in the title: ${(match.words ?? []).join(', ')}`
       : null;
     // A kept match keeps its own wording, unless the person or strength changed.
     const label = cond === null ? rule!.labelPlain.split(' → ')[0] : cond;
-    return { labelPlain: `${label} → ${to}`, labelTech: `${label} → ${to}` };
+    const toTech = `${who}${tier ? ` (${tier})` : ''}${then ? `, then ${nameOf(then)}` : ''}`;
+    return { labelPlain: `${label} → ${to}`, labelTech: `${matchTech(match)} → ${toTech}` };
   }
 
   async function save() {
@@ -167,25 +180,29 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
           </select>
         )}
       </Field>
-      {when === 'area' && (Array.isArray(areas)
+      {when === 'area' && (names && (names.length || area)
         ? (
           <Field label="Which area">
-            {(c) => areas.length || (area && !areas.includes(area))
-              ? (
-                <select {...c} className={field} value={area} onChange={(e) => setArea(e.target.value)}>
-                  {!areas.includes(area) && area && <option value={area}>{area}</option>}
-                  {areas.map((a) => <option key={a} value={a}>{a}</option>)}
-                </select>
-              )
-              : <input {...c} type="text" className={field} value={area} onChange={(e) => setArea(e.target.value)} />}
+            {(c) => (
+              <select {...c} className={field} value={area} onChange={(e) => setArea(e.target.value)}>
+                {!names.includes(area) && <option value={area}>{area}</option>}
+                {names.map((a) => <option key={a} value={a}>{a}</option>)}
+              </select>
+            )}
           </Field>
         )
         : (
           <div className="space-y-1">
             <p className="font-medium">Which area</p>
             {area && <p className="[overflow-wrap:anywhere]">{area}</p>}
-            <p role="status" className="text-sm text-mut">{areas.failed ? 'The sensitive areas cannot be read.' : 'Loading the sensitive areas.'}</p>
-            {areas.failed && <Button onClick={areas.retry}>Try again</Button>}
+            {Array.isArray(areas)
+              ? <p role="status" className="text-sm text-mut">There are no sensitive areas yet. Add one under "Sensitive areas" on this page, then choose it here.</p>
+              : (
+                <>
+                  <p role="status" className="text-sm text-mut">{areas.failed ? 'The sensitive areas cannot be read.' : 'Loading the sensitive areas.'}</p>
+                  {areas.failed && <Button onClick={areas.retry}>Try again</Button>}
+                </>
+              )}
           </div>
         ))}
       {when === 'failed' && (

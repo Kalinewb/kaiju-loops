@@ -97,7 +97,7 @@ test("a failed-count of '3' saves as failedMin 3 with its label", async (t) => {
   const sent = posts(m)[0];
   assert.deepEqual(sent.body.match, { failedMin: 3 });
   assert.ok(String(sent.body.labelPlain).startsWith(COUNT_LABEL + 'Engineer'), String(sent.body.labelPlain));
-  assert.ok(String(sent.body.labelTech).startsWith(COUNT_LABEL));
+  assert.ok(String(sent.body.labelTech).startsWith('failed>=3 → Engineer'), String(sent.body.labelTech));
 });
 
 for (const bad of ['', ' , ,, ']) {

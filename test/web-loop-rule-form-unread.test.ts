@@ -174,11 +174,13 @@ test('a rule being edited keeps its area while the areas are unread', async (t) 
   assert.equal(dialogs(m.box).length, 0);
 });
 
-test('a list that was read and is empty still shows the text box', async (t) => {
+test('a list that was read and is empty says so and shows no text box', async (t) => {
   const m = await loop(t, (u) => (u === AREAS ? { areas: [] } : ANSWERS[u]!));
   await m.settle();
   await press(button(m, 'Add a rule'));
   await set(labelled(form(m, 'Add a rule'), 'When')!, 'area');
-  assert.equal(labelled(form(m, 'Add a rule'), 'Which area')!.nodeName, 'INPUT');
+  const f = form(m, 'Add a rule');
+  assert.ok(find(f, (n) => n.attributes.role === 'status' && n.textContent === 'There are no sensitive areas yet. Add one under "Sensitive areas" on this page, then choose it here.'));
+  assert.equal(all(f).some((n) => n.nodeName === 'INPUT'), false);
   assert.equal(dialogs(m.box).length, 0);
 });
