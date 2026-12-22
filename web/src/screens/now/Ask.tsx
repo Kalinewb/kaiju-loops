@@ -18,7 +18,7 @@ import { useAppearance } from '../../lib/appearance.ts';
 import { useMode } from '../../lib/mode.ts';
 import { api } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
-import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
+import { ALL_PROJECTS, useProjectChoices, useScope } from '../../lib/scope.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Field } from '../../components/Field.tsx';
@@ -34,7 +34,8 @@ function Wording({ t }: { t: Words }) {
   return useMode() === 'simple' ? <>{t.plain}</> : <span className="mono">{t.tech}</span>;
 }
 
-function Group({ group: g, q }: { group: AskGroup; q: AskQuestion }) {
+/** `oneProject`: the answer is about the chosen project, named once above, so no group or title names a project. */
+function Group({ group: g, q, oneProject }: { group: AskGroup; q: AskQuestion; oneProject: boolean }) {
   const simple = useMode() === 'simple';
   const eink = useAppearance()[0] === 'eink';
   // Elsewhere five titles are shown; in E-ink every listed title is, in pages.
@@ -45,20 +46,24 @@ function Group({ group: g, q }: { group: AskGroup; q: AskQuestion }) {
       <p className="font-medium">
         <span className="figures">{q === 'failed' ? `${plural(g.count, 'try', 'tries')} on ${plural(g.taskCount, 'task', 'tasks')}` : plural(g.count, 'task', 'tasks')}</span>: <Wording t={g.text} />
       </p>
-      <p className="text-sm text-mut">{g.projectName ?? 'All projects'}</p>
+      {!oneProject && <p className="text-sm text-mut">{g.projectName ?? 'All projects'}</p>}
       <Paged items={titles} pageSize={SHOWN} label={`Tasks: ${g.text.plain}`}>
-        {(x) => <span className="block">{!simple && <span className="mono">{x.id} · </span>}{x.title}{x.mergedSince && <span className="text-mut"> · {simple ? 'merged since' : 'merged_since'}</span>}{g.projectName === null && <span className="text-mut"> · {x.projectName}</span>}</span>}
+        {(x) => <span className="block">{!simple && <span className="mono">{x.id} · </span>}{x.title}{x.mergedSince && <span className="text-mut"> · {simple ? 'merged since' : 'merged_since'}</span>}{!oneProject && g.projectName === null && <span className="text-mut"> · {x.projectName}</span>}</span>}
       </Paged>
       {more > 0 && <p className="text-sm text-mut">and {more} more</p>}
     </li>
   );
 }
 
-function Answer({ answer }: { answer: AskAnswer }) {
+/** `projectName` stays out while the chosen project's name is not known yet. */
+function Answer({ answer, oneProject, projectName }: { answer: AskAnswer; oneProject: boolean; projectName?: string }) {
   return (
     <div role="status" className="box space-y-3 p-3 [overflow-wrap:anywhere]">
-      <p className="font-medium"><Wording t={answer.lead} /></p>
-      {answer.groups.length > 0 && <ul aria-label="Reasons" className="space-y-3">{answer.groups.map((g, i) => <Group key={i} group={g} q={answer.q} />)}</ul>}
+      <div>
+        <p className="font-medium"><Wording t={answer.lead} /></p>
+        {oneProject && projectName && <p className="text-sm text-mut">{projectName}</p>}
+      </div>
+      {answer.groups.length > 0 && <ul aria-label="Reasons" className="space-y-3">{answer.groups.map((g, i) => <Group key={i} group={g} q={answer.q} oneProject={oneProject} />)}</ul>}
     </div>
   );
 }
@@ -66,13 +71,15 @@ function Answer({ answer }: { answer: AskAnswer }) {
 /** The answer to one question, read while it is open on the topics that change it. A failed read shows its reason and touches nothing else. */
 function Panel({ q, since, scope, onClose }: { q: AskQuestion; since: number; scope: string; onClose: () => void }) {
   // The top bar's choice goes along, so the answer covers the same projects as the board beside it.
-  const project = scope === ALL_PROJECTS ? '' : `&project=${encodeURIComponent(scope)}`;
+  const oneProject = scope !== ALL_PROJECTS;
+  const project = oneProject ? `&project=${encodeURIComponent(scope)}` : '';
+  const projectName = useProjectChoices().projects.find((p) => p.id === scope)?.name;
   const { data, error, reload } = useResource<AskAnswer>(`/api/ask?q=${q}&since=${since}${project}`, TOPICS);
   return (
     <div className="space-y-2">
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
       {(error || !data) && <LoadState error={error} onRetry={reload} />}
-      {data && data.q === q && <Answer answer={data} />}
+      {data && data.q === q && <Answer answer={data} oneProject={oneProject} projectName={projectName} />}
       <Button variant="quiet" onClick={onClose}>Close</Button>
     </div>
   );
