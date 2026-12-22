@@ -102,3 +102,15 @@ test('a refusal shows the server\'s words', async (t) => {
   assert.ok((m.box.all() as Node_[]).some((n) => n.attributes['data-tone'] === 'bad'));
   assert.equal(m.view().includes('now takes two'), false);
 });
+
+test('an answer without a change id says nothing was changed, offers no Undo, and reads again', async (t) => {
+  const { m, reads } = await mounted(t, [run()], () => new Response('{}', { status: 200 }));
+  assert.equal(reads(), 1);
+  await press(button(m));
+  await m.settle();
+  assert.equal(patches(m).length, 1);
+  assert.ok(m.view().includes('Nothing was changed.'));
+  assert.equal(byText(m.box, 'button', 'Undo'), undefined);
+  assert.equal(m.view().includes('now takes two'), false);
+  assert.equal(reads(), 2);
+});
