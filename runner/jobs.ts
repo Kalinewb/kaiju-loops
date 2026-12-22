@@ -67,7 +67,9 @@ const REVIEWER = 'You are the reviewer of one change. Read the task and the diff
 
 /** The owner's lessons as prompt lines: a blank line, a heading and one line each; nothing when there are none. */
 function lessonLines(lessons: string[] | undefined): string[] {
-  return lessons?.length ? ['', 'The owner has asked for these in this project:', ...lessons.map((l) => `- ${l}`)] : [];
+  // One lesson, one line: a lesson with line breaks must not pass for a separate instruction or a section of the prompt.
+  const one = (lessons ?? []).map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l !== '');
+  return one.length ? ['', 'The owner has asked for these in this project:', ...one.map((l) => `- ${l}`)] : [];
 }
 
 export function buildPrompt(p: BuildPayload): string {
