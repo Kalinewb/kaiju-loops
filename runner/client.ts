@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAX_LOG_CHUNK } from '../shared/runner-api.ts';
+import { words } from '../shared/words.ts';
 import type {
   ClaimRequest, ClaimResponse, EventsResponse, FinishRequest, FinishResponse, HeartbeatResponse, HelloRequest, HelloResponse, JoinRequest, JoinResponse, LogResponse, RunnerEvent,
 } from '../shared/runner-api.ts';
@@ -55,6 +56,16 @@ function troubleOf(e: unknown): 'server' | 'report' | 'refused' | null {
 }
 const fingerprint = (line: string) => createHash('sha256').update(line).digest('hex');
 
+/** What the log says where earlier text of it was lost. */
+const LOST_NOTE = `${words('log_part_refused').plain}\n`;
+
+/** The bytes the server holds, when it refused log text sent at `offset` because it would start past the end of its log. */
+function gapSize(e: unknown, offset: number): number | null {
+  if (!(e instanceof ApiError) || e.status !== 409 || e.extra.code !== 'runner_log_gap') return null;
+  const size = e.extra.size;
+  return typeof size === 'number' && Number.isInteger(size) && size >= 0 && size < offset ? size : null;
+}
+
 /** How a flush ended: all sent, held up only by reports the server failed on, or stopped because it takes nothing now. */
 type Flushed = 'sent' | 'held' | 'stopped';
 
@@ -68,6 +79,11 @@ export class RunnerClient {
   private flushing: Promise<Flushed> | null = null;
   /** When the server first failed on each report that it has not taken since, by the report's fingerprint. */
   private failingSince = new Map<string, number>();
+  /**
+   * The jobs whose log lost text: where the note about it goes on the server, and how far the server's offsets are from
+   * the runner's own for what follows. Set before sending, so a try whose reply is lost goes to the same place again.
+   */
+  private lostText = new Map<string, { noteAt: number; shift: number }>();
 
   constructor(o: ClientOptions) {
     this.base = o.baseUrl.replace(/\/+$/, '');
@@ -143,8 +159,31 @@ export class RunnerClient {
     const j = encodeURIComponent(item.job);
     switch (item.op) {
       case 'events': return this.request<EventsResponse>('POST', `/api/runner/jobs/${j}/events`, { events: item.events });
-      case 'log': return this.request<LogResponse>('PUT', `/api/runner/jobs/${j}/log?offset=${item.offset}`, undefined, item.text);
+      case 'log': return this.sendLog(j, item);
       case 'finish': return this.request<FinishResponse>('POST', `/api/runner/jobs/${j}/finish`, item.body);
+    }
+  }
+
+  /**
+   * Sends one log piece. When the server holds less than the piece's offset, earlier text was dropped: a note goes where
+   * the server's log ends, once for each job, and the piece right after it. The piece is sent again at most once.
+   */
+  private async sendLog(j: string, item: Extract<Spooled, { op: 'log' }>): Promise<LogResponse> {
+    const put = (at: number, text: string) => this.request<LogResponse>('PUT', `/api/runner/jobs/${j}/log?offset=${at}`, undefined, text);
+    const lost = this.lostText.get(item.job);
+    const at = item.offset + (lost?.shift ?? 0);
+    try { return await put(at, item.text); } catch (e) {
+      const size = gapSize(e, at);
+      if (size === null) throw e;
+      const noteBytes = Buffer.byteLength(LOST_NOTE);
+      // A log that reaches past the note's end already holds it.
+      if (lost && size >= lost.noteAt + noteBytes) {
+        lost.shift = size - item.offset;
+        return put(size, item.text);
+      }
+      this.lostText.set(item.job, { noteAt: size, shift: size + noteBytes - item.offset });
+      await put(size, LOST_NOTE);
+      return put(size + noteBytes, item.text);
     }
   }
 
@@ -216,7 +255,9 @@ export class RunnerClient {
    * server takes nothing now (away, token refused, too many calls) and keeps it and everything after it. When the server
    * fails on one report (408, 500 and the like), that report and the rest of its job are kept and the other jobs are
    * still sent; after 24 hours of that the report is dropped. A report the server refuses for good (the job is gone, the
-   * text is wrong) cannot ever be sent, so it is dropped. Returns true when everything it found was sent or dropped.
+   * text is wrong) cannot ever be sent, so it is dropped. Each drop prints one line, without the report's contents. A log
+   * piece that would start past the end of the server's log is not dropped: a note takes the lost text's place and the
+   * piece follows it (see `sendLog`). Returns true when everything it found was sent or dropped.
    */
   flush(): Promise<boolean> {
     return this.flushOnce().then((flushed) => flushed === 'sent');
@@ -242,6 +283,7 @@ export class RunnerClient {
             if (!this.failedTooLong(line)) { flushed = 'held'; break; }
             console.error(`Dropped the ${item.op} report of job ${item.job}: the server has failed on it for 24 hours.`);
           }
+          if (trouble === 'refused') console.error(`Dropped the ${item.op} report of job ${item.job}: the server refused it (${(e as ApiError).status}).`);
         }
         this.failingSince.delete(fingerprint(line));
         sent++;
