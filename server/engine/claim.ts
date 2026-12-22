@@ -7,6 +7,8 @@
 // and its build job. When none of these can start, the product manager of a loop whose queue runs low plans the next tasks from
 // the goals (goals-job.ts). After that, an auditor, tester or designer whose time has come looks around (look-job.ts). Last of
 // all, a failed try gets its plain words (plain-job.ts).
+// A checking loop's people look when that loop's own rule says, also while the Build loop is paused. One who has been due for
+// too long (LOOK_OVERDUE_MS) goes before a new build, so that a busy Build loop cannot keep them waiting for ever.
 // Builds, reviews, the lead, triage, splits, that planning, that looking and those words wait while their provider's limit
 // lasts, and a task rests after a failure of the machine (hold.ts), as does a review that did not finish.
 // A project can have several loops (shared/loop-work.ts). A ready task is taken for the one loop its kind names, and that
@@ -16,7 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { PhaseSpec } from '../../shared/flow.ts';
-import { loopFor } from '../../shared/loop-work.ts';
+import { loopFor, projectLoop } from '../../shared/loop-work.ts';
 import { decidePace } from '../../shared/pace.ts';
 import { PACE_MODES, decidePaceMode } from '../../shared/pace-modes.ts';
 import type { PaceMode } from '../../shared/pace-modes.ts';
@@ -43,10 +45,10 @@ import { getJob, leaseJob, leaseNext, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
 import { leadDue, startLeadJob } from './lead-job.ts';
-import { dueLookers, openLookJobs, startLookJob } from './look-job.ts';
+import { dueLookers, openCheckLooks, openLookJobs, startLookJob } from './look-job.ts';
 import { editsKey } from './machines.ts';
 import { startPlainJob } from './plain-job.ts';
-import { hasWorkLoop, loopsOf, runningProjects } from './project-loops.ts';
+import { hasWorkLoop, loopsOf, projectLoopOf, runningProjects } from './project-loops.ts';
 import type { EngineLoop } from './project-loops.ts';
 import { reviewRoleNow } from './payload.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
@@ -346,12 +348,20 @@ const engineerLimit = (ctx: EngineContext, loop: RampLoop, machine: MachineRow):
 
 type OwnJob = 'triage' | 'split' | 'lead' | 'goals' | 'look';
 
+/** The engineers of one loop in use. A checking loop's look-around takes a slot of the machine, but no engineer of another loop. */
+function loopBusy(db: DatabaseSync, loop: EngineLoop, held: Set<string>, leaving?: OwnJob): number {
+  const busy = busyEngineers(db, loop.project_id, held, leaving, loop.id);
+  // The open look jobs are part of that count only for the loop the project's own jobs run under.
+  const counted = leaving !== 'look' && loop.id === (projectLoopOf(db, loop.project_id)?.id ?? loop.project_id);
+  return counted ? busy - openCheckLooks(db, loop.project_id) : busy;
+}
+
 /**
  * May no job of the project's own start under this loop's limits: its engineers are all busy, or all the project's loops
  * together use every slot of the machine.
  */
 const noEngineer = (ctx: EngineContext, loop: EngineLoop, machine: MachineRow, held: Set<string>, leaving: OwnJob): boolean =>
-  busyEngineers(ctx.db, loop.project_id, held, leaving, loop.id) >= engineerLimit(ctx, loop, machine)
+  loopBusy(ctx.db, loop, held, leaving) >= engineerLimit(ctx, loop, machine)
   || busyEngineers(ctx.db, loop.project_id, held, leaving) >= machine.engineer_slots;
 
 /**
@@ -389,8 +399,9 @@ function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: 
     const pm = pmPerson(db, loop.project_id);
     const provider = providerOfWork(db, pm.id, pm.role.provider_kind);
     if (providerHold(holds, provider) || paceHold(ctx, loop.id, provider)) return null;
+    const busy = paused ? busyEngineers(db, loop.project_id, held, 'triage') : 0;
     const full = paused
-      ? busyEngineers(db, loop.project_id, held, 'triage') >= Math.min(loop.engineers_max, machine.engineer_slots)
+      ? busy - openCheckLooks(db, loop.project_id) >= loop.engineers_max || busy >= machine.engineer_slots
       : noEngineer(ctx, loop, machine, held, 'triage');
     if (full) return null;
     const task = nextTriageTask(db, loop.project_id, ctx.now(), paused);
@@ -497,7 +508,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
       recordRamp(ctx, loop, machine, ramp);
       const mine = ready.filter((t) => loopOf.get(t.id) === loop.id);
       if (!mine.length) continue;
-      const building = Math.max(busyEngineers(db, projectId, held, undefined, loop.id), leased ?? 0);
+      const building = Math.max(loopBusy(db, loop, held), leased ?? 0);
       const max = Math.min(loop.engineers_max, machine.engineer_slots);
       // Never "3 of 1 busy": slots lowered below the work running show as all busy.
       const full = building >= max ? { busy: Math.min(building, max), max }
@@ -582,20 +593,37 @@ function takeGoals(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
 }
 
 /**
- * Gives an auditor, tester or designer of a running loop on this machine their look-around when their time has come
- * (look-job.ts), as a job that takes an engineer slot. It comes after every other engineer job, so it never takes a place from
- * building work. One is open for a project at a time. Not while the project's engineers are all busy; a person whose provider
- * is held by a usage limit or by the pace is passed over.
+ * Gives an auditor, tester or designer on this machine their look-around when their time has come (look-job.ts), as a job that
+ * takes an engineer slot. One is open for a project at a time. A person whose provider is held by a usage limit or by the pace
+ * of their loop is passed over.
+ *
+ * The people of a running checking loop look whether or not the Build loop runs. Their limits are their loop's pace and the
+ * machine's slots: its engineer count is not asked. Everyone else looks only while the Build loop runs, and not while its
+ * engineers are all busy.
+ *
+ * This comes after every other engineer job, so it never takes a place from building work, except with `overdueOnly`: then
+ * only a person of a checking loop who has waited too long is taken, and the caller asks before it starts a new build.
  */
-function takeLook(ctx: EngineContext, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
+function takeLook(ctx: EngineContext, machine: MachineRow, holds: ProviderHold[], held: Set<string>, overdueOnly = false): JobRow | null {
   const { db } = ctx;
-  for (const loop of runningProjects(db, machine.id).filter((l) => l.job === 'build')) {
-    if (openLookJobs(db, loop.project_id) > 0) continue;
-    if (noEngineer(ctx, loop, machine, held, 'look')) continue;
-    for (const person of dueLookers(db, loop.project_id, ctx.now())) {
+  const projects = db.prepare('SELECT id FROM projects WHERE machine_id=? ORDER BY key').all(machine.id) as { id: string }[];
+  for (const { id } of projects) {
+    const loops = loopsOf(db, id);
+    const own = projectLoop(loops);
+    const build = own?.job === 'build' ? own : null;
+    const checks = loops.filter((l) => l.job === 'check' && l.state === 'running');
+    if (!checks.length && (overdueOnly || !build)) continue;
+    if (openLookJobs(db, id) > 0) continue;
+    for (const person of dueLookers(db, id, ctx.now())) {
+      if (overdueOnly && !person.check?.overdue) continue;
+      const { check } = person;
+      const loop = check ? checks.find((l) => l.id === check.loop) : build;
+      if (!loop) continue;
+      const full = check ? busyEngineers(db, id, held, 'look') >= machine.engineer_slots : noEngineer(ctx, loop, machine, held, 'look');
+      if (full) continue;
       const provider = providerOfWork(db, person.id, person.role.provider_kind);
       if (providerHold(holds, provider) || paceHold(ctx, loop.id, provider)) continue;
-      const job = startLookJob(ctx, loop.project_id, person, machine.id);
+      const job = startLookJob(ctx, id, person, machine.id);
       if (job) return job;
     }
   }
@@ -622,7 +650,7 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
-      job = takeStart(ctx, ob, machineId) ?? takeRead(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held)
+      job = takeStart(ctx, ob, machineId) ?? takeRead(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held, true) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held)
         ?? startPlainJob(ctx, machineId, (loopId, work) => !!(providerHold(holds, work) ?? paceHold(ctx, loopId, work)));
     }
     // No engineer can start: the stored slots are used up (the owner lowered them) or the runner itself reports none free. The

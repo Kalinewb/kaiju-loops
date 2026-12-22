@@ -1,7 +1,12 @@
-// The people who work on a schedule look around when their time has come (docs/design/screens.md, "People"): auditors, testers
-// and the feature designer of a running loop are given a look job, and the answer becomes tasks or ideas (roles/findings.ts).
+// The people who look around do so when their time has come (docs/design/screens.md, "People"): auditors, testers and the
+// feature designer are given a look job, and the answer becomes tasks or ideas (roles/findings.ts).
 // Like the lead's job (lead-job.ts) it has no task. The static import of roles/findings.ts also makes Undo of what they added
 // known from the moment the server starts.
+//
+// The people of a checking loop (job 'check') have no schedule of their own: the loop's `wakes` and `wakes_arg` say when each
+// of them looks, judged from that person's own last look. Their own `runs` is not asked about when. The rest is as for
+// everyone, with two differences: a daily checking loop looks once a day whether or not anything was merged, and a rule that
+// counts merges stays that rule also when nobody may change code.
 //
 // Nothing here is stored beyond the jobs that already exist, so what to do next is read from them. The wait of a schedule is
 // counted from the person's newest look job, whatever became of it. What they "last looked" at is their newest job that
@@ -13,6 +18,7 @@ import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { Runs } from '../../shared/presets.ts';
 import type { Effort, LookPayload, RoleInfo, RoleJobResult, Tier } from '../../shared/runner-api.ts';
 import { scheduleDue } from '../../shared/schedule.ts';
+import type { ScheduleFacts } from '../../shared/schedule.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
@@ -34,6 +40,8 @@ const ASK_AGAIN_MS = 24 * 60 * 60_000;
 const RETRY_MS = 30 * 60_000;
 /** The same wait after ENV_FAILED_CAP such runs in a row. */
 const CAPPED_RETRY_MS = 24 * 60 * 60_000;
+/** A person of a checking loop who has been due for longer than this goes before a new build (claim.ts). */
+export const LOOK_OVERDUE_MS = 12 * 60 * 60_000;
 /** The most changed paths a job names, the newest merge first. */
 const MAX_FILES = 500;
 /** A look job belongs to no task, so it has no task's priority. */
@@ -51,11 +59,30 @@ export function openLookJobs(db: DatabaseSync, projectId: string): number {
   return openJobs(db, projectId, LOOK_JOBS);
 }
 
-/** A person who may be due, with what they work with. */
-export interface Looker { id: string; role: RoleInfo }
+/** The open look jobs of people of a checking loop. Such a look takes a slot of the machine, but no engineer of another loop. */
+export function openCheckLooks(db: DatabaseSync, projectId: string): number {
+  return openJobs(db, projectId, `${LOOK_JOBS} AND json_extract(payload,'$.person_id') IN (SELECT p.id FROM people p JOIN loops l ON l.id = p.loop_id WHERE l.job='check')`);
+}
+
+/** A person who is due, with what they work with. `check` names their checking loop; null for everyone else. */
+export interface Looker { id: string; role: RoleInfo; check: { loop: string; overdue: boolean } | null }
 
 interface PersonRow {
   id: string; runs: Runs; runs_arg: number | null; model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null;
+  check_loop: string | null; wakes: Runs | null; wakes_arg: number | null; started_at: number | null;
+}
+
+/** What a person is judged by: their own schedule, or their checking loop's rule. */
+type Scheduled = Pick<PersonRow, 'id' | 'runs' | 'runs_arg'>;
+
+/**
+ * scheduleFacts as they were at `at`: what was merged later did not count yet. The queue and the ideas are as they are now,
+ * since their past is not kept.
+ */
+function factsAt(db: DatabaseSync, projectId: string, at: number, lastRunAt: number | null): ScheduleFacts {
+  const facts = scheduleFacts(db, projectId, at, lastRunAt);
+  const later = scheduleFacts(db, projectId, at, at);
+  return { ...facts, mergesSince: facts.mergesSince - later.mergesSince, changesSince: facts.changesSince - later.changesSince };
 }
 
 /** One person's newest look job that fits `where`. `found` is how many tasks or ideas its answer made. */
@@ -81,16 +108,17 @@ function failedRunAfterRun(db: DatabaseSync, projectId: string, personId: string
  * The newest run ended without an answer, so nobody looked at what it was made for. Is the schedule still due, counted from
  * the last answer (from the beginning when there is none), and has the wait after the newest run passed?
  */
-function askAfterNoAnswer(db: DatabaseSync, projectId: string, p: PersonRow, now: number): boolean {
+function askAfterNoAnswer(db: DatabaseSync, projectId: string, p: Scheduled, now: number): boolean {
   const last = lastLook(db, projectId, p.id);
   if (!last || last.open || last.answered) return false;
   if (now - last.created_at < (failedRunAfterRun(db, projectId, p.id) ? CAPPED_RETRY_MS : RETRY_MS)) return false;
   const looked = lastLook(db, projectId, p.id, ANSWERED);
-  return scheduleDue(p, scheduleFacts(db, projectId, now, looked?.created_at ?? null));
+  return scheduleDue(p, factsAt(db, projectId, now, looked?.created_at ?? null));
 }
 
-const mergedSince = (db: DatabaseSync, projectId: string, at: number): boolean =>
-  db.prepare('SELECT 1 FROM tasks WHERE project_id=? AND merged_at > ? LIMIT 1').get(projectId, at) !== undefined;
+/** Was something merged after `after`, and by `now`? */
+const mergedSince = (db: DatabaseSync, projectId: string, after: number, now: number): boolean =>
+  db.prepare('SELECT 1 FROM tasks WHERE project_id=? AND merged_at > ? AND merged_at <= ? LIMIT 1').get(projectId, after, now) !== undefined;
 
 /**
  * Is it this person's time? `codes` says whether anyone working in the project may change code. When nobody may, the loop
@@ -98,41 +126,67 @@ const mergedSince = (db: DatabaseSync, projectId: string, at: number): boolean =
  * something merged since the person last looked. After an answer that made nothing, they are left alone until something is
  * merged or a day has passed. When somebody may code, a person who runs on a change or after some merges, and is not due
  * since their newest run, is judged once more from their last answer if that run brought none (askAfterNoAnswer).
+ *
+ * With `ofCheckLoop`, `p` carries the loop's rule and `codes` is true: the rule is taken as it is, and a daily one does not
+ * wait for a merge.
  */
-function isDue(db: DatabaseSync, projectId: string, p: PersonRow, codes: boolean, now: number): boolean {
+function isDue(db: DatabaseSync, projectId: string, p: Scheduled, codes: boolean, now: number, ofCheckLoop = false): boolean {
   const last = lastLook(db, projectId, p.id);
   const onMerges = p.runs === 'every_change' || p.runs === 'every_n_merges';
   const runs: Runs = !codes && onMerges ? 'daily' : p.runs;
-  if (!scheduleDue({ runs, runs_arg: p.runs_arg }, scheduleFacts(db, projectId, now, last?.created_at ?? null))) {
+  if (!scheduleDue({ runs, runs_arg: p.runs_arg }, factsAt(db, projectId, now, last?.created_at ?? null))) {
     return codes && onMerges && askAfterNoAnswer(db, projectId, p, now);
   }
   if (!last) return true;
   const madeNothing = last.answered === 1 && !(typeof last.found === 'number' && last.found > 0);
-  if (madeNothing && now - last.created_at < ASK_AGAIN_MS && !mergedSince(db, projectId, last.created_at)) return false;
-  if (codes && p.runs === 'daily') {
+  if (madeNothing && now - last.created_at < ASK_AGAIN_MS && !mergedSince(db, projectId, last.created_at, now)) return false;
+  if (codes && !ofCheckLoop && p.runs === 'daily') {
     const looked = lastLook(db, projectId, p.id, ANSWERED);
-    if (looked && !mergedSince(db, projectId, looked.created_at)) return false;
+    if (looked && !mergedSince(db, projectId, looked.created_at, now)) return false;
   }
   return true;
 }
 
 /**
+ * Has a person of a checking loop, who is due now, been due for more than LOOK_OVERDUE_MS? Then they were due that long ago
+ * already, the loop was running since before that, and they have not looked since. So it is true once per wake: a look ends it.
+ */
+function overdue(db: DatabaseSync, projectId: string, p: Scheduled, startedAt: number | null, now: number): boolean {
+  const then = now - LOOK_OVERDUE_MS - 1;
+  if (startedAt !== null && startedAt > then) return false;
+  const last = lastLook(db, projectId, p.id);
+  return !(last && last.created_at > then) && isDue(db, projectId, p, true, then, true);
+}
+
+/**
  * The people of a project who are due to look around, the one who has waited longest first. Working people only, who may read
- * or add tasks; never the engineers, the reviewer, the lead or the product manager, and nobody of a sample project.
+ * or add tasks; never the engineers, the reviewer, the lead or the product manager, and nobody of a sample project. A person
+ * of a checking loop is due by that loop's rule, and only while it runs; everyone else by their own schedule, whatever
+ * their loop: the caller says whether the Build loop runs.
  */
 export function dueLookers(db: DatabaseSync, projectId: string, now: number): Looker[] {
   if (readSampleMarker(db)?.projects.includes(projectId)) return [];
-  const people = db.prepare(`SELECT p.id, p.runs, p.runs_arg, p.model_id, p.model_tier, p.effort, v.kind, v.models
-    FROM people p LEFT JOIN providers v ON v.id = p.provider_id
+  const people = db.prepare(`SELECT p.id, p.runs, p.runs_arg, p.model_id, p.model_tier, p.effort, v.kind, v.models,
+      l.id AS check_loop, l.wakes, l.wakes_arg, l.started_at
+    FROM people p LEFT JOIN providers v ON v.id = p.provider_id LEFT JOIN loops l ON l.id = p.loop_id AND l.job='check'
     WHERE p.project_id=? AND p.working=1 AND p.may IN ('read','tasks') AND p.template NOT IN (${NOT_SCHEDULED.map(() => '?').join(',')})
+      AND (l.id IS NULL OR l.state='running')
     ORDER BY (SELECT max(created_at) FROM jobs WHERE project_id=p.project_id AND ${LOOK_JOBS} AND json_extract(payload,'$.person_id')=p.id), p.sort, p.id`)
     .all(projectId, ...NOT_SCHEDULED) as unknown as PersonRow[];
   if (!people.length) return [];
   const codes = db.prepare("SELECT 1 FROM people WHERE project_id=? AND working=1 AND may='code' LIMIT 1").get(projectId) !== undefined;
-  return people.filter((p) => isDue(db, projectId, p, codes, now)).map((p) => ({
-    id: p.id,
-    role: { provider_kind: p.kind, model: p.model_id ?? modelFor(p.kind, p.models, p.model_tier) ?? null, tier: p.model_tier, effort: p.effort },
-  }));
+  return people.flatMap((p): Looker[] => {
+    let check: Looker['check'] = null;
+    if (p.check_loop === null) {
+      if (!isDue(db, projectId, p, codes, now)) return [];
+    } else {
+      const rule: Scheduled = { id: p.id, runs: p.wakes!, runs_arg: p.wakes_arg };
+      if (!isDue(db, projectId, rule, true, now, true)) return [];
+      check = { loop: p.check_loop, overdue: overdue(db, projectId, rule, p.started_at, now) };
+    }
+    const role: RoleInfo = { provider_kind: p.kind, model: p.model_id ?? modelFor(p.kind, p.models, p.model_tier) ?? null, tier: p.model_tier, effort: p.effort };
+    return [{ id: p.id, role, check }];
+  });
 }
 
 /** The paths of what was merged after `since`, the newest merge first. None for a person who never looked: there is no "since". */
