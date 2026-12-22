@@ -8,6 +8,7 @@ import type { InsightsAnswer } from '../../../../shared/insights.ts';
 import { insightsFinding } from '../../../../shared/insights-finding.ts';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
+import { useAsleep } from '../../lib/insights-asleep.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
 import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
@@ -39,7 +40,7 @@ export function headingLine(a: InsightsAnswer, tz: string): string {
 
 export function InsightsScreen() {
   const [range, setRange] = useState<{ key: RangeKey; since: number }>(() => ({ key: 'week', since: startOf('week') }));
-  const [asleep, setAsleep] = useState(false);
+  const [asleep, setAsleep] = useAsleep();
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   // The project chosen in the top bar; 'all' adds nothing to the question.
   const [scope] = useScope();
@@ -65,7 +66,7 @@ export function InsightsScreen() {
             className={range.key === r.key ? 'underline decoration-2 underline-offset-8' : ''}
             onClick={() => setRange({ key: r.key, since: startOf(r.key) })}>{r.label}</Button>
         ))}
-        <Button variant="plain" aria-pressed={asleep} onClick={() => setAsleep((v) => !v)}
+        <Button variant="plain" aria-pressed={asleep} onClick={() => setAsleep(!asleep)}
           className={asleep ? 'underline decoration-2 underline-offset-8' : ''}>Count the hours a machine slept</Button>
       </div>
       {error && <LoadState error={error} onRetry={reload} />}
