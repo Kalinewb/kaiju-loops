@@ -14,6 +14,7 @@ import type { EngineContext } from '../engine/context.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
+import { projectOf } from './project-of.ts';
 import { words } from '../../shared/words.ts';
 
 export const IDEA_MAX = 4000;
@@ -100,11 +101,9 @@ interface Project { id: string; key: string }
 /** The project an idea names, by id or key. Nothing means no particular project. */
 function projectNamed(db: DatabaseSync, named: unknown): Project | null {
   if (named === undefined || named === null) return null;
-  const row = typeof named === 'string'
-    ? db.prepare('SELECT id, key FROM projects WHERE id=? OR key=? ORDER BY id=? DESC').get(named, named, named) as Project | undefined
-    : undefined;
-  if (!row) throw refusal(400, 'feedback_project_gone');
-  return row;
+  if (typeof named !== 'string') throw refusal(400, 'feedback_project_gone');
+  const id = projectOf(db, named, 'feedback_project_gone', 400);
+  return db.prepare('SELECT id, key FROM projects WHERE id=?').get(id) as unknown as Project;
 }
 
 interface Task { id: string; project_id: string; key: string; title: string }
