@@ -1,7 +1,6 @@
 // The test queue of one machine: the order queued checks jobs run in, where each one stands, and how long it may wait
 // (docs/ARCHITECTURE.md section 5). The queue itself is read only; the one write is refreshTestWaits, which rewords a wait.
 import type { DatabaseSync } from 'node:sqlite';
-import type { Words } from '../../shared/api.ts';
 import { words } from '../../shared/words.ts';
 
 export interface QueuedCheck {
@@ -25,7 +24,6 @@ export interface QueueEntry {
   minutes: number | null;
   /** How many earlier test runs of the project the estimate rests on: how far to trust it. */
   samples: number;
-  cause: Words & { code: 'waiting_tests' };
 }
 
 /** Critical and repair first, then oldest first. The id settles a tie, as it does when a job is leased. */
@@ -47,20 +45,6 @@ export function median(values: readonly number[]): number | null {
 export function estimateMinutes(ahead: number, medianMs: number | null, slots: number): number | null {
   if (medianMs === null || slots < 1 || ahead < slots) return null;
   return Math.max(1, Math.round((ahead * medianMs) / slots / 60_000));
-}
-
-export interface CauseDetail { medianMs?: number | null; samples?: number; slots?: number }
-
-/** Why a test run has not started, in both wordings. Without an estimate, no minutes are named. */
-export function queueCause(ahead: number, minutes: number | null, d: CauseDetail = {}): QueueEntry['cause'] {
-  const parts = [ahead > 0 ? `${ahead} ahead` : 'next in line'];
-  if (minutes !== null) parts.push(`about ${minutes} min`);
-  const plain = ['Waiting for the tests', ...parts].join(' · ');
-  const basis: string[] = [];
-  if (d.slots !== undefined) basis.push(`test slots ${d.slots}`);
-  if (d.medianMs === null) basis.push('no earlier check runs');
-  else if (d.medianMs !== undefined) basis.push(`median ${Math.round(d.medianMs / 1000)} s over ${d.samples ?? 0} run(s)`);
-  return { code: 'waiting_tests', plain, tech: `waiting for the tests · ${parts.join(' · ')}${basis.length ? ` (${basis.join(', ')})` : ''}` };
 }
 
 /**
@@ -100,7 +84,7 @@ export function testQueue(db: DatabaseSync, machineId: string): QueueEntry[] {
     const ahead = running + i;
     const h = historyOf(job.projectId);
     const minutes = estimateMinutes(ahead, h.medianMs, slots);
-    return { jobId: job.id, taskId: job.taskId, projectId: job.projectId, position: i + 1, ahead, minutes, samples: h.samples, cause: queueCause(ahead, minutes, { ...h, slots }) };
+    return { jobId: job.id, taskId: job.taskId, projectId: job.projectId, position: i + 1, ahead, minutes, samples: h.samples };
   });
 }
 

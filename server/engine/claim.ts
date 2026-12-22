@@ -28,6 +28,7 @@ import { leadDue, startLeadJob } from './lead-job.ts';
 import { editsKey } from './machines.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
 import { nextTriageTask, openTriageJobs, personOfTemplate, pmPerson, startTriageJob } from './triage.ts';
+import { queuedChecks } from './queue.ts';
 import { storedList } from './stored-list.ts';
 
 interface MachineRow { id: string; engineer_slots: number; test_slots: number }
@@ -315,9 +316,6 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
   return null;
 }
 
-const queuedChecks = (db: DatabaseSync, machineId: string): boolean =>
-  db.prepare("SELECT 1 FROM jobs WHERE state='queued' AND machine_id=? AND kind='checks'").get(machineId) !== undefined;
-
 /** What a runner gets when it asks. One job at a time, already leased to it. */
 export function claimWork(ctx: EngineContext, machineId: string, req: ClaimRequest): ClaimedJob | null {
   return inTransaction(ctx, (ob) => {
@@ -331,7 +329,7 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     if (!job && testFree) {
       job = takeQueued(ctx, ob, machineId, ['checks']);
       // The whole suite on the main line waits for the tests of tasks: it is offered only when no checks job is queued.
-      if (!job && !queuedChecks(ctx.db, machineId)) job = takeBisect(ctx, ob, machine) ?? takeBatch(ctx, ob, machine) ?? takeDeploy(ctx, ob, machine);
+      if (!job && queuedChecks(ctx.db, machineId).length === 0) job = takeBisect(ctx, ob, machine) ?? takeBatch(ctx, ob, machine) ?? takeDeploy(ctx, ob, machine);
     }
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());

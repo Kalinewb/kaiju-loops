@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { createJob } from '../server/engine/jobs.ts';
-import { checkDurations, estimateMinutes, median, orderQueue, queueCause, testQueue } from '../server/engine/queue.ts';
+import { checkDurations, estimateMinutes, median, orderQueue, testQueue } from '../server/engine/queue.ts';
 import { setup } from './helpers/server.ts';
 import { T0, addTask, joinMachine, seedProject } from './helpers/engine.ts';
 
@@ -57,17 +57,6 @@ test('the estimate is the runs ahead times the median, shared between the slots'
   assert.equal(estimateMinutes(3, 4 * MIN, 0), null);
 });
 
-test('the cause has a code and both wordings, and names minutes only when there are some', () => {
-  const c = queueCause(3, 12, { medianMs: 4 * MIN, samples: 7, slots: 1 });
-  assert.equal(c.code, 'waiting_tests');
-  assert.equal(c.plain, 'Waiting for the tests · 3 ahead · about 12 min');
-  assert.equal(c.tech, 'waiting for the tests · 3 ahead · about 12 min (test slots 1, median 240 s over 7 run(s))');
-  const none = queueCause(2, null, { medianMs: null, samples: 0, slots: 1 });
-  assert.equal(none.plain, 'Waiting for the tests · 2 ahead');
-  assert.match(none.tech, /no earlier check runs/);
-  assert.equal(queueCause(0, null).plain, 'Waiting for the tests · next in line');
-});
-
 test('the queue gives each waiting job its place, estimate and cause; a running run counts as ahead', (t) => {
   const w = world(); t.after(w.s.close);
   checks(w.db, w.m, T0, { state: 'leased' });
@@ -86,7 +75,6 @@ test('the queue gives each waiting job its place, estimate and cause; a running 
   assert.deepEqual(q.map((e) => e.ahead), [1, 2, 3, 4]);
   assert.deepEqual(q.map((e) => e.minutes), [4, 8, 12, 16]);
   assert.equal(q[2]!.samples, 3);
-  assert.equal(q[2]!.cause.plain, 'Waiting for the tests · 3 ahead · about 12 min');
 });
 
 test('two test slots halve the wait', (t) => {
@@ -101,7 +89,6 @@ test('with no history there is a place and no minutes', (t) => {
   checks(w.db, w.m, T0); checks(w.db, w.m, T0 + 1);
   const q = testQueue(w.db, w.m);
   assert.deepEqual(q.map((e) => [e.position, e.minutes, e.samples]), [[1, null, 0], [2, null, 0]]);
-  assert.equal(q[1]!.cause.plain, 'Waiting for the tests · 1 ahead');
   assert.deepEqual(testQueue(w.db, 'no-such-machine'), []);
 });
 
