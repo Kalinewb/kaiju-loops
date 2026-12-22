@@ -18,6 +18,7 @@ import { useAppearance } from '../../lib/appearance.ts';
 import { useMode } from '../../lib/mode.ts';
 import { api } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
+import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Field } from '../../components/Field.tsx';
@@ -64,7 +65,10 @@ function Answer({ answer }: { answer: AskAnswer }) {
 
 /** The answer to one question, read while it is open on the topics that change it. A failed read shows its reason and touches nothing else. */
 function Panel({ q, since, onClose }: { q: AskQuestion; since: number; onClose: () => void }) {
-  const { data, error, reload } = useResource<AskAnswer>(`/api/ask?q=${q}&since=${since}`, TOPICS);
+  // The top bar's choice goes along, so the answer covers the same projects as the board beside it.
+  const [scope] = useScope();
+  const project = scope === ALL_PROJECTS ? '' : `&project=${encodeURIComponent(scope)}`;
+  const { data, error, reload } = useResource<AskAnswer>(`/api/ask?q=${q}&since=${since}${project}`, TOPICS);
   return (
     <div className="space-y-2">
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
