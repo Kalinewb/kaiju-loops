@@ -23,9 +23,9 @@ export const NAME_MAX = 200;
 
 /** The panel's words after Send (docs/design/screens.md, "Tell the team"). */
 export const SAVED = {
-  good: 'Saved as a lesson: the team keeps doing this.',
-  bad: 'Saved. The product manager turns it into a task or a rule, and tells you which.',
-} as const;
+  good: words('feedback_saved_good').plain,
+  bad: words('feedback_saved_bad').plain,
+};
 
 export const NO_IDEA = words('feedback_no_idea').plain;
 export const IDEA_TOO_LONG = words('feedback_idea_too_long', { max: IDEA_MAX }).plain;

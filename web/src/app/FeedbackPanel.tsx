@@ -11,13 +11,14 @@ import { useMode } from '../lib/mode.ts';
 import { useResource } from '../lib/resource.ts';
 import { offerUndo, undoChange } from '../lib/undo.ts';
 import { useOnce } from '../lib/ui.ts';
+import { words } from '../../../shared/words.ts';
 import { CHOICES_URL, NOT_BUILT } from './IdeaPanel.tsx';
 
 type Verdict = 'good' | 'bad';
 type About = 'last' | 'task' | 'screen';
 const SAVED: Record<Verdict, string> = {
-  good: 'Saved as a lesson: the team keeps doing this.',
-  bad: 'Saved. The product manager turns it into a task or a rule, and tells you which.',
+  good: words('feedback_saved_good').plain,
+  bad: words('feedback_saved_bad').plain,
 };
 /** The server replies with the outcome text; until it says one, the design's own words. */
 const outcome = (reply: unknown, verdict: Verdict) => {
