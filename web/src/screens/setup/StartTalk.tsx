@@ -132,10 +132,10 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   useEffect(() => {
     if (back) ({ idea: ideaBox, question: first, refusal: refusedLine })[back.to].current?.focus();
   }, [back]);
-  // After the effect above, so a line that has the keyboard hands it on before it goes.
+  // After the effect above, so a line that has the keyboard, or holds what has it, hands it on before it goes.
   useEffect(() => {
     if (!refused?.stop || !ARRIVED.includes(state)) return;
-    if (document.activeElement === refusedLine.current) (first.current ?? summaryHeading.current ?? ideaBox.current)?.focus();
+    if (refusedLine.current?.contains(document.activeElement)) (first.current ?? summaryHeading.current ?? ideaBox.current)?.focus();
     setRefused(null);
   }, [refused, state]);
 

@@ -11,6 +11,7 @@ import type { Mounted, Node_ } from './helpers/web-harness.ts';
 
 const { SetupScreen } = await import('../web/src/screens/setup/SetupScreen.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
+const { markStale } = await import('../web/src/lib/resource.ts');
 
 const PLAIN = 'That could not be done right now. Nothing was changed.';
 const TECH = 'start talk refused: the job is leased';
@@ -75,4 +76,20 @@ for (const c of CASES) {
       assert.ok(!find(line(m, c), (n) => n.nodeName === 'BUTTON'));
     });
   }
+}
+
+for (const [mode, show] of [['simple', 'Show technical detail'], ['advanced', 'Show plain wording']] as const) {
+  test(`${mode}: the keyboard on the button of a refused Take it back is handed on when the line goes`, async (t) => {
+    const c = CASES[1];
+    const m = await page(t, c, mode, { error: PLAIN, tech: TECH });
+    const b = byText(line(m, c), 'button', show);
+    await press(b);
+    assert.ok((m.box.ownerDocument as any).activeElement === b, 'the button has the keyboard');
+    m.net.on('GET /api/projects/p2/start-talk', () => talkOf({ state: 'failed', failure: { code: 'x', tech: 'lost', plain: 'No answer.' } }));
+    await act(async () => { markStale('loops'); await new Promise((done) => setTimeout(done, 100)); });
+    await m.settle();
+    assert.equal((m.box.all() as Node_[]).filter((n) => n.attributes.role === 'alert').length, 0);
+    const idea = find(m.box, (n) => n.nodeName === 'TEXTAREA' && n.attributes['aria-describedby'] === 'start-talk-only');
+    assert.ok((m.box.ownerDocument as any).activeElement === idea, 'the idea box has the keyboard');
+  });
 }
