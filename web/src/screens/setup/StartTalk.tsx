@@ -1,5 +1,6 @@
 // "What do you want to build?" on Add a project (PRODUCT.md "Starting a project" and "Dry run"): type an idea, answer a few
-// questions, read a plain summary. Only the question agent runs, and the summary changes no setting. Nothing is read until
+// questions, read a plain summary. Only the question agent runs. The summary changes nothing until "Use this summary" is
+// pressed, which fills in the project and offers Undo (UX: Tesler's Law, nothing known is typed twice). Nothing is read until
 // a draft exists, and a talk left half-way is picked up again (UX: Zeigarnik effect). A wait says what it is (Doherty).
 import { useEffect, useId, useRef, useState } from 'react';
 import { usd } from '../../../../shared/insights.ts';
@@ -8,8 +9,10 @@ import { Field } from '../../components/Field.tsx';
 import { Words } from '../../components/Words.tsx';
 import { ApiError, req } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
-import { useResource } from '../../lib/resource.ts';
+import { markStale, useResource } from '../../lib/resource.ts';
+import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
+import { offerUndo, undoChange } from '../../lib/undo.ts';
 
 /** What GET and POST /api/projects/:id/start-talk answer (server/engine/start-job.ts). */
 interface Talk {
@@ -22,6 +25,8 @@ interface Talk {
   wait?: { tech: string; plain: string };
   cost_usd: number;
 }
+/** What POST /api/projects/:id/start-talk/use answers (server/routes/project-start.ts). */
+interface Used { changeId: string | null; note: { tech: string; plain: string } }
 type Message = { idea: string } | { answers: string[] } | { again: true };
 
 const BOX = 'w-full min-h-target rounded-ui border border-field bg-panel px-3 py-2';
@@ -37,6 +42,45 @@ function Reasoned({ why, onPress, children }: { why: string | null; onPress: () 
   );
 }
 
+/** The server's words for a refusal: the technical ones in Advanced mode, when it gave some. */
+function said(x: unknown, advanced: boolean): string {
+  const tech = x instanceof ApiError ? (x.body as { tech?: string } | undefined)?.tech : undefined;
+  return advanced && tech ? tech : (x as Error).message;
+}
+
+/** Fills the project in from the summary. The refusal line belongs to the caller, so it stays when the talk is read again. */
+function UseSummary({ draftId, advanced, onRefused }: { draftId: string; advanced: boolean; onRefused: (why: string | null) => void }) {
+  const [busy, once] = useOnce();
+  const note = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  // A button that is switched off loses the keyboard, so it gets it back, unless the person has moved on meanwhile.
+  const giveBack = useRef(false);
+  useEffect(() => {
+    if (busy || !giveBack.current) return;
+    giveBack.current = false;
+    const at = document.activeElement;
+    if (!at || at === document.body || at === button.current) button.current?.focus();
+  }, [busy]);
+  const use = () => once(async () => {
+    onRefused(null);
+    try {
+      const done = await req<Used>('POST', `/projects/${encodeURIComponent(draftId)}/start-talk/use`);
+      const text = advanced ? done.note.tech : done.note.plain;
+      const { changeId } = done;
+      if (changeId) offerUndo(text, () => undoChange(changeId));
+      else toast(text);
+      giveBack.current = true;
+      markStale('loops'); // the name and stage below, at once
+    } catch (x) { onRefused(said(x, advanced)); }
+  });
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Button ref={button} disabled={busy} aria-describedby={note} onClick={use}>Use this summary</Button>
+      <span id={note} className="text-sm text-mut">Fills in the name and the stage below, and adds the first steps as goals. Nothing is started.</span>
+    </div>
+  );
+}
+
 export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; ensureDraft: () => Promise<string> }) {
   const url = draftId ? `/api/projects/${encodeURIComponent(draftId)}/start-talk` : null;
   const read = useResource<Talk>(url, ['loops', 'machines']);
@@ -45,6 +89,10 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   const [typed, setTyped] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [refused, setRefused] = useState<string | null>(null);
+  // Why "Use this summary" was refused. A new object each time, so the same words take the keyboard again.
+  const [notUsed, setNotUsed] = useState<{ why: string } | null>(null);
+  const notUsedLine = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (notUsed) notUsedLine.current?.focus(); }, [notUsed]);
   // What the last message was answered with, shown until the talk has been read again.
   const [sent, setSent] = useState<{ id: string; talk: Talk; over: Talk | undefined } | null>(null);
   const latest = useRef(read.data);
@@ -72,6 +120,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
 
   const send = (message: Message) => once(async () => {
     setRefused(null);
+    setNotUsed(null);
     try {
       const id = await ensureDraft();
       const reply = await req<Talk>('POST', `/projects/${encodeURIComponent(id)}/start-talk`, message);
@@ -79,8 +128,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       setSent({ id, talk: reply, over: latest.current });
       if ('answers' in message) setAnswers({});
     } catch (x) {
-      const tech = x instanceof ApiError ? (x.body as { tech?: string } | undefined)?.tech : undefined;
-      setRefused(advanced && tech ? tech : (x as Error).message);
+      setRefused(said(x, advanced));
     }
   });
 
@@ -127,8 +175,10 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
           <p>First steps:</p>
           <ol className="list-decimal pl-6">{talk.summary.first_steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
           <p>Nothing else was started. {talk.cost_usd > 0 ? `Cost: ${usd(talk.cost_usd, true)}.` : 'No cost was reported.'}</p>
+          {draftId && <UseSummary key={draftId} draftId={draftId} advanced={advanced} onRefused={(why) => setNotUsed(why === null ? null : { why })} />}
         </div>
       )}
+      {notUsed && <p ref={notUsedLine} role="alert" tabIndex={-1} className="text-bad">{notUsed.why}</p>}
       {state === 'failed' && talk?.failure && (
         <div className="space-y-2">
           <p role="status"><Words t={talk.failure} /></p>
