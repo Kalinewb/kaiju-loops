@@ -77,6 +77,23 @@ function uniqueKey(db: DatabaseSync, name: string, except: string | null): strin
   }
 }
 
+// ---------- what a task under way is tied to ----------
+
+/** The checks, review and merge of a started task are tied to the machine and the code it was built on. */
+const TIED = ['machine_id', 'repo_url', 'main_branch'] as const;
+
+/**
+ * Refuses a new machine, address or main line while a task of the project has an open attempt (one that waits for the
+ * owner's OK is open too). A value that is already stored is no change. Call in the transaction that writes.
+ */
+function refuseMoveUnderWork(db: DatabaseSync, id: string, next: Record<string, unknown>): void {
+  const stored = find(db, id);
+  if (!TIED.some((k) => k in next && next[k] !== stored[k])) return;
+  if (db.prepare('SELECT 1 FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE t.project_id=? AND a.ended_at IS NULL').get(id)) {
+    throw refusal(409, 'project_move_busy');
+  }
+}
+
 // ---------- Undo ----------
 // The row holds the project's stored settings, its key and whether its loop exists, so undoing one change never takes
 // back a newer, unrelated one.
@@ -115,6 +132,7 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
   }
   const values = COLUMNS.map((c) => (c === 'owner_only_paths' ? JSON.stringify(row[c]) : row[c]) as SQLInputValue);
   if (db.prepare('SELECT 1 FROM projects WHERE id=?').get(id)) {
+    refuseMoveUnderWork(db, id, row);
     db.prepare(`UPDATE projects SET ${COLUMNS.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
   } else {
     db.prepare(`INSERT INTO projects (id, ${COLUMNS.join(', ')}, created_at) VALUES (?,${COLUMNS.map(() => '?').join(',')},?)`).run(id, ...values, Date.now());
@@ -184,6 +202,7 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
     const given = checked(db, await jsonObject(c));
     return change(c, () => {
       const before = readProject(db, id)!;
+      refuseMoveUnderWork(db, id, given);
       apply(db, id, given);
       const after = readProject(db, id)!;
       // Sending what is already stored changes nothing, so it leaves no line to undo.
