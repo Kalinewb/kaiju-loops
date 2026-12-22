@@ -25,20 +25,32 @@ export interface LoopRow {
   machine: string | null; state: LoopState | null; engineers_max: number | null;
   code: string | null; tech: string | null; plain: string | null;
   goal?: string | null; preset?: string | null; started_at?: number | null;
+  /** How many engineers the project's machine takes at once; null or absent when there is no machine to limit them. */
+  engineer_slots?: number | null;
 }
 
-const SELECT = `SELECT p.id, p.name, p.stage, p.setup_state, p.machine_id, m.name AS machine, l.state, l.engineers_max,
+const SELECT = `SELECT p.id, p.name, p.stage, p.setup_state, p.machine_id, m.name AS machine, m.engineer_slots, l.state, l.engineers_max,
   l.state_reason_code AS code, l.state_reason_tech AS tech, l.state_reason_plain AS plain,
   l.goal AS goal, l.started_at AS started_at, pr.name AS preset
   FROM projects p LEFT JOIN loops l ON l.project_id=p.id LEFT JOIN presets pr ON pr.id=l.preset_id LEFT JOIN machines m ON m.id=p.machine_id`;
 
+type Capacity = Pick<LoopRow, 'engineers_max' | 'engineer_slots'>;
+
+/** How many engineers may work: the loop's own count, or the machine's slots when they are fewer (`slots` is then set). */
+function capacity(r: Capacity): { max: number | undefined; slots: number | undefined } {
+  const own = r.engineers_max ?? undefined;
+  const slots = r.engineer_slots ?? undefined;
+  return own !== undefined && slots !== undefined && slots < own ? { max: slots, slots } : { max: own, slots: undefined };
+}
+
 /** What a loop says about itself. Shared with Now and Ask, so a task's card and the answer give the same reason for a loop that is not running. */
-export function reasonOf(r: Pick<LoopRow, 'setup_state' | 'engineers_max' | 'code' | 'tech' | 'plain'>, state: LoopState) {
+export function reasonOf(r: Capacity & Pick<LoopRow, 'setup_state' | 'code' | 'tech' | 'plain'>, state: LoopState) {
   // Setup finished, loop never started: it is ready, whatever the stored reason says.
   if (state === 'setting_up' && r.setup_state === 'ready') return words('loop_stopped_ready');
+  // Always worded afresh: the machine's slots may have changed since Start, and older stored texts counted them as at work.
+  if (state === 'running') return words('loop_running', capacity(r));
   if (r.code && r.tech && r.plain) return { code: r.code, tech: r.tech, plain: r.plain };
   if (r.code) return words(r.code, { engineers: r.engineers_max ?? undefined });
-  if (state === 'running') return words('loop_running', { engineers: r.engineers_max ?? undefined });
   if (state === 'stopping') return words('loop_stopping');
   if (state === 'stopped') return words('loop_stopped_ready');
   return words('loop_setting_up');
@@ -49,7 +61,7 @@ const GOALS = SETUP.loop.fields.find((f) => f.key === 'goal')?.options ?? [];
 function entry(r: LoopRow, ctx: Pick<EngineContext, 'now'>): LoopEntry {
   const state = r.state ?? 'setting_up';
   const goal = r.goal ? GOALS.find((o) => o.value === r.goal)?.label : undefined;
-  const max = r.engineers_max ?? 0;
+  const max = capacity(r).max ?? 0;
   const decision = state === 'running' ? loopRamp(ctx, { engineers_max: max, goal: r.goal ?? '', started_at: r.started_at ?? null }) : null;
   const p = decision?.reason.params;
   const ramp = decision && decision.reason.code === 'ramp_growing' && decision.nextAt !== undefined && p
@@ -114,7 +126,8 @@ export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       if (before.state === ask || (ask === 'stopped' && before.state === 'setting_up')) return null;
       // Stopping a running loop that still has started tasks only stops it taking more; stopping a stopping one ends it now.
       const to = ask === 'stopped' && before.state === 'running' && hasStartedTask(db, id) ? 'stopping' : ask;
-      const w = to === 'running' ? words('loop_running', { engineers: p.engineers_max ?? undefined })
+      // Read again: the row inserted above may be the first to say how many engineers the loop has.
+      const w = to === 'running' ? words('loop_running', capacity(find(id)))
         : to === 'stopping' ? words('loop_stopping') : words('loop_stopped_owner');
       // Only a real move to 'running' (a Start that changed something) writes the start time; Stop leaves it as it was.
       db.prepare(`UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template'${to === 'running' ? ', started_at=?' : ''} WHERE project_id=?`)

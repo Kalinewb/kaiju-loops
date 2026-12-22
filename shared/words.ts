@@ -475,10 +475,25 @@ const T = {
   },
 
   // ---------- why a loop is in its state (loops.state_reason) ----------
-  // tech: engineers.  plain: engineers.
+  // tech: engineers (at work now), or else max (how many may work) and slots (only when the machine is the limit).
+  // plain: the same.
   loop_running: {
-    tech: (p) => `running${count(p.engineers) === undefined ? '' : ` · ${count(p.engineers)} engineers`}`,
-    plain: (p) => `Running${count(p.engineers) === undefined ? '' : `: ${plural(count(p.engineers)!, 'engineer is', 'engineers are')} at work`}.`,
+    tech: (p) => {
+      const engineers = count(p.engineers);
+      if (engineers !== undefined) return `running · ${engineers} engineers`;
+      const max = count(p.max);
+      const limit = count(p.slots) === undefined ? '' : " · the machine's engineer slots are the limit";
+      return `running${max === undefined ? '' : ` · up to ${plural(max, 'engineer', 'engineers')}`}${limit}`;
+    },
+    plain: (p) => {
+      const engineers = count(p.engineers);
+      if (engineers !== undefined) return `Running: ${plural(engineers, 'engineer is', 'engineers are')} at work.`;
+      const max = count(p.max); const slots = count(p.slots);
+      if (slots === 0) return 'Running, but its machine is set to take no engineers.';
+      if (max === undefined) return 'Running.';
+      if (max === 0) return 'Running, but this loop has no engineers.';
+      return `Running with up to ${plural(max, 'engineer', 'engineers')}${slots === undefined ? '' : ', the most its machine takes at once'}.`;
+    },
   },
   loop_stopping: {
     tech: () => 'stopping · finishing started tasks',

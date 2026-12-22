@@ -27,6 +27,7 @@ async function start(t: TestContext) {
     return await res.json() as any;
   };
   const machine = joinMachine(db).machine_id;
+  db.prepare('UPDATE machines SET engineer_slots=4 WHERE id=?').run(machine);
   /** A project whose loop is in `state`, started `ago` minutes before now, with 4 engineers on `goal`. */
   const loop = async (name: string, o: { state: string; ago: number | null; goal?: string }) => {
     const made = await call('POST', '/api/projects', { name, repo_url: 'https://github.com/example/x.git', machine_id: machine });

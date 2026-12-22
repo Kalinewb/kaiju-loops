@@ -71,12 +71,13 @@ test('start sets running with its reason, one undo line and the loops topic; Und
   const s = await start(t);
   const id = await s.project('Ready');
   s.db.prepare('UPDATE loops SET engineers_max=3 WHERE project_id=?').run(id);
+  s.db.prepare('UPDATE machines SET engineer_slots=3 WHERE id=?').run(s.machine);
   const before = s.lines(); s.seen.length = 0;
   const r = await s.call('POST', `/api/loops/${id}/start`);
   assert.equal(r.status, 200);
   assert.equal(r.json.state, 'running');
   assert.equal(r.json.reason.code, 'loop_running');
-  assert.match(r.json.reason.plain, /3 engineers are at work/);
+  assert.match(r.json.reason.plain, /Running with up to 3 engineers\./);
   assert.equal(s.state(id).state, 'running');
   assert.equal(s.lines(), before + 1);
   assert.ok(r.headers.get('x-change-id'));
