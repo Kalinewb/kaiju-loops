@@ -39,7 +39,7 @@ import { reviewRoleNow } from './payload.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
 import { nextTriageTask, openTriageJobs, personOfTemplate, pmPerson, startTriageJob } from './triage.ts';
 import { queuedChecks } from './queue.ts';
-import { START_JOBS, moveStartJob } from './start-job.ts';
+import { START_JOBS, START_SETTING_UP, moveStartJob } from './start-job.ts';
 import { storedList } from './stored-list.ts';
 import { systemEvent } from './system-event.ts';
 
@@ -204,10 +204,12 @@ function takeQueued(ctx: EngineContext, ob: Outbox, machineId: string, kinds: Jo
 
 /**
  * The oldest queued round of the start talk for this machine, else one that moves here because its own machine has gone away.
- * The owner is waiting for it and no loop is running for it, so it waits for nothing but a free engineer slot.
+ * The owner is waiting for it and no loop is running for it, so it waits for nothing but a free engineer slot. A round of a
+ * project whose setup is finished is not handed out: nobody reads its answer, so nothing is spent on it. The job stays
+ * queued, and Undo of the finish makes it handed out again.
  */
 function takeStart(ctx: EngineContext, ob: Outbox, machineId: string): JobRow | null {
-  const next = ctx.db.prepare(`SELECT id FROM jobs WHERE state='queued' AND machine_id=? AND ${START_JOBS} ORDER BY created_at, rowid LIMIT 1`).get(machineId) as { id: string } | undefined;
+  const next = ctx.db.prepare(`SELECT id FROM jobs WHERE state='queued' AND machine_id=? AND ${START_JOBS} AND ${START_SETTING_UP} ORDER BY created_at, rowid LIMIT 1`).get(machineId) as { id: string } | undefined;
   const id = next?.id ?? moveStartJob(ctx, machineId);
   if (!id) return null;
   leaseJob(ctx.db, id, ctx.now(), ctx.leaseMs);

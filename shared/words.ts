@@ -940,7 +940,7 @@ const T = {
   start_talk_idea_empty: { tech: () => 'start talk refused: idea is empty after trimming', plain: () => 'Say what you want to build first. Nothing was changed.' },
   start_talk_idea_long: {
     tech: (p) => `start talk refused: idea is longer than ${count(p.max) ?? 'the allowed'} characters`,
-    plain: (p) => `Your idea is too long. ${count(p.max) === undefined ? 'Make it shorter.' : `Use at most ${count(p.max)} characters.`} Nothing was changed.`,
+    plain: (p) => `Your idea is too long. ${count(p.max) === undefined ? 'Make it shorter.' : `Use at most ${count(p.max)} characters.`} Nothing was asked, and nothing was spent.`,
   },
   start_talk_answer_count: { tech: () => 'start talk refused: the number of answers is not the number of open questions', plain: () => 'Send one answer for each question. Nothing was changed.' },
   start_talk_answer_empty: { tech: () => 'start talk refused: an answer is empty after trimming', plain: () => 'Answer every question before you send. Nothing was changed.' },
@@ -948,8 +948,8 @@ const T = {
     tech: (p) => `start talk refused: an answer is longer than ${count(p.max) ?? 'the allowed'} characters`,
     plain: (p) => `One of your answers is too long. ${count(p.max) === undefined ? 'Make it shorter.' : `Use at most ${count(p.max)} characters.`} Nothing was changed.`,
   },
-  start_talk_no_machine: { tech: () => 'start talk refused: no machine is ready or running', plain: () => 'No computer is connected right now, so your idea cannot be answered. Connect one or wake it, then send this again. Nothing was changed.' },
-  start_talk_no_provider: { tech: () => 'start talk refused: the machine has no usable AI provider', plain: () => 'No AI provider is ready on your computer. Set one up, then send this again. Nothing was changed.' },
+  start_talk_no_machine: { tech: () => 'start talk refused: no machine is ready or running', plain: () => 'No computer is connected right now, so your idea cannot be answered. Connect one or wake it, then send this again. Nothing was asked, and nothing was spent.' },
+  start_talk_no_provider: { tech: () => 'start talk refused: the machine has no usable AI provider', plain: () => 'No AI provider is ready on your computer. Set one up, then send this again. Nothing was asked, and nothing was spent.' },
   // ---------- using the summary of the start talk (server/routes/project-start.ts) ----------
   // tech: goals, added, kept.  plain: goals (how many first steps are on Plan), kept (the owner's own name stays).
   start_talk_no_summary: { tech: () => 'start talk use refused: the talk has no summary', plain: () => 'There is no summary to use yet. Nothing was changed.' },

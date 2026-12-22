@@ -24,6 +24,8 @@ export const START_MAX_USD = 0.5;
 
 /** The jobs of the start talk. */
 export const START_JOBS = "kind='role' AND json_extract(payload,'$.role_name')='start'";
+/** A queued round is handed out, or moved, only while its project is still being set up. */
+export const START_SETTING_UP = "project_id IN (SELECT id FROM projects WHERE setup_state='setting_up')";
 
 export type StartTalkInput = StartPayload['talk'];
 /** The round is kept with the job, because in the last one only a summary is taken. */
@@ -173,11 +175,11 @@ export function makeStartJob(ctx: EngineContext, ob: Outbox, projectId: string, 
 /**
  * The oldest queued round whose machine is neither ready nor running moves to the machine that is asking, when that one is
  * real and has a provider which can answer. It takes that provider and its model; the prompt, the talk and the round stay.
- * Gives the job's id. Call inside a transaction.
+ * A round of a project whose setup is finished does not move. Gives the job's id. Call inside a transaction.
  */
 export function moveStartJob(ctx: EngineContext, machineId: string): string | undefined {
   if (sampleMachines(ctx.db)(machineId)) return undefined;
-  const job = ctx.db.prepare(`SELECT id, payload FROM jobs WHERE state='queued' AND ${START_JOBS}
+  const job = ctx.db.prepare(`SELECT id, payload FROM jobs WHERE state='queued' AND ${START_JOBS} AND ${START_SETTING_UP}
     AND machine_id IN (SELECT id FROM machines WHERE state NOT IN ('ready','running')) ORDER BY created_at, rowid LIMIT 1`).get() as Pick<JobRow, 'id' | 'payload'> | undefined;
   const provider = job && providerFor(ctx, machineId);
   if (!job || !provider) return undefined;
