@@ -306,6 +306,15 @@ const T = {
     tech: (p) => `provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}`,
     plain: (p) => `Waiting for the AI plan's usage limit to reset${p.until ? ` at ${text(p.until, '')}` : ''}.`,
   },
+  // Engineers are added gradually (shared/ramp.ts). Params: allowed, max, step (minutes), next (a time the caller formats; optional).
+  ramp_growing: {
+    tech: (p) => `ramp: ${text(p.allowed, '?')}/${text(p.max, '?')} engineers, +1 every ${text(p.step, '?')} min${p.next ? ` (next ${text(p.next, '')})` : ''}`,
+    plain: (p) => `For now ${text(p.allowed, 'some')} of ${text(p.max, 'all')} engineers may work. One more is added every ${text(p.step, '10')} minutes${p.next ? `; the next at ${text(p.next, '')}` : ''}.`,
+  },
+  ramp_full: {
+    tech: (p) => `ramp: full count ${text(p.max, '?')}`,
+    plain: (p) => `All ${text(p.max, '')} engineers may work.`.replace('All  engineers', 'All engineers'),
+  },
   // tech: used, share, next, window ('five_hour' paces by the 5-hour limit; without it, the weekly one).
   // plain: used (percent of the whole limit of that window), share (percent allowed by now), next.
   waiting_pace: {
