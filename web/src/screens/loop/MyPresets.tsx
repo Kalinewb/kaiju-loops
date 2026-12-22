@@ -1,0 +1,126 @@
+// "Your own presets" on the Loop page (design: screens.md "Preset"): save this loop's working team under a name, see
+// the saved ones and remove one. Saving and removing act at once and offer Undo, never a dialog. The keyboard follows
+// what was done. "Import a preset file" is left out: there is no file to import yet.
+import { useEffect, useId, useRef, useState } from 'react';
+import { SETUP, validateChange } from '../../../../shared/setup-schema.ts';
+import { Button } from '../../components/Button.tsx';
+import { Field } from '../../components/Field.tsx';
+import { req } from '../../lib/api.ts';
+import { useResource } from '../../lib/resource.ts';
+import { toast } from '../../lib/toast.ts';
+import { useOnce } from '../../lib/ui.ts';
+import { offerUndo, undoChange } from '../../lib/undo.ts';
+
+// The server publishes `loops` when a preset is saved or removed, and when a loop takes one.
+const TOPICS = ['loops'] as const;
+
+// What server/routes/presets.ts answers.
+interface PresetView { id: string; name: string; line: string; people: string; usedBy: string[] }
+interface PresetChanged { changeId: string; note: { plain: string } }
+
+const [NAME, LINE] = ['name', 'line'].map((key) => SETUP.preset.fields.find((f) => f.key === key)!);
+const INPUT = 'min-h-target w-full rounded-ui border border-field bg-panel px-3';
+
+const told = (done: PresetChanged) => offerUndo(done.note.plain, () => undoChange(done.changeId));
+
+function SaveForm({ project, onClose }: { project: string; onClose: () => void }) {
+  const [name, setName] = useState('');
+  const [line, setLine] = useState('');
+  const [missing, setMissing] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [busy, once] = useOnce();
+  const first = useRef<HTMLInputElement>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { first.current?.focus(); }, []);
+  useEffect(() => { if (refusal) alert.current?.focus(); }, [refusal]);
+
+  const save = () => once(async () => {
+    setRefusal(null);
+    const checked = validateChange('preset', { name, line });
+    if (!checked.ok) { setMissing(Object.values(checked.errors)[0].plain); return; }
+    setMissing(null);
+    const given = checked.change as { name: string; line: string };
+    try {
+      told(await req<PresetChanged>('POST', `/projects/${encodeURIComponent(project)}/presets`,
+        given.line ? given : { name: given.name }));
+      onClose();
+    } catch (x) {
+      setRefusal((x as Error).message);
+    }
+  });
+
+  return (
+    <form noValidate className="box space-y-4 p-4" aria-label="Save this setup as my preset" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <Field label={NAME.label} hint={NAME.help} error={missing}>
+        {(c) => <input {...c} ref={first} type="text" maxLength={NAME.validation.maxLength} className={INPUT} value={name} onChange={(e) => setName(e.target.value)} />}
+      </Field>
+      <Field label={LINE.label} hint={LINE.help}>
+        {(c) => <input {...c} type="text" maxLength={LINE.validation.maxLength} className={INPUT} value={line} onChange={(e) => setLine(e.target.value)} />}
+      </Field>
+      <p className="text-sm text-mut">Keeps who is working in this loop and how many. What you changed on a person, the goal and the pace stay with this loop.</p>
+      {refusal && <p ref={alert} tabIndex={-1} role="alert" className="text-sm text-bad">{refusal}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="filled" disabled={busy} onClick={(e) => { e.preventDefault(); void save(); }}>Save preset</Button>
+        <Button variant="quiet" disabled={busy} onClick={onClose}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
+export function MyPresets({ project }: { project: string }) {
+  const headingId = useId();
+  const saved = useResource<{ presets: PresetView[] }>('/api/presets', TOPICS);
+  const [open, setOpen] = useState(false);
+  const [busy, once] = useOnce();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  // The button is only drawn again after the form has gone, so the keyboard is sent back to it then.
+  const back = useRef(false);
+  useEffect(() => {
+    if (!open && back.current) { back.current = false; opener.current?.focus(); }
+  }, [open]);
+
+  const remove = (id: string) => once(async () => {
+    try {
+      told(await req<PresetChanged>('DELETE', `/presets/${encodeURIComponent(id)}`));
+      heading.current?.focus();
+    } catch (x) {
+      toast((x as Error).message, { tone: 'bad' });
+    }
+  });
+
+  const rows = saved.data?.presets;
+  return (
+    <section aria-labelledby={headingId} className="space-y-3">
+      <h2 id={headingId} ref={heading} tabIndex={-1} className="text-lg">Your own presets</h2>
+      {open
+        ? <SaveForm project={project} onClose={() => { back.current = true; setOpen(false); }} />
+        : <Button ref={opener} className="w-full border-dashed" onClick={() => setOpen(true)}>Save this setup as my preset</Button>}
+      {!rows && !saved.error && <p className="text-mut">Loading your presets</p>}
+      {!rows && saved.error && (
+        <div className="space-y-2">
+          <p>Your presets cannot be read.</p>
+          <Button onClick={saved.reload}>Check again</Button>
+        </div>
+      )}
+      {rows?.length === 0 && <p className="text-mut">None yet.</p>}
+      {rows && rows.length > 0 && (
+        <ul className="space-y-2">
+          {rows.map((p) => (
+            <li key={p.id} className="box flex flex-wrap items-center justify-between gap-3 p-4">
+              <div className="min-w-0 break-words">
+                <h3 className="font-medium">{p.name}</h3>
+                {p.line && <p>{p.line}</p>}
+                {p.people && <p className="text-sm text-mut">People: {p.people}</p>}
+                {p.usedBy.length > 0 && <p className="text-sm text-mut">Used by {p.usedBy.join(', ')}.</p>}
+              </div>
+              {p.usedBy.length === 0 && (
+                <Button variant="danger" disabled={busy} onClick={() => remove(p.id)} aria-label={`Remove preset ${p.name}`}>Remove</Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

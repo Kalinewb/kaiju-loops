@@ -18,6 +18,7 @@ import { Checks } from './Checks.tsx';
 import { Areas } from './Areas.tsx';
 import type { AreaRow } from './Areas.tsx';
 import { LoopSettings } from './LoopSettings.tsx';
+import { MyPresets } from './MyPresets.tsx';
 import { People } from './People.tsx';
 import type { PersonRow } from './People.tsx';
 import { RuleForm } from './RuleForm.tsx';
@@ -126,6 +127,7 @@ export function LoopScreen() {
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
       <SetupViewSwitch />
       <LoopSettings project={project} />
+      <MyPresets key={project} project={project} />
       <StageRisk project={project} />
       {(rules.error || !rows) && <LoadState error={rules.error} onRetry={rules.reload} />}
       {rows && <Rules rows={rows} onMove={move} onRemove={remove} onAdd={() => setForm('new')} onEdit={setForm} />}
