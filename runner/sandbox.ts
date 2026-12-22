@@ -44,6 +44,8 @@ export interface SandboxMachine {
   hidden?: string[];
   /** Absolute paths of more secrets, besides the known ones under the home folder. */
   extraSecrets?: string[];
+  /** Places where this machine's variables have moved secrets to (movedSecrets). One that is or holds the home folder is left alone. */
+  moved?: MovedSecret[];
   /**
    * What is on the disk, by path: where each one leads and whether that is a folder. A secret that is not listed here
    * does not exist, so there is nothing to hide; any other path leads to itself. A stand-in that is not listed is missing,
@@ -53,6 +55,9 @@ export interface SandboxMachine {
 }
 
 export interface Found { at: string; folder: boolean }
+
+/** A secret a variable has moved: where it is now, and the name in HOME_SECRETS it stands for. */
+export interface MovedSecret { path: string; name: string }
 
 /** How to find out whether a sandbox can be started. Everything is optional; tests replace what they need. */
 export interface SandboxCheck {
@@ -129,7 +134,9 @@ function spawnReporting(program: string, bwrapArgs: string[], command: string[],
 /**
  * Where keys and sign-ins are kept, under the home folder. A list of known places, not a promise about every tool:
  * what is not named here stays readable. A hidden file reads as empty, so a name whose tool refuses an empty file needs
- * a stand-in in STAND_INS.
+ * a stand-in in STAND_INS. A new name whose tool has a variable that moves it also needs a line in MOVED_FOLDERS or
+ * MOVED_FILES. CLAUDE_CONFIG_DIR is left out on purpose: the provider needs that folder for its sign-in, and what is
+ * shown of it is the adapter's matter.
  */
 const HOME_SECRETS = [
   '.ssh', '.aws', '.gnupg', '.azure', '.config/gcloud', '.config/gh', '.netrc', '.git-credentials', '.config/git/credentials',
@@ -153,11 +160,45 @@ const STAND_INS: Record<string, string> = Object.fromEntries(Object.entries({
   '.terraform.d/credentials.tfrc.json': 'empty.json',
 }).map(([name, file]) => [name, fileURLToPath(new URL(`./stand-ins/${file}`, import.meta.url))]));
 
+/** Variables that name the folder to use instead of one under the home folder. */
+const MOVED_FOLDERS: [variable: string, folder: string][] = [
+  ['XDG_CONFIG_HOME', '.config'], ['XDG_DATA_HOME', '.local/share'], ['CARGO_HOME', '.cargo'], ['GRADLE_USER_HOME', '.gradle'],
+  ['COMPOSER_HOME', '.composer'], ['DOCKER_CONFIG', '.docker'], ['CODEX_HOME', '.codex'], ['GNUPGHOME', '.gnupg'],
+  ['AZURE_CONFIG_DIR', '.azure'], ['CLOUDSDK_CONFIG', '.config/gcloud'], ['GH_CONFIG_DIR', '.config/gh'],
+  ['PASSWORD_STORE_DIR', '.password-store'],
+];
+
+/** Variables that name one file. KUBECONFIG names a list of them. */
+const MOVED_FILES: [variable: string, name: string][] = [
+  ['AWS_SHARED_CREDENTIALS_FILE', '.aws'], ['AWS_CONFIG_FILE', '.aws'], ['NPM_CONFIG_USERCONFIG', '.npmrc'],
+  ['npm_config_userconfig', '.npmrc'], ['PIP_CONFIG_FILE', '.config/pip'], ['NETRC', '.netrc'], ['PGPASSFILE', '.pgpass'],
+  ['TF_CLI_CONFIG_FILE', '.terraform.d/credentials.tfrc.json'], ['KUBECONFIG', '.kube'],
+];
+
 /** Sockets that control the machine's containers. /var/run is usually a link to /run, and then each counts once. */
 const CONTROL_SOCKETS = ['/run', '/var/run'].flatMap((run) => ['docker.sock', 'containerd', 'podman'].map((name) => `${run}/${name}`));
 
 const isInside = (path: string, folder: string): boolean => folder === '/' || path === folder || path.startsWith(`${folder}/`);
 const normal = (path: string): string => posix.normalize(path).replace(/(?<=.)\/+$/, '');
+
+/** The places these variables have moved secrets to. A value that is not a full path says nothing. Pure: no I/O. */
+export function movedSecrets(env: NodeJS.ProcessEnv, home: string): MovedSecret[] {
+  const moved: MovedSecret[] = [];
+  const add = (path: string, name: string): void => {
+    // Hiding the home folder, or a folder that holds it, would hide everything.
+    if (!isInside(normal(home), normal(path))) moved.push({ path: normal(path), name });
+  };
+  for (const [variable, folder] of MOVED_FOLDERS) {
+    const value = env[variable];
+    if (!value || !posix.isAbsolute(value)) continue;
+    for (const name of HOME_SECRETS) if (isInside(name, folder)) add(posix.join(value, name.slice(folder.length)), name);
+  }
+  for (const [variable, name] of MOVED_FILES) {
+    const value = env[variable] ?? '';
+    for (const path of variable === 'KUBECONFIG' ? value.split(':') : [value]) if (posix.isAbsolute(path)) add(path, name);
+  }
+  return moved;
+}
 
 /** The folder, tidied, or a SandboxError when opening it would undo the sandbox. */
 function checked(path: string, machine: SandboxMachine, writable: boolean): string {
@@ -178,8 +219,8 @@ function checked(path: string, machine: SandboxMachine, writable: boolean): stri
   return folder;
 }
 
-/** Every path a secret may be at. */
-function secretPaths(machine: SandboxMachine): string[] {
+/** Every path a secret may be at, with its name in HOME_SECRETS where it has one. The moved ones come first. */
+function secretPaths(machine: SandboxMachine): { path: string; name?: string; moved?: boolean }[] {
   const extra = (machine.extraSecrets ?? []).map((path) => {
     if (posix.isAbsolute(path)) return normal(path);
     // Refused rather than skipped: a secret that is skipped is a secret the run can read.
@@ -189,7 +230,12 @@ function secretPaths(machine: SandboxMachine): string[] {
       'The AI was not started, because one of the private files on this machine could not be kept from it.',
     );
   });
-  return [...HOME_SECRETS.map((name) => posix.join(normal(machine.home), name)), ...extra];
+  return [
+    ...(machine.moved ?? []).filter(({ path }) => posix.isAbsolute(path)).map(({ path, name }) => ({ path: normal(path), name, moved: true })),
+    // After the moved ones: at a place named twice the last rule holds, and the usual name's stand-in is the one that fits.
+    ...HOME_SECRETS.map((name) => ({ path: posix.join(normal(machine.home), name), name })),
+    ...extra.map((path) => ({ path })),
+  ];
 }
 
 /** The exact arguments for bwrap, without the command. Pure: no I/O. */
@@ -211,12 +257,14 @@ export function bwrapArgv(access: Access, machine: SandboxMachine): string[] {
     hides.set(at, folder ? ['--tmpfs', at] : ['--ro-bind', cover, at]);
   };
   for (const path of machine.hidden ?? []) hide(leadsTo(path), machine.found?.[path]?.folder ?? true);
-  const standIns = new Map(Object.entries(STAND_INS).map(([name, file]) => [posix.join(normal(machine.home), name), file]));
-  for (const path of secretPaths(machine)) {
+  const homes = [normal(machine.home), leadsTo(normal(machine.home))];
+  for (const { path, name, moved } of secretPaths(machine)) {
     const secret = machine.found?.[path];
-    const standIn = standIns.get(path);
+    // A moved place can be a link to the home folder or to a folder that holds it.
+    if (!secret || (moved && homes.some((home) => isInside(home, secret.at)))) continue;
+    const standIn = name ? STAND_INS[name] : undefined;
     // A stand-in that is not on the disk is not used: the secret is covered all the same.
-    if (secret) hide(secret.at, secret.folder, standIn && machine.found?.[standIn]?.folder === false ? standIn : undefined);
+    hide(secret.at, secret.folder, standIn && machine.found?.[standIn]?.folder === false ? standIn : undefined);
   }
 
   // One list, ordered by where each leads: a folder comes before what is inside it, so the inner rule is the one that
@@ -266,6 +314,7 @@ const thisMachine = (): SandboxMachine => ({
   // A socket answers without a network and through a read-only mount, so the system's message bus and the container
   // sockets are hidden. Only where they exist: bwrap cannot make a folder on the read-only system.
   hidden: ['/run/dbus', ...CONTROL_SOCKETS].filter((path) => existsSync(path)),
+  moved: movedSecrets(process.env, homedir()),
 });
 
 /** What is on the disk at each of these paths. Paths with nothing there are left out. */
@@ -384,9 +433,12 @@ function chooseSpawner(access: Access, options: SandboxOptions, found: Probe): S
     };
   }
 
-  const machine: SandboxMachine = { ...thisMachine(), ...options };
+  const own = thisMachine();
+  // The runner's variables are about its own user's home folder, and say nothing about another one.
+  const otherHome = options.home !== undefined && normal(options.home) !== normal(own.home);
+  const machine: SandboxMachine = { ...own, ...options, moved: options.moved ?? (otherHome ? [] : own.moved) };
   const given = [...access.writable, ...(machine.extraWritable ?? []), ...(machine.extraReadonly ?? [])].map(normal);
-  machine.found = { ...look([...secretPaths(machine), ...Object.values(STAND_INS), ...(machine.hidden ?? []), ...given]), ...options.found };
+  machine.found = { ...look([...secretPaths(machine).map(({ path }) => path), normal(machine.home), ...Object.values(STAND_INS), ...(machine.hidden ?? []), ...given]), ...options.found };
   const argv = bwrapArgv(access, machine); // refuses bad folders now, not at the first start
   // That check reads names only, and a link can lead to a folder that must not be opened: check where they lead too.
   bwrapArgv({ ...access, writable: access.writable.map(target) }, {
