@@ -45,7 +45,7 @@ test('two ok machines say 2 machines', async (t) => {
   const [p] = (await get()).json.providers;
   assert.equal(p.machines, 2);
   assert.equal(p.status.plain, 'Connected on 2 machines.');
-  assert.equal(p.how, 'the Codex command on a machine');
+  assert.equal(p.how, 'a program installed on a machine');
 });
 
 test('a failed check is not connected and carries the newest note', async (t) => {
@@ -56,7 +56,7 @@ test('a failed check is not connected and carries the newest note', async (t) =>
   assert.equal(p.machines, 0);
   assert.equal(p.status.plain, 'Not connected: no machine has it ready.');
   assert.deepEqual(p.note, { tech: 'not found', plain: 'The command is not installed.' });
-  assert.equal(p.how, 'the Gemini command on a machine');
+  assert.equal(p.how, 'a program installed on a machine');
 });
 
 test('not connected and never checked: no note', async (t) => {
@@ -64,7 +64,7 @@ test('not connected and never checked: no note', async (t) => {
   provider('a', 'opencode', 'OpenCode');
   const [p] = (await get()).json.providers;
   assert.equal(p.note, null);
-  assert.equal(p.how, 'the OpenCode command on a machine');
+  assert.equal(p.how, 'a program installed on a machine');
 });
 
 test('openai-compat shows its address without any key, or says an address you give', async (t) => {

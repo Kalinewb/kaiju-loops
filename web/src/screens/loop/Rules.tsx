@@ -7,7 +7,7 @@ import { useMode } from '../../lib/mode.ts';
 
 export interface RuleRow { id: string; labelPlain: string; labelTech: string }
 
-export const RULES_FALLBACK = 'Everything else → the next free engineer on Sonnet';
+export const RULES_FALLBACK = 'Everything else → the next free engineer';
 
 export function Rules({ rows, onEdit, onRemove, onAdd, onMove }: {
   rows: RuleRow[];
@@ -19,12 +19,14 @@ export function Rules({ rows, onEdit, onRemove, onAdd, onMove }: {
 }) {
   const heading = useId();
   const advanced = useMode() === 'advanced';
+  // Simple mode names no model.
+  const fallback = advanced ? `${RULES_FALLBACK} on Sonnet` : RULES_FALLBACK;
   return (
     <section aria-labelledby={heading} className="space-y-3">
       <h2 id={heading} className="text-lg">Who gets what</h2>
       <p className="text-mut">Rules the lead follows when it assigns work. First match wins.</p>
       {rows.length === 0
-        ? <p>{RULES_FALLBACK}</p>
+        ? <p>{fallback}</p>
         : (
           <ol className="space-y-2">
             {rows.map((row, i) => (
@@ -41,7 +43,7 @@ export function Rules({ rows, onEdit, onRemove, onAdd, onMove }: {
             ))}
           </ol>
         )}
-      {rows.length > 0 && <p className="text-mut">{RULES_FALLBACK}</p>}
+      {rows.length > 0 && <p className="text-mut">{fallback}</p>}
       {onAdd && <Button onClick={() => onAdd()}>Add a rule</Button>}
     </section>
   );

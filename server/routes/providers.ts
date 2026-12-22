@@ -23,9 +23,9 @@ import { refusal } from '../http/refusal.ts';
 
 const HOW: Record<string, string> = {
   'claude-code': 'your Claude plan',
-  'codex-cli': 'the Codex command on a machine',
-  'gemini-cli': 'the Gemini command on a machine',
-  opencode: 'the OpenCode command on a machine',
+  'codex-cli': 'a program installed on a machine',
+  'gemini-cli': 'a program installed on a machine',
+  opencode: 'a program installed on a machine',
 };
 const NO_ADDRESS = 'an address you give';
 const MAX_KEY_LENGTH = 4096;

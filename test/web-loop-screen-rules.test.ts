@@ -18,7 +18,7 @@ const RULES = [
   { id: 'r3', sort: 3, labelPlain: 'Wording and spacing → Engineer on Haiku', labelTech: 'kind:copy → haiku' },
 ];
 const URL = '/api/projects/p1/rules';
-const FALLBACK = 'Everything else → the next free engineer on Sonnet';
+const FALLBACK = 'Everything else → the next free engineer';
 const recorded = (note: string, changeId: string | null) => ({ changeId, note: { code: 'x', tech: 'x', plain: note } });
 
 async function loop(t: TestContext, rules = RULES) {

@@ -14,7 +14,7 @@ const ROWS = [
   { id: 'r2', labelPlain: 'A task that failed twice → Engineer on Opus', labelTech: 'attempts>=2 → opus' },
   { id: 'r3', labelPlain: 'Wording and spacing → Engineer on Haiku', labelTech: 'tag:copy → haiku' },
 ];
-const FALLBACK = 'Everything else → the next free engineer on Sonnet';
+const FALLBACK = 'Everything else → the next free engineer';
 
 async function rules(t: TestContext, rows = ROWS, mode: Mode = 'simple') {
   const calls: unknown[][] = [];

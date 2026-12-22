@@ -23,14 +23,6 @@ type Mode = (typeof MODES)[number];
 /** A task id, a uuid, a web address, a command, a file path or pattern, or a model name (from engine-sample-talk.test.ts). */
 const BAD = /\b[A-Z]{2}\d?-\d+\b|[0-9a-f]{8}-[0-9a-f]{4}|sample[-_]|https?:|\b\w+\/[\w./-]+|\*\*|\*\.\w|\w\.(ts|md|json)\b|\b(npm|npx|node|git) [a-z]|claude|opus|sonnet|haiku|fable|gpt|gemini/i;
 
-/** Lines the screens show in Simple mode although they should not. Each is left out here and is a task of its own. */
-const KNOWN_WRONG = [
-  // web/src/screens/loop/Rules.tsx (RULES_FALLBACK) names a model, under the rules in both modes.
-  'Everything else → the next free engineer on Sonnet',
-  // server/routes/providers.ts (HOW) describes the made-up "Sample AI" provider by its kind, as a Gemini command.
-  'the Gemini command on a machine',
-];
-
 const els = (box: Node_) => box.all().filter((n) => n.nodeType === 1) as Node_[];
 const tag = (box: Node_, name: string) => els(box).filter((n) => n.nodeName === name);
 const button = (box: Node_, label: string) => find(box, (n) => n.nodeName === 'BUTTON' && n.textContent.trim() === label);
@@ -81,10 +73,9 @@ async function open(t: TestContext, s: ReturnType<typeof setup>, path: string, m
     assert.doesNotMatch(seen, /\bsample_\w+/, `${where}: a word code`);
     if (mode === 'advanced') return;
     // Sensitive-area file patterns and check commands are shown in Advanced mode only, and nothing is typed here, so
-    // Simple mode needs no section left out. Only the lines that are known to be wrong are.
-    const plain = KNOWN_WRONG.reduce((text, line) => text.replaceAll(line, ''), seen);
-    assert.equal(BAD.exec(plain)?.[0], undefined, `${where}: technical text in "${plain.split('\n').find((l) => BAD.test(l))}"`);
-    assert.doesNotMatch(plain, /\b[a-z]+(_[a-z]+)+\b/, `${where}: a word code`);
+    // the whole text in Simple mode is judged.
+    assert.equal(BAD.exec(seen)?.[0], undefined, `${where}: technical text in "${seen.split('\n').find((l) => BAD.test(l))}"`);
+    assert.doesNotMatch(seen, /\b[a-z]+(_[a-z]+)+\b/, `${where}: a word code`);
   };
   return { ...m, check, asked };
 }
