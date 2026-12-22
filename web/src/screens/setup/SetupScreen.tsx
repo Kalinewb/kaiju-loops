@@ -13,6 +13,7 @@ import { useSetupView } from '../../lib/setup-view.ts';
 import { SettingsForm } from '../../setup/SettingsForm.tsx';
 import { Wizard } from '../../setup/Wizard.tsx';
 import { Page } from '../Page.tsx';
+import { ReadProject } from './ReadProject.tsx';
 import { StartStep } from './StartStep.tsx';
 import { StartTalk } from './StartTalk.tsx';
 import { useProjectSetup } from './useProjectSetup.ts';
@@ -59,6 +60,10 @@ export function SetupScreen() {
         <p>No machine has joined yet. Add one on <Link to="/loops" className="inline-flex min-h-target min-w-target items-center justify-center underline">Loops</Link>, then choose it under "Runs on".</p>
       )}
       {!s.waiting && <StartTalk draftId={s.draftId} ensureDraft={s.ensureDraft} />}
+      {/* Only a draft that says where its code is has something to read. */}
+      {!s.waiting && s.draftId && typeof s.values.repo_url === 'string' && s.values.repo_url.trim() !== '' && (
+        <ReadProject key={s.draftId} draftId={s.draftId} stage={s.values.stage} onChange={s.change} />
+      )}
       {s.waiting
         ? <LoadState error={s.loadError} problem={s.loadProblem} onRetry={s.reload} />
         : view === 'guided'
