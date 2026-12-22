@@ -43,6 +43,7 @@ function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; 
         <h2 id={heading} className="text-lg">{loop.name}</h2>
         <p className="text-mut">{STAGE[loop.stage]}{loop.machine ? ` · Runs on ${loop.machine}` : ''}</p>
         {team && <p className="text-mut">{team}</p>}
+        {loop.ramp && <Words t={loop.ramp} />}
         <Words t={loop.reason} />
         {!loop.machine && (
           <div className="space-y-2">

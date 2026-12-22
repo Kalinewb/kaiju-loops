@@ -204,7 +204,7 @@ function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]
 type RampLoop = { engineers_max: number; goal: string; started_at: number | null };
 /** A loop with no stored start (started before schema 8), and the goals 'full' and 'fast', never ramp: they keep their whole count. */
 const fullByRule = (loop: RampLoop): boolean => loop.goal === 'full' || loop.goal === 'fast' || loop.started_at === null;
-const loopRamp = (ctx: EngineContext, loop: RampLoop) =>
+export const loopRamp = (ctx: Pick<EngineContext, 'now'>, loop: RampLoop) =>
   rampEngineers({ max: loop.engineers_max, since: loop.started_at, now: ctx.now(), full: fullByRule(loop) });
 /**
  * Says in the project's history that the gradual start let one more engineer work: one 'ramp' line for each count a start

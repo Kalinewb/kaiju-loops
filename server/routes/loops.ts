@@ -6,12 +6,15 @@
 // 'stopping' loop writes 'stopped' at once, the owner's way out; Start on a 'stopping' loop moves it back to running.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
+import type { Words } from '../../shared/api.ts';
 import type { LoopEntry, LoopState, LoopsAnswer } from '../../shared/loops.ts';
 import { SETUP } from '../../shared/setup-schema.ts';
+import { timeOfDay } from '../../shared/time-of-day.ts';
 import { words } from '../../shared/words.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
+import { loopRamp } from '../engine/claim.ts';
 import { hasStartedTask, settleStoppingLoop } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
@@ -21,12 +24,12 @@ export interface LoopRow {
   id: string; name: string; stage: LoopEntry['stage']; setup_state: LoopEntry['setup_state']; machine_id: string | null;
   machine: string | null; state: LoopState | null; engineers_max: number | null;
   code: string | null; tech: string | null; plain: string | null;
-  goal?: string | null; preset?: string | null;
+  goal?: string | null; preset?: string | null; started_at?: number | null;
 }
 
 const SELECT = `SELECT p.id, p.name, p.stage, p.setup_state, p.machine_id, m.name AS machine, l.state, l.engineers_max,
   l.state_reason_code AS code, l.state_reason_tech AS tech, l.state_reason_plain AS plain,
-  l.goal AS goal, pr.name AS preset
+  l.goal AS goal, l.started_at AS started_at, pr.name AS preset
   FROM projects p LEFT JOIN loops l ON l.project_id=p.id LEFT JOIN presets pr ON pr.id=l.preset_id LEFT JOIN machines m ON m.id=p.machine_id`;
 
 /** What a loop says about itself. Shared with Now and Ask, so a task's card and the answer give the same reason for a loop that is not running. */
@@ -43,13 +46,20 @@ export function reasonOf(r: Pick<LoopRow, 'setup_state' | 'engineers_max' | 'cod
 
 const GOALS = SETUP.loop.fields.find((f) => f.key === 'goal')?.options ?? [];
 
-function entry(r: LoopRow): LoopEntry {
+function entry(r: LoopRow, ctx: Pick<EngineContext, 'now'>): LoopEntry {
   const state = r.state ?? 'setting_up';
   const goal = r.goal ? GOALS.find((o) => o.value === r.goal)?.label : undefined;
+  const max = r.engineers_max ?? 0;
+  const decision = state === 'running' ? loopRamp(ctx, { engineers_max: max, goal: r.goal ?? '', started_at: r.started_at ?? null }) : null;
+  const p = decision?.reason.params;
+  const ramp = decision && decision.reason.code === 'ramp_growing' && decision.nextAt !== undefined && p
+    ? words('ramp_growing', { allowed: p.allowed, max: p.max, step: p.step, next: timeOfDay(decision.nextAt) }) as Words & { code: 'ramp_growing' }
+    : undefined;
   return {
     preset: r.preset ?? null, ...(goal ? { goal } : {}),
     project_id: r.id, name: r.name, stage: r.stage, setup_state: r.setup_state, state,
     engineers_max: r.engineers_max ?? 0, machine: r.machine, reason: reasonOf(r, state),
+    ...(ramp ? { ramp } : {}),
   };
 }
 
@@ -86,7 +96,7 @@ export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
 
   app.get('/api/loops', (c) => {
     const rows = db.prepare(`${SELECT} ORDER BY p.created_at, p.rowid`).all() as unknown as LoopRow[];
-    return c.json({ loops: rows.map(entry) } satisfies LoopsAnswer);
+    return c.json({ loops: rows.map((r) => entry(r, ctx)) } satisfies LoopsAnswer);
   });
 
   /** Moves the loop to where the owner asks, with its reason, unless it is there already. */
@@ -112,7 +122,7 @@ export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       return record(db, { actor: c.get('actor'), via: c.get('via'), table: 'loops', rowId: id, before, after: readLoop(db, id) });
     });
     if (done) { ctx.publish({ topic: 'loops' }); c.header('X-Change-Id', done); }
-    return c.json(entry(find(id)));
+    return c.json(entry(find(id), ctx));
   }
 
   app.post('/api/loops/:project/start', (c) => move(c, 'running'));

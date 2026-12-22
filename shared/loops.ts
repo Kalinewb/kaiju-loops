@@ -18,5 +18,7 @@ export interface LoopEntry {
   /** The goal's name as the Loop page offers it, e.g. 'Stay steady'. */
   goal?: string;
   reason: Words & { code: string };
+  /** Present only while a running loop is still adding engineers (shared/ramp.ts): why the count is what it is, and when it grows. */
+  ramp?: Words & { code: 'ramp_growing' };
 }
 export interface LoopsAnswer { loops: LoopEntry[] }
