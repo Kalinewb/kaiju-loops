@@ -395,7 +395,7 @@ export class RunnerClient {
         try { await this.send(item); } catch (e) {
           const trouble = troubleOf(e);
           if (trouble === null) throw e;
-          if (trouble === 'server') { this.rewrite(file, lines.slice(sent)); this.forgetShifts(finished); return 'stopped'; }
+          if (trouble === 'server') { this.takeOut(file, sent); this.forgetShifts(finished); return 'stopped'; }
           if (trouble === 'report') {
             if (!this.failedTooLong(line)) { flushed = 'held'; break; }
             console.error(`Dropped the ${item.op} report of job ${item.job}: the server has failed on it for 24 hours.`);
@@ -406,12 +406,19 @@ export class RunnerClient {
         if (item.op === 'finish') finished.push(item.job);
         sent++;
       }
-      this.rewrite(file, lines.slice(sent));
+      this.takeOut(file, sent);
       this.forgetShifts(finished);
     }
     return flushed;
   }
-  private rewrite(file: string, lines: string[]) {
+  /**
+   * Takes the first `dealt` lines, the ones a flush sent or dropped, out of a kept file and leaves the rest; with nothing
+   * left the file is removed. The file is read again, because a report of the job may have been kept while the flush was
+   * sending: that line waits for the next flush. Counting from the start is safe: only `keep()` adds lines, always at the
+   * end, and only one flush runs at a time. Reading and writing are one synchronous step, so no line can come in between.
+   */
+  private takeOut(file: string, dealt: number) {
+    const lines = linesOf(file).slice(dealt);
     if (!lines.length) { rmSync(file, { force: true }); return; }
     const tmp = `${file}.tmp`;
     writeFileSync(tmp, `${lines.join('\n')}\n`);
