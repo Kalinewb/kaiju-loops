@@ -12,6 +12,7 @@ import type { PaceMode } from '../../shared/pace-modes.ts';
 import { pickNext } from '../../shared/pick.ts';
 import { RAMP_STEP_MIN, rampEngineers } from '../../shared/ramp.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
+import { words } from '../../shared/words.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import type { ClaimRequest, ClaimedJob, JobPayload, ProviderConnection, ReviewPayload, Tier } from '../../shared/runner-api.ts';
 import { applyEvent, ensureWaiting, eventRow, getTask, inTransaction, setPhase } from './apply.ts';
@@ -34,6 +35,7 @@ import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
 import { nextTriageTask, openTriageJobs, personOfTemplate, pmPerson, startTriageJob } from './triage.ts';
 import { queuedChecks } from './queue.ts';
 import { storedList } from './stored-list.ts';
+import { systemEvent } from './system-event.ts';
 
 interface MachineRow { id: string; engineer_slots: number; test_slots: number }
 type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; files: string };
@@ -200,8 +202,26 @@ function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]
 }
 
 type RampLoop = { engineers_max: number; goal: string; started_at: number | null };
+/** A loop with no stored start (started before schema 8), and the goals 'full' and 'fast', never ramp: they keep their whole count. */
+const fullByRule = (loop: RampLoop): boolean => loop.goal === 'full' || loop.goal === 'fast' || loop.started_at === null;
 const loopRamp = (ctx: EngineContext, loop: RampLoop) =>
-  rampEngineers({ max: loop.engineers_max, since: loop.started_at, now: ctx.now(), full: loop.goal === 'full' || loop.goal === 'fast' || loop.started_at === null });
+  rampEngineers({ max: loop.engineers_max, since: loop.started_at, now: ctx.now(), full: fullByRule(loop) });
+/**
+ * Says in the project's history that the gradual start let one more engineer work: one 'ramp' line for each count a start
+ * reaches (the first engineer is no news, so from two). The same start (the loop's `started_at`) and count never write a
+ * second line, however often a runner asks; a loop started again has a new `started_at` and so writes its steps again. A
+ * loop on the goals 'full' and 'fast', or with no stored start, never ramps and writes nothing. The decision itself is not
+ * touched: this only records it.
+ */
+function recordRamp(ctx: EngineContext, projectId: string, loop: RampLoop, ramp: ReturnType<typeof loopRamp>): void {
+  const { db } = ctx;
+  if (fullByRule(loop) || ramp.allowed < 2) return;
+  if (db.prepare("SELECT 1 FROM events WHERE project_id=? AND kind='ramp' AND json_extract(data, '$.started') = ? AND json_extract(data, '$.allowed') = ?")
+    .get(projectId, loop.started_at, ramp.allowed)) return;
+  const text = ramp.allowed === loop.engineers_max ? words('ramp_full', { max: loop.engineers_max }) : words('ramp_step', { allowed: ramp.allowed, max: loop.engineers_max });
+  systemEvent(db, { at: ctx.now(), projectId, taskId: null, kind: 'ramp', text, data: { started: loop.started_at, allowed: ramp.allowed } });
+}
+
 /**
  * How many engineers a loop may have at work now: its own count, the machine's slots and, for a loop that has just started, the
  * ramp (shared/ramp.ts: one more every few minutes). A loop with no stored start (started before schema 8), and the goals
@@ -309,6 +329,9 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
       else if (reader) setPhase(db, t, reader, ctx.now());
       else ready.push(t);
     }
+    // The gradual start is worked out before the loop is skipped for having nothing ready, so its steps reach the history even then.
+    const ramp = loopRamp(ctx, loop);
+    recordRamp(ctx, loop.project_id, loop, ramp);
     if (!ready.length) continue;
     // A review held by a limit or by the pace takes no engineer; one that is running, or queued only for a free slot, does. So does a triage, split or lead run.
     const building = Math.max(busyEngineers(db, loop.project_id, held), leased ?? 0);
@@ -320,7 +343,6 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     }
     // A loop that has just started adds engineers one at a time (shared/ramp.ts). A loop with no stored start (started before
     // schema 8), and the goals 'full' and 'fast', keep their whole count.
-    const ramp = loopRamp(ctx, loop);
     if (building >= ramp.allowed && ramp.allowed < max) {
       for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'ramp_growing', params: { allowed: ramp.allowed, max: loop.engineers_max, step: RAMP_STEP_MIN, next: timeOfDay(ramp.nextAt!) } } }, ctx.now());
       continue;

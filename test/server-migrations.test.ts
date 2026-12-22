@@ -28,6 +28,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   6: '8b3e05eeb57e51e9ecbdd4cbf938a0d8dd32bb53e4947103e8551cce874cf567',
   7: '47ae46f7ba62e053bab6564b345da2330543dd0822a0907bb6f170c20d1d89cb',
   8: '218c8a0e09bdffdc91487f364adea241b0147211c668f4be36cd001d3f06eeeb',
+  9: '14373993510be788f01d94544191647bdbf4a15ae09dcfbc7be5348b9533bf41',
 };
 
 interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
@@ -248,12 +249,47 @@ const UPGRADES: Record<number, UpgradeCase> = {
       assert.equal(db.prepare("SELECT started_at FROM loops WHERE project_id='p1'").get()?.started_at, 5000);
     },
   },
+  // Version 8: a task's history and a project's own lines, written before 'ramp' and 'loop' were kinds. Version 9 rebuilds `events` to
+  // accept both, so every line must come through with its id and texts, the two indexes must still be there, and a 'ramp'
+  // and a 'loop' line can be written afterwards while a kind nobody knows is still refused.
+  8: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000);
+        INSERT INTO tasks (id, project_id, seq, title, stage, stage_since, checks, created_at, updated_at)
+          VALUES ('N-1', 'p1', 1, 'First task', 'ready', 1000, '[{"cmd":"npm test","expect":"exit0"}]', 1000, 1000);
+        INSERT INTO events (id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data)
+          VALUES ('e1', 1100, 'p1', 'N-1', 'runner', 'm1', 'assigned', 'assign_rule', 'rule matched: a', 'Your rule decided this: a.', 'template', '{"n":1}'),
+                 ('e2', 1200, 'p1', 'N-1', 'system', NULL, 'hint_read', 'hint_read', 'hint read', 'Your hint was read before this attempt started.', 'template', '{"attempt":2}'),
+                 ('e3', 1300, 'p1', NULL, 'owner', NULL, 'red', 'red_main_development', 'main is red', 'The main line is broken.', 'template', '{"red":"abc"}');
+      `);
+    },
+    check(db) {
+      const rows = db.prepare('SELECT id, at, project_id, task_id, actor_kind, actor_id, kind, text_code, text_tech, text_plain, text_plain_by, data FROM events ORDER BY id').all().map((r) => ({ ...r }));
+      assert.deepEqual(rows, [
+        { id: 'e1', at: 1100, project_id: 'p1', task_id: 'N-1', actor_kind: 'runner', actor_id: 'm1', kind: 'assigned', text_code: 'assign_rule', text_tech: 'rule matched: a', text_plain: 'Your rule decided this: a.', text_plain_by: 'template', data: '{"n":1}' },
+        { id: 'e2', at: 1200, project_id: 'p1', task_id: 'N-1', actor_kind: 'system', actor_id: null, kind: 'hint_read', text_code: 'hint_read', text_tech: 'hint read', text_plain: 'Your hint was read before this attempt started.', text_plain_by: 'template', data: '{"attempt":2}' },
+        { id: 'e3', at: 1300, project_id: 'p1', task_id: null, actor_kind: 'owner', actor_id: null, kind: 'red', text_code: 'red_main_development', text_tech: 'main is red', text_plain: 'The main line is broken.', text_plain_by: 'template', data: '{"red":"abc"}' },
+      ]);
+      const names = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='events' AND name LIKE 'idx_%' ORDER BY name").all().map((r) => r.name);
+      assert.deepEqual(names, ['idx_events_project', 'idx_events_task']);
+      // Both new kinds can be written, with the default for the data; an unknown kind and a bad actor are still refused.
+      db.exec(`INSERT INTO events (id, at, project_id, task_id, actor_kind, kind, text_code, text_tech, text_plain, text_plain_by)
+                 VALUES ('e4', 1400, 'p1', NULL, 'system', 'ramp', 'ramp_step', 'tech', 'Plain.', 'template'),
+                        ('e5', 1500, 'p1', NULL, 'system', 'loop', 'loop_started', 'tech', 'Plain.', 'template')`);
+      assert.deepEqual(db.prepare("SELECT kind, data FROM events WHERE id IN ('e4','e5') ORDER BY id").all().map((r) => ({ ...r })), [{ kind: 'ramp', data: '{}' }, { kind: 'loop', data: '{}' }]);
+      assert.throws(() => db.exec("INSERT INTO events (id, at, actor_kind, kind) VALUES ('e6', 1, 'system', 'nonsense')"), /CHECK constraint failed/);
+      assert.throws(() => db.exec("INSERT INTO events (id, at, actor_kind, kind) VALUES ('e6', 1, 'robot', 'moved')"), /CHECK constraint failed/);
+      assert.throws(() => db.exec("INSERT INTO events (id, at, task_id, actor_kind, kind) VALUES ('e6', 1, 'nobody', 'system', 'ramp')"), /FOREIGN KEY constraint failed/);
+    },
+  },
 };
 
 const versions = Array.from({ length: LATEST_VERSION }, (_, i) => i + 1);
 const fresh = () => new DatabaseSync(':memory:');
 
-test('the migrations are numbered one, two, three, four, five, six, seven, eight in order', () => {
+test('the migrations are numbered one, two, three, four, five, six, seven, eight, nine in order', () => {
   assert.deepEqual(MIGRATIONS.map((m) => m.version), versions);
 });
 

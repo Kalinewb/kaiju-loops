@@ -311,6 +311,12 @@ const T = {
     tech: (p) => `ramp: ${text(p.allowed, '?')}/${text(p.max, '?')} engineers, +1 every ${text(p.step, '?')} min${p.next ? ` (next ${text(p.next, '')})` : ''}`,
     plain: (p) => `For now ${text(p.allowed, 'some')} of ${text(p.max, 'all')} engineers may work. One more is added every ${text(p.step, '10')} minutes${p.next ? `; the next at ${text(p.next, '')}` : ''}.`,
   },
+  // The line in a project's story when the gradual start lets one more engineer work (server/engine/claim.ts). Params: allowed, max.
+  // The step that reaches the full count says ramp_full instead.
+  ramp_step: {
+    tech: (p) => `ramp: ${text(p.allowed, '?')}/${text(p.max, '?')} engineers allowed`,
+    plain: (p) => `One more engineer may work now: ${text(p.allowed, 'some')} of ${text(p.max, 'all')}.`,
+  },
   ramp_full: {
     tech: (p) => `ramp: full count ${text(p.max, '?')}`,
     plain: (p) => {
