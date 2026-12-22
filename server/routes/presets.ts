@@ -1,0 +1,144 @@
+// The owner's own presets ("Save this setup as my preset" on the Loop page): save a loop's working team, list the saved
+// ones and remove one. Built-in teams are never listed or removed here. Saving and removing are each one line in the
+// undo log, so one Undo takes them back, and the open screens are told.
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { Context, Hono } from 'hono';
+import { PERSON_TEMPLATES, presetPeopleLine } from '../../shared/presets.ts';
+import { TEAM_MAX, validateChange, type TeamMember } from '../../shared/setup-schema.ts';
+import { words } from '../../shared/words.ts';
+import type { Words } from '../../shared/api.ts';
+import { record, registerUndoable, type Row } from '../changes.ts';
+import { transaction } from '../db.ts';
+import type { EngineContext } from '../engine/context.ts';
+import { HttpError, jsonObject } from '../http/errors.ts';
+import type { Env } from '../http/guard.ts';
+import { refusal } from '../http/refusal.ts';
+import { projectOf } from './project-of.ts';
+
+/** One of the owner's presets as the list shows it. `usedBy` holds the names of the projects whose loop has it. */
+export interface PresetView { id: string; name: string; line: string; people: string; usedBy: string[] }
+export interface PresetChanged { changeId: string; note: { code: string } & Words }
+
+const COLUMNS = ['name', 'line', 'people', 'defaults', 'builtin'] as const;
+
+const readPreset = (db: DatabaseSync, id: string): Row | null => {
+  const row = db.prepare(`SELECT ${COLUMNS.join(', ')} FROM presets WHERE id=?`).get(id) as Row | undefined;
+  return row ? { ...row } : null;
+};
+
+const usedBy = (db: DatabaseSync, id: string): string[] =>
+  (db.prepare('SELECT p.name FROM loops l JOIN projects p ON p.id=l.project_id WHERE l.preset_id=? ORDER BY p.name, p.id')
+    .all(id) as { name: string }[]).map((p) => p.name);
+
+/** Names are the same in any letter case. Compared here because SQLite's lower() only knows the English letters. */
+const nameTaken = (db: DatabaseSync, name: string): boolean => {
+  const fold = (s: string) => s.normalize('NFC').toLowerCase();
+  return (db.prepare('SELECT name FROM presets').all() as { name: string }[]).some((p) => fold(p.name) === fold(name));
+};
+
+function refuseInUse(db: DatabaseSync, id: string): void {
+  const projects = usedBy(db, id);
+  if (projects.length) throw refusal(409, 'preset_in_use', { projects: projects.join(', ') });
+}
+
+registerUndoable('presets', {
+  topic: 'loops',
+  read: readPreset,
+  // A preset is only ever made or removed, so a row is never written over one that is there.
+  write(db, id, row) {
+    if (row === null) {
+      refuseInUse(db, id);
+      db.prepare('DELETE FROM presets WHERE id=?').run(id);
+      return;
+    }
+    if (nameTaken(db, String(row.name))) throw refusal(409, 'restore_newer_work');
+    db.prepare(`INSERT INTO presets (id, ${COLUMNS.join(', ')}) VALUES (?,${COLUMNS.map(() => '?').join(',')})`)
+      .run(id, ...COLUMNS.map((c) => row[c] as SQLInputValue));
+  },
+});
+
+/** The stored people text in a few words; a list that cannot be read says nothing. */
+function peopleLine(raw: string): string {
+  try {
+    const list = JSON.parse(raw) as TeamMember[];
+    return presetPeopleLine(list);
+  } catch { return ''; }
+}
+
+function list(db: DatabaseSync): PresetView[] {
+  const rows = db.prepare('SELECT id, name, line, people FROM presets WHERE builtin=0 ORDER BY name, id')
+    .all() as { id: string; name: string; line: string; people: string }[];
+  return rows.map((r) => ({ id: r.id, name: r.name, line: r.line, people: peopleLine(r.people), usedBy: usedBy(db, r.id) }));
+}
+
+/**
+ * The working people of a project as a preset holds them: each ready-made job once, in the team's order, with the counts
+ * added up. A job the owner wrote cannot be in a preset; `left` names the people who have one.
+ */
+function teamOf(db: DatabaseSync, project: string): { people: TeamMember[]; left: string[] } {
+  const rows = db.prepare('SELECT template, name, count FROM people WHERE project_id=? AND working=1 ORDER BY sort, rowid')
+    .all(project) as { template: string; name: string; count: number }[];
+  const counts = new Map<string, number>();
+  const left: string[] = [];
+  for (const p of rows) {
+    if (!Object.hasOwn(PERSON_TEMPLATES, p.template)) left.push(p.name);
+    else counts.set(p.template, Math.min((counts.get(p.template) ?? 0) + p.count, TEAM_MAX));
+  }
+  return { people: [...counts].map(([template, count]) => ({ template, count })), left };
+}
+
+/** The name and line that arrived, checked by the settings schema. Nothing else may be sent. */
+function wordsGiven(body: Record<string, unknown>): { name: string; line: string } {
+  if (Object.keys(body).some((k) => k !== 'name' && k !== 'line')) throw refusal(400, 'preset_unknown_field');
+  const result = validateChange('preset', { name: body.name ?? '', line: body.line === undefined ? '' : body.line });
+  if (!result.ok) {
+    const first = Object.values(result.errors)[0]; // the schema's own code and wordings, passed on as they are
+    throw new HttpError(400, first.plain, { code: first.code, tech: first.tech });
+  }
+  return result.change as { name: string; line: string };
+}
+
+export function presetRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publish'>): void {
+  const { db } = ctx;
+  const by = (c: Context<Env>) => ({ actor: c.get('actor'), via: c.get('via') });
+
+  function changed<T extends PresetChanged>(c: Context<Env>, done: T, status: 200 | 201) {
+    ctx.publish({ topic: 'loops' });
+    c.header('X-Change-Id', done.changeId);
+    return c.json(done, status);
+  }
+
+  app.get('/api/presets', (c) => c.json({ presets: list(db) }));
+
+  app.post('/api/projects/:project/presets', async (c) => {
+    const body = await jsonObject(c);
+    const project = projectOf(db, c.req.param('project'));
+    const given = wordsGiven(body);
+    const id = randomUUID();
+    const done = transaction(db, () => {
+      if (nameTaken(db, given.name)) throw refusal(409, 'preset_name_taken', { name: given.name });
+      const { people, left } = teamOf(db, project);
+      if (!people.length) throw refusal(409, 'preset_nobody');
+      db.prepare("INSERT INTO presets (id, name, line, people, defaults, builtin) VALUES (?,?,?,?,'{}',0)")
+        .run(id, given.name, given.line, JSON.stringify(people));
+      const changeId = record(db, { ...by(c), table: 'presets', rowId: id, before: null, after: readPreset(db, id) });
+      return { id, changeId, note: words('preset_saved', { id, left: left.join(', ') }) };
+    });
+    return changed(c, done, 201);
+  });
+
+  app.delete('/api/presets/:id', (c) => {
+    const id = c.req.param('id');
+    const done = transaction(db, () => {
+      const before = readPreset(db, id);
+      if (!before) throw refusal(404, 'preset_gone');
+      if (before.builtin) throw refusal(409, 'preset_builtin');
+      refuseInUse(db, id);
+      db.prepare('DELETE FROM presets WHERE id=?').run(id);
+      const changeId = record(db, { ...by(c), table: 'presets', rowId: id, before, after: null });
+      return { changeId, note: words('preset_removed', { id }) };
+    });
+    return changed(c, done, 200);
+  });
+}

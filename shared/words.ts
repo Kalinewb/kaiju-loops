@@ -828,6 +828,14 @@ const T = {
   rule_at_place: { tech: (p) => `rule ${String(p.id ?? '')} is already at ${count(p.place) ?? 0}`, plain: () => 'This rule is already there.' },
   rule_moved: { tech: (p) => `rule ${String(p.id ?? '')} moved to ${count(p.place) ?? 0}`, plain: (p) => `Rule moved to place ${count(p.place) ?? 0}.` },
   rule_removed: { tech: (p) => `rule ${String(p.id ?? '')} removed`, plain: () => 'Rule removed.' },
+  preset_name_taken: { tech: (p) => `preset refused: a preset is already called "${String(p.name ?? '')}" (letter case ignored)`, plain: () => 'There is already a preset with this name. Choose another name. Nothing was changed.' },
+  preset_nobody: { tech: () => 'preset refused: the project has no working person made from a ready-made job', plain: () => 'There is nobody to save. A preset needs at least one working person with a ready-made job. Nothing was changed.' },
+  preset_unknown_field: { tech: () => 'preset refused: the body holds a key other than name and line', plain: () => 'Only a name and a short line can be sent. Nothing was changed.' },
+  preset_gone: { tech: () => 'request refused: no preset has this id', plain: () => 'This preset is not there any more. Nothing was changed.' },
+  preset_builtin: { tech: () => 'preset removal refused: it is a built-in one', plain: () => 'This team comes with VibMngr, so it cannot be removed. Nothing was changed.' },
+  preset_in_use: { tech: (p) => `preset removal refused: a loop uses it (${text(p.projects, 'project not named')})`, plain: (p) => `This preset is in use by ${text(p.projects, 'a project')}. Choose another preset there first. Nothing was changed.` },
+  preset_saved: { tech: (p) => `preset ${String(p.id ?? '')} saved; left out: ${text(p.left, 'nobody')}`, plain: (p) => `Preset saved. It keeps who is in the team and how many.${text(p.left, '') ? ` Left out, because their job is your own: ${text(p.left, '')}.` : ''}` },
+  preset_removed: { tech: (p) => `preset ${String(p.id ?? '')} removed`, plain: () => 'Preset removed.' },
   area_no_name: { tech: () => 'area refused: name is missing, longer than 60 characters, or on more than one line', plain: () => 'Give the area a short name, on one line, of up to 60 letters. Nothing was changed.' },
   area_bad_paths: { tech: () => 'area refused: globs is not a list of 1 to 20 safe paths inside the repository', plain: () => 'List one to twenty files or folders inside the project, with no more than twenty in all. Nothing was changed.' },
   refusal_area_gone: { tech: () => 'request refused: no sensitive area has this id', plain: () => 'This area is not there any more. Nothing was changed.' },
@@ -1033,3 +1041,6 @@ export const ASK_SETTINGS_REFUSAL_CODES = ['ask_bad_question', 'loop_finish_hidd
 
 /** The reasons the project routes refuse (a refused change carries the schema's own code, not one of these). */
 export const PROJECT_REFUSAL_CODES = ['project_has_work', 'project_needs_repo', 'project_needs_name'] as const satisfies readonly WordCode[];
+
+/** The reasons the routes that save and remove the owner's presets refuse (a refused name carries the schema's own code). */
+export const PRESET_REFUSAL_CODES = ['preset_name_taken', 'preset_nobody', 'preset_unknown_field', 'preset_gone', 'preset_builtin', 'preset_in_use'] as const satisfies readonly WordCode[];

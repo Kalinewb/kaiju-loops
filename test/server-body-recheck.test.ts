@@ -78,6 +78,14 @@ const routes = [
     unchanged: 'old words', changed: 'New words',
   },
   {
+    name: 'POST /api/projects/:project/presets',
+    method: 'POST', path: () => '/api/projects/p1/presets', body: { name: 'Mine' },
+    ok: 201, again: { path: '/api/projects/p1/presets', body: { name: 'Second' }, changed: 'Mine, Second' },
+    seed: seedRule, // it adds a working engineer
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM presets WHERE builtin=0 ORDER BY rowid'),
+    unchanged: '', changed: 'Mine',
+  },
+  {
     name: 'POST /api/goals',
     method: 'POST', path: () => '/api/goals', body: { title: 'First goal' },
     ok: 201, again: { path: '/api/goals', body: { title: 'Second goal' }, changed: 'First goal, Second goal' },

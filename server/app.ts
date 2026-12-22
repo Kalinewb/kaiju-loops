@@ -33,6 +33,7 @@ import { projectCheckRoutes } from './routes/project-checks.ts';
 import { ruleRoutes } from './routes/rules.ts';
 import { loopRoutes } from './routes/loops.ts';
 import { loopSettingsRoutes } from './routes/loop-settings.ts';
+import { presetRoutes } from './routes/presets.ts';
 import { taskRoutes } from './routes/tasks.ts';
 import { jobLogRoutes } from './routes/job-log.ts';
 import { taskAssignRoutes } from './routes/task-assign.ts';
@@ -133,6 +134,7 @@ export function createApp(o: AppOptions) {
   projectStartRoutes(app, engine); // the start talk: "What do you want to build?"
   loopRoutes(app, engine);
   loopSettingsRoutes(app, engine); // a loop's preset, goal and pace
+  presetRoutes(app, engine); // the owner's own presets
   machineRoutes(app, engine); // "Where the loops run": the machines, and the one-time line that adds one
 
   app.all('/api/*', (c) => c.json({ error: 'This address is not part of VibMngr. If a program sent it, update that program or check the address it uses.' }, 404));
