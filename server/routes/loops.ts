@@ -53,17 +53,24 @@ function entry(r: LoopRow): LoopEntry {
   };
 }
 
-// ---------- Undo: the state and its reason only ----------
+// ---------- Undo: the state, its reason and the start time ----------
 
 const REASON = ['state', 'state_reason_code', 'state_reason_tech', 'state_reason_plain', 'state_reason_plain_by'] as const;
 
-function readLoop(db: DatabaseSync, id: string): Row | null {
-  return (db.prepare(`SELECT ${REASON.join(', ')} FROM loops WHERE project_id=?`).get(id) as Row | undefined) ?? null;
+/**
+ * The loop as Undo sees it: the state, its reason and, since Start writes it, the start time. A line recorded before the
+ * start time was part of it has no started_at key in its `after`; it is read in that same shape, so it still undoes.
+ */
+function readLoop(db: DatabaseSync, id: string, recorded?: Row | null): Row | null {
+  const cols = recorded && !('started_at' in recorded) ? [...REASON] : [...REASON, 'started_at'];
+  return (db.prepare(`SELECT ${cols.join(', ')} FROM loops WHERE project_id=?`).get(id) as Row | undefined) ?? null;
 }
+/** Puts the row back; the start time only when the row carries it, so an older line leaves it as it is. */
 function writeLoop(db: DatabaseSync, id: string, row: Row | null): void {
   if (row === null) throw refusal(409, 'loops_no_loop_row');
-  db.prepare(`UPDATE loops SET ${REASON.map((c) => `${c}=?`).join(', ')} WHERE project_id=?`)
-    .run(...REASON.map((c) => row[c] as string | null), id);
+  const cols: string[] = [...REASON, ...('started_at' in row ? ['started_at'] : [])];
+  db.prepare(`UPDATE loops SET ${cols.map((c) => `${c}=?`).join(', ')} WHERE project_id=?`)
+    .run(...cols.map((c) => (row[c] ?? null) as string | number | null), id);
   // Put back to 'stopping' after its last started task ended: no task is left to move it on, so it is stopped now.
   settleStoppingLoop(db, id);
 }
