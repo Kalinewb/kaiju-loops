@@ -4,7 +4,7 @@
 // far a job's log was shifted, are kept in `spool/state.json`, so that a restart of the runner does not forget them.
 // The token is only ever sent as a header; it is never written to the spool or to a log.
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAX_LOG_CHUNK } from '../shared/runner-api.ts';
 import { words } from '../shared/words.ts';
@@ -82,6 +82,30 @@ function isKeptState(v: unknown): v is KeptState {
     && Object.values(v.lost).every((l) => isObject(l) && Number.isInteger(l.noteAt) && Number.isInteger(l.shift));
 }
 const linesOf = (file: string) => readFileSync(file, 'utf8').split('\n').filter(Boolean);
+
+/** The report a kept line holds, or null when it cannot be used: cut short, not JSON, or not a report with all its op needs. */
+function readLine(line: string): Spooled | null {
+  let v: unknown;
+  try { v = JSON.parse(line); } catch { return null; }
+  if (!isObject(v) || typeof v.job !== 'string' || !v.job) return null;
+  const whole = v.op === 'events' ? Array.isArray(v.events)
+    : v.op === 'log' ? Number.isInteger(v.offset) && (v.offset as number) >= 0 && typeof v.text === 'string'
+    : v.op === 'finish' && isObject(v.body);
+  return whole ? (v as Spooled) : null;
+}
+
+/** Whether the file holds something and does not end a line: a write to it was cut short. Reads the last byte only. */
+function endsMidLine(file: string): boolean {
+  if (!existsSync(file)) return false;
+  const fd = openSync(file, 'r');
+  try {
+    const { size } = fstatSync(fd);
+    if (!size) return false;
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    return last.toString() !== '\n';
+  } finally { closeSync(fd); }
+}
 
 export class RunnerClient {
   private base: string;
@@ -299,7 +323,9 @@ export class RunnerClient {
   private file(job: string) { return join(this.spoolDir, `${job.replace(/[^A-Za-z0-9_-]/g, '_')}.jsonl`); }
   private keep(item: Spooled) {
     mkdirSync(this.spoolDir, { recursive: true });
-    appendFileSync(this.file(item.job), `${JSON.stringify(item)}\n`);
+    const file = this.file(item.job);
+    // Never behind a line that was cut short: both would be unreadable.
+    appendFileSync(file, `${endsMidLine(file) ? '\n' : ''}${JSON.stringify(item)}\n`);
   }
   private spoolFiles(): string[] {
     if (!existsSync(this.spoolDir)) return [];
@@ -321,9 +347,8 @@ export class RunnerClient {
     const waiting = new Set<string>(), tooLong = new Set<string>();
     for (const file of this.spoolFiles()) {
       for (const line of linesOf(file)) {
-        let item: Spooled | null;
-        try { item = JSON.parse(line) as Spooled | null; } catch { continue; }
-        if (typeof item?.job !== 'string') continue;
+        const item = readLine(line);
+        if (!item) continue;
         // The id comes from the line: the file name is cleaned, so it may not be the id.
         if (item.op === 'finish') waiting.add(item.job);
         const since = this.failingSince.get(fingerprint(line));
@@ -338,8 +363,8 @@ export class RunnerClient {
    * server takes nothing now (away, token refused, too many calls) and keeps it and everything after it. When the server
    * fails on one report (408, 500 and the like), that report and the rest of its job are kept and the other jobs are
    * still sent; after 24 hours of that the report is dropped. A report the server refuses for good (the job is gone, the
-   * text is wrong) cannot ever be sent, so it is dropped. So is a kept line that cannot be read, for example one cut short
-   * by a full disk. Each drop prints one line, without the report's contents. A log
+   * text is wrong) cannot ever be sent, so it is dropped. So is a kept line that holds no usable report (see `readLine`), for
+   * example one cut short by a full disk. Each drop prints one line, without the report's contents. A log
    * piece that would start past the end of the server's log is not dropped: a note takes the lost text's place and the
    * piece follows it (see `sendLog`). Returns true when everything it found was sent or dropped.
    */
@@ -360,9 +385,10 @@ export class RunnerClient {
       const finished: string[] = [];
       let sent = 0;
       for (const line of lines) {
-        let item: Spooled;
-        try { item = JSON.parse(line) as Spooled; } catch {
+        const item = readLine(line);
+        if (!item) {
           console.error(`Dropped an unreadable line from ${file}.`);
+          if (this.failingSince.delete(fingerprint(line))) this.writeState();
           sent++;
           continue;
         }
