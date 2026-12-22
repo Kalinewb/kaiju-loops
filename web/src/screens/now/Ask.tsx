@@ -14,9 +14,10 @@ import { IDEA_SAVED } from '../../app/IdeaPanel.tsx';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
+import { Said } from '../../components/Words.tsx';
 import { useAppearance } from '../../lib/appearance.ts';
 import { useMode } from '../../lib/mode.ts';
-import { api } from '../../lib/api.ts';
+import { api, bothWords } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
 import { ALL_PROJECTS, useProjectChoices, useScope } from '../../lib/scope.ts';
 import { useOnce } from '../../lib/ui.ts';
@@ -97,7 +98,7 @@ export function Ask({ since }: { since: number }) {
   // The text that was asked as a question: while it stands, "Add it as an idea" is offered.
   const [asked, setAsked] = useState(false);
   const [note, setNote] = useState('');
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState<ReturnType<typeof bothWords> | null>(null);
   const [saved, setSaved] = useState(''); // the sentence after a sent idea; empty when there is none
   // The words of an idea taken back by Undo while the input held other words: shown under the input until put back.
   const [back, setBack] = useState('');
@@ -111,7 +112,7 @@ export function Ask({ since }: { since: number }) {
   const addIdea = (idea: string) => once(async () => {
     const sent = idea.trim();
     if (!sent) return;
-    setProblem('');
+    setProblem(null);
     try {
       const { reply, changeId } = await api.sendIdea(scope === ALL_PROJECTS ? { text: sent } : { text: sent, project: scope });
       // Only what was sent is cleared away: other words in the input were not sent, so they stay and nothing says "Saved".
@@ -124,14 +125,14 @@ export function Ask({ since }: { since: number }) {
         if (typed.current.trim()) setBack(sent); else { write(sent); setBack(''); }
         setSaved('');
       }, 'Idea taken back.');
-    } catch (x) { setProblem((x as Error).message); }
+    } catch (x) { setProblem(bothWords(x)); }
   });
 
   const send = (e: FormEvent) => {
     e.preventDefault();
     if (sending) return;
     const t = classifyTyped(text);
-    setSaved(''); setProblem('');
+    setSaved(''); setProblem(null);
     if (t.kind === 'empty') return;
     if (t.kind !== 'idea') setBack('');
     if (t.kind === 'idea') { void addIdea(text); return; }
@@ -148,7 +149,7 @@ export function Ask({ since }: { since: number }) {
     <section aria-labelledby={heading} data-pick="the Ask box" className="min-w-0 space-y-2">
       <h2 id={heading} className="text-lg">Ask</h2>
       <form className="space-y-2" onSubmit={send}>
-        <Field label="Ask, or add an idea…" error={problem}>
+        <Field label="Ask, or add an idea…" error={problem && <Said {...problem} />}>
           {(c) => <input {...c} ref={input} type="text" readOnly={sending} value={text} onChange={(e) => { write(e.target.value); setAsked(false); setNote(''); }} />}
         </Field>
         <div className="flex flex-wrap items-center gap-2">

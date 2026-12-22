@@ -6,8 +6,8 @@ import { SLOT_MAX, SLOT_REFUSAL_CODE, isSlotCount } from '../../../../shared/mac
 import type { JoinCodeAnswer, MachineEntry, MachinesAnswer } from '../../../../shared/machines.ts';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
-import { Words } from '../../components/Words.tsx';
-import { recorded, req } from '../../lib/api.ts';
+import { Said, Words } from '../../components/Words.tsx';
+import { bothWords, recorded, req } from '../../lib/api.ts';
 import { words } from '../../../../shared/words.ts';
 import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
@@ -17,7 +17,7 @@ export function Machines() {
   const machines = useResource<MachinesAnswer>('/api/machines', ['machines', 'loops']);
   const [busy, setBusy] = useState(false);
   const [join, setJoin] = useState<JoinCodeAnswer | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
   const [runOut, setRunOut] = useState(false);
   const list = machines.data?.machines ?? [];
   // Keyboard place: a fresh code goes to the line (its onFocus selects it for copying), a refusal goes to its line.
@@ -42,7 +42,7 @@ export function Machines() {
   async function add() {
     setBusy(true); setRefusal(null);
     try { setJoin(await req<JoinCodeAnswer>('POST', '/machines/join-code', {})); setCodes((n) => n + 1); }
-    catch (x) { setJoin(null); setRefusal((x as Error).message); setRefusals((n) => n + 1); }
+    catch (x) { setJoin(null); setRefusal(bothWords(x)); setRefusals((n) => n + 1); }
     finally { setBusy(false); }
   }
   async function copy(command: string) {
@@ -63,7 +63,7 @@ export function Machines() {
         </ul>
       )}
       <div><Button disabled={busy} onClick={() => void add()}>Add a machine</Button></div>
-      {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad">{refusal}</p>}
+      {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad"><Said {...refusal} /></p>}
       {join && (
         <div className="space-y-2">
           {!runOut && <p>{join.note}</p>}
@@ -91,7 +91,7 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
   const [tasks, setTasks] = useState(String(m.engineerSlots));
   const [tests, setTests] = useState(String(m.testSlots));
   const [saving, setSaving] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
   // Keyboard place: opening goes to the name, closing goes back to Change, a refusal goes to its line.
   const nameRef = useRef<HTMLInputElement>(null);
   const changeRef = useRef<HTMLButtonElement>(null);
@@ -104,14 +104,16 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
     wasOpen.current = open;
   }, [open]);
   useEffect(() => { if (refused > 0) alertRef.current?.focus(); }, [refused]);
-  const refuse = (text: string) => { setRefusal(text); setRefused((n) => n + 1); };
+  const refuse = (said: ReturnType<typeof bothWords>) => { setRefusal(said); setRefused((n) => n + 1); };
+  // A mistake found here, before anything is sent, has one sentence.
+  const mistake = (code: string) => { const { plain } = words(code); refuse({ plain, tech: plain }); };
 
   function openForm() { setName(m.name); setTasks(String(m.engineerSlots)); setTests(String(m.testSlots)); setRefusal(null); setOpen(true); }
   const num = (v: string) => (v.trim() === '' ? NaN : Number(v));
 
   async function save() {
-    if (!isSlotCount(num(tasks))) { refuse(words(SLOT_REFUSAL_CODE.engineer_slots).plain); return; }
-    if (!isSlotCount(num(tests))) { refuse(words(SLOT_REFUSAL_CODE.test_slots).plain); return; }
+    if (!isSlotCount(num(tasks))) { mistake(SLOT_REFUSAL_CODE.engineer_slots); return; }
+    if (!isSlotCount(num(tests))) { mistake(SLOT_REFUSAL_CODE.test_slots); return; }
     const body: Record<string, string | number> = {};
     const trimmed = name.trim();
     if (trimmed !== m.name) body.name = trimmed;
@@ -125,7 +127,7 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
       if (changeId) offerUndo(`${trimmed || m.name} saved.`, () => undoChange(changeId));
       else toast('Nothing was changed.');
       reload();
-    } catch (x) { refuse((x as Error).message); }
+    } catch (x) { refuse(bothWords(x)); }
     finally { setSaving(false); }
   }
 
@@ -151,7 +153,7 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
             <label htmlFor={`machine-tests-${m.id}`}>Test runs at once</label>
             <input id={`machine-tests-${m.id}`} type="number" min={0} max={SLOT_MAX} value={tests} onChange={(e) => setTests(e.target.value)} className={field} />
           </div>
-          {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad">{refusal}</p>}
+          {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad"><Said {...refusal} /></p>}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="filled" disabled={saving} onClick={(e) => { e.preventDefault(); void save(); }}>Save</Button>
             <Button onClick={() => { setOpen(false); setRefusal(null); }}>Cancel</Button>

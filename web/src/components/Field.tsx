@@ -1,8 +1,8 @@
-// A label above its control, with a hint and an error in plain words. UX: real <label>s (design rule 5); one question first.
+// A label above its control, with a hint and an error in plain words, or in both wordings. UX: real <label>s (design rule 5); one question first.
 import { useId } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
-export function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string | null; children: (control: { id: string; 'aria-describedby': string | undefined; 'aria-invalid': boolean | undefined }) => ReactNode }) {
+export function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string | ReactElement | null; children: (control: { id: string; 'aria-describedby': string | undefined; 'aria-invalid': boolean | undefined }) => ReactNode }) {
   const id = useId();
   const note = hint || error ? `${id}-note` : undefined;
   return (

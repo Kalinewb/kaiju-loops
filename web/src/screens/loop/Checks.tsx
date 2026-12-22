@@ -6,7 +6,8 @@ import type { CheckSpec } from '../../../../shared/runner-api.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
-import { recorded } from '../../lib/api.ts';
+import { Said } from '../../components/Words.tsx';
+import { bothWords, recorded } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
@@ -27,12 +28,12 @@ function Form({ stored, path, onClose, onSaved }: { stored: Answer; path: string
   const [whole, setWhole] = useState(stored.full.map((c) => c.cmd).join('\n'));
   const [minutes, setMinutes] = useState(String(minutesOf(stored.timeout_s)));
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<ReturnType<typeof bothWords> | null>(null);
 
   async function save() {
     const typed = minutes.trim();
     const n = Number(typed);
-    if (!/^\d+$/.test(typed) || n < 1 || n > 360) { setProblem(BAD_MINUTES); return; }
+    if (!/^\d+$/.test(typed) || n < 1 || n > 360) { setProblem({ plain: BAD_MINUTES, tech: BAD_MINUTES }); return; }
     const body: Record<string, unknown> = {};
     const nextQuick = specsOf(quick, stored.static);
     const nextWhole = specsOf(whole, stored.full);
@@ -49,7 +50,7 @@ function Form({ stored, path, onClose, onSaved }: { stored: Answer; path: string
       onClose();
       onSaved();
     } catch (x) {
-      setProblem((x as Error).message);
+      setProblem(bothWords(x));
       setBusy(false);
     }
   }
@@ -65,7 +66,7 @@ function Form({ stored, path, onClose, onSaved }: { stored: Answer; path: string
       <Field label="A test run stops after (minutes)">
         {(c) => <input {...c} type="number" min={1} max={360} step={1} className="min-h-target w-full rounded-ui border border-field bg-panel px-3" value={minutes} onChange={(e) => setMinutes(e.target.value)} />}
       </Field>
-      {problem && <p role="alert" className="text-sm text-bad">{problem}</p>}
+      {problem && <p role="alert" className="text-sm text-bad"><Said {...problem} /></p>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="filled" disabled={busy} onClick={(e) => { e.preventDefault(); void save(); }}>Save</Button>
         <Button variant="quiet" onClick={onClose}>Cancel</Button>

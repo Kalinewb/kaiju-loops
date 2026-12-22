@@ -7,6 +7,7 @@ import { TIER_OPTIONS } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
+import { Said } from '../../components/Words.tsx';
 import { bothWords, recorded, req } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
@@ -29,7 +30,7 @@ export function ProviderModels({ p, reload }: { p: ProviderEntry; reload: () => 
   const [lines, setLines] = useState<Line[] | null>(null); // null: not read yet
   const [readError, setReadError] = useState<ReturnType<typeof bothWords> | null>(null);
   const [saving, setSaving] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
   const [refused, setRefused] = useState(0);
   const nextKey = useRef(0);
   const latestRead = useRef(0); // an answer that arrives after Cancel or a newer read is dropped
@@ -91,7 +92,7 @@ export function ProviderModels({ p, reload }: { p: ProviderEntry; reload: () => 
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
       reload();
-    } catch (x) { setRefusal((x as Error).message); setRefused((n) => n + 1); }
+    } catch (x) { setRefusal(bothWords(x)); setRefused((n) => n + 1); }
     finally { setSaving(false); }
   }
 
@@ -134,7 +135,7 @@ export function ProviderModels({ p, reload }: { p: ProviderEntry; reload: () => 
             </div>
           ))}
           <div><Button ref={addRef} onClick={add}>Add a model</Button></div>
-          {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad">{refusal}</p>}
+          {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad"><Said {...refusal} /></p>}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="filled" disabled={saving} onClick={(e) => { e.preventDefault(); void save(); }}>Save models</Button>
             <Button onClick={close}>Cancel</Button>

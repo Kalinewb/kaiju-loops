@@ -7,11 +7,12 @@ import { count } from '../../../../shared/insights.ts';
 import type { InsightsAnswer } from '../../../../shared/insights.ts';
 import { insightsFinding } from '../../../../shared/insights-finding.ts';
 import { Button } from '../../components/Button.tsx';
-import { recorded } from '../../lib/api.ts';
+import { bothWords, recorded } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { LoadState } from '../../components/LoadState.tsx';
 import { SampleNote } from '../../components/SampleNote.tsx';
+import { Said } from '../../components/Words.tsx';
 import { useAsleep } from '../../lib/insights-asleep.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
@@ -61,7 +62,7 @@ export function InsightsScreen() {
   const finding = shown ? insightsFinding(shown.data.time, shown.testRuns) : null;
   const run = finding ? shown?.testRuns?.find((r) => r.projectId === finding.projectId) : undefined;
   const [trying, setTrying] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
   const canTry = !!run && !!run.machineId && run.testSlots === 1;
 
   async function tryTwo() {
@@ -73,9 +74,9 @@ export function InsightsScreen() {
       else toast('Nothing was changed.');
       reload();
     } catch (x) {
-      const text = (x as Error).message;
-      setRefusal(text);
-      toast(text, { tone: 'bad' });
+      const said = bothWords(x);
+      setRefusal(said);
+      toast(said, { tone: 'bad' });
     } finally { setTrying(false); }
   }
 
@@ -100,7 +101,7 @@ export function InsightsScreen() {
           <p>{finding.plain}</p>
           {advanced && <p className="mono text-sm text-mut [overflow-wrap:anywhere]">{finding.tech}</p>}
           {canTry && <div><Button disabled={trying} onClick={() => void tryTwo()}>Try two test runs at once</Button></div>}
-          {refusal && <p role="alert">{refusal}</p>}
+          {refusal && <p role="alert"><Said {...refusal} /></p>}
         </section>
       )}
       {shown ? <div aria-busy={refreshing}><Charts data={shown.data} jobNames={shown.jobNames} /></div> : !error && <LoadState error={null} />}
