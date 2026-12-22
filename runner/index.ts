@@ -20,6 +20,8 @@ import { HEARTBEAT_SECONDS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
 import type { ClaimedJob, FinishRequest, HelloRequest, JobPayload, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
 
 export const RUNNER_VERSION = '0.1.0';
+/** The server takes no longer list of jobs in a heartbeat. */
+const MAX_LISTED_JOBS = 200;
 
 export interface RunnerConfig {
   server: string;
@@ -131,10 +133,10 @@ export class Runner {
     this.adapters = config.adapters ?? defaultAdapters();
     this.now = config.now ?? Date.now;
     const token = existsSync(config.tokenFile) ? readFileSync(config.tokenFile, 'utf8').trim() : undefined;
-    this.client = new RunnerClient({ baseUrl: config.server, token, spoolDir: this.home.spoolDir(), fetch: config.fetch });
+    this.client = new RunnerClient({ baseUrl: config.server, token, spoolDir: this.home.spoolDir(), fetch: config.fetch, now: this.now });
   }
 
-  /** Says hello: machine facts, what the providers here can do, what this runner is still running. Drops what the server says to drop. */
+  /** Says hello: machine facts, what the providers here can do, what this runner still holds. Drops what the server says to drop. */
   async connect(): Promise<void> {
     const providers: ProviderReport[] = [];
     for (const a of this.adapters.all()) {
@@ -143,7 +145,7 @@ export class Runner {
     }
     const req: HelloRequest = {
       version: RUNNER_VERSION, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), providers,
-      in_flight: [...this.active.keys()].map((job_id) => ({ job_id })),
+      in_flight: this.held().map((job_id) => ({ job_id })),
     };
     const res = await this.client.hello(req);
     for (const id of res.discard) this.active.get(id)?.abort.abort();
@@ -157,10 +159,15 @@ export class Runner {
     this.heartbeatTimer = setInterval(() => void this.beat(), this.config.heartbeatMs);
     this.heartbeatTimer.unref();
   }
-  /** One heartbeat: keeps the leases of the running jobs, and obeys what the server says (stop a job). */
+  /** The jobs this runner still holds: the running ones first, then the ended ones whose result still waits to be sent. */
+  private held(): string[] {
+    return [...new Set([...this.active.keys(), ...this.client.unfinished()])].slice(0, MAX_LISTED_JOBS);
+  }
+
+  /** One heartbeat: keeps the leases of the jobs it holds, and obeys what the server says (stop a job). */
   async beat(): Promise<void> {
     try {
-      const { commands } = await this.client.heartbeat([...this.active.keys()]);
+      const { commands } = await this.client.heartbeat(this.held());
       for (const c of commands) if (c.type === 'stop') this.active.get(c.job_id)?.abort.abort();
       await this.client.flush();
     } catch (e) {

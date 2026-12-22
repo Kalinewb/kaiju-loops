@@ -39,6 +39,8 @@ type Spooled =
 const RETRYABLE = new Set([502, 503, 504]);
 /** How long the server may go on failing on one report before it is dropped. */
 const GIVE_UP_MS = 24 * 60 * 60 * 1000;
+/** How long the server may go on failing on a job's waiting reports before the runner stops holding on to that job. */
+const HOLD_JOB_MS = 60 * 60 * 1000;
 
 /**
  * What an error from sending a report means for it. 'server': no report would be taken now (away, token refused, too many
@@ -186,6 +188,27 @@ export class RunnerClient {
   /** How many reports are waiting to be sent. */
   pending(): number {
     return this.spoolFiles().reduce((n, f) => n + readFileSync(f, 'utf8').split('\n').filter(Boolean).length, 0);
+  }
+
+  /**
+   * The jobs whose result (the finish report) still waits to be sent. The runner keeps naming them to the server, so the
+   * server does not hand the work out again. A job is left out once the server has failed on one of its waiting reports for
+   * an hour: a report it can never take must not hold the task for the 24 hours until it is dropped.
+   */
+  unfinished(): string[] {
+    const waiting = new Set<string>(), tooLong = new Set<string>();
+    for (const file of this.spoolFiles()) {
+      for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
+        let item: Spooled | null;
+        try { item = JSON.parse(line) as Spooled | null; } catch { continue; }
+        if (typeof item?.job !== 'string') continue;
+        // The id comes from the line: the file name is cleaned, so it may not be the id.
+        if (item.op === 'finish') waiting.add(item.job);
+        const since = this.failingSince.get(fingerprint(line));
+        if (since !== undefined && this.now() - since >= HOLD_JOB_MS) tooLong.add(item.job);
+      }
+    }
+    return [...waiting].filter((job) => !tooLong.has(job));
   }
 
   /**
