@@ -36,15 +36,24 @@ export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: Dat
   const dir = join(dataDir, 'daily-copies');
   let running = false;
   let started = false;
-  let lastError: string | null = null;
+  // Kept apart: reading the folder again ends a read error, and only a new copy ends a failed one.
+  let readError: string | null = null;
+  let copyError: string | null = null;
 
   function names(): string[] {
-    try { return readdirSync(dir); } catch (e) {
+    try {
+      const all = readdirSync(dir);
+      readError = null;
+      return all;
+    } catch (e) {
       // Not there yet, or something else is in its place: there are no copies to show.
-      if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return [];
+      if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) {
+        readError = null;
+        return [];
+      }
       // Anything else (say, the folder may not be read) is reported through lastError(), not thrown at the reader.
       console.error(e);
-      lastError = words('backup_daily_failed').plain;
+      readError = words('backup_daily_failed').plain;
       return [];
     }
   }
@@ -83,20 +92,23 @@ export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: Dat
       mkdirSync(dir, { recursive: true });
       // Judged by when the files were written, never by their names. A time in the future (the server's clock went back)
       // does not count as recent, so a changed clock cannot stop the copies.
-      if (list().some((c) => { const age = now() - Date.parse(c.made); return age >= 0 && age < AGE_FOR_NEXT; })) return;
+      const copies = list();
+      // Unseen copies are not missing ones: without the list, a copy could be made every hour and none ever removed.
+      if (readError) return;
+      if (copies.some((c) => { const age = now() - Date.parse(c.made); return age >= 0 && age < AGE_FOR_NEXT; })) return;
       const name = freeName();
       partial = join(dir, `${name}.incomplete`);
       db.prepare('VACUUM INTO ?').run(partial);
       renameSync(partial, join(dir, name));
       partial = undefined;
-      lastError = null;
+      copyError = null;
       // Only now that the new copy is complete. It is never among those removed, whatever the other files' times say.
       for (const old of list().filter((c) => c.name !== name).slice(keep - 1)) remove(join(dir, old.name));
     } catch (e) {
       console.error(e);
       // Only what this attempt made; it also gives its disk space back.
       if (partial) { remove(partial); remove(`${partial}-journal`); }
-      lastError = words('backup_daily_failed').plain;
+      copyError = words('backup_daily_failed').plain;
     }
   }
 
@@ -110,7 +122,7 @@ export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: Dat
       copyIfDue();
     } catch (e) {
       console.error(e);
-      lastError = words('backup_daily_failed').plain;
+      copyError = words('backup_daily_failed').plain;
     } finally {
       running = false;
     }
@@ -137,5 +149,5 @@ export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: Dat
     }
   }
 
-  return { dir, run, list, lastError: () => lastError, read };
+  return { dir, run, list, lastError: () => copyError ?? readError, read };
 }
