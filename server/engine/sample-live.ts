@@ -5,7 +5,11 @@
 //
 // addLiveSample writes the setup once; startLiveSample is what the server process runs: it starts and stops the sample
 // runner and its timer as the data says, so a restart picks up where it was. It also looks every few seconds whether
-// another program (the sample command) filled or removed the data. stopLiveSample is for removal.
+// another program (the sample command) filled or removed the data, and after a failed start tries again once a pause has
+// passed. stopLiveSample is for removal.
+//
+// The sample project is the owner's to move: once it is on a machine that is not the sample's own, it is left there, with
+// the repository address the owner gave it.
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, platform, totalmem } from 'node:os';
@@ -28,6 +32,8 @@ import { WAITING_PM } from './waiting.ts';
 export const IDEA_EVERY_MS = 3 * 60_000;
 /** How often the server looks whether another program filled or removed the sample data. */
 const WATCH_EVERY_MS = 5000;
+/** How long after a failed start of the live sample before it is tried again. */
+export const RETRY_AFTER_MS = 60_000;
 /** What a fill or a removal changes on the open screens. */
 export const SAMPLE_TOPICS: StreamMessage['topic'][] = ['tasks', 'loops', 'plan', 'questions', 'events', 'machines'];
 /** How many made-up ideas there are (sampleIdeas). After the last, no more arrive. */
@@ -52,7 +58,7 @@ const WINDOWS = [
 
 /** The sample marker with what the live setup adds to it. */
 type LiveMarker = SampleMarker & { liveMachine?: string; liveFolder?: string };
-interface Setup { projectId: string; folder: string }
+interface Setup { projectId: string; machineId: string; folder: string }
 
 const readMarker = (db: DatabaseSync): LiveMarker | null => readSampleMarker(db);
 /** The marker as it is stored, to tell whether it changed. Null without sample data. */
@@ -70,25 +76,34 @@ function deleteFolder(dataDir: string, name: string): void {
   try { rmdirSync(join(dataDir, LIVE_FOLDER)); } catch { /* another setup is in it */ }
 }
 
-/** The live setup, when all of it is there: the project, its machine and that machine's key. */
+/**
+ * The live setup, when all of it is there: the project, its machine and that machine's key. The project need not be on
+ * that machine any more.
+ */
 function liveSetup(db: DatabaseSync, dataDir: string): Setup | null {
   const marker = readMarker(db);
   if (!marker?.liveMachine || !marker.liveFolder) return null;
   const folder = join(dataDir, LIVE_FOLDER, marker.liveFolder);
   const there = db.prepare('SELECT 1 FROM projects p, machines m WHERE p.id=? AND m.id=?').get(marker.live, marker.liveMachine);
-  return there && existsSync(tokenFile(folder)) ? { projectId: marker.live, folder } : null;
+  return there && existsSync(tokenFile(folder)) ? { projectId: marker.live, machineId: marker.liveMachine, folder } : null;
+}
+
+/** Whether a live setup may take the sample project: it is there, on no machine or on one of the sample's own. */
+function mayTake(db: DatabaseSync, marker: SampleMarker): boolean {
+  const project = db.prepare('SELECT machine_id FROM projects WHERE id=?').get(marker.live) as { machine_id: string | null } | undefined;
+  return project !== undefined && (project.machine_id === null || marker.machines.includes(project.machine_id));
 }
 
 /**
  * Makes the sample project live: its repository becomes a scratch one under the data folder, it moves to a machine of its
  * own that joins with a fresh join code, and its loop runs with the Prototype crew. The other sample projects stay where
- * they are. Returns false, and changes nothing, without sample data or when it is live already, also when another program
- * made it live, or removed the data, while this call was at it.
+ * they are. A setup that lost its machine or key is made again. Returns false, and changes nothing, without sample data,
+ * when it is live already, or when the owner has moved the project to a machine that is not the sample's, also when another
+ * program made it live, or removed the data, while this call was at it.
  */
 export function addLiveSample(db: DatabaseSync, dataDir: string, now: number): boolean {
   const before = readMarker(db);
-  if (!before || !dataDir || liveSetup(db, dataDir)) return false;
-  if (!db.prepare('SELECT 1 FROM projects WHERE id=?').get(before.live)) return false;
+  if (!before || !dataDir || liveSetup(db, dataDir) || !mayTake(db, before)) return false;
   const name = randomUUID();
   const folder = join(dataDir, LIVE_FOLDER, name);
   let added: { earlier: string | undefined } | null;
@@ -97,7 +112,7 @@ export function addLiveSample(db: DatabaseSync, dataDir: string, now: number): b
     added = transaction(db, () => {
       // Read again: from here on no other program can change it.
       const marker = readMarker(db);
-      if (!marker || liveSetup(db, dataDir)) return null;
+      if (!marker || liveSetup(db, dataDir) || !mayTake(db, marker)) return null;
       const { code } = createJoinCode(db, now);
       spendJoinCode(db, code, now);
       const { machine_id, token } = registerMachine(db, {
@@ -203,7 +218,10 @@ export interface LiveSampleOptions {
 }
 
 export interface LiveSample {
-  /** Starts or ends the sample runner as the data says now. Settles when that is done. */
+  /**
+   * Starts or ends the sample runner as the data says now. Settles when that is done, also when it failed: the failure is
+   * reported, and tried again later.
+   */
   sync(): Promise<void>;
   /** The sample runner at work, if there is one. */
   runner(): SampleRunner | undefined;
@@ -216,6 +234,8 @@ interface Watcher {
   sync(): Promise<void>;
   /** The sample data as it is now was made by this process, which tells the screens itself. */
   seen(): void;
+  /** The sample data was removed by this process: there is nothing left to try again. */
+  removed(): void;
   /** For removal: ends the timer and the runner now; settles once it has let go of its folder. Null when none was at work. */
   halt(): Promise<unknown> | null;
 }
@@ -231,7 +251,8 @@ const everyTimer = (run: () => void, ms: number): (() => void) => {
 
 /**
  * Keeps the sample runner going while there is sample data with a live project, and not otherwise. Data that was filled
- * before there was a live project gets one now.
+ * before there was a live project gets one now. A step that fails is tried again after RETRY_AFTER_MS, until one succeeds,
+ * the data is removed or stop() is called.
  */
 export function startLiveSample(o: LiveSampleOptions): LiveSample {
   const { db, dataDir } = o;
@@ -242,6 +263,18 @@ export function startLiveSample(o: LiveSampleOptions): LiveSample {
   let closed = false;
   let chain: Promise<unknown> = Promise.resolve();
   let ending: Promise<unknown> = Promise.resolve();
+  /** When the latest step failed, as long as no later one has succeeded. */
+  let failedAt: number | null = null;
+  /** A try after a failure is waiting or under way. */
+  let retrying = false;
+  /** How many times the screens were told that the sample data changed. */
+  let told = 0;
+
+  const tell = (): void => {
+    if (closed) return;
+    told++;
+    for (const topic of SAMPLE_TOPICS) publish({ topic });
+  };
 
   const tick = () => {
     try {
@@ -271,6 +304,27 @@ export function startLiveSample(o: LiveSampleOptions): LiveSample {
     ending = Promise.all([ending, handle.stop().then(() => clear(folder)).catch(report)]);
   };
 
+  /** Keeps a runner that has just started as the one at work, or ends it when its setup is gone. */
+  const adopt = async (handle: SampleRunner, live: Setup): Promise<void> => {
+    try {
+      // Removed or stopped while it was starting.
+      if (closed || liveSetup(db, dataDir)?.folder !== live.folder) {
+        if (!closed) hush(handle);
+        await handle.stop();
+        clear(live.folder);
+        return;
+      }
+      // Jobs for any other address are refused, and the data folder may have moved since the setup. A project that the
+      // owner has moved to another machine keeps the address it has.
+      db.prepare('UPDATE projects SET repo_url=? WHERE id=? AND machine_id=?').run(handle.origin, live.projectId, live.machineId);
+      running = { folder: live.folder, handle, cancel: (o.every ?? everyTimer)(tick, IDEA_EVERY_MS) };
+    } catch (e) {
+      // Nothing holds on to this runner, so it ends here: a later try must not start a second one beside it.
+      await handle.stop();
+      throw e;
+    }
+  };
+
   const step = async () => {
     if (closed) return;
     addLiveSample(db, dataDir, now());
@@ -283,21 +337,23 @@ export function startLiveSample(o: LiveSampleOptions): LiveSample {
     starting = true;
     try {
       const handle = await startSampleRunner({ folder: live.folder, server: o.server, name: MACHINE_NAME, pollMs: o.pollMs, workMs: o.workMs });
-      // Removed or stopped while it was starting.
-      if (closed || liveSetup(db, dataDir)?.folder !== live.folder) {
-        if (!closed) hush(handle);
-        await handle.stop();
-        clear(live.folder);
-        return;
-      }
-      // Jobs for any other address are refused, and the data folder may have moved since the setup.
-      db.prepare('UPDATE projects SET repo_url=? WHERE id=?').run(handle.origin, live.projectId);
-      running = { folder: live.folder, handle, cancel: (o.every ?? everyTimer)(tick, IDEA_EVERY_MS) };
+      await adopt(handle, live);
     } finally {
       starting = false;
     }
   };
-  const sync = async (): Promise<void> => { chain = chain.then(step).catch(report); await chain; };
+  /** One step. A run of failures is reported once, and the screens are told when a later step ends it. */
+  const attempt = async (): Promise<void> => {
+    try { await step(); } catch (e) {
+      if (failedAt === null) report(e);
+      failedAt = now();
+      return;
+    }
+    if (failedAt === null) return;
+    failedAt = null;
+    tell();
+  };
+  const sync = async (): Promise<void> => { chain = chain.then(attempt).catch(report); await chain; };
 
   // What this process last acted on. A change made by another program shows as a difference.
   let seen = markerText(db);
@@ -310,15 +366,26 @@ export function startLiveSample(o: LiveSampleOptions): LiveSample {
       return;
     }
     unreadable = false;
-    if (value === seen) return;
-    seen = value;
-    void sync().then(() => { if (!closed) for (const topic of SAMPLE_TOPICS) publish({ topic }); }).catch(report);
+    if (value !== seen) {
+      seen = value;
+      // The data changed, so the screens are told also when the step fails, and not twice when it ends a run of failures.
+      const before = told;
+      void sync().then(() => { if (told === before) tell(); }).catch(report);
+      return;
+    }
+    if (failedAt === null || retrying || now() - failedAt < RETRY_AFTER_MS) return;
+    retrying = true;
+    void sync().finally(() => { retrying = false; });
   };
   const unwatch = (o.watch ?? everyTimer)(look, WATCH_EVERY_MS);
 
   const watcher: Watcher = {
     sync,
     seen: () => { seen = markerText(db); },
+    removed: () => {
+      seen = markerText(db);
+      failedAt = null;
+    },
     halt: () => {
       if (!running && !starting) return null;
       if (running) hush(running.handle);
@@ -369,7 +436,7 @@ export function stopLiveSample(db: DatabaseSync): { discard(): void; resume(): v
       // Only a removal that happened counts: one that found nothing must not hide what another program did.
       const changed = markerText(db) !== before;
       for (const w of watching) {
-        if (changed) w.seen();
+        if (changed) w.removed();
         void w.sync();
       }
     },
