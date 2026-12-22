@@ -1,4 +1,4 @@
-// "Open the log" on a card's detail reads the newest job's log and shows it in plain words under the actions.
+// "Open the log" on a card's detail reads the newest job's log and shows it under the actions, as Advanced sees it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act, Fragment } from 'react';
@@ -35,7 +35,7 @@ async function open(t: TestContext, d: TaskDetail, log?: () => Response | object
   m.net.on(`GET /api/now?since=${midnight()}`, () => board);
   m.net.on('GET /api/tasks/N-1', () => d);
   if (log) m.net.on('GET /api/jobs/j1/log', log);
-  await act(async () => setMe({ user: { id: 'u', name: 'O' }, mode: 'simple', setup: 'guided' }));
+  await act(async () => setMe({ user: { id: 'u', name: 'O' }, mode: 'advanced', setup: 'guided' }));
   await m.settle();
   await act(async () => { const { refreshAll } = await import('../web/src/lib/resource.ts'); refreshAll(); });
   await m.settle();
