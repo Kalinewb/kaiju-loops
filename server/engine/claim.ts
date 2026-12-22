@@ -37,7 +37,7 @@ import { reviewRoleNow } from './payload.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
 import { nextTriageTask, openTriageJobs, personOfTemplate, pmPerson, startTriageJob } from './triage.ts';
 import { queuedChecks } from './queue.ts';
-import { START_JOBS } from './start-job.ts';
+import { START_JOBS, moveStartJob } from './start-job.ts';
 import { storedList } from './stored-list.ts';
 import { systemEvent } from './system-event.ts';
 
@@ -201,15 +201,16 @@ function takeQueued(ctx: EngineContext, ob: Outbox, machineId: string, kinds: Jo
 }
 
 /**
- * The oldest queued round of the start talk for this machine. The owner is waiting for it and no loop is running for it, so
- * it waits for nothing but a free engineer slot.
+ * The oldest queued round of the start talk for this machine, else one that moves here because its own machine has gone away.
+ * The owner is waiting for it and no loop is running for it, so it waits for nothing but a free engineer slot.
  */
 function takeStart(ctx: EngineContext, ob: Outbox, machineId: string): JobRow | null {
   const next = ctx.db.prepare(`SELECT id FROM jobs WHERE state='queued' AND machine_id=? AND ${START_JOBS} ORDER BY created_at, rowid LIMIT 1`).get(machineId) as { id: string } | undefined;
-  if (!next) return null;
-  leaseJob(ctx.db, next.id, ctx.now(), ctx.leaseMs);
+  const id = next?.id ?? moveStartJob(ctx, machineId);
+  if (!id) return null;
+  leaseJob(ctx.db, id, ctx.now(), ctx.leaseMs);
   ob.add('loops');
-  return getJob(ctx.db, next.id)!;
+  return getJob(ctx.db, id)!;
 }
 
 /**

@@ -1,7 +1,8 @@
 // The start talk in the engine (docs/PRODUCT.md "Starting a project"; the rules are in roles/start.ts). A round of questions
 // is one role job with no task and no person: it names its AI provider itself, so it can be asked before a project has a
 // loop or a team. Nothing else is stored: what the talk shows is read from the project's start jobs, and making one starts
-// nothing else (no task, no goal, no change to the loop). claim.ts hands the job out.
+// nothing else (no task, no goal, no change to the loop). claim.ts hands the job out. A queued round says why it waits, and
+// one whose machine has gone away may move to another.
 import type { DatabaseSync } from 'node:sqlite';
 import type { RoleJobResult, StartPayload } from '../../shared/runner-api.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
@@ -9,7 +10,7 @@ import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { limitHold, providerHold, providerHolds } from './hold.ts';
-import { createJob } from './jobs.ts';
+import { createJob, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
 import { listedModel } from './payload.ts';
@@ -36,6 +37,8 @@ export interface StartTalk {
   questions: string[];
   summary: StartSummary | null;
   failure: { code: WordCode; tech: string; plain: string } | null;
+  /** Why the round has not been picked up yet; present only while the state is 'waiting'. */
+  wait?: { code: WordCode; tech: string; plain: string };
   /** What every round for this project has cost together. */
   cost_usd: number;
 }
@@ -44,15 +47,23 @@ export interface StartTalk {
 export type StartJobMade = { ok: true; jobId: string } | { ok: false; missing: 'machine' | 'provider' };
 
 /**
- * The machines a talk may go to: the project's own first, then in the order they joined. A sample machine does no real work,
- * so none is ever in the list, not even the project's own: the one the sample data adds by name, and the live sample's,
- * which joins like any machine and is known only from the sample marker.
+ * Which machines do no real work, so never get a talk: the ones the sample data adds by name, and the live sample's, which
+ * joins like any machine and is known only from the sample marker.
+ */
+function sampleMachines(db: DatabaseSync): (id: string) => boolean {
+  const marked = new Set(readSampleMarker(db)?.machines);
+  return (id) => id.startsWith('sample-') || marked.has(id);
+}
+
+/**
+ * The machines a talk may go to: the project's own first, then in the order they joined. A sample machine is never in the
+ * list, not even the project's own.
  */
 function machinesFor(db: DatabaseSync, own: string | null): string[] {
-  const sample = new Set(readSampleMarker(db)?.machines);
-  const rows = db.prepare("SELECT id FROM machines WHERE state IN ('ready','running') AND id NOT LIKE 'sample-%' ORDER BY (id IS ?) DESC, rowid")
+  const sample = sampleMachines(db);
+  const rows = db.prepare("SELECT id FROM machines WHERE state IN ('ready','running') ORDER BY (id IS ?) DESC, rowid")
     .all(own) as { id: string }[];
-  return rows.map((m) => m.id).filter((id) => !sample.has(id));
+  return rows.map((m) => m.id).filter((id) => !sample(id));
 }
 
 interface Usable { id: string; kind: string; model: string | null }
@@ -155,6 +166,36 @@ export function makeStartJob(ctx: EngineContext, ob: Outbox, projectId: string, 
   return { ok: true, jobId };
 }
 
+/**
+ * The oldest queued round whose machine is neither ready nor running moves to the machine that is asking, when that one is
+ * real and has a provider which can answer. It takes that provider and its model; the prompt, the talk and the round stay.
+ * Gives the job's id. Call inside a transaction.
+ */
+export function moveStartJob(ctx: EngineContext, machineId: string): string | undefined {
+  if (sampleMachines(ctx.db)(machineId)) return undefined;
+  const job = ctx.db.prepare(`SELECT id, payload FROM jobs WHERE state='queued' AND ${START_JOBS}
+    AND machine_id IN (SELECT id FROM machines WHERE state NOT IN ('ready','running')) ORDER BY created_at, rowid LIMIT 1`).get() as Pick<JobRow, 'id' | 'payload'> | undefined;
+  const provider = job && providerFor(ctx, machineId);
+  if (!job || !provider) return undefined;
+  const payload = JSON.parse(job.payload) as Stored;
+  payload.provider_id = provider.id;
+  payload.role = { ...payload.role, provider_kind: provider.kind, model: provider.model };
+  ctx.db.prepare('UPDATE jobs SET machine_id=?, payload=? WHERE id=?').run(machineId, JSON.stringify(payload), job.id);
+  return job.id;
+}
+
+/** Why a queued round has not been picked up, the first that fits: its machine is away, its places for work are taken, or it has not asked yet. */
+function waitOf(db: DatabaseSync, job: JobRow): NonNullable<StartTalk['wait']> {
+  const machine = db.prepare('SELECT id, name, state, engineer_slots, last_seen_at FROM machines WHERE id=?').get(job.machine_id) as
+    { id: string; name: string; state: string; engineer_slots: number; last_seen_at: number | null };
+  const code: WordCode = machine.state === 'asleep' || machine.state === 'offline' ? 'start_wait_machine'
+    : leasedCount(db, machine.id, ['build', 'review', 'role']) >= machine.engineer_slots ? 'start_wait_slots'
+      : 'start_wait_pickup';
+  const since = machine.last_seen_at === null ? undefined : timeOfDay(machine.last_seen_at);
+  const { tech, plain } = words(code, { machineName: machine.name, since });
+  return { code, tech, plain };
+}
+
 /** Where the start talk of a project stands: its newest round, and what all rounds have cost. */
 export function startTalk(db: DatabaseSync, projectId: string): StartTalk {
   const job = newestJob(db, projectId);
@@ -162,5 +203,6 @@ export function startTalk(db: DatabaseSync, projectId: string): StartTalk {
   const { talk } = JSON.parse(job.payload) as Stored;
   const { usd } = db.prepare(`SELECT COALESCE(sum(cost_usd), 0) AS usd FROM model_runs WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${START_JOBS})`)
     .get(projectId) as { usd: number };
-  return { ...outcomeOf(job), idea: talk.idea, answered: talk.answered, cost_usd: usd };
+  const wait = job.state === 'queued' ? { wait: waitOf(db, job) } : {};
+  return { ...outcomeOf(job), ...wait, idea: talk.idea, answered: talk.answered, cost_usd: usd };
 }

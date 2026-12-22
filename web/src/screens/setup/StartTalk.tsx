@@ -18,6 +18,8 @@ interface Talk {
   questions: string[];
   summary: { name: string; text: string; first_steps: string[] } | null;
   failure: { tech: string; plain: string } | null;
+  /** Why the round has not been picked up yet; only while 'waiting'. */
+  wait?: { tech: string; plain: string };
   cost_usd: number;
 }
 type Message = { idea: string } | { answers: string[] } | { again: true };
@@ -37,7 +39,7 @@ function Reasoned({ why, onPress, children }: { why: string | null; onPress: () 
 
 export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; ensureDraft: () => Promise<string> }) {
   const url = draftId ? `/api/projects/${encodeURIComponent(draftId)}/start-talk` : null;
-  const read = useResource<Talk>(url, ['loops']);
+  const read = useResource<Talk>(url, ['loops', 'machines']);
   const advanced = useMode() === 'advanced';
   const [busy, once] = useOnce();
   const [typed, setTyped] = useState<string | null>(null);
@@ -102,7 +104,12 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
           <Button onClick={read.reload}>Load again</Button>
         </div>
       )}
-      {thinking && <p role="status">Thinking of questions</p>}
+      {thinking && (
+        <div role="status">
+          <p>Thinking of questions</p>
+          {state === 'waiting' && talk?.wait && <p className="text-mut"><Words t={talk.wait} /></p>}
+        </div>
+      )}
       {state === 'questions' && (
         <div className="space-y-3">
           {questions.map((q, i) => (

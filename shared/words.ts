@@ -912,6 +912,24 @@ const T = {
     tech: (p) => `start talk failed: the provider hit its ${text(p.window, 'usage')} limit`,
     plain: (p) => `The AI provider reached its usage limit, so your idea got no answer. Try again after ${text(p.until, 'it lifts')}.`,
   },
+  // ---------- why a queued round of the start talk has not been picked up (server/engine/start-job.ts) ----------
+  // tech: machineName, since.  plain: machineName, since (the time of day the machine was last heard from).
+  start_wait_machine: {
+    tech: (p) => `start talk queued: no heartbeat from ${text(p.machineName, 'the machine')}${since(p.since)}`,
+    plain: (p) => {
+      const name = text(p.machineName, '');
+      return `The computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. Your idea is asked as soon as it, or another computer with an AI provider, is ready.`;
+    },
+  },
+  // tech: machineName.  plain: machineName.
+  start_wait_slots: {
+    tech: (p) => `start talk queued: every engineer slot of ${text(p.machineName, 'the machine')} holds a job`,
+    plain: (p) => {
+      const name = text(p.machineName, '');
+      return `All places for work on ${name ? `"${name}"` : 'the computer'} are taken. Your idea is next when one is free.`;
+    },
+  },
+  start_wait_pickup: { tech: () => 'start talk queued: the machine has not claimed the job yet', plain: () => 'The computer picks this up within a few seconds.' },
   // ---------- a message of the start talk that was refused (server/routes/project-start.ts) ----------
   // tech: max.  plain: max.
   start_talk_project_ready: { tech: () => 'start talk refused: the project setup is already finished', plain: () => 'This project is already set up, so there are no questions about starting it. Nothing was changed.' },

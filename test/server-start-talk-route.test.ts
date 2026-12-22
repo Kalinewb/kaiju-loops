@@ -94,7 +94,7 @@ test('idea, questions, answers and summary, from end to end', async (t) => {
 
   const first = await w.send({ idea: `  ${IDEA}\n` });
   assert.equal(first.status, 200, JSON.stringify(first.json));
-  assert.deepEqual(first.json, { state: 'waiting', idea: IDEA, answered: [], questions: [], summary: null, failure: null, cost_usd: 0 });
+  assert.deepEqual(first.json, { state: 'waiting', idea: IDEA, answered: [], questions: [], summary: null, failure: null, cost_usd: 0, wait: words('start_wait_pickup') });
   const job = w.claim();
   assert.equal((await w.view()).state, 'thinking');
   w.spend(job, 0.02);
