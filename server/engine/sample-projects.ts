@@ -27,6 +27,9 @@ const SAMPLES = [
 ] as const;
 const LIVE = 'sample-pocket-notes';
 
+/** How the two sample projects that stand still are tested. The live one has none: its scratch repository is really worked on. */
+const CHECKS = JSON.stringify({ static: [{ cmd: 'npm run lint', expect: 'exit0' }], full: [{ cmd: 'npm test', expect: 'exit0' }] });
+
 export function readSampleMarker(db: DatabaseSync): SampleMarker | null {
   const row = db.prepare('SELECT value FROM settings WHERE key=?').get(MARKER) as { value: string } | undefined;
   return row ? JSON.parse(row.value) as SampleMarker : null;
@@ -66,6 +69,7 @@ export function addSampleProjects(db: DatabaseSync, now: number): { added: boole
       db.prepare(`INSERT INTO projects (id, key, name, repo_url, main_branch, machine_id, stage, setup_state, created_at)
           VALUES (?,?,?,?,'main',?,?,'ready',?)`)
         .run(s.id, freeKey(db, s.key), s.name, `https://example.com/${s.id}.git`, MACHINE, s.stage, now - i);
+      if (s.id !== LIVE) db.prepare('UPDATE projects SET check_config=? WHERE id=?').run(CHECKS, s.id);
       // Started a day ago, so a running sample loop is past its gradual start.
       db.prepare('INSERT INTO loops (project_id, state, preset_id, started_at) VALUES (?,?,?,?)')
         .run(s.id, s.state, s.preset, s.state === 'running' ? now - DAY_MS : null);
