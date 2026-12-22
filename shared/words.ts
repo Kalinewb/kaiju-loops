@@ -282,7 +282,7 @@ const T = {
   // tech: since, failing.  plain: project, since.
   waiting_red: {
     tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}`,
-    plain: (p) => `Waiting because the tests fail on ${project(p.project) === 'The project' ? 'the project\'s' : `${project(p.project)}'s`} main line${since(p.since)}. Only Critical tasks run until it works again.`,
+    plain: (p) => `Waiting because the tests fail on ${project(p.project) === 'The project' ? 'the project\'s' : `${project(p.project)}'s`} main line${since(p.since)}. Only Critical tasks and repairs run until it works again.`,
   },
   // tech: busy, max.  plain: busy, max.
   waiting_slot: {
