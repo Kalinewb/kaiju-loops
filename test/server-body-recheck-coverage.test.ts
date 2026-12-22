@@ -131,6 +131,13 @@ const routes = [
     unchanged: '', changed: 'Payments',
   },
   {
+    name: 'PATCH /api/projects/:project/approvals', method: 'PATCH', path: '/api/projects/p1/approvals',
+    body: { approvals: [] }, ok: 200,
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT approvals AS v FROM projects'),
+    unchanged: '["high_risk"]', changed: '[]',
+  },
+  {
     name: 'POST /api/rules/:id/move', method: 'POST', path: '/api/rules/r1/move', body: { to: 2 }, ok: 200,
     seed: seedRules,
     state: (s: Server) => texts(s, 'SELECT id AS v FROM assign_rules ORDER BY sort'),

@@ -719,6 +719,7 @@ const T = {
   area_no_name: { tech: () => 'area refused: name is missing, longer than 60 characters, or on more than one line', plain: () => 'Give the area a short name, on one line, of up to 60 letters. Nothing was changed.' },
   area_bad_paths: { tech: () => 'area refused: globs is not a list of 1 to 20 safe paths inside the repository', plain: () => 'List one to twenty files or folders inside the project, with no more than twenty in all. Nothing was changed.' },
   refusal_area_gone: { tech: () => 'request refused: no sensitive area has this id', plain: () => 'This area is not there any more. Nothing was changed.' },
+  approvals_bad_kinds: { tech: () => 'approvals refused: approvals is not a list of every_change, high_risk, sensitive_area', plain: () => 'Choose from: every change, high-risk changes, changes in a sensitive area. Nothing was changed.' },
   area_added: { tech: (p) => `area ${String(p.id ?? '')} added`, plain: () => 'Area added. It now gets extra care.' },
   area_same: { tech: (p) => `area ${String(p.id ?? '')} already has that name`, plain: () => 'There is already an area with this name.' },
   area_removed: { tech: (p) => `area ${String(p.id ?? '')} removed`, plain: () => 'Area removed. It no longer gets extra care.' },
