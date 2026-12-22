@@ -5,7 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { claimWork } from '../server/engine/claim.ts';
 import { createJob } from '../server/engine/jobs.ts';
-import { addTask, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
+import { editsKey } from '../server/engine/machines.ts';
+import { T0, addTask, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
 process.env.TZ = 'UTC';
 
@@ -48,6 +49,9 @@ test('lowering the engineer slots below the builds running stops new builds, the
   assert.equal(wait.phase, 'waiting_slot');
   assert.equal(wait.cause_code, 'waiting_slot');
   assert.match(wait.cause_plain, /Waiting for a free engineer/);
+  // Slots lowered below the two builds running: never "2 of 1 busy", all 1 are busy.
+  assert.equal(wait.cause_plain, 'Waiting for a free engineer: all 1 are busy.');
+  assert.match(wait.cause_tech, /1 of 1 busy/);
   // Asking again changes nothing and keeps the same wait.
   w.c.tick(1000);
   assert.equal(w.claim(), null);
@@ -72,6 +76,33 @@ test('slots used up make a task held by the red main line, a reader or the pace 
   w.c.tick(1000);
   assert.equal(w.claim(), null);
   assert.equal(w.openPhase('N-3').cause_code, 'waiting_red', 'the red main line is the cause, as in a claim with a free slot');
+});
+
+test('slots used up keep a reader wait on a task whose person only reads', (t) => {
+  const w = world(); t.after(w.s.close);
+  assert.ok(w.claim());
+  assert.ok(w.claim());
+  w.s.db.prepare('INSERT INTO providers (id, kind, name, created_at) VALUES (?,?,?,?)').run('v2', 'openai-compat', 'openai-compat', w.c.now);
+  w.s.db.prepare("INSERT INTO people (id, project_id, template, name, provider_id, sort) VALUES ('e2','p1','engineer','Bo','v2',1)").run();
+  w.s.db.prepare("UPDATE tasks SET assignee_person_id='e2' WHERE id='N-3'").run();
+  w.s.db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run(editsKey(w.m.machine_id, 'openai-compat'), '0');
+  w.setSlots('engineer_slots', 1);
+  w.c.tick(1000);
+  assert.equal(w.claim(), null);
+  assert.equal(w.openPhase('N-3').cause_code, 'waiting_reader', 'the reader is the cause, not the slot');
+});
+
+test('slots used up keep the pace wait of a loop whose pace holds work', (t) => {
+  const w = world(); t.after(w.s.close);
+  assert.ok(w.claim());
+  assert.ok(w.claim());
+  w.s.db.prepare('UPDATE loops SET goal=?, week_share=?').run('five_hour', 100);
+  w.s.db.prepare('INSERT OR IGNORE INTO providers (id, kind, name, created_at) VALUES (?,?,?,?)').run('v-claude-code', 'claude-code', 'claude-code', w.c.now);
+  w.s.db.prepare('INSERT INTO limit_samples (provider_id, "window", used_pct, resets_at, at) VALUES (?,?,?,?,?)').run('v-claude-code', 'five_hour', 60, T0 + 2.5 * 3_600_000, w.c.now);
+  w.setSlots('engineer_slots', 1);
+  w.c.tick(1000);
+  assert.equal(w.claim(), null);
+  assert.equal(w.openPhase('N-3').cause_code, 'waiting_pace', 'the pace is the cause, not the slot');
 });
 
 test('a machine with all its test slots in use hands out no checks, batch, bisect or deploy, and a queued checks job stays queued', (t) => {
