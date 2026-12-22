@@ -10,7 +10,7 @@ import type { FlowEvent, PhaseSpec } from '../../shared/flow.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
 import { words } from '../../shared/words.ts';
 import { transaction } from '../db.ts';
-import { applyEvent, eventRow, getTask, hasStartedTask, setPhase } from './apply.ts';
+import { applyEvent, eventRow, getTask, setPhase } from './apply.ts';
 import { chooseAssignee } from './assign.ts';
 import { applyBatchResult, startBatch } from './batch.ts';
 import { engineContext, Outbox } from './context.ts';
@@ -288,14 +288,6 @@ function setWaits(db: DatabaseSync, project: Project, all: Made[]): void {
   }
 }
 
-/** A loop with started work is not stopped: it is stopping, and finishes that work. */
-function markStopping(db: DatabaseSync, projectId: string): void {
-  if (!hasStartedTask(db, projectId)) return;
-  const w = words('loop_stopping');
-  db.prepare("UPDATE loops SET state='stopping', state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE project_id=? AND state='stopped'")
-    .run(w.code, w.tech, w.plain, projectId);
-}
-
 /**
  * Adds the sample work to the sample projects, all or nothing, with every time counted back from `now`. Adds nothing when
  * there are no sample projects, or when one of them already has a task.
@@ -322,7 +314,6 @@ export function addSampleBoard(db: DatabaseSync, now: number): { added: boolean;
       // Only now: with the line already red, a history's failed tests would count as the main line's own failure.
       if (all.some((t) => t.sample.wait === 'red')) all.push(turnRed(db, project, machine, now));
       setWaits(db, project, all);
-      markStopping(db, project.id);
       tasks += all.length;
       attempts += (db.prepare('SELECT count(*) AS n FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE t.project_id=?').get(project.id) as { n: number }).n;
     }

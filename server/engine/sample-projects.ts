@@ -3,6 +3,7 @@
 // the database's own foreign keys and names no table of work, so whatever is later added to the samples goes too. The
 // same reading takes one task of a sample project away (removeSampleTask), for the live project that goes on and on.
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
+import { words } from '../../shared/words.ts';
 import { transaction } from '../db.ts';
 import { seedPresets } from '../presets-seed.ts';
 import { giveAreasIfNone } from './areas-default.ts';
@@ -33,6 +34,17 @@ export function readSampleMarker(db: DatabaseSync): SampleMarker | null {
 
 export const sampleIsPresent = (db: DatabaseSync): boolean => readSampleMarker(db) !== null;
 
+/**
+ * Does the project stand still: a sample project on a sample machine that is not the live one (`liveMachine`, which
+ * sample-live.ts adds to the marker), so that no computer ever works on it. One the owner moved to a real machine does not.
+ */
+export function standsStill(db: DatabaseSync, projectId: string): boolean {
+  const marker: (SampleMarker & { liveMachine?: string }) | null = readSampleMarker(db);
+  if (!marker?.projects.includes(projectId)) return false;
+  const machine = (db.prepare('SELECT machine_id FROM projects WHERE id=?').get(projectId) as { machine_id: string | null } | undefined)?.machine_id;
+  return !!machine && machine !== marker.liveMachine && marker.machines.includes(machine);
+}
+
 /** The key itself, or with a digit added when a project of the owner already has it. */
 function freeKey(db: DatabaseSync, base: string): string {
   const taken = db.prepare('SELECT 1 FROM projects WHERE key=?');
@@ -57,6 +69,11 @@ export function addSampleProjects(db: DatabaseSync, now: number): { added: boole
       // Started a day ago, so a running sample loop is past its gradual start.
       db.prepare('INSERT INTO loops (project_id, state, preset_id, started_at) VALUES (?,?,?,?)')
         .run(s.id, s.state, s.preset, s.state === 'running' ? now - DAY_MS : null);
+      if (s.state === 'stopped') {
+        const w = words('loop_stopped_ready');
+        db.prepare("UPDATE loops SET state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE project_id=?")
+          .run(w.code, w.tech, w.plain, s.id);
+      }
       giveTeamIfNone(db, s.id);
       giveAreasIfNone(db, s.id);
       giveRulesIfNone(db, s.id);

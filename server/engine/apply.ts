@@ -19,6 +19,7 @@ import { createFollowUpTasks } from './review-followups.ts';
 import { assessAttempt, buildPayload, countLessonsUsed, jobPriority } from './payload.ts';
 import { refreshTestWaits } from './queue.ts';
 import { canSplit } from './roles/split.ts';
+import { standsStill } from './sample-projects.ts';
 
 export interface TaskRow {
   id: string; project_id: string; seq: number; title: string; kind: string; stage: Stage; stage_since: number; attempts_count: number; solo: number;
@@ -67,9 +68,13 @@ export function heldForOk(db: DatabaseSync, taskId: string): boolean {
   return open.length === 1 && open[0].cause_code === 'held_for_ok';
 }
 
-/** Has the project a task that was started and has not ended yet? A loop that is stopping waits for these. */
+/**
+ * Has the project a task that was started and has not ended yet? A loop that is stopping waits for these. A sample project
+ * that stands still (standsStill) has none to wait for, whatever its tasks say: no computer works on them, so they never end.
+ */
 export function hasStartedTask(db: DatabaseSync, projectId: string): boolean {
-  return db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND stage IN ('building','tests','review','merging') LIMIT 1").get(projectId) !== undefined;
+  const found = db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND stage IN ('building','tests','review','merging') LIMIT 1").get(projectId) !== undefined;
+  return found && !standsStill(db, projectId);
 }
 
 /**

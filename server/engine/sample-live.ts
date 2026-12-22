@@ -24,7 +24,7 @@ import { words } from '../../shared/words.ts';
 import { details, transaction } from '../db.ts';
 import { setPhase } from './apply.ts';
 import { createJoinCode, registerMachine, spendJoinCode } from './machines.ts';
-import { readSampleMarker, removeSampleTask } from './sample-projects.ts';
+import { readSampleMarker, removeSampleTask, standsStill } from './sample-projects.ts';
 import type { SampleMarker } from './sample-projects.ts';
 import { systemEvent } from './system-event.ts';
 import { WAITING_PM } from './waiting.ts';
@@ -215,6 +215,26 @@ function addIdea(db: DatabaseSync, { live: projectId, liveMachine }: LiveMarker,
   return { key: project.key, removedJobs };
 }
 
+/**
+ * Puts right data filled earlier: a sample loop that is 'stopping' though its project stands still would say so for ever,
+ * so it is stopped. It leaves no Undo line. Returns true when it changed a loop.
+ */
+function stopStandingLoops(db: DatabaseSync): boolean {
+  return transaction(db, () => {
+    const stopping = db.prepare("SELECT project_id, state_reason_code AS code FROM loops WHERE state='stopping'").all() as { project_id: string; code: string | null }[];
+    const still = stopping.filter((l) => standsStill(db, l.project_id));
+    const w = words('loop_stopped_ready');
+    for (const { project_id, code } of still) {
+      db.prepare("UPDATE loops SET state='stopped' WHERE project_id=?").run(project_id);
+      // Another reason, such as a Finish-by date that came, is still true.
+      if (code !== 'loop_stopping') continue;
+      db.prepare("UPDATE loops SET state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE project_id=?")
+        .run(w.code, w.tech, w.plain, project_id);
+    }
+    return still.length > 0;
+  });
+}
+
 // ---------- the server's side ----------
 
 /** A runner whose data is being removed reports nothing more: its key goes with the rows, so each report would be refused. */
@@ -352,6 +372,8 @@ export function startLiveSample(o: LiveSampleOptions): LiveSample {
   const step = async () => {
     if (closed) return;
     addLiveSample(db, dataDir, now());
+    // After the setup, which says which machine is the live one.
+    if (stopStandingLoops(db)) publish({ topic: 'loops' });
     const live = liveSetup(db, dataDir);
     if (running && running.folder !== live?.folder) {
       hush(running.handle); // its key went with the setup
