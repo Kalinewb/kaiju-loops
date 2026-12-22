@@ -1,5 +1,6 @@
 // The two usage meters of the top bar ("Week 66%", "5-hour 42%"). A window nobody has reported yet is left out, and while
 // the read is loading or failed nothing is drawn at all: the bar never shows an error or a placeholder for missing figures.
+import { useEffect, useState } from 'react';
 import type { MetersAnswer } from '../../../shared/meters.ts';
 import { resetLine } from '../../../shared/meter-reset.ts';
 import { Meter } from '../components/Meter.tsx';
@@ -14,7 +15,17 @@ export function usedUpSentence(usedPct: number, resetsAt: number | null, now: nu
 }
 
 export function TopMeters() {
-  const { data } = useResource<MetersAnswer>('/api/meters', ['events', 'loops']);
+  const { data, reload } = useResource<MetersAnswer>('/api/meters', ['events', 'loops']);
+  const [, setTick] = useState(0);
+  // When the earliest reset time passes, read the meters again and draw once more, so a reset text or "used up" sentence
+  // that is no longer true goes away. The delay is capped: a larger one would make setTimeout fire at once.
+  useEffect(() => {
+    const t = Date.now();
+    const next = [data?.week?.resetsAt, data?.fiveHour?.resetsAt].filter((r): r is number => typeof r === 'number' && r > t).sort((a, b) => a - b)[0];
+    if (next === undefined) return;
+    const id = setTimeout(() => { reload(); setTick((n) => n + 1); }, Math.min(next - t, 2_147_483_647));
+    return () => clearTimeout(id);
+  }, [data, reload]);
   const week = data?.week ?? null;
   const five = data?.fiveHour ?? null;
   const now = Date.now();
