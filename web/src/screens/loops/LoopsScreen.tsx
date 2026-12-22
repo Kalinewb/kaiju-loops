@@ -13,6 +13,7 @@ import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
 import { Machines } from './Machines.tsx';
+import { Providers } from './Providers.tsx';
 
 const STAGE: Record<LoopEntry['stage'], string> = { prototype: 'Prototype', development: 'In development', maintained: 'Maintained' };
 
@@ -83,6 +84,7 @@ export function LoopsScreen() {
         <EmptyState title="No loops yet." action={<LinkButton variant="filled" to="/setup">Add a project</LinkButton>}>
           A loop is a team working on one project. Each project you add gets one.
         </EmptyState>
+        <Providers />
         <Machines />
       </Page>
     );
@@ -92,6 +94,7 @@ export function LoopsScreen() {
       <ul className="space-y-4">
         {list.map((l, i) => <LoopCard key={l.project_id} loop={l} first={i === firstStart} machines={machines} />)}
       </ul>
+      <Providers />
       <Machines />
       <LinkButton variant={firstStart < 0 ? 'filled' : 'plain'} to="/setup">Add a project</LinkButton>
     </Page>
