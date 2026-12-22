@@ -68,6 +68,22 @@ needs to know where VibMngr is, so either add `--server URL` to the second comma
 The runner's folder is `/var/lib/vibmngr-runner` unless you choose another with `--home` or `VIBMNGR_RUNNER_HOME`
 (use the same one both times). All the options are described at the top of `runner/index.ts`.
 
+## Sample data
+
+Sample data is a set of made-up projects, so that you can look around before you add your own. Removing it leaves your
+own projects alone. The Now screen has buttons for this too: "Fill with sample data" while it is still empty, and
+"Remove sample data" while the sample data is there. From a terminal, in the VibMngr folder:
+
+```
+node server/cli.ts sample
+node server/cli.ts sample --status
+node server/cli.ts sample --remove
+```
+
+The first fills the sample data, the second says whether it is there, and the third removes it. If VibMngr is running,
+it shows the change within a few seconds. The commands use the same data folder as VibMngr itself, so if you set
+`VIBMNGR_DATA` for VibMngr, set it for them too.
+
 ## Test it
 
 ```

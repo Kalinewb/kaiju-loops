@@ -36,7 +36,7 @@ export function sampleCounts(db: DatabaseSync): SampleCounts {
 
 /**
  * Makes one sample project run, once the data is in. Data held only in memory has no folder for it. A machine that cannot
- * do it (no git) still gets the sample data, and the server tries again when it next starts.
+ * do it (no git) still gets the sample data. A running server tries again after a pause, and so does one started later.
  */
 function makeLive(db: DatabaseSync, now: number): void {
   const file = db.location();

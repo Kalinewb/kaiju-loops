@@ -4,7 +4,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { openDataOrStop, isBusy, details, transaction, BUSY_WORDS } from './db.ts';
-import { Auth, MIN_PASSWORD } from './auth.ts';
+import { Auth, MIN_PASSWORD, PasswordTooShortError } from './auth.ts';
 import { fillSampleData, recordSampleChoice, removeSampleData, sampleCounts, sampleIsPresent } from './engine/sample.ts';
 import { readSampleMarker } from './engine/sample-projects.ts';
 
@@ -95,10 +95,15 @@ function sample(what: 'fill' | 'remove' | 'status'): number {
   return 0;
 }
 
+/** Why the command did nothing, when the database is busy or the failure is one nobody expected. */
+const failure = (e: unknown): string => isBusy(e)
+  ? `${STOPPED}. ${BUSY_WORDS} Then run this command again.`
+  : `${STOPPED} because something unexpected went wrong.\n${details(e)}`;
+
 if (action) {
   try { process.exitCode = sample(action); }
   catch (e) {
-    console.error(isBusy(e) ? `${STOPPED}. ${BUSY_WORDS} Then run this command again.` : `${STOPPED} because something unexpected went wrong.\n${details(e)}`);
+    console.error(failure(e));
     process.exitCode = 1;
   }
 } else if (command === 'set-password') {
@@ -113,7 +118,7 @@ if (action) {
     console.log('Password saved. All existing logins were signed out.');
   }
   catch (e) {
-    console.error(isBusy(e) ? `No password was saved. ${BUSY_WORDS} Then run this command again.` : (e as Error).message);
+    console.error(e instanceof PasswordTooShortError ? e.message : failure(e));
     process.exit(1);
   }
 } else {

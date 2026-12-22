@@ -16,6 +16,11 @@ function verifyPassword(pw: string, stored: string): boolean {
 
 export const MIN_PASSWORD = 12;
 
+/** The one refusal of a new password. Its message is written for the person choosing it. */
+export class PasswordTooShortError extends Error {
+  constructor() { super(`Password must be at least ${MIN_PASSWORD} characters.`); }
+}
+
 /** The one user of an installation. Its row is made by the first migration. */
 export const OWNER_ID = 'owner';
 
@@ -51,7 +56,7 @@ export class Auth {
 
   hasPassword(): boolean { return !!this.db.prepare('SELECT 1 FROM users WHERE id=? AND password_hash IS NOT NULL').get(OWNER_ID); }
   setPassword(pw: string) {
-    if (pw.length < MIN_PASSWORD) throw new Error(`Password must be at least ${MIN_PASSWORD} characters.`);
+    if (pw.length < MIN_PASSWORD) throw new PasswordTooShortError();
     this.db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(pw), OWNER_ID);
     this.db.prepare('DELETE FROM sessions').run(); // changing the password logs everyone out
   }
