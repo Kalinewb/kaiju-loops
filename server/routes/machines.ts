@@ -2,6 +2,7 @@
 // The join code writes no undo line: it expires by itself after 10 minutes and works once, so there is nothing to put back.
 // Only the code's hash is stored (createJoinCode). Full tokens and the owner alone may make one (server/auth.ts, OWNER_ONLY).
 import type { Hono } from 'hono';
+import { SLOT_REFUSAL_CODE, isSlotCount } from '../../shared/machines.ts';
 import type { JoinCodeAnswer, MachineEntry, MachineSettings, MachineState, MachinesAnswer } from '../../shared/machines.ts';
 import { words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
@@ -44,8 +45,6 @@ registerUndoable('machines', {
     db.prepare('UPDATE machines SET name=?, engineer_slots=?, test_slots=? WHERE id=?').run(row.name as string, row.engineer_slots as number, row.test_slots as number, id);
   },
 });
-
-const isSlot = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 16;
 
 export function machineRoutes(app: Hono<Env>, ctx: EngineContext): void {
   const { db } = ctx;
@@ -92,10 +91,10 @@ export function machineRoutes(app: Hono<Env>, ctx: EngineContext): void {
       if ([...name].length > 60) throw refusal(400, 'machine_name_long');
       given.name = name;
     }
-    for (const k of ['engineer_slots', 'test_slots']) {
+    for (const k of ['engineer_slots', 'test_slots'] as const) {
       if (!(k in body)) continue;
-      if (!isSlot(body[k])) throw refusal(400, 'machine_slots_invalid');
-      given[k] = body[k];
+      if (!isSlotCount(body[k])) throw refusal(400, SLOT_REFUSAL_CODE[k]);
+      given[k] = body[k] as number;
     }
     const { answer, changeId } = transaction(db, () => {
       const before = readMachine(db, id);

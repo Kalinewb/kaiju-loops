@@ -631,7 +631,8 @@ const T = {
   refusal_machine_gone: { tech: () => 'request refused: no machine has this id', plain: () => 'This computer is not there any more. Nothing was changed.' },
   machine_name_empty: { tech: () => 'machine change refused: name is empty after trimming', plain: () => 'A computer needs a name. Type one and try again. Nothing was changed.' },
   machine_name_long: { tech: () => 'machine change refused: name is longer than 60 characters', plain: () => 'That name is too long. Use at most 60 letters. Nothing was changed.' },
-  machine_slots_invalid: { tech: () => 'machine change refused: engineer_slots and test_slots must be whole numbers from 0 to 16', plain: () => 'The number of tasks at once must be a whole number from 0 to 16. Nothing was changed.' },
+  machine_slots_invalid: { tech: () => 'machine change refused: engineer_slots must be a whole number from 0 to 16', plain: () => 'Tasks at once must be a whole number from 0 to 16. Nothing was changed.' },
+  machine_test_slots_invalid: { tech: () => 'machine change refused: test_slots must be a whole number from 0 to 16', plain: () => 'Test runs at once must be a whole number from 0 to 16. Nothing was changed.' },
   machine_change_empty: { tech: () => 'machine change refused: the body has none of name, engineer_slots, test_slots', plain: () => 'There was nothing to change. Send a new name or a number of tasks at once. Nothing was changed.' },
   undo_unknown_table: { tech: (p) => `undo refused: ${text(p.table, 'unknown')} is not registered as undoable`, plain: () => 'This kind of change cannot be undone, so nothing was changed.' },
   // The Plan's routes refused a change. Nothing was changed in any of these.
@@ -856,7 +857,7 @@ export const BACKUP_REFUSAL_CODES = ['backup_no_place', 'backup_not_copied'] as 
 export const RESTORE_CODES = ['restore_newer_work', 'restore_person_gone', 'restore_team_gone', 'restore_need_gone', 'restore_circle'] as const satisfies readonly WordCode[];
 
 /** The refusals of PATCH /api/machines/:id (rename a machine, set its slots). */
-export const MACHINE_REFUSAL_CODES = ['refusal_machine_gone', 'machine_name_empty', 'machine_name_long', 'machine_slots_invalid', 'machine_change_empty'] as const satisfies readonly WordCode[];
+export const MACHINE_REFUSAL_CODES = ['refusal_machine_gone', 'machine_name_empty', 'machine_name_long', 'machine_slots_invalid', 'machine_test_slots_invalid', 'machine_change_empty'] as const satisfies readonly WordCode[];
 
 /** The refusals of the people and 'Who gets what' routes. */
 export const PEOPLE_RULES_REFUSAL_CODES = ['refusal_project_gone', 'refusal_person_gone', 'refusal_person_in_use', 'refusal_rule_gone'] as const satisfies readonly WordCode[];

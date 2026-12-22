@@ -89,7 +89,7 @@ test('Save with nothing changed sends nothing and says so', async (t) => {
 
 test('a refusal shows the server\'s words and keeps the form open with what was typed', async (t) => {
   const m = await screen(t, [machine()]);
-  const msg = 'The number of tasks at once must be a whole number from 0 to 16. Nothing was changed.';
+  const msg = 'Tasks at once must be a whole number from 0 to 16. Nothing was changed.';
   m.net.on('PATCH /api/machines/m1', () => json(400, { error: msg }));
   await open(m);
   await type(labelled(m, 'Name'), 'Studio');

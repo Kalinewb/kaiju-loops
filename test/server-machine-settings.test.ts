@@ -69,9 +69,9 @@ test('refusals answer the stated status and code, in both wordings, and change n
     ['name not text', { name: 5 }, 400, 'machine_name_empty'],
     ['long name', { name: 'x'.repeat(61) }, 400, 'machine_name_long'],
     ['slots 17', { engineer_slots: 17 }, 400, 'machine_slots_invalid'],
-    ['slots -1', { test_slots: -1 }, 400, 'machine_slots_invalid'],
+    ['slots -1', { test_slots: -1 }, 400, 'machine_test_slots_invalid'],
     ['slots 1.5', { engineer_slots: 1.5 }, 400, 'machine_slots_invalid'],
-    ['slots as text', { test_slots: '2' }, 400, 'machine_slots_invalid'],
+    ['slots as text', { test_slots: '2' }, 400, 'machine_test_slots_invalid'],
     ['empty body', {}, 400, 'machine_change_empty'],
   ];
   for (const [label, body, status, code] of cases) {
@@ -88,7 +88,7 @@ test('refusals answer the stated status and code, in both wordings, and change n
   assert.equal(gone.status, 404);
   assert.equal(gone.json.code, 'refusal_machine_gone');
   assert.equal(lines(s), 0);
-  assert.deepEqual([...MACHINE_REFUSAL_CODES].sort(), ['machine_change_empty', 'machine_name_empty', 'machine_name_long', 'machine_slots_invalid', 'refusal_machine_gone']);
+  assert.deepEqual([...MACHINE_REFUSAL_CODES].sort(), ['machine_change_empty', 'machine_name_empty', 'machine_name_long', 'machine_slots_invalid', 'machine_test_slots_invalid', 'refusal_machine_gone']);
   for (const code of MACHINE_REFUSAL_CODES) assert.match(words(code).plain, /Nothing was changed\.$/);
 });
 

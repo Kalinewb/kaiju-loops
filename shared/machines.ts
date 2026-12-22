@@ -5,6 +5,13 @@ import type { Words } from './api.ts';
 export const JOIN_CODE_MS = 10 * 60_000;
 export const JOIN_CODE_MINUTES = JOIN_CODE_MS / 60_000;
 
+/** The most tasks, or test runs, a machine may take at once. The one place the 16 is written. */
+export const SLOT_MAX = 16;
+/** True only for a whole number from 0 to SLOT_MAX; text, null, fractions and out-of-range numbers are refused. */
+export function isSlotCount(v: unknown): boolean { return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= SLOT_MAX; }
+/** The word code of the refusal for each field (shared/words.ts holds both wordings). */
+export const SLOT_REFUSAL_CODE = { engineer_slots: 'machine_slots_invalid', test_slots: 'machine_test_slots_invalid' } as const;
+
 export type MachineState = 'ready' | 'running' | 'asleep' | 'offline';
 
 export interface MachineEntry {

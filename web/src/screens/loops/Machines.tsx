@@ -2,6 +2,7 @@
 // the new computer. The line is shown on the page (no dialog) with Copy. Adding a machine is one command (loop.ceo);
 // the page shows only what the person needs and accepts what a browser can do (Jakob's Law, Postel's Law).
 import { useEffect, useState } from 'react';
+import { SLOT_MAX, SLOT_REFUSAL_CODE, isSlotCount } from '../../../../shared/machines.ts';
 import type { JoinCodeAnswer, MachineEntry, MachinesAnswer } from '../../../../shared/machines.ts';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -88,11 +89,9 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
   function openForm() { setName(m.name); setTasks(String(m.engineerSlots)); setTests(String(m.testSlots)); setRefusal(null); setOpen(true); }
   const num = (v: string) => (v.trim() === '' ? NaN : Number(v));
 
-  const okCount = (v: string) => /^\d+$/.test(v.trim()) && Number(v) <= 16;
-
   async function save() {
-    if (!okCount(tasks)) { setRefusal('Tasks at once must be a whole number from 0 to 16. Nothing was changed.'); return; }
-    if (!okCount(tests)) { setRefusal('Test runs at once must be a whole number from 0 to 16. Nothing was changed.'); return; }
+    if (!isSlotCount(num(tasks))) { setRefusal(words(SLOT_REFUSAL_CODE.engineer_slots).plain); return; }
+    if (!isSlotCount(num(tests))) { setRefusal(words(SLOT_REFUSAL_CODE.test_slots).plain); return; }
     const body: Record<string, string | number> = {};
     const trimmed = name.trim();
     if (trimmed !== m.name) body.name = trimmed;
@@ -126,11 +125,11 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
           </div>
           <div>
             <label htmlFor={`machine-tasks-${m.id}`}>Tasks at once</label>
-            <input id={`machine-tasks-${m.id}`} type="number" min={0} max={16} value={tasks} onChange={(e) => setTasks(e.target.value)} className={field} />
+            <input id={`machine-tasks-${m.id}`} type="number" min={0} max={SLOT_MAX} value={tasks} onChange={(e) => setTasks(e.target.value)} className={field} />
           </div>
           <div>
             <label htmlFor={`machine-tests-${m.id}`}>Test runs at once</label>
-            <input id={`machine-tests-${m.id}`} type="number" min={0} max={16} value={tests} onChange={(e) => setTests(e.target.value)} className={field} />
+            <input id={`machine-tests-${m.id}`} type="number" min={0} max={SLOT_MAX} value={tests} onChange={(e) => setTests(e.target.value)} className={field} />
           </div>
           {refusal && <p role="alert" className="text-bad">{refusal}</p>}
           <div className="flex flex-wrap gap-2">
