@@ -133,6 +133,9 @@ test('a stopping loop gets no claim for a ready task; a running one does', async
   assert.equal(stage(w.db, 'N-2'), 'ready');
   assert.equal(all(w.db, "SELECT 1 FROM attempts WHERE task_id='N-2'").length, 0);
   await w.start();
+  // The ramp (one engineer at first) is not what this test is about. The route stamped the start with the app's clock, an hour
+  // after the engine's fixed one, so two hours back puts the start an hour before the engine's now: all engineers are allowed.
+  w.db.prepare('UPDATE loops SET started_at = started_at - 7200000').run();
   const job = claimWork(w.ctx, w.machine.machine_id, slots);
   assert.ok(job, 'the same ready task is taken once the loop runs again');
   assert.equal(stage(w.db, 'N-2'), 'building');

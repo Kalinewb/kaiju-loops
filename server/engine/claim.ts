@@ -10,6 +10,8 @@ import { decidePace } from '../../shared/pace.ts';
 import { PACE_MODES, decidePaceMode } from '../../shared/pace-modes.ts';
 import type { PaceMode } from '../../shared/pace-modes.ts';
 import { pickNext } from '../../shared/pick.ts';
+import { RAMP_STEP_MIN, rampEngineers } from '../../shared/ramp.ts';
+import { timeOfDay } from '../../shared/time-of-day.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import type { ClaimRequest, ClaimedJob, JobPayload, ProviderConnection, ReviewPayload, Tier } from '../../shared/runner-api.ts';
 import { applyEvent, ensureWaiting, eventRow, getTask, inTransaction, setPhase } from './apply.ts';
@@ -270,8 +272,8 @@ function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
  */
 function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>, leased?: number): JobRow | null {
   const { db } = ctx;
-  const loops = db.prepare(`SELECT l.project_id, l.engineers_max FROM loops l JOIN projects p ON p.id = l.project_id
-    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number }[];
+  const loops = db.prepare(`SELECT l.project_id, l.engineers_max, l.goal, l.started_at FROM loops l JOIN projects p ON p.id = l.project_id
+    WHERE l.state='running' AND p.machine_id=? ORDER BY p.key`).all(machine.id) as { project_id: string; engineers_max: number; goal: string; started_at: number | null }[];
   for (const loop of loops) {
     const all = db.prepare(`SELECT t.*, g.rank AS goal_rank FROM tasks t LEFT JOIN goals g ON g.id = t.goal_id
       WHERE t.project_id=? AND t.stage='ready' AND t.assignee_owner=0`).all(loop.project_id) as ReadyRow[];
@@ -304,6 +306,13 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     if (building >= max) {
       // Never "3 of 1 busy": slots lowered below the work running show as all busy.
       for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'waiting_slot', params: { busy: Math.min(building, max), max } } }, ctx.now());
+      continue;
+    }
+    // A loop that has just started adds engineers one at a time (shared/ramp.ts). A loop with no stored start (started before
+    // schema 8), and the goals 'full' and 'fast', keep their whole count.
+    const ramp = rampEngineers({ max: loop.engineers_max, since: loop.started_at, now: ctx.now(), full: loop.goal === 'full' || loop.goal === 'fast' || loop.started_at === null });
+    if (building >= ramp.allowed && ramp.allowed < max) {
+      for (const t of ready) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'ramp_growing', params: { allowed: ramp.allowed, max: loop.engineers_max, step: RAMP_STEP_MIN, next: timeOfDay(ramp.nextAt!) } } }, ctx.now());
       continue;
     }
     // A task waits for the tasks it depends on to be merged.
