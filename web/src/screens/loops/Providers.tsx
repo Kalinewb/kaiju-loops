@@ -7,6 +7,7 @@ import { Words } from '../../components/Words.tsx';
 import { useResource } from '../../lib/resource.ts';
 import { ConnectProvider } from './ConnectProvider.tsx';
 import { ProviderKey } from './ProviderKey.tsx';
+import { ProviderModels } from './ProviderModels.tsx';
 
 export function usage(usedBy: number, people: number): string {
   if (usedBy === 0) return 'Nobody uses it yet';
@@ -26,6 +27,7 @@ function Row({ p, people, reload }: { p: ProviderEntry; people: number; reload: 
       {p.note && <div className="text-mut"><Words t={p.note} /></div>}
       <p className="text-mut">{usage(p.usedBy, people)}</p>
       {p.kind === 'openai-compat' && <ProviderKey p={p} reload={reload} />}
+      {p.kind === 'openai-compat' && <ProviderModels p={p} reload={reload} />}
     </li>
   );
 }
