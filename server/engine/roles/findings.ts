@@ -1,7 +1,7 @@
 // The people who work on a schedule: auditors, testers and the feature designer (docs/design/screens.md, "People"). Here
 // are the shape of their structured answer, the prompt for one of them, and what an answer may make. The answer is model
 // output: its form is checked in full before anything is written. A task it makes still goes through triage, and an
-// idea waits for the owner or the product manager. Making and claiming the job is a later task.
+// idea waits for the owner or the product manager. The job itself is made and ended in engine/look-job.ts.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { StreamMessage, Words } from '../../../shared/api.ts';
@@ -26,6 +26,12 @@ const SHOWN_FINISHED = 40;
 /** How many merged tasks, and files of each, the prompt names. */
 const SHOWN_CHANGES = 40;
 const SHOWN_FILES = 30;
+/** How many open tasks, and open ideas, the prompt names: the newest. A finding is compared with all of them. */
+const SHOWN_OPEN = 60;
+/** How long a title may be in the prompt, in characters. */
+const SHOWN_TITLE_MAX = 200;
+/** How much of two titles is compared, in characters: what a task made from an idea keeps of it (idea-shape.ts). */
+const COMPARED_MAX = 119;
 
 type Severity = 'critical' | 'high' | 'medium' | 'low';
 const SEVERITIES: readonly Severity[] = ['critical', 'high', 'medium', 'low'];
@@ -59,10 +65,17 @@ const personById = (db: DatabaseSync, id: string) =>
   db.prepare('SELECT id, project_id, template, name, job_line, may, runs FROM people WHERE id=?').get(id) as Person | undefined;
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
-/** Two titles are the same finding when they differ only in case and white space. */
-const sameAs = (title: string) => oneLine(title).toLowerCase();
+/** The first `max` characters, so that none is split in half. */
+const first = (s: string, max: number) => Array.from(s).slice(0, max).join('');
+/** Two titles are the same finding when their beginnings differ only in case and white space. A title that was cut ends in '…'. */
+const sameAs = (title: string) => first(oneLine(title).replace(/…$/, '').trimEnd(), COMPARED_MAX).trimEnd().toLowerCase();
+/** A title as the prompt names it. */
+const shown = (title: string) => {
+  const short = first(title, SHOWN_TITLE_MAX);
+  return short === title ? title : `${short}…`;
+};
 
-// What is already there, read the same way for the prompt and for the duplicate check.
+// What is already there, read the same way for the prompt and for the duplicate check, oldest first. The prompt names less of it.
 const openTaskTitles = (db: DatabaseSync, projectId: string): string[] =>
   (db.prepare("SELECT title FROM tasks WHERE project_id=? AND stage NOT IN ('merged','dropped') ORDER BY seq").all(projectId) as { title: string }[]).map((t) => t.title);
 /** An idea's title is its first line. Ideas that name no project count for every project. */
@@ -88,16 +101,20 @@ export function buildFindingsPrompt(db: DatabaseSync, personId: string, since: n
     .all(person.project_id, since, SHOWN_CHANGES) as { id: string; title: string }[];
   const attempts = db.prepare("SELECT files_changed FROM attempts WHERE task_id=? AND outcome='merged'");
   const changed = merged.map((t) => ({
-    title: t.title,
+    title: shown(t.title),
     files: [...new Set((attempts.all(t.id) as { files_changed: string }[]).flatMap((a) => storedList(a.files_changed)))].slice(0, SHOWN_FILES),
   }));
+  const openTasks = openTaskTitles(db, person.project_id);
+  const openIdeas = openIdeaTitles(db, person.project_id);
   const data = {
     project: { name: project.name, stage: project.stage },
     your_job: person.job_line,
     goals: goals.map((g) => g.title),
-    open_tasks: openTaskTitles(db, person.project_id),
-    open_ideas: openIdeaTitles(db, person.project_id),
-    finished_tasks: finishedTitles(db, person.project_id),
+    open_tasks: openTasks.slice(-SHOWN_OPEN).map(shown),
+    ...(openTasks.length > SHOWN_OPEN ? { open_tasks_not_shown: openTasks.length - SHOWN_OPEN } : {}),
+    open_ideas: openIdeas.slice(-SHOWN_OPEN).map(shown),
+    ...(openIdeas.length > SHOWN_OPEN ? { open_ideas_not_shown: openIdeas.length - SHOWN_OPEN } : {}),
+    finished_tasks: finishedTitles(db, person.project_id).map(shown),
     merged_since_you_last_looked: changed,
   };
 
@@ -136,10 +153,9 @@ function readAnswer(raw: unknown): { entries: Finding[] } | { problem: string } 
     if (description.trim().length > DESCRIPTION_MAX) return { problem: `${at} has a description over ${DESCRIPTION_MAX} characters` };
     if (typeof where !== 'string') return { problem: `${at} does not say where` };
     if (!SEVERITIES.includes(severity as Severity)) return { problem: `${at} has a severity that is not one of ${SEVERITIES.join(', ')}` };
-    // Cut by character, so that none is split in half.
     entries.push({
-      title: Array.from(oneLine(title)).slice(0, TITLE_MAX).join('').trimEnd(), description: description.trim(),
-      where: Array.from(oneLine(where)).slice(0, WHERE_MAX).join(''), severity: severity as Severity,
+      title: first(oneLine(title), TITLE_MAX).trimEnd(), description: description.trim(),
+      where: first(oneLine(where), WHERE_MAX), severity: severity as Severity,
     });
   }
   return { entries };
