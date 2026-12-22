@@ -6,8 +6,6 @@ import type { NowAnswer } from '../../../../shared/now.ts';
 import { STOPPABLE } from '../../../../shared/flow.ts';
 import type { TaskDetail } from '../../../../shared/task-detail.ts';
 import type { OpenQuestion } from '../../../../shared/questions.ts';
-import { LinkButton } from '../../components/Button.tsx';
-import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { api, req, recorded } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
@@ -17,6 +15,7 @@ import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
 import { Detail } from './Detail.tsx';
+import { EmptyHome } from './EmptyHome.tsx';
 import { JobLogView } from './JobLogView.tsx';
 import { Ask } from './Ask.tsx';
 import { Board } from './Board.tsx';
@@ -28,14 +27,6 @@ import { Figures, RedLine, TeamMoves } from './Status.tsx';
 const TOPICS = ['tasks', 'events', 'loops', 'machines', 'questions'] as const;
 const QUESTION_TOPICS = ['questions', 'tasks'] as const;
 const DETAIL_TOPICS = ['tasks', 'events'] as const;
-
-function NoProject() {
-  return (
-    <EmptyState title="No project yet." action={<LinkButton variant="filled" to="/setup">Add a project</LinkButton>}>
-      Add a project and a team starts on it. What is stuck and what needs you will show here.
-    </EmptyState>
-  );
-}
 
 /** The open questions, answered or dismissed at once: each change offers Undo, and a refusal says why. */
 function Questions() {
@@ -157,7 +148,7 @@ export function NowScreen() {
     <Page title="Now">
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
       {(error || !data) && <LoadState error={error} onRetry={reload} />}
-      {data && (data.projects === 0 ? <NoProject /> : (
+      {data && (data.projects === 0 ? <EmptyHome /> : (
         <>
           <TodayLine cards={data.cards} since={since} />
           <RedLine red={data.red} />
