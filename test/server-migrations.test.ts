@@ -27,6 +27,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   5: '933b3d498c24309aa920c62f8c17b1f9e92fa208b72b9a19ff9fabe15af28b18',
   6: '8b3e05eeb57e51e9ecbdd4cbf938a0d8dd32bb53e4947103e8551cce874cf567',
   7: '47ae46f7ba62e053bab6564b345da2330543dd0822a0907bb6f170c20d1d89cb',
+  8: '218c8a0e09bdffdc91487f364adea241b0147211c668f4be36cd001d3f06eeeb',
 };
 
 interface UpgradeCase { seed(db: DatabaseSync): void; check(db: DatabaseSync): void }
@@ -143,7 +144,7 @@ const UPGRADES: Record<number, UpgradeCase> = {
         project_id: 'p1', state: 'running', preset_id: 'pre1', goal: 'fast', finish_by: 9000, week_share: 75, engineers_max: 3,
         batch_merges: 7, batch_age_s: 100, max_attempts: 4,
         state_reason_code: 'started', state_reason_tech: 'started by the owner', state_reason_plain: 'You started it.', state_reason_plain_by: 'template',
-        stuck_failures: null, stuck_hours: null,
+        stuck_failures: null, stuck_hours: null, started_at: null,
       });
       // Version 5: the four pace modes can be stored, and any other word is still refused.
       for (const goal of ['five_hour', 'week', 'half', 'full', 'steady', 'fast']) {
@@ -182,7 +183,7 @@ const UPGRADES: Record<number, UpgradeCase> = {
         project_id: 'p1', state: 'stopped', preset_id: 'pre1', goal: 'week', finish_by: 9000, week_share: 75, engineers_max: 3,
         batch_merges: 7, batch_age_s: 100, max_attempts: 4,
         state_reason_code: 'stopped', state_reason_tech: 'stopped by the owner', state_reason_plain: 'You stopped it.', state_reason_plain_by: 'template',
-        stuck_failures: null, stuck_hours: null,
+        stuck_failures: null, stuck_hours: null, started_at: null,
       });
       // Version 6: both limits can be set to whole numbers, and can be emptied again.
       db.exec("UPDATE loops SET stuck_failures = 3, stuck_hours = 12 WHERE project_id='p1'");
@@ -225,12 +226,34 @@ const UPGRADES: Record<number, UpgradeCase> = {
       assert.throws(() => db.exec("INSERT INTO events (id, at, task_id, actor_kind, kind) VALUES ('e5', 1, 'nobody', 'system', 'moved')"), /FOREIGN KEY constraint failed/);
     },
   },
+  // Version 7 had no start time on a loop. A loop row written then keeps every column it had, and its started_at is NULL
+  // ("started before schema 8, or never"); a time can be written to it afterwards, and a loop made later also starts as NULL.
+  7: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000), ('p2', 'V', 'Vibe', 'm1', 1000);
+        INSERT INTO loops (project_id, state, goal, engineers_max, state_reason_code, state_reason_tech, state_reason_plain, state_reason_plain_by)
+          VALUES ('p1', 'running', 'fast', 3, 'loop_running', 'running with 3 engineers', 'The loop is running with 3 engineers.', 'template');
+        INSERT INTO loops (project_id) VALUES ('p2');
+      `);
+    },
+    check(db) {
+      const rows = db.prepare('SELECT project_id, state, goal, engineers_max, week_share, batch_merges, max_attempts, state_reason_code, state_reason_tech, state_reason_plain, state_reason_plain_by, started_at FROM loops ORDER BY project_id').all().map((r) => ({ ...r }));
+      assert.deepEqual(rows, [
+        { project_id: 'p1', state: 'running', goal: 'fast', engineers_max: 3, week_share: 50, batch_merges: 5, max_attempts: 3, state_reason_code: 'loop_running', state_reason_tech: 'running with 3 engineers', state_reason_plain: 'The loop is running with 3 engineers.', state_reason_plain_by: 'template', started_at: null },
+        { project_id: 'p2', state: 'setting_up', goal: 'steady', engineers_max: 2, week_share: 50, batch_merges: 5, max_attempts: 3, state_reason_code: null, state_reason_tech: null, state_reason_plain: null, state_reason_plain_by: null, started_at: null },
+      ]);
+      db.exec("UPDATE loops SET started_at=5000 WHERE project_id='p1'");
+      assert.equal(db.prepare("SELECT started_at FROM loops WHERE project_id='p1'").get()?.started_at, 5000);
+    },
+  },
 };
 
 const versions = Array.from({ length: LATEST_VERSION }, (_, i) => i + 1);
 const fresh = () => new DatabaseSync(':memory:');
 
-test('the migrations are numbered one, two, three, four, five, six, seven in order', () => {
+test('the migrations are numbered one, two, three, four, five, six, seven, eight in order', () => {
   assert.deepEqual(MIGRATIONS.map((m) => m.version), versions);
 });
 

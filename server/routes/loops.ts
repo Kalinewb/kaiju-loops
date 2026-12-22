@@ -99,8 +99,9 @@ export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const to = ask === 'stopped' && before.state === 'running' && hasStartedTask(db, id) ? 'stopping' : ask;
       const w = to === 'running' ? words('loop_running', { engineers: p.engineers_max ?? undefined })
         : to === 'stopping' ? words('loop_stopping') : words('loop_stopped_owner');
-      db.prepare("UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE project_id=?")
-        .run(to, w.code, w.tech, w.plain, id);
+      // Only a real move to 'running' (a Start that changed something) writes the start time; Stop leaves it as it was.
+      db.prepare(`UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template'${to === 'running' ? ', started_at=?' : ''} WHERE project_id=?`)
+        .run(to, w.code, w.tech, w.plain, ...(to === 'running' ? [ctx.now()] : []), id);
       return record(db, { actor: c.get('actor'), via: c.get('via'), table: 'loops', rowId: id, before, after: readLoop(db, id) });
     });
     if (done) { ctx.publish({ topic: 'loops' }); c.header('X-Change-Id', done); }

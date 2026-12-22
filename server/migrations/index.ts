@@ -6,6 +6,7 @@ import * as approvals from './004-approvals.ts';
 import * as paceModes from './005-pace-modes.ts';
 import * as stuckLimits from './006-stuck-limits.ts';
 import * as eventKindHintRead from './007-event-kind-hint-read.ts';
+import * as loopStartedAt from './008-loop-started-at.ts';
 
 export interface Migration { version: number; name: string; up: (db: DatabaseSync) => void }
 
@@ -22,6 +23,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 5, name: 'pace-modes', up: paceModes.up },
   { version: 6, name: 'stuck-limits', up: stuckLimits.up },
   { version: 7, name: 'event-kind-hint-read', up: eventKindHintRead.up },
+  { version: 8, name: 'loop-started-at', up: loopStartedAt.up },
 ];
 
 export const LATEST_VERSION: number = MIGRATIONS.length;
