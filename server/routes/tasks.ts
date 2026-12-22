@@ -5,7 +5,7 @@ import type { Hono } from 'hono';
 import type { Stage } from '../../shared/flow.ts';
 import type { Priority } from '../../shared/pick.ts';
 import type { AssigneeChoice, AttemptLine, TaskDetail } from '../../shared/task-detail.ts';
-import { SETUP } from '../../shared/setup-schema.ts';
+import { tierWord } from '../../shared/setup-schema.ts';
 import { isWordCode, words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { refusal } from '../http/refusal.ts';
@@ -36,11 +36,6 @@ function attemptLine(a: AttemptRow): AttemptLine {
   if (failed) return { n, text: failed };
   if (a.outcome && isWordCode(a.outcome)) { const w = words(a.outcome, { n }); return { n, text: { tech: w.tech, plain: w.plain } }; }
   return { n, text: { tech: `attempt ${n} · ${a.ended_at ? 'ended' : 'working'}`, plain: a.ended_at ? `Attempt ${n} ended.` : `Attempt ${n} is being worked on.` } };
-}
-
-/** The plain word for a person's model strength (the Loop page's own: Lighter, Standard, Stronger), or none. */
-function tierWord(tier: string): string | undefined {
-  return SETUP.person.fields.find((f) => f.key === 'model_tier')?.options?.find((o) => o.value === tier)?.label;
 }
 
 function assigneesOf(db: DatabaseSync, t: Row): AssigneeChoice[] {

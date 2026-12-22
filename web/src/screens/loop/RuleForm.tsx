@@ -5,6 +5,7 @@
 // UX: few choices at a time; no dialog (the caller offers Undo). loop.ceo: work is assigned with a stated reason, so
 // every rule gets both its wordings written from what was chosen.
 import { useState } from 'react';
+import { TIER_OPTIONS, tierWord } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 
@@ -27,8 +28,6 @@ const WHEN: { value: Exclude<When, 'kept'>; label: string }[] = [
   { value: 'failed', label: 'A task that failed at least N times' },
   { value: 'words', label: 'Words in the title' },
 ];
-/** The same three words the person form uses. */
-const STRENGTH = [{ value: 'small', label: 'Lighter' }, { value: 'standard', label: 'Standard' }, { value: 'strong', label: 'Stronger' }];
 const USUAL = 'Their usual';
 const field = 'min-h-target w-full rounded-ui border border-field bg-panel px-3';
 
@@ -84,7 +83,7 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
   }
 
   function wording(match: RuleFull['match']) {
-    const who = nameOf(person), how = STRENGTH.find((s) => s.value === tier)?.label.toLowerCase();
+    const who = nameOf(person), how = tierWord(tier)?.toLowerCase();
     const to = `${who}${how ? ` on ${how}` : ''}${then ? `, then ${nameOf(then)}` : ''}`;
     const cond = when === 'all' ? 'Everything else'
       : when === 'area' ? `Work in ${area.trim()}`
@@ -162,7 +161,7 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
         {(c) => (
           <select {...c} className={field} value={tier} onChange={(e) => setTier(e.target.value)}>
             <option value="">{USUAL}</option>
-            {STRENGTH.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            {TIER_OPTIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
         )}
       </Field>

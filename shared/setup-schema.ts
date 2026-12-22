@@ -200,6 +200,14 @@ const preset: KindSchema = {
 
 export const SETUP: Record<SetupKind, KindSchema> = { project, loop, person, preset };
 
+/** The model strengths (Lighter, Standard, Stronger), taken from the person's `model_tier` field: their one source. */
+export const TIER_OPTIONS: readonly Option[] = SETUP.person.fields.find((f) => f.key === 'model_tier')?.options ?? [];
+
+/** The plain word for a model strength, or undefined when none matches (a legacy value). */
+export function tierWord(tier: unknown): string | undefined {
+  return TIER_OPTIONS.find((o) => o.value === tier)?.label;
+}
+
 /** What a new record of this kind starts with. */
 export function defaultsOf(kind: SetupKind): SettingsChange {
   return Object.fromEntries(SETUP[kind].fields.map((f) => [f.key, structuredClone(f.default)]));

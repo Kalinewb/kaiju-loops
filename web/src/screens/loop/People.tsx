@@ -2,7 +2,7 @@
 // button that opens that person's settings. It is given its rows and reports what was pressed; it fetches nothing.
 // Resting keeps the person: nothing is deleted, so there is no Remove and no dialog; the caller offers Undo.
 import { useEffect, useId, useState } from 'react';
-import { SETUP } from '../../../../shared/setup-schema.ts';
+import { SETUP, tierWord } from '../../../../shared/setup-schema.ts';
 import type { Choices, Option, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { useMode } from '../../lib/mode.ts';
@@ -10,7 +10,7 @@ import { SettingsForm } from '../../setup/SettingsForm.tsx';
 
 /** The Model line: "Claude · Standard" when the person's provider is among the choices, the tier word alone otherwise. */
 function modelLine(providerId: string | null | undefined, tier: string, choices?: Choices): string {
-  const word = wordOf('model_tier', tier);
+  const word = tierWord(tier) ?? String(tier);
   const provider = providerId ? choices?.providers?.find((o) => o.value === providerId) : undefined;
   if (provider) return `${provider.label} · ${word}`;
   // A provider that is set but no longer listed: say so, never show its id.
