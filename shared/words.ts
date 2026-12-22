@@ -958,6 +958,20 @@ const T = {
     plain: (p) => `The summary is filled in, and ${count(p.goals) === 1 ? 'its first step is a goal' : `its ${count(p.goals) === undefined ? '' : `${count(p.goals)} `}first steps are goals`} on Plan. Nothing was started.${p.kept ? ' The name you gave the project stays.' : ''}`,
   },
   start_talk_used_same: { tech: () => 'start talk summary already used: no change', plain: () => 'The summary is already filled in, so nothing was changed.' },
+  // ---------- tasks planned from the goals (server/engine/roles/goals.ts) ----------
+  // tech: n, left_out, detail.  plain: n (how many tasks were made). Nothing the model wrote is repeated.
+  pm_goals_made: {
+    tech: (p) => `goals answer: ${count(p.n) ?? 0} task(s) made, ${count(p.left_out) ?? 0} left out`,
+    plain: (p) => `The product manager planned ${count(p.n) === undefined ? 'new tasks' : plural(count(p.n)!, 'new task', 'new tasks')} from your goals.`,
+  },
+  pm_goals_none: {
+    tech: (p) => `goals answer: no task made, ${count(p.left_out) ?? 0} left out`,
+    plain: () => 'The product manager looked at your goals and found nothing new to add for now.',
+  },
+  pm_goals_refused: {
+    tech: (p) => `goals answer refused: ${text(p.detail, 'no reason given')}`,
+    plain: () => 'The product manager looked at your goals, but the answer could not be used, so no task was added.',
+  },
 } satisfies Record<string, Template>;
 
 export type WordCode = keyof typeof T;
@@ -1077,3 +1091,6 @@ export const PROJECT_REFUSAL_CODES = ['project_has_work', 'project_needs_repo', 
 
 /** The reasons the routes that save and remove the owner's presets refuse (a refused name carries the schema's own code). */
 export const PRESET_REFUSAL_CODES = ['preset_name_taken', 'preset_nobody', 'preset_unknown_field', 'preset_gone', 'preset_builtin', 'preset_in_use'] as const satisfies readonly WordCode[];
+
+/** The three things an answer about the goals can come to. */
+export const GOALS_CODES = ['pm_goals_made', 'pm_goals_none', 'pm_goals_refused'] as const satisfies readonly WordCode[];
