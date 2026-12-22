@@ -81,10 +81,13 @@ test('a program that exits with a failure and leaves a child behind keeps that e
 });
 
 test('a program whose output closes at once does not wait for the grace period', async () => {
-  const started = Date.now();
-  const r = await exec(process.execPath, ['-e', 'console.log("quick")'], { timeoutMs: 20_000 });
-  assert.equal(r.code, 0); assert.equal(r.stdout, "quick\n"); assert.equal(r.timedOut, false);
-  assert.ok(Date.now() - started < 800, 'well under the one-second grace');
+  // The program prints the time as its last act, so only the time after it ended is measured, not node's startup.
+  const r = await exec(process.execPath, ['-e', 'console.log("quick"); console.log(Date.now())'], { timeoutMs: 20_000 });
+  const returned = Date.now();
+  const [first, printed] = r.stdout.split('\n');
+  assert.equal(r.code, 0); assert.equal(first, 'quick'); assert.equal(r.timedOut, false);
+  const after = returned - Number(printed);
+  assert.ok(Number.isFinite(after) && after < 800, `returned ${after} ms after the program ended, well under the one-second grace`);
 });
 
 test('large output from an ordinary program is complete', async () => {
