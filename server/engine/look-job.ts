@@ -5,9 +5,11 @@
 //
 // Nothing here is stored beyond the jobs that already exist, so what to do next is read from them. The wait of a schedule is
 // counted from the person's newest look job, whatever became of it. What they "last looked" at is their newest job that
-// brought an answer: a limit, a failure of the machine and a lost lease looked at nothing, so what was merged before them is
-// still to be looked at.
+// brought an answer: a limit, a failure of the machine, a failed job and a lost lease looked at nothing, so what was merged
+// before them is still to be looked at. A person who looks on changes or after some merges is therefore asked again after
+// such a run, without waiting for another merge: after 30 minutes, or after a day when run after run failed.
 import type { DatabaseSync } from 'node:sqlite';
+import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { Runs } from '../../shared/presets.ts';
 import type { Effort, LookPayload, RoleInfo, RoleJobResult, Tier } from '../../shared/runner-api.ts';
 import { scheduleDue } from '../../shared/schedule.ts';
@@ -28,6 +30,10 @@ export const LOOK_MAX_SECONDS = 10 * 60;
 export const LOOK_MAX_USD = 2;
 /** How long an answer that made nothing stands, when nothing is merged. */
 const ASK_AGAIN_MS = 24 * 60 * 60_000;
+/** How long after a run that brought no answer the person is asked again, when nothing new is merged. */
+const RETRY_MS = 30 * 60_000;
+/** The same wait after ENV_FAILED_CAP such runs in a row. */
+const CAPPED_RETRY_MS = 24 * 60 * 60_000;
 /** The most changed paths a job names, the newest merge first. */
 const MAX_FILES = 500;
 /** A look job belongs to no task, so it has no task's priority. */
@@ -54,9 +60,33 @@ interface PersonRow {
 
 /** One person's newest look job that fits `where`. `found` is how many tasks or ideas its answer made. */
 function lastLook(db: DatabaseSync, projectId: string, personId: string, where = '1') {
-  return db.prepare(`SELECT created_at, (${ANSWERED}) AS answered, json_extract(result,'$.found') AS found FROM jobs
+  return db.prepare(`SELECT created_at, state IN ('queued','leased') AS open, (${ANSWERED}) AS answered, json_extract(result,'$.found') AS found FROM jobs
     WHERE project_id=? AND ${LOOK_JOBS} AND json_extract(payload,'$.person_id')=? AND ${where} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
-    .get(projectId, personId) as { created_at: number; answered: number | null; found: unknown } | undefined;
+    .get(projectId, personId) as { created_at: number; open: number; answered: number; found: unknown } | undefined;
+}
+
+/**
+ * Did the person's last ENV_FAILED_CAP runs all end without an answer? A usage limit neither counts nor ends the row: the
+ * provider's own hold already covers it.
+ */
+function failedRunAfterRun(db: DatabaseSync, projectId: string, personId: string): boolean {
+  const rows = db.prepare(`SELECT (${ANSWERED}) AS answered FROM jobs
+    WHERE project_id=? AND ${LOOK_JOBS} AND json_extract(payload,'$.person_id')=? AND state IN ('done','failed','lost')
+      AND coalesce(json_extract(result,'$.outcome'),'')<>'limit' ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+    .all(projectId, personId, ENV_FAILED_CAP) as { answered: number }[];
+  return rows.length === ENV_FAILED_CAP && rows.every((r) => !r.answered);
+}
+
+/**
+ * The newest run ended without an answer, so nobody looked at what it was made for. Is the schedule still due, counted from
+ * the last answer (from the beginning when there is none), and has the wait after the newest run passed?
+ */
+function askAfterNoAnswer(db: DatabaseSync, projectId: string, p: PersonRow, now: number): boolean {
+  const last = lastLook(db, projectId, p.id);
+  if (!last || last.open || last.answered) return false;
+  if (now - last.created_at < (failedRunAfterRun(db, projectId, p.id) ? CAPPED_RETRY_MS : RETRY_MS)) return false;
+  const looked = lastLook(db, projectId, p.id, ANSWERED);
+  return scheduleDue(p, scheduleFacts(db, projectId, now, looked?.created_at ?? null));
 }
 
 const mergedSince = (db: DatabaseSync, projectId: string, at: number): boolean =>
@@ -66,13 +96,16 @@ const mergedSince = (db: DatabaseSync, projectId: string, at: number): boolean =
  * Is it this person's time? `codes` says whether anyone working in the project may change code. When nobody may, the loop
  * merges nothing, so a person who runs on a change or after some merges runs daily. When somebody may, a daily run waits for
  * something merged since the person last looked. After an answer that made nothing, they are left alone until something is
- * merged or a day has passed.
+ * merged or a day has passed. When somebody may code, a person who runs on a change or after some merges, and is not due
+ * since their newest run, is judged once more from their last answer if that run brought none (askAfterNoAnswer).
  */
 function isDue(db: DatabaseSync, projectId: string, p: PersonRow, codes: boolean, now: number): boolean {
   const last = lastLook(db, projectId, p.id);
   const onMerges = p.runs === 'every_change' || p.runs === 'every_n_merges';
   const runs: Runs = !codes && onMerges ? 'daily' : p.runs;
-  if (!scheduleDue({ runs, runs_arg: p.runs_arg }, scheduleFacts(db, projectId, now, last?.created_at ?? null))) return false;
+  if (!scheduleDue({ runs, runs_arg: p.runs_arg }, scheduleFacts(db, projectId, now, last?.created_at ?? null))) {
+    return codes && onMerges && askAfterNoAnswer(db, projectId, p, now);
+  }
   if (!last) return true;
   const madeNothing = last.answered === 1 && !(typeof last.found === 'number' && last.found > 0);
   if (madeNothing && now - last.created_at < ASK_AGAIN_MS && !mergedSince(db, projectId, last.created_at)) return false;
