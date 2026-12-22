@@ -13,6 +13,7 @@ import { LEAD_SCHEMA, applyLead } from './roles/lead.ts';
 import { buildLeadPrompt } from './roles/lead-prompt.ts';
 import { scheduleDue } from '../../shared/schedule.ts';
 import type { Runs } from '../../shared/presets.ts';
+import { scheduleFacts } from './schedule-facts.ts';
 import { personOfTemplate } from './triage.ts';
 
 /** The most one lead run may take and cost. */
@@ -42,7 +43,7 @@ export function leadDue(db: DatabaseSync, projectId: string, now: number): boole
   if (!db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND stage NOT IN ('merged','dropped') LIMIT 1").get(projectId)) return false;
   if (openLeadJobs(db, projectId) > 0) return false;
   const last = db.prepare(`SELECT max(created_at) AS at FROM jobs WHERE project_id=? AND ${LEAD_JOBS}`).get(projectId) as { at: number | null };
-  return scheduleDue({ runs: p.runs as Runs, runs_arg: p.runs_arg }, { now, lastRunAt: last.at, changesSince: 0, mergesSince: 0, readyTasks: 0, openIdeas: 0 });
+  return scheduleDue({ runs: p.runs as Runs, runs_arg: p.runs_arg }, scheduleFacts(db, projectId, now, last.at));
 }
 
 /**
