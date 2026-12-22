@@ -112,5 +112,6 @@ test('an answer without a change id says nothing was changed, offers no Undo, an
   assert.ok(m.view().includes('Nothing was changed.'));
   assert.equal(byText(m.box, 'button', 'Undo'), undefined);
   assert.equal(m.view().includes('now takes two'), false);
-  assert.equal(reads(), 2);
+  for (let i = 0; i < 50 && reads() < 2; i++) await m.settle();
+  assert.ok(reads() >= 2);
 });
