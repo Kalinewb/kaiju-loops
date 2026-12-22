@@ -8,6 +8,7 @@ import { createElement, find, mount } from './web-harness.ts';
 import type { Node_ } from './web-harness.ts';
 import type { setup } from './server.ts';
 import { words } from '../../shared/words.ts';
+import type { Appearance } from '../../shared/api.ts';
 
 const { App } = await import('../../web/src/app/App.tsx');
 const { AppRoutes } = await import('../../web/src/app/router.tsx');
@@ -39,7 +40,7 @@ const read = (n: Node_): string => {
   return own ? `${own}\n${inside}` : inside;
 };
 
-export async function open(t: TestContext, s: ReturnType<typeof setup>, path: string, mode: Mode, width?: number) {
+export async function open(t: TestContext, s: ReturnType<typeof setup>, path: string, mode: Mode, width?: number, appearance?: Appearance) {
   // At a phone's width the whole app is drawn, so the phone's top and bottom bar are on the page too.
   const phone = width !== undefined && width < 760;
   const setUp = mode === 'simple' ? 'guided' : 'all';
@@ -48,7 +49,7 @@ export async function open(t: TestContext, s: ReturnType<typeof setup>, path: st
   let show = () => {};
   const router = createMemoryRouter([{ path: '*', element: phone ? createElement(App) : createElement(Fragment, null, createElement(AppRoutes), createElement(ToastHost)) }], { initialEntries: [path] });
   function Later() { const [on, set] = useState(false); show = () => set(true); return on ? createElement(RouterProvider, { router }) : null; }
-  const m = await mount(t, () => createElement(Later), { width });
+  const m = await mount(t, () => createElement(Later), { width, saved: appearance && { 'vibmngr-appearance': appearance } });
   const asked: string[] = [];
   // From here on the server itself answers; mount() puts the real fetch back when the test ends.
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
