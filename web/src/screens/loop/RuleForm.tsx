@@ -1,0 +1,188 @@
+// "Add a rule" and "Edit" on the Loop page: one small form for both. "When" picks what a task must be like (one choice,
+// with the one extra field it needs), "Give it to" and "On" say who and how strong a model; "Then" (a second person) waits
+// behind "More choices". It sends exactly the body the rule routes accept and is given `onSave`, which resolves to the
+// server's plain sentence when it refused (shown beside the form, typed values kept) or null when it was saved.
+// UX: few choices at a time; no dialog (the caller offers Undo). loop.ceo: work is assigned with a stated reason, so
+// every rule gets both its wordings written from what was chosen.
+import { useState } from 'react';
+import { Button } from '../../components/Button.tsx';
+import { Field } from '../../components/Field.tsx';
+
+export interface RuleFull {
+  id: string;
+  match: { area?: string; kind?: string; failedMin?: number; size?: string; words?: string[] };
+  personId: string | null; tier: string | null; thenPersonId: string | null;
+  labelPlain: string; labelTech: string;
+}
+export interface PersonChoice { id: string; name: string }
+
+/** The body a save sends: a new rule sends all of it, an edit only what changed. */
+export type RuleBody = Record<string, unknown>;
+
+type When = 'all' | 'area' | 'failed' | 'words' | 'kept';
+
+const WHEN: { value: Exclude<When, 'kept'>; label: string }[] = [
+  { value: 'all', label: 'Everything else' },
+  { value: 'area', label: 'A sensitive area' },
+  { value: 'failed', label: 'A task that failed at least N times' },
+  { value: 'words', label: 'Words in the title' },
+];
+/** The same three words the person form uses. */
+const STRENGTH = [{ value: 'small', label: 'Lighter' }, { value: 'standard', label: 'Standard' }, { value: 'strong', label: 'Stronger' }];
+const USUAL = 'Their usual';
+const field = 'min-h-target w-full rounded-ui border border-field bg-panel px-3';
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const wordsOf = (text: string) => text.split(',').map((w) => w.trim()).filter(Boolean);
+
+/** Which "When" choice shows a match: a match the form cannot express is kept as it is, never rewritten. */
+function whenOf(m: RuleFull['match']): When {
+  const keys = Object.keys(m);
+  if (keys.length === 0) return 'all';
+  if (keys.length === 1 && m.area !== undefined) return 'area';
+  if (keys.length === 1 && m.failedMin !== undefined) return 'failed';
+  if (keys.length === 1 && m.words !== undefined) return 'words';
+  return 'kept';
+}
+
+export function RuleForm({ rule, people, areas, onSave, onClose }: {
+  /** Given when editing; absent when adding. */
+  rule?: RuleFull;
+  people: PersonChoice[];
+  /** The names of the project's sensitive areas. */
+  areas: string[];
+  onSave: (body: RuleBody) => Promise<string | null> | string | null;
+  onClose: () => void;
+}) {
+  const start = rule?.match ?? {};
+  const [when, setWhen] = useState<When>(rule ? whenOf(start) : 'all');
+  const [area, setArea] = useState(start.area ?? areas[0] ?? '');
+  const [failed, setFailed] = useState(String(start.failedMin ?? 2));
+  const [words, setWords] = useState((start.words ?? []).join(', '));
+  const [person, setPerson] = useState(rule?.personId ?? '');
+  const [tier, setTier] = useState(rule ? (rule.tier ?? '') : 'standard');
+  const [then, setThen] = useState(rule?.thenPersonId ?? '');
+  const [more, setMore] = useState(Boolean(rule?.thenPersonId));
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? '';
+  // A rule whose person left the list still shows its person, so nothing is lost by opening it.
+  const options = (id: string) => (id && !people.some((p) => p.id === id) ? [{ id, name: 'Someone no longer here' }, ...people] : people);
+
+  /** The match the form describes, or the sentence that says what is missing. */
+  function matchOf(): { match: RuleFull['match'] } | { error: string } {
+    if (when === 'kept') return { match: start };
+    if (when === 'all') return { match: {} };
+    if (when === 'area') return area.trim() ? { match: { area: area.trim() } } : { error: 'Choose which sensitive area.' };
+    if (when === 'failed') {
+      const n = Number(failed);
+      return failed.trim() !== '' && Number.isInteger(n) && n >= 1 ? { match: { failedMin: n } } : { error: 'Write how many times, as a whole number from 1.' };
+    }
+    const list = wordsOf(words);
+    return list.length ? { match: { words: list } } : { error: 'Write at least one word, separated by commas.' };
+  }
+
+  function wording(match: RuleFull['match']) {
+    const who = nameOf(person), how = STRENGTH.find((s) => s.value === tier)?.label.toLowerCase();
+    const to = `${who}${how ? ` on ${how}` : ''}${then ? `, then ${nameOf(then)}` : ''}`;
+    const cond = when === 'all' ? 'Everything else'
+      : when === 'area' ? `Work in ${area.trim()}`
+      : when === 'failed' ? `A task that failed ${match.failedMin} or more times`
+      : when === 'words' ? `Words in the title: ${(match.words ?? []).join(', ')}`
+      : null;
+    // A kept match keeps its own wording, unless the person or strength changed.
+    const label = cond === null ? rule!.labelPlain.split(' → ')[0] : cond;
+    return { labelPlain: `${label} → ${to}`, labelTech: `${label} → ${to}` };
+  }
+
+  async function save() {
+    setProblem(null);
+    const made = matchOf();
+    if ('error' in made) { setProblem(made.error); return; }
+    if (!person) { setProblem('Choose who gets the task.'); return; }
+    const next = { match: made.match, personId: person, tier: tier || null, thenPersonId: then || null };
+    let body: RuleBody;
+    if (!rule) {
+      body = { ...next, ...wording(made.match) };
+    } else {
+      const was = { match: rule.match, personId: rule.personId, tier: rule.tier, thenPersonId: rule.thenPersonId };
+      body = {};
+      for (const k of Object.keys(next) as (keyof typeof next)[]) if (!same(next[k], was[k])) body[k] = next[k];
+      if (Object.keys(body).length) Object.assign(body, wording(made.match));
+    }
+    setBusy(true);
+    let why: string | null;
+    try { why = await onSave(body); } catch (x) { why = (x as Error).message; }
+    setBusy(false);
+    if (why === null) onClose(); else setProblem(why);
+  }
+
+  return (
+    <form noValidate className="box space-y-4 p-4" aria-label={rule ? 'Edit a rule' : 'Add a rule'} onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <Field label="When">
+        {(c) => (
+          <select {...c} className={field} value={when} onChange={(e) => setWhen(e.target.value as When)}>
+            {when === 'kept' && <option value="kept">As it is now</option>}
+            {WHEN.map((w) => <option key={w.value} value={w.value}>{w.label}</option>)}
+          </select>
+        )}
+      </Field>
+      {when === 'area' && (
+        <Field label="Which area">
+          {(c) => areas.length || (area && !areas.includes(area))
+            ? (
+              <select {...c} className={field} value={area} onChange={(e) => setArea(e.target.value)}>
+                {!areas.includes(area) && area && <option value={area}>{area}</option>}
+                {areas.map((a) => <option key={a} value={a}>{a}</option>)}
+              </select>
+            )
+            : <input {...c} type="text" className={field} value={area} onChange={(e) => setArea(e.target.value)} />}
+        </Field>
+      )}
+      {when === 'failed' && (
+        <Field label="How many times">
+          {(c) => <input {...c} type="number" inputMode="numeric" min={1} className={field} value={failed} onChange={(e) => setFailed(e.target.value)} />}
+        </Field>
+      )}
+      {when === 'words' && (
+        <Field label="Words" hint="Separate them with commas.">
+          {(c) => <input {...c} type="text" className={field} value={words} onChange={(e) => setWords(e.target.value)} />}
+        </Field>
+      )}
+      <Field label="Give it to">
+        {(c) => (
+          <select {...c} className={field} value={person} onChange={(e) => setPerson(e.target.value)}>
+            <option value="">Choose a person</option>
+            {options(person).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        )}
+      </Field>
+      <Field label="On">
+        {(c) => (
+          <select {...c} className={field} value={tier} onChange={(e) => setTier(e.target.value)}>
+            <option value="">{USUAL}</option>
+            {STRENGTH.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+          </select>
+        )}
+      </Field>
+      {more
+        ? (
+          <Field label="Then" hint="A second person who takes it after the first.">
+            {(c) => (
+              <select {...c} className={field} value={then} onChange={(e) => setThen(e.target.value)}>
+                <option value="">Nobody</option>
+                {options(then).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            )}
+          </Field>
+        )
+        : <Button variant="quiet" aria-expanded={false} onClick={() => setMore(true)}>More choices</Button>}
+      {problem && <p role="alert" className="text-sm text-bad">{problem}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="filled" disabled={busy} onClick={(e) => { e.preventDefault(); void save(); }}>{rule ? 'Save this rule' : 'Add this rule'}</Button>
+        <Button variant="quiet" onClick={onClose}>Close</Button>
+      </div>
+    </form>
+  );
+}

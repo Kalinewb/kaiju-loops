@@ -1,7 +1,8 @@
 // One project's loop: the Guided / All settings switch and "Who gets what", the rules the lead follows when it assigns
 // work. Move and Remove act at once and offer Undo (UX: Flow); a failed call says why and leaves the list as it was.
-// Add a person has its form; Edit and Add a rule wait for their form, so no button for them is drawn here yet.
+// Add a person, Add a rule and Edit each open a form under their list (never a dialog); a save is one recorded change.
 import type { SettingsChange, Choices } from '../../../../shared/setup-schema.ts';
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { LoadState } from '../../components/LoadState.tsx';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
@@ -16,6 +17,8 @@ import type { AreaRow } from './Areas.tsx';
 import { LoopSettings } from './LoopSettings.tsx';
 import { People } from './People.tsx';
 import type { PersonRow } from './People.tsx';
+import { RuleForm } from './RuleForm.tsx';
+import type { RuleBody, RuleFull } from './RuleForm.tsx';
 import { Rules } from './Rules.tsx';
 import type { RuleRow } from './Rules.tsx';
 
@@ -27,7 +30,9 @@ interface Changed { changeId: string | null; note: { plain: string } }
 export function LoopScreen() {
   const { project = '' } = useParams();
   const url = `/api/projects/${encodeURIComponent(project)}/rules`;
-  const rules = useResource<{ rules: RuleRow[] }>(url, TOPICS);
+  const rules = useResource<{ rules: (RuleRow & RuleFull)[] }>(url, TOPICS);
+  // null: no form; 'new': adding; otherwise the id of the rule being edited.
+  const [form, setForm] = useState<string | null>(null);
   const rows = rules.data?.rules.map(({ id, labelPlain, labelTech }) => ({ id, labelPlain, labelTech }));
 
   const people = useResource<{ people: PersonRow[]; choices?: Choices }>(`/api/projects/${encodeURIComponent(project)}/people`, TOPICS);
@@ -92,13 +97,34 @@ export function LoopScreen() {
     }
   };
 
+  // A save posts or patches; the server's note is told, and a refusal comes back as its sentence for the form to show.
+  const saveRule = async (id: string | null, body: RuleBody): Promise<string | null> => {
+    try {
+      const done = await (id === null
+        ? req<Changed>('POST', `/projects/${encodeURIComponent(project)}/rules`, body)
+        : req<Changed>('PATCH', `/rules/${encodeURIComponent(id)}`, body));
+      const changeId = done.changeId;
+      if (changeId) offerUndo(done.note.plain, () => undoChange(changeId));
+      else toast(done.note.plain);
+      rules.reload();
+      return null;
+    } catch (x) {
+      return (x as Error).message;
+    }
+  };
+  const editing = form && form !== 'new' ? rules.data?.rules.find((r) => r.id === form) : undefined;
+
   return (
     <Page title={`${project} · loop`}>
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
       <SetupViewSwitch />
       <LoopSettings project={project} />
       {(rules.error || !rows) && <LoadState error={rules.error} onRetry={rules.reload} />}
-      {rows && <Rules rows={rows} onMove={move} onRemove={remove} />}
+      {rows && <Rules rows={rows} onMove={move} onRemove={remove} onAdd={() => setForm('new')} onEdit={setForm} />}
+      {rows && people.data && (form === 'new' || editing) && (
+        <RuleForm key={form} rule={editing} people={people.data.people} areas={(areas.data?.areas ?? []).map((a) => a.name)}
+          onSave={(body) => saveRule(editing?.id ?? null, body)} onClose={() => setForm(null)} />
+      )}
       {(areas.error || !areas.data) && <LoadState error={areas.error} onRetry={areas.reload} />}
       {areas.data && <Areas rows={areas.data.areas} onRemove={removeArea} onAdd={addArea} />}
       {(people.error || !people.data) && <LoadState error={people.error} onRetry={people.reload} />}

@@ -86,10 +86,10 @@ test('a failed move says why and leaves the list as it was', async (t) => {
   assert.ok(v.indexOf(RULES[0].labelPlain) < v.indexOf(RULES[1].labelPlain));
 });
 
-test('Edit and Add a rule are drawn only when their handlers are given', async (t) => {
-  const none = await loop(t);
-  assert.equal(none.view().includes('Add a rule'), false);
-  assert.equal(none.button(`Edit: ${RULES[0].labelPlain}`), undefined);
+test('the Loop page draws Add a rule and an Edit button for each rule; the list alone draws them when given handlers', async (t) => {
+  const page = await loop(t);
+  assert.ok(page.view().includes('Add a rule'));
+  for (const r of RULES) assert.ok(page.button(`Edit: ${r.labelPlain}`));
   const noop = () => {};
   const m = await mount(t, () => createElement(Rules, { rows: RULES, onRemove: noop, onMove: noop, onEdit: noop, onAdd: noop }), { me: null });
   assert.ok(m.view().includes('Add a rule'));
