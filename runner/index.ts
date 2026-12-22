@@ -111,6 +111,9 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
 
 interface Active { kind: ClaimedJob<JobPayload>['payload']['kind']; abort: AbortController; done: Promise<void> }
 
+/** Why a report was not sent or kept: the error's code, or its message. Never the report itself. */
+const reasonOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+
 /** What the log says where the server refused a piece for good. */
 const LOG_REFUSED_NOTE = words('log_part_refused').plain;
 
@@ -250,20 +253,22 @@ export class Runner {
       env.log(`runner error: ${body.error}\n`);
     }
     buffer += hider.flush(); // what the hider still held is text too, and goes out before the job ends
-    // Everything the job saw is reported before it is finished, so the server never has a finished job with a gap.
-    try {
-      await flushing;
-      await flushLog();
-      await flushLog(); // the note about a refused piece, once
-      await this.client.events(job.id, redactDeep(events, secrets));
-      await this.client.finish(job.id, body);
-    } catch (e) {
+    // The log and the events go before the finish, so the server has them when the job ends. Events that cannot be
+    // reported (refused for good, or neither sent nor kept) do not hold the finish back: then the server has a finished
+    // job with a gap. Nothing here throws: in the loop nobody waits for this job, so a throw would end the whole runner.
+    await flushing;
+    await flushLog();
+    await flushLog(); // the note about a refused piece, once
+    try { await this.client.events(job.id, redactDeep(events, secrets)); } catch (e) {
+      console.error(`reporting the events of job ${job.id}: ${reasonOf(e)}`);
+    }
+    const lost = (e: unknown) => console.error(`reporting job ${job.id}: ${reasonOf(e)}`);
+    try { await this.client.finish(job.id, body); } catch (e) {
+      lost(e);
+      // The server did not understand the result. Say so, so the job ends as an environment failure instead of waiting for its lease to run out.
       if (e instanceof ApiError && e.status === 400 && !('error' in body)) {
-        // The server did not understand the result. Say so, so the job ends as an environment failure instead of waiting for its lease to run out.
-        console.error(`reporting job ${job.id}: ${e.message}`);
-        await this.client.finish(job.id, { error: `The server refused this runner's result: ${e.message}` }).catch(() => undefined);
-      } else if (e instanceof ApiError) console.error(`reporting job ${job.id}: ${e.message}`);
-      else if (!(e instanceof Unreachable)) throw e;
+        await this.client.finish(job.id, { error: `The server refused this runner's result: ${e.message}` }).catch(lost);
+      }
     }
   }
 

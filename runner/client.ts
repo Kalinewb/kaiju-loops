@@ -340,8 +340,9 @@ export class RunnerClient {
   private keep(item: Spooled) {
     mkdirSync(this.spoolDir, { recursive: true });
     const file = this.file(item.job);
-    // Never behind a line that was cut short: both would be unreadable.
-    appendFileSync(file, `${endsMidLine(file) ? '\n' : ''}${JSON.stringify(item)}\n`);
+    // Never behind a line that was cut short: both would be unreadable. On disk before this returns: a power cut just
+    // after must not lose a kept report.
+    appendFileSync(file, `${endsMidLine(file) ? '\n' : ''}${JSON.stringify(item)}\n`, { flush: true });
   }
   private spoolFiles(): string[] {
     if (!existsSync(this.spoolDir)) return [];
