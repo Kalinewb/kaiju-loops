@@ -245,6 +245,8 @@ function figures(db: DatabaseSync, tasks: TaskRow[], project: string | null = nu
 
 /**
  * The newest moves. A recorded text does not say which task it is about, so that is put in front.
+ * With all projects shown, the plain words also name the project (those of a task's move only when there is more than
+ * one project), unless they or the task's title already do.
  * A claim that goes to a stronger setting records 'assigned' and 'escalated' at the same moment with the same words. Both
  * stay stored, but the list would say one thing twice, so the 'assigned' one of such a pair is left out, before the limit
  * so that it takes no place in the list. (IS, not =, so that an event with no text code is never left out.)
@@ -257,13 +259,18 @@ function moves(db: DatabaseSync, project: string | null = null): TeamMove[] {
     ORDER BY e.at DESC, e.rowid DESC LIMIT ?`).all(project, project, MOVES_MAX) as unknown as {
     at: number; kind: string; text_code: string | null; text_tech: string | null; text_plain: string | null; task_id: string | null; title: string | null; project_key: string | null; project_name: string | null;
   }[];
+  const several = project === null && (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n > 1;
+  const withName = (plain: string, name: string) => plain.toLowerCase().includes(name.toLowerCase()) ? plain : null;
   return rows.map((e) => {
     const text = recorded(e.text_code ?? e.kind, e.text_tech, e.text_plain)!;
-    if (e.task_id) return { at: e.at, text: { tech: `${e.task_id}: ${text.tech}`, plain: `${e.title}: ${text.plain}` } };
+    if (e.task_id) {
+      const plain = `${e.title}: ${text.plain}`;
+      // The technical words need no project name: the task's id starts with the project's key.
+      return { at: e.at, text: { tech: `${e.task_id}: ${text.tech}`, plain: several && e.project_name ? withName(plain, e.project_name) ?? `${e.project_name} · ${plain}` : plain } };
+    }
     // With all projects shown, a move of no task says which project it is about (unless its plain words already do).
     if (project === null && e.project_key && e.project_name) {
-      const named = text.plain.toLowerCase().includes(e.project_name.toLowerCase());
-      return { at: e.at, text: { ...text, tech: `${e.project_key}: ${text.tech}`, plain: named ? text.plain : `${e.project_name}: ${text.plain}` } };
+      return { at: e.at, text: { ...text, tech: `${e.project_key}: ${text.tech}`, plain: withName(text.plain, e.project_name) ?? `${e.project_name}: ${text.plain}` } };
     }
     return { at: e.at, text };
   });
