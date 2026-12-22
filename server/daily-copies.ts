@@ -42,7 +42,10 @@ export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: Dat
     try { return readdirSync(dir); } catch (e) {
       // Not there yet, or something else is in its place: there are no copies to show.
       if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return [];
-      throw e;
+      // Anything else (say, the folder may not be read) is reported through lastError(), not thrown at the reader.
+      console.error(e);
+      lastError = words('backup_daily_failed').plain;
+      return [];
     }
   }
 
