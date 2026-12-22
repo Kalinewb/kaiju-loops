@@ -48,24 +48,15 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (id: string) => void 
 }
 
 function Column({ column, onOpen }: { column: BoardColumn; onOpen: (id: string) => void }) {
-  const eink = useAppearance()[0] === 'eink';
   const heading = useId();
   const total = column.cards.length;
-  // E-ink pages through every card; elsewhere the first few show and the rest are counted.
-  const listed = eink ? column.cards : column.cards.slice(0, PER_COLUMN);
-  const more = total - listed.length;
   return (
     // A page's buttons wrap in a narrow column.
     <section aria-labelledby={heading} data-pick={`the ${column.name} column`} className="min-w-0 space-y-2 [&_nav]:flex-wrap">
       <h2 id={heading} className="text-lg">{column.name} <span className="figures text-mut">{total}</span></h2>
       {total === 0
         ? <p className="text-mut">Nothing here.</p>
-        : (
-          <Paged items={listed} pageSize={PER_COLUMN} label={column.name}>
-            {(card) => <Card key={card.id} card={card} onOpen={onOpen} />}
-          </Paged>
-        )}
-      {more > 0 && <p className="figures text-mut">and {more} more</p>}
+        : <Cards column={column} onOpen={onOpen} />}
     </section>
   );
 }
