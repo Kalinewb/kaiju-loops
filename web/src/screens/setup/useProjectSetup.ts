@@ -26,7 +26,7 @@ async function call(method: string, path: string, body: unknown): Promise<{ repl
 }
 
 export function useProjectSetup() {
-  const list = useResource<Answer>('/api/projects', ['loops']);
+  const list = useResource<Answer>('/api/projects', ['loops', 'machines']);
   const [error, setError] = useState<string | null>(null);
   // The draft in use. Set when the first change makes one, or when the page resumes one.
   const made = useRef<{ id: string; values: Record<string, unknown> } | null>(null);

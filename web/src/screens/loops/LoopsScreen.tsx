@@ -73,7 +73,7 @@ function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; 
 
 export function LoopsScreen() {
   const loops = useResource<LoopsAnswer>('/api/loops', ['loops', 'machines']);
-  const projects = useResource<{ choices: { machines: Option[] } }>('/api/projects', ['loops']);
+  const projects = useResource<{ choices: { machines: Option[] } }>('/api/projects', ['loops', 'machines']);
   const list = loops.data?.loops ?? [];
   const machines = projects.data?.choices?.machines ?? [];
   const firstStart = list.findIndex(canStart);
