@@ -5,6 +5,7 @@ import type { Area, Assessment, Risk } from '../../shared/risk.ts';
 import type { BuildPayload, CheckSpec, ChecksPayload, ChecksResult, Effort, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
 import { readProjectChecks, selectChecks } from '../../shared/check-layers.ts';
 import { refusal } from '../http/refusal.ts';
+import { personInstructions } from './instructions.ts';
 import { storedChecks, storedList } from './stored-list.ts';
 
 /** A run that costs more than this is stopped, whatever the provider. */
@@ -135,9 +136,10 @@ function role(person: PersonRow | undefined, task: TaskRow, tier: Tier, strong =
 /**
  * The role of a review: the project's first working Reviewer (their provider, model, strength and effort), the tier raised
  * to strong when the risk rules ask. With no working Reviewer the review is run as the task's assignee, as a build is.
- * `person_id` names whose settings these are, or null for nobody.
+ * `person_id` names whose settings these are, or null for nobody. `instructions` are the Reviewer's alone: what the owner
+ * wrote for an engineer is wrong for a review, so a review run as the assignee carries none.
  */
-function reviewRole(db: DatabaseSync, task: TaskRow, tier: Tier, strong: boolean): { person_id: string | null; role: RoleInfo } {
+function reviewRole(db: DatabaseSync, task: TaskRow, tier: Tier, strong: boolean): { person_id: string | null; role: RoleInfo; instructions?: string } {
   const reviewer = db.prepare(`SELECT ${PERSON_COLUMNS} FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.project_id=? AND p.template='reviewer' AND p.working=1 ORDER BY p.sort, p.rowid LIMIT 1`).get(task.project_id) as PersonRow | undefined;
   if (!reviewer) {
     const person = assignee(db, task);
@@ -145,7 +147,13 @@ function reviewRole(db: DatabaseSync, task: TaskRow, tier: Tier, strong: boolean
   }
   const used: Tier = strong ? 'strong' : reviewer.model_tier;
   const fixed = !strong || reviewer.model_tier === 'strong' ? reviewer.model_id : null;
-  return { person_id: reviewer.id, role: { provider_kind: reviewer.kind ?? null, model: fixed ?? listedModel(reviewer.models, used) ?? null, tier: used, effort: reviewer.effort } };
+  return { person_id: reviewer.id, role: { provider_kind: reviewer.kind ?? null, model: fixed ?? listedModel(reviewer.models, used) ?? null, tier: used, effort: reviewer.effort }, ...withInstructions(db, reviewer.id) };
+}
+
+/** The `instructions` key of a payload for this person, or no key when there is nothing to say. */
+function withInstructions(db: DatabaseSync, personId: string | null): { instructions?: string } {
+  const instructions = personInstructions(db, personId);
+  return instructions ? { instructions } : {};
 }
 
 const LESSONS_MAX = 10;
@@ -183,7 +191,7 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
   const lessons = kind === 'build' || kind === 'review' ? lessonsFor(db, project.id) : [];
   const withLessons = lessons.length ? { lessons } : {};
   if (kind === 'build') {
-    const p: BuildPayload = { kind, ...base, role: role(assignee(db, task), task, tier), last_failure: lastFailure(db, task.id), max_seconds: BUILD_MAX_SECONDS, max_usd: BUILD_MAX_USD, ...withLessons };
+    const p: BuildPayload = { kind, ...base, role: role(assignee(db, task), task, tier), last_failure: lastFailure(db, task.id), max_seconds: BUILD_MAX_SECONDS, max_usd: BUILD_MAX_USD, ...withLessons, ...withInstructions(db, task.assignee_person_id) };
     return p;
   }
   if (kind === 'checks') {

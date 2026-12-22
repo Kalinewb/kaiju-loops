@@ -69,7 +69,9 @@ export interface RoleInfo { provider_kind: string | null; model: string | null; 
 interface PayloadBase { project: ProjectInfo; task: TaskInfo; attempt: AttemptInfo }
 export interface BuildPayload extends PayloadBase { kind: 'build'; role: RoleInfo; last_failure: string | null; max_seconds: number; max_usd: number | null;
   /** The texts of the project's active lessons, newest first. */
-  lessons?: string[] }
+  lessons?: string[];
+  /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
+  instructions?: string }
 export interface ChecksPayload extends PayloadBase {
   kind: 'checks';
   /** The commit the attempt started from; '' when it is not known. */
@@ -88,6 +90,8 @@ export interface ReviewPayload extends PayloadBase {
   role: RoleInfo; base_sha: string; head_sha: string; max_seconds: number; max_usd: number | null;
   /** The texts of the project's active lessons, newest first. */
   lessons?: string[];
+  /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
+  instructions?: string;
 }
 export interface MergePayload extends PayloadBase { kind: 'merge'; head_sha: string; project_stage: ProjectStage }
 /**
@@ -106,6 +110,8 @@ export interface RolePayload {
   role: RoleInfo;
   max_seconds: number;
   max_usd: number | null;
+  /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
+  instructions?: string;
 }
 /**
  * The lead's work: it reads the main line and answers as data (priorities and dependencies among the tasks). It has no task of
@@ -121,6 +127,8 @@ export interface LeadPayload {
   role: RoleInfo;
   max_seconds: number;
   max_usd: number | null;
+  /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
+  instructions?: string;
 }
 /**
  * The whole test suite on one commit of a project's main line. It has no task, attempt or role, so it counts as a test run

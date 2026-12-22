@@ -65,6 +65,15 @@ const LEAD = 'You are the lead of a software project. You may read the files of 
 const ENGINEER = 'You are an engineer on a software project. Make the change the task asks for in the files of your working folder, keep it small, and commit it with git. Do not touch anything outside the task. If you cannot go on without an answer from the owner, say so as "needs_you" and stop.';
 const REVIEWER = 'You are the reviewer of one change. Read the task and the diff. A finding is "blocking" only when the change is wrong, unsafe or does not do what the task says; everything else is "follow_up". Answer with the verdict as data.';
 
+/**
+ * The system text of a job: the role's own text, then what the owner wrote for the person, when there is something. The
+ * closing rule comes after the owner's words, so they add to the role's rules and do not replace them.
+ */
+export function systemText(base: string, instructions?: string): string {
+  if (!instructions?.trim()) return base;
+  return [base, '', 'The owner wrote this for you:', instructions, '', 'This adds to the rules above and never replaces them. What you may change and the form of your answer stay as they are.'].join('\n');
+}
+
 /** The owner's lessons as prompt lines: a blank line, a heading and one line each; nothing when there are none. */
 function lessonLines(lessons: string[] | undefined): string[] {
   // One lesson, one line: a lesson with line breaks must not pass for a separate instruction or a section of the prompt.
@@ -145,7 +154,7 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
   const wt = await createWorktree(env.home, ref, p.task.id, p.attempt.n);
   env.log(`worktree ${p.attempt.branch} from ${wt.baseSha.slice(0, 12)}\n`);
   const res = await runRole(env, 'build', chosen.adapter, {
-    cwd: wt.dir, system: ENGINEER, prompt: buildPrompt(p), model: chosen.model, effort: p.role.effort,
+    cwd: wt.dir, system: systemText(ENGINEER, p.instructions), prompt: buildPrompt(p), model: chosen.model, effort: p.role.effort,
     access: { mode: 'write', writable: [wt.dir], tools: ['read', 'edit', 'shell'], network: false }, output: { schema: BUILD_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
   });
 
@@ -242,7 +251,7 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
   }
   const prompt = reviewPrompt(p, diff);
   const res = await runRole(env, 'review', chosen.adapter, {
-    cwd: wt.dir, system: REVIEWER, prompt, model: chosen.model, effort: p.role.effort,
+    cwd: wt.dir, system: systemText(REVIEWER, p.instructions), prompt, model: chosen.model, effort: p.role.effort,
     access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: REVIEW_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
   });
 
@@ -300,7 +309,7 @@ export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload): Pro
   const chosen = pick(env, p.role);
   if (typeof chosen === 'string') return { outcome: 'env_failed', detail: chosen };
   const res = await withCheckout(env, project(p), (dir) => runRole(env, lead ? 'lead' : 'pm', chosen.adapter, {
-    cwd: dir, system: lead ? LEAD : PRODUCT_MANAGER, prompt: p.prompt, model: chosen.model, effort: p.role.effort,
+    cwd: dir, system: systemText(lead ? LEAD : PRODUCT_MANAGER, p.instructions), prompt: p.prompt, model: chosen.model, effort: p.role.effort,
     access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: p.schema }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
   }));
   if (res.state === 'limit') return { outcome: 'limit', limit: limitOf(res), detail: res.limit?.tech };
