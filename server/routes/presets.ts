@@ -11,6 +11,7 @@ import type { Words } from '../../shared/api.ts';
 import { record, registerUndoable, type Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { knownPeople } from '../engine/team.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
@@ -58,18 +59,10 @@ registerUndoable('presets', {
   },
 });
 
-/** The stored people text in a few words; a list that cannot be read says nothing. */
-function peopleLine(raw: string): string {
-  try {
-    const list = JSON.parse(raw) as TeamMember[];
-    return presetPeopleLine(list);
-  } catch { return ''; }
-}
-
 function list(db: DatabaseSync): PresetView[] {
   const rows = db.prepare('SELECT id, name, line, people FROM presets WHERE builtin=0 ORDER BY name, id')
     .all() as { id: string; name: string; line: string; people: string }[];
-  return rows.map((r) => ({ id: r.id, name: r.name, line: r.line, people: peopleLine(r.people), usedBy: usedBy(db, r.id) }));
+  return rows.map((r) => ({ id: r.id, name: r.name, line: r.line, people: presetPeopleLine(knownPeople(r.people)), usedBy: usedBy(db, r.id) }));
 }
 
 /**
