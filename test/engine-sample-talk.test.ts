@@ -14,7 +14,7 @@ import { setup } from './helpers/server.ts';
 const NOW = new Date(2031, 4, 14, 12, 0).getTime();
 const SHOP = 'sample-northwind-shop';
 const LEDGER = 'sample-ledger-api';
-const KINDS = ['assigned', 'moved', 'priority', 'merged', 'reverted', 'escalated', 'split', 'question', 'red', 'green'];
+const KINDS = ['assigned', 'priority', 'merged', 'reverted', 'escalated', 'split', 'question', 'red', 'green'];
 /** An id, a path, a file name or a model name. */
 const BAD = /\b[A-Z]{2}\d?-\d+\b|[0-9a-f]{8}-[0-9a-f]{4}|sample[-_]|https?:|\b\w+\/[\w./-]+|\w\.(ts|md|json)\b|claude|opus|sonnet|haiku|fable|gpt|gemini/i;
 

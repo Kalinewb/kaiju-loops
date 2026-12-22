@@ -19,12 +19,18 @@ const SHOP = 'sample-northwind-shop';
 const LEDGER = 'sample-ledger-api';
 
 interface Task { id: string; title: string; person: string | null }
-interface Project { id: string; name: string; task: (stage: string, nth?: number) => Task }
+interface Project {
+  id: string;
+  name: string;
+  task: (stage: string, nth?: number) => Task;
+  /** The titles of the tasks a task was split into. */
+  parts: (taskId: string) => string[];
+}
 
 /** One line of the Team moves feed. `stage` picks the task it is about; without one it is about the whole project. */
 interface Move {
   project: string;
-  kind: 'assigned' | 'moved' | 'priority' | 'merged' | 'reverted' | 'escalated' | 'split' | 'question' | 'red' | 'green';
+  kind: 'assigned' | 'priority' | 'merged' | 'reverted' | 'escalated' | 'split' | 'question' | 'red' | 'green';
   /** Minutes before now. */
   ago: number;
   code: string;
@@ -38,9 +44,11 @@ const MOVES: Move[] = [
   { project: LEDGER, kind: 'priority', ago: 4, code: 'priority_pinned', stage: 'ready', nth: 3, params: () => ({}) },
   { project: SHOP, kind: 'merged', ago: 6, code: 'merged', stage: 'merged', params: () => ({ n: 1 }) },
   { project: LEDGER, kind: 'question', ago: 11, code: 'needs_you', stage: 'held', params: () => ({ n: 1 }) },
-  { project: SHOP, kind: 'moved', ago: 16, code: 'task_started', stage: 'ready', params: () => ({}) },
-  { project: LEDGER, kind: 'escalated', ago: 22, code: 'assign_escalated', stage: 'building', params: (t) => ({ person: t!.person ?? 'An engineer', from: 'standard', to: 'strong', after: 2 }) },
-  { project: SHOP, kind: 'split', ago: 34, code: 'split_done', stage: 'dropped', params: () => ({ parts: 2, titles: 'Pick the discounts; Show them on the home page' }) },
+  { project: LEDGER, kind: 'escalated', ago: 14, code: 'assign_escalated', stage: 'building', params: (t) => ({ person: t!.person ?? 'An engineer', from: 'standard', to: 'strong', after: 2 }) },
+  { project: SHOP, kind: 'split', ago: 34, code: 'split_done', stage: 'dropped', params: (t, p) => {
+    const titles = p.parts(t!.id);
+    return { parts: titles.length, titles: titles.map((title) => `"${title}"`).join(', ') };
+  } },
   { project: LEDGER, kind: 'red', ago: 58, code: 'red_main_maintained', params: (_t, p, now) => ({ project: p.name, since: timeOfDay(now - 58 * MIN), failing: 1 }) },
   { project: LEDGER, kind: 'reverted', ago: 49, code: 'reverted', stage: 'ready', params: () => ({ detail: 'sample history: the change that broke the tests was reverted' }) },
   { project: LEDGER, kind: 'green', ago: 41, code: 'green_main', params: (_t, p, now) => ({ project: p.name, since: timeOfDay(now - 58 * MIN) }) },
@@ -112,6 +120,7 @@ function readProject(db: DatabaseSync, id: string): Project {
       if (!found.length) throw new Error(`sample talk: ${id} has no ${stage} task`);
       return found[Math.min(nth, found.length - 1)];
     },
+    parts: (taskId) => (db.prepare('SELECT title FROM tasks WHERE parent_id=? ORDER BY seq').all(taskId) as { title: string }[]).map((t) => t.title),
   };
 }
 

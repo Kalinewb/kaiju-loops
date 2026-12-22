@@ -21,7 +21,7 @@ const STEP_MIN = 3;
 const QUEUED_MIN = 12;
 
 type Step = 'claim' | 'built' | 'testing' | 'passed' | 'reviewed' | 'merged' | 'tests_fail' | 'rules_broken' | 'review_blocked'
-  | 'conflict' | 'env_failed' | 'lost' | 'limit' | 'question' | 'stop' | 'red' | 'green';
+  | 'conflict' | 'env_failed' | 'lost' | 'limit' | 'question' | 'stop' | 'start' | 'red' | 'green';
 /** What an open task waits for, when its history does not already say it. */
 type Wait = 'tests' | 'review' | 'slot' | 'overlap' | 'deps';
 
@@ -44,6 +44,8 @@ interface Sample {
   wait?: Wait;
   /** The title of the task in the same project that a 'deps' or 'overlap' wait is about. */
   on?: string;
+  /** The title of the dropped task in the same project that this one is a part of, after the product manager's split. */
+  partOf?: string;
   /** What the engineer asked, for a history that ends in a question. */
   asked?: string;
 }
@@ -60,7 +62,7 @@ const merged = (day: number): number => day * DAY_MIN + 4 + day;
 const SAMPLES: Record<string, Sample[]> = {
   'sample-northwind-shop': [
     { title: 'Show a gift note box at checkout', files: ['src/checkout/gift-note.ts'], stage: 'triage', ago: 50, source: 'owner' },
-    { title: 'Stop the basket from emptying after sign-out', files: ['src/basket/store.ts'], kind: 'fix', severity: 'critical', priority: 'critical', ago: 95, wait: 'slot', source: 'tester' },
+    { title: 'Stop the basket from emptying after sign-out', files: ['src/basket/store.ts'], kind: 'fix', severity: 'critical', priority: 'critical', story: ['claim', 'stop', 'start'], ago: 16, wait: 'slot', source: 'tester' },
     { title: 'Let a shopper pay without making an account', files: ['src/checkout/form.ts', 'src/checkout/guest.ts'], size: 'M', priority: 'high', ago: 180, wait: 'overlap', on: 'Ask only for an email at checkout' },
     { title: 'Load smaller product pictures on a phone', files: ['src/product/images.ts'], story: ['claim', 'limit'], ago: 5 },
     { title: 'Remember the delivery address for next time', files: ['src/account/address.ts'], priority: 'low', ago: 300, wait: 'deps', on: 'Let a shopper pay without making an account' },
@@ -77,7 +79,9 @@ const SAMPLES: Record<string, Sample[]> = {
     { title: 'Show which sizes are sold out', files: ['src/product/sizes.ts'], story: SHIPPED, ago: merged(5) },
     { title: 'Choose how refunds are paid back', files: ['src/orders/refund.ts'], story: ['claim', 'question'], ago: 40, asked: 'Should refunds go back to the card, or become shop credit?' },
     { title: 'Show product photos as a gallery', files: ['src/product/gallery.ts'], size: 'M', story: ['claim', 'stop'], ago: 70, source: 'owner' },
-    { title: 'Add a spinning wheel of discounts', files: ['src/home/wheel.ts'], priority: 'low', stage: 'dropped', ago: 2 * DAY_MIN },
+    { title: 'Add a spinning wheel of discounts', files: ['src/home/wheel.ts'], priority: 'low', stage: 'dropped', ago: 34 },
+    { title: 'Pick the discounts', files: ['src/home/discounts.ts'], priority: 'low', ago: 34, partOf: 'Add a spinning wheel of discounts' },
+    { title: 'Show the discounts on the home page', files: ['src/home/discount-list.ts'], priority: 'low', ago: 34, partOf: 'Add a spinning wheel of discounts' },
   ],
   'sample-ledger-api': [
     { title: 'Export one month of payments as a file', files: ['src/reports/export.ts'], stage: 'triage', ago: 25, source: 'owner' },
@@ -85,7 +89,7 @@ const SAMPLES: Record<string, Sample[]> = {
     { title: 'Say why a card was turned down', files: ['src/payments/reasons.ts'], priority: 'high', ago: 240 },
     { title: 'Round amounts the same way everywhere', files: ['src/money/round.ts'], ago: 260, wait: 'deps', on: 'Refuse a payment that arrives twice' },
     { title: 'Tidy the words in the error list', files: ['docs/errors.md'], kind: 'docs', priority: 'low', pinned: true, ago: 400 },
-    { title: 'Record who changed a payment and when', files: ['src/payments/history.ts'], priority: 'high', story: ['claim'], ago: 14 },
+    { title: 'Record who changed a payment and when', files: ['src/payments/history.ts'], priority: 'high', story: [...BUILT, 'tests_fail', ...BUILT, 'tests_fail', 'claim'], ago: 14 },
     { title: "Check the totals of each day's payments", files: ['src/reports/totals.ts'], kind: 'test', story: ['claim', 'built'], ago: 8, wait: 'tests' },
     { title: 'Keep the reason with every refused payment', files: ['src/payments/refused.ts'], story: CHECKED, ago: 7, wait: 'review' },
     { title: 'Answer faster when many payments arrive', files: ['src/payments/queue.ts'], story: [...CHECKED, 'reviewed'], ago: 3 },
@@ -169,6 +173,7 @@ function play(db: DatabaseSync, project: Project, task: Made, machine: { id: str
       case 'question': return { type: 'build_done', result: { outcome: 'needs_you', files_changed: [], question: sample.asked } };
       case 'lost': return { type: 'lease_lost', machine: machine.id, machineName: machine.name, since: timeOfDay(at - 2 * MIN) };
       case 'stop': return { type: 'owner_stop' };
+      case 'start': return { type: 'owner_start' };
     }
   };
 
@@ -197,6 +202,8 @@ function play(db: DatabaseSync, project: Project, task: Made, machine: { id: str
       // A history that does not fit the engine's rules is a mistake here: nothing is written.
       if (!applyEvent(ctx, new Outbox(), id, next)) throw new Error(`sample history of ${id}: ${step} does not fit`);
     }
+    // The line about a stronger model is one the sample talk writes (sample-talk.ts), so the feed has it once.
+    db.prepare("DELETE FROM events WHERE task_id=? AND kind='escalated'").run(id);
     // No machine may be handed work of a made-up task, and there is nothing to undo about a history.
     db.prepare('DELETE FROM jobs WHERE task_id=?').run(id);
     db.prepare("DELETE FROM changes WHERE table_name='tasks' AND row_id=?").run(id);
@@ -225,6 +232,15 @@ function waitOf(db: DatabaseSync, project: Project, task: Made, all: Made[]): Ph
   }
 }
 
+/** Names the task each part of a split came from, as applySplit (split.ts) does. */
+function setParents(db: DatabaseSync, all: Made[]): void {
+  for (const task of all) {
+    if (!task.sample.partOf) continue;
+    const parent = all.find((t) => t.sample.title === task.sample.partOf)!;
+    db.prepare('UPDATE tasks SET parent_id=?, source_ref=? WHERE id=?').run(parent.id, parent.id, task.id);
+  }
+}
+
 /** Gives the open tasks their wait, after every task of the project is there. */
 function setWaits(db: DatabaseSync, project: Project, all: Made[]): void {
   for (const task of all) {
@@ -233,8 +249,9 @@ function setWaits(db: DatabaseSync, project: Project, all: Made[]): void {
     if (sample.story) {
       const spec = waitOf(db, project, task, all);
       if (!spec) continue;
-      const attempt = db.prepare('SELECT id FROM attempts WHERE task_id=? AND ended_at IS NULL').get(task.id) as { id: string };
-      setPhase(db, row, spec, end + MIN, attempt.id);
+      // A task that was stopped and started again has no open attempt.
+      const attempt = db.prepare('SELECT id FROM attempts WHERE task_id=? AND ended_at IS NULL').get(task.id) as { id: string } | undefined;
+      setPhase(db, row, spec, end + MIN, attempt?.id);
     } else if (sample.stage === 'triage') setPhase(db, row, WAITING_PM, end);
     else if (sample.stage === undefined) setPhase(db, row, waitOf(db, project, task, all) ?? { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, end);
   }
@@ -269,6 +286,7 @@ export function addSampleBoard(db: DatabaseSync, now: number): { added: boolean;
       if (!project) continue;
       const goals = db.prepare('SELECT id, title FROM goals WHERE project_id=? ORDER BY rank').all(project.id) as { id: string; title: string }[];
       const all = (SAMPLES[project.id] ?? []).map((s, i) => insertTask(db, project, s, goals[i % goals.length], i + 1, now));
+      setParents(db, all);
       for (const task of all) if (task.sample.story) play(db, project, task, machine, now);
       setWaits(db, project, all);
       markStopping(db, project.id);
