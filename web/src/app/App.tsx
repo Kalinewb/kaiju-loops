@@ -4,11 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import { startState } from '../lib/connection.ts';
 import { afterUnauthorized, keysOnlyForLogin } from '../lib/login-expiry.ts';
 import type { AppState } from '../lib/login-expiry.ts';
-import { ApiError, api, readAgain, setUnauthorizedHandler } from '../lib/api.ts';
+import { ApiError, api, readAgain, setLoggedOutHandler, setUnauthorizedHandler } from '../lib/api.ts';
 import { paintAppearance, getAppearance } from '../lib/appearance.ts';
 import { openStream, closeStream, onStream } from '../lib/stream.ts';
 import { reloadMe, setMe } from '../lib/me.ts';
 import { useLive } from '../lib/live.ts';
+import { clearToasts } from '../lib/toast.ts';
 import { useNarrow } from '../lib/narrow.ts';
 import { cx } from '../lib/ui.ts';
 import { Button } from '../components/Button.tsx';
@@ -76,6 +77,8 @@ export function App() {
   useEffect(() => {
     paintAppearance(getAppearance());
     setUnauthorizedHandler(() => setState(afterUnauthorized));
+    // Logged out on purpose: the screens go, and so do the messages about them, with their Undo.
+    setLoggedOutHandler(() => { clearToasts(); setState('out'); });
     // Registered before any screen's own keys, so it runs first.
     const stop = keysOnlyForLogin(window, () => loggedOut.current);
     void check();
@@ -93,7 +96,7 @@ export function App() {
   let body;
   if (state === 'loading') body = <div className="p-8"><LoadState error={null} /></div>;
   else if (state === 'offline') body = <Offline onRetry={check} />;
-  else if (state === 'out') body = <Login onDone={() => { void check(); }} />;
+  else if (state === 'out') body = <Login onDone={() => { void check().then(readAgain); }} />;
   else {
     // The login ran out during use: the screens stay, hidden, with what was typed (KeepUnderLogin.tsx).
     const expired = state === 'expired';

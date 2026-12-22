@@ -1,6 +1,8 @@
 // "View": how the app speaks ("Two modes", or "One view for everyone" where every text is plain first), the Mode while
 // there are two, and how it looks (Appearance). Every choice applies at once; a view or mode change offers Undo.
+// Last comes the way to the Account page (password, log out).
 import { useId } from 'react';
+import { LinkButton } from '../components/Button.tsx';
 import { MODES, APPEARANCES } from '../../../shared/api.ts';
 import type { Mode } from '../../../shared/api.ts';
 import { SelectCard } from '../components/SelectCard.tsx';
@@ -52,6 +54,10 @@ export function ViewPanel({ onClose }: { onClose: () => void }) {
         <div className="space-y-2">
           <h3 className="text-lg">Appearance</h3>
           <Segmented label="Appearance" value={appearance} options={APPEARANCES.map((a) => ({ value: a, label: APPEARANCE_LABEL[a] }))} onChange={setAppearance} />
+        </div>
+        <div className="space-y-2">
+          <h3 className="text-lg">Account</h3>
+          <LinkButton to="/account" onClick={onClose}>Password and log out</LinkButton>
         </div>
       </div>
     </SidePanel>

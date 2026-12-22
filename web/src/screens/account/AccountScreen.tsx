@@ -1,0 +1,39 @@
+// Account, opened from the View panel: change the password, and log out. Not one of the four places.
+import { useState } from 'react';
+import { Button } from '../../components/Button.tsx';
+import { api } from '../../lib/api.ts';
+import { useOnce } from '../../lib/ui.ts';
+import { Page } from '../Page.tsx';
+import { PasswordForm } from './PasswordForm.tsx';
+
+/** No dialog: logging in again is all it takes to come back. When it works, App takes the screens away. */
+function LogOut() {
+  const [failed, setFailed] = useState<string | null>(null);
+  const [busy, once] = useOnce();
+  const logOut = () => once(async () => {
+    setFailed(null);
+    try { await api.logout(); } catch (x) { setFailed((x as Error).message); }
+  });
+  return (
+    <section aria-labelledby="account-log-out" className="space-y-3">
+      <h2 id="account-log-out" className="text-xl">Log out</h2>
+      <p>You need your password to come back. The loops keep working.</p>
+      {failed && <p role="alert" className="text-bad">{failed}</p>}
+      <Button disabled={busy} onClick={() => void logOut()}>Log out</Button>
+    </section>
+  );
+}
+
+export function AccountScreen() {
+  return (
+    <Page title="Account">
+      <div className="space-y-8">
+        <section aria-labelledby="account-password" className="space-y-3">
+          <h2 id="account-password" className="text-xl">Password</h2>
+          <PasswordForm />
+        </section>
+        <LogOut />
+      </div>
+    </Page>
+  );
+}

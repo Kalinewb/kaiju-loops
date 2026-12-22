@@ -1,5 +1,5 @@
 // Routes and the router. The four places are Now, Plan, Insights and Loops (UX: few choices at a time); /setup and
-// /loop/:project open from Loops. One catch-all data route holds the app, so Back can close a panel instead of leaving the page.
+// /loop/:project open from Loops, /account from the View panel. One catch-all data route holds the app, so Back can close a panel instead of leaving the page.
 import { createContext, useContext, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Navigate, Route, RouterProvider, Routes, createBrowserRouter, useBlocker } from 'react-router-dom';
@@ -13,6 +13,7 @@ import { InsightsScreen } from '../screens/insights/InsightsScreen.tsx';
 import { LoopsScreen } from '../screens/loops/LoopsScreen.tsx';
 import { LoopScreen } from '../screens/loop/LoopScreen.tsx';
 import { SetupScreen } from '../screens/setup/SetupScreen.tsx';
+import { AccountScreen } from '../screens/account/AccountScreen.tsx';
 
 export const TABS = [
   { to: '/now', label: 'Now' }, { to: '/plan', label: 'Plan' }, { to: '/insights', label: 'Insights' }, { to: '/loops', label: 'Loops' },
@@ -32,6 +33,7 @@ export function AppRoutes() {
       <Route path="loops" element={<LoopsScreen />} />
       <Route path="setup" element={<SetupScreen />} />
       <Route path="loop/:project" element={<LoopScreen />} />
+      <Route path="account" element={<AccountScreen />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );

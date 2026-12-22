@@ -20,6 +20,10 @@ export class ApiError extends Error {
 let onUnauthorized: () => void = () => {};
 export const setUnauthorizedHandler = (f: () => void) => { onUnauthorized = f; };
 
+let onLoggedOut: () => void = () => {};
+/** Told when the owner logged out on purpose, which is not a login that ran out. */
+export const setLoggedOutHandler = (f: () => void) => { onLoggedOut = f; };
+
 /** Every successful change bumps this, so every list on screen reads again and nothing goes stale. */
 export const mutations = { n: 0, subs: new Set<() => void>() };
 let bumpTimer: ReturnType<typeof setTimeout> | undefined;
@@ -64,7 +68,7 @@ export const api = {
   me: () => req<Me>('GET', '/me'),
   patchPrefs: (p: PrefsPatch) => req<Me>('PATCH', '/me/prefs', p),
   login: (password: string) => req<{ ok: true }>('POST', '/auth/login', { password }),
-  logout: () => req('POST', '/auth/logout', {}),
+  logout: async () => { await req('POST', '/auth/logout', {}); onLoggedOut(); },
   changePassword: (current: string, next: string) => req('POST', '/auth/change-password', { current, next }),
   authStatus: () => req<{ passwordSet: boolean; loggedIn: boolean; minPassword: number }>('GET', '/auth/status'),
   sendIdea: (b: { text: string; project?: string }) => recorded<unknown>('POST', '/ideas', b),
