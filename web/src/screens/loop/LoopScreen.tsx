@@ -22,6 +22,7 @@ import { LoopSettings } from './LoopSettings.tsx';
 import { MyPresets } from './MyPresets.tsx';
 import { People } from './People.tsx';
 import type { PersonRow } from './People.tsx';
+import { ProjectDetails } from './ProjectDetails.tsx';
 import { RuleForm, RuleFormGone, RuleFormUnread } from './RuleForm.tsx';
 import type { RuleBody, RuleFull } from './RuleForm.tsx';
 import { Rules } from './Rules.tsx';
@@ -158,6 +159,7 @@ export function LoopScreen() {
       {(people.error || !people.data) && <LoadState what="the people" error={people.error} onRetry={people.reload} />}
       {people.data && <People rows={people.data.people} choices={people.data.choices} onChange={change} />}
       {people.data && <AddPerson choices={people.data.choices} onAdd={add} />}
+      <ProjectDetails key={`details-${project}`} project={project} />
     </Page>
   );
 }

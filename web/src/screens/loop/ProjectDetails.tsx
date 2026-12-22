@@ -1,0 +1,58 @@
+// "The project" on the Loop page: the address, name, machine and the rest of what was entered in the setup, so a
+// mistake or a lost machine can be put right. Folded until asked for (Hick's Law: rare settings wait), in one box of its
+// own (Law of Common Region). Each change is one PATCH with only that field, acts at once and offers Undo. The stage is
+// not here: Stage and risk has it.
+import { useId, useState } from 'react';
+import { SETUP } from '../../../../shared/setup-schema.ts';
+import type { Choices, SettingsChange } from '../../../../shared/setup-schema.ts';
+import { Button } from '../../components/Button.tsx';
+import { recorded } from '../../lib/api.ts';
+import { useResource } from '../../lib/resource.ts';
+import { toast } from '../../lib/toast.ts';
+import { offerUndo, undoChange } from '../../lib/undo.ts';
+import { FieldList, useSettings } from '../../setup/fields.tsx';
+
+const ALL = SETUP.project.fields;
+const FIELDS = ALL.filter((f) => f.key !== 'stage');
+
+interface Projects {
+  projects: { id: string; setup_state: string; values: Record<string, unknown> }[];
+  choices: Choices;
+}
+
+function Fields({ project, values, choices, reload }: { project: string; values: Record<string, unknown>; choices: Choices; reload: () => void }) {
+  // A refusal says why and returns false, so the stored value comes back.
+  const change = async (what: SettingsChange): Promise<boolean> => {
+    try {
+      const { changeId } = await recorded('PATCH', `/projects/${encodeURIComponent(project)}`, what);
+      if (changeId) offerUndo("Changed the project's details.", () => undoChange(changeId));
+      else toast('Nothing was changed.');
+      reload();
+      return true;
+    } catch (x) {
+      toast((x as Error).message, { tone: 'bad' });
+      reload();
+      return false;
+    }
+  };
+  const settings = useSettings({ kind: 'project', values, choices, onChange: change });
+  // A chosen machine can be swapped for another, but not taken away: without one the loop has nowhere to work.
+  const fields = values.machine_id ? FIELDS.map((f) => (f.key === 'machine_id' ? { ...f, nullable: false } : f)) : FIELDS;
+  return <FieldList fields={fields} all={ALL} settings={settings} />;
+}
+
+export function ProjectDetails({ project }: { project: string }) {
+  const heading = useId();
+  const [open, setOpen] = useState(false);
+  // The same address Stage and risk reads, so it is asked once. That section also says when the read failed.
+  const answer = useResource<Projects>('/api/projects', ['loops', 'machines']);
+  const found = answer.data?.projects.find((p) => p.id === project);
+  if (found?.setup_state !== 'ready') return null;
+  return (
+    <section aria-labelledby={heading} className="box space-y-4 p-4">
+      <h2 id={heading} className="text-lg font-semibold">The project</h2>
+      <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close the project details' : 'Change the project details'}</Button>
+      {open && <Fields project={project} values={found.values} choices={answer.data!.choices} reload={answer.reload} />}
+    </section>
+  );
+}
