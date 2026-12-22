@@ -7,7 +7,7 @@ import { claimWork } from '../server/engine/claim.ts';
 import { insertEvent, systemEvent } from '../server/engine/system-event.ts';
 import { setPhase } from '../server/engine/apply.ts';
 import { applyTriage } from '../server/engine/roles/pm.ts';
-import { WAITING_PM } from '../server/routes/plan.ts';
+import { WAITING_PM } from '../server/engine/waiting.ts';
 import { words } from '../shared/words.ts';
 import { setup } from './helpers/server.ts';
 import { addTask, all, clock, joinMachine, makeCtx, seedProject } from './helpers/engine.ts';

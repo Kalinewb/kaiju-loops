@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setPhase } from '../server/engine/apply.ts';
 import { applyTriage } from '../server/engine/roles/pm.ts';
-import { WAITING_PM } from '../server/routes/plan.ts';
+import { WAITING_PM } from '../server/engine/waiting.ts';
 import { setup } from './helpers/server.ts';
 import { addTask, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 

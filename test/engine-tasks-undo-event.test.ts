@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { UNDO_CHANGED_SINCE } from '../server/changes.ts';
 import { setPhase } from '../server/engine/apply.ts';
 import { applyTriage } from '../server/engine/roles/pm.ts';
-import { WAITING_PM } from '../server/routes/plan.ts';
+import { WAITING_PM } from '../server/engine/waiting.ts';
 import { words } from '../shared/words.ts';
 import { setup } from './helpers/server.ts';
 import { addTask, all, T0, clock, joinMachine, makeCtx, seedProject } from './helpers/engine.ts';

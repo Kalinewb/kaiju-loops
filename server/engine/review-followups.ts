@@ -4,7 +4,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ReviewVerdict } from '../../shared/runner-api.ts';
 import { record } from '../changes.ts';
-import { WAITING_PM } from '../routes/plan.ts';
+import { WAITING_PM } from './waiting.ts';
 import { setPhase } from './apply.ts';
 
 /** The most tasks one review makes. */

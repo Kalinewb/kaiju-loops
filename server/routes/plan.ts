@@ -5,19 +5,20 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
-import type { PhaseSpec } from '../../shared/flow.ts';
 import type { Words } from '../../shared/api.ts';
 import type { Changed, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../shared/plan.ts';
 import { compareTasks } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import { words } from '../../shared/words.ts';
 import { setPhase } from '../engine/apply.ts';
+import { readPin, writePin } from '../engine/pin.ts';
+import { WAITING_PM } from '../engine/waiting.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 // Loading the Plan's routes also registers the one Undo for tasks, so a pin can be undone wherever they are loaded. That
-// file imports this one back; neither uses the other at load time, only when an Undo runs.
+// file does not import the routes back: the engine depends on no route.
 import '../engine/task-undo.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
@@ -28,9 +29,6 @@ export type { Changed, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '
 
 const TITLE_MAX = 200;
 const TASK_TITLE_MAX = 120;
-
-/** A new task in triage waits for the product manager; the wait ends when the product manager takes it. */
-export const WAITING_PM: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_pm', params: {} } };
 
 
 // ---------- reading ----------
@@ -195,16 +193,6 @@ function writeShape(db: DatabaseSync, ideaId: string, row: Row): void {
   db.prepare('UPDATE ideas SET state=?, task_ids=? WHERE id=?').run(String(row.state), String(row.task_ids), ideaId);
 }
 registerUndoable('idea_shape', { topic: 'plan', read: readShape, write: (db, id, row) => writeShape(db, id, row!) });
-
-// "Move to the top" records only the pin, so one Undo takes back the move and never a newer change to the task. The
-// one Undo for the 'tasks' table (server/engine/task-undo.ts) serves this shape and the full-row ones.
-export const readPin = (db: DatabaseSync, id: string): Row | null => {
-  const row = db.prepare('SELECT queue_pin FROM tasks WHERE id=?').get(id) as Row | undefined;
-  return row ? { ...row } : null;
-};
-export const writePin = (db: DatabaseSync, id: string, row: Row): void => {
-  db.prepare('UPDATE tasks SET queue_pin=?, updated_at=? WHERE id=?').run(Number(row.queue_pin), Date.now(), id);
-};
 
 // ---------- the routes ----------
 
