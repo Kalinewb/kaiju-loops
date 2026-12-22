@@ -11,6 +11,7 @@ import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { api, req, recorded } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
+import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
@@ -138,7 +139,11 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
 export function NowScreen() {
   // Asked anew on each draw, so a screen left open overnight moves on to the new day.
   const since = new Date().setHours(0, 0, 0, 0);
-  const { data, error, reload } = useResource<NowAnswer>(`/api/now?since=${since}`, TOPICS);
+  // The project chosen in the top bar; 'all' adds nothing to the question.
+  const [scope] = useScope();
+  const query = new URLSearchParams({ since: String(since) });
+  if (scope !== ALL_PROJECTS) query.set('project', scope);
+  const { data, error, reload } = useResource<NowAnswer>(`/api/now?${query}`, TOPICS);
   const [open, setOpen] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const show = useCallback((id: string) => { opener.current = document.activeElement as HTMLElement | null; setOpen(id); }, []);
