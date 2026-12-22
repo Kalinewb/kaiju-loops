@@ -13,7 +13,8 @@ import { useResource } from '../../lib/resource.ts';
 import { useOnce } from '../../lib/ui.ts';
 
 interface Copy { name: string; bytes: number; made: string | number }
-interface Backups { daily: Copy[]; manual: Copy[]; last_error: string | null }
+/** What GET /api/backups answers. */
+export interface Backups { daily: Copy[]; manual: Copy[]; last_error: string | null }
 
 const size = (bytes: number) => {
   const kb = Math.max(1, Math.round(bytes / 1000));

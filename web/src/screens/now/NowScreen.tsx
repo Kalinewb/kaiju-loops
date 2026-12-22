@@ -19,6 +19,7 @@ import { EmptyHome } from './EmptyHome.tsx';
 import { JobLogView } from './JobLogView.tsx';
 import { Ask } from './Ask.tsx';
 import { Board } from './Board.tsx';
+import { CopyNotice } from './CopyNotice.tsx';
 import { NeedsYou } from './NeedsYou.tsx';
 import { SampleBar } from './SampleBar.tsx';
 import { TodayLine } from './TodayLine.tsx';
@@ -155,6 +156,7 @@ export function NowScreen() {
       {data && (data.projects === 0 ? <EmptyHome onAccepted={toHeading} /> : (
         <>
           <SampleBar onAccepted={toHeading} />
+          <CopyNotice />
           <TodayLine cards={data.cards} since={since} />
           <RedLine red={data.red} />
           <div className="grid items-start gap-4 wide:grid-cols-[18.75rem_minmax(0,1fr)]">
