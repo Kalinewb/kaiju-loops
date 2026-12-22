@@ -1,7 +1,8 @@
 // The runner's way to the server: HTTPS and JSON, always runner to server. When the server cannot be reached, turns the
 // runner away for a while or fails on a report, what a job reports (events, log, finish) is kept in `spool/<job>.jsonl`
 // and sent again, in order, before anything newer from that job. How long the server has failed on each report, and how
-// far a job's log was shifted, are kept in `spool/state.json`, so that a restart of the runner does not forget them.
+// far a job's log was shifted, are kept in `spool/state.json`, so that a restart of the runner does not forget them. A kept
+// file that cannot be written again (no space left) stays as it was, and never stops a live report.
 // The token is only ever sent as a header; it is never written to the spool or to a log.
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -127,6 +128,15 @@ export class RunnerClient {
    */
   private lostText = new Map<string, Lost>();
   private stateRead = false;
+  /**
+   * The kept files that could not be written again (no space left, a folder that cannot be written), with how many lines
+   * from their start were already sent or dropped. Those are skipped until a rewrite works. Only `keep()` adds lines,
+   * always at the end, so the count stays right. It is held in memory only: after a restart those lines are sent once
+   * more, which the server already ignores (a finish answers `ignored`, events have ids, and a log piece has its offset).
+   */
+  private dealt = new Map<string, number>();
+  /** Jobs that ended by a live finish while their file still held such lines: their shift waits until those are gone. */
+  private ended = new Set<string>();
 
   constructor(o: ClientOptions) {
     this.base = o.baseUrl.replace(/\/+$/, '');
@@ -234,13 +244,14 @@ export class RunnerClient {
   /**
    * Sends one report, or keeps it in the spool when the server cannot take it now. Anything already waiting goes first,
    * so the server hears each job in order. The report waits behind the spool when the server takes nothing now, or when
-   * reports of its own job are still there; another job's failing report does not hold it up. Throws only when the
-   * server refuses the report for good.
+   * reports of its own job still wait there; another job's failing report does not hold it up. Throws only when the
+   * server refuses the report for good, or when it can neither be sent nor kept.
    */
   private async report(item: Spooled): Promise<void> {
     if (this.spoolFiles().length) {
       const flushed = await this.flushOnce();
-      if (flushed === 'stopped' || existsSync(this.file(item.job))) { this.keep(item); return; }
+      const own = this.file(item.job);
+      if (flushed === 'stopped' || (existsSync(own) && this.waitingIn(own).length)) { this.keep(item); return; }
     }
     try { await this.send(item); } catch (e) {
       const trouble = troubleOf(e);
@@ -249,10 +260,10 @@ export class RunnerClient {
         if (trouble === 'report') this.failedTooLong(JSON.stringify(item)); // starts this report's 24 hours
         return;
       }
-      if (trouble === 'refused' && item.op === 'finish') this.forgetShifts([item.job]);
+      if (trouble === 'refused' && item.op === 'finish') this.jobEnded(item.job);
       throw e;
     }
-    if (item.op === 'finish') this.forgetShifts([item.job]);
+    if (item.op === 'finish') this.jobEnded(item.job);
   }
 
   /** Notes when the server first failed on this report, and says whether that is now 24 hours or more ago. */
@@ -273,6 +284,11 @@ export class RunnerClient {
     if (old?.noteAt === lost.noteAt && old.shift === lost.shift) return;
     this.lostText.set(job, lost);
     this.writeState();
+  }
+  /** The server took or refused the job's live finish. Its shift stays while its file holds lines a restart would send again. */
+  private jobEnded(job: string) {
+    if (this.dealt.has(this.file(job))) this.ended.add(job);
+    else this.forgetShifts([job]);
   }
   /** Nothing more of these jobs' logs will be sent. */
   private forgetShifts(jobs: string[]) {
@@ -313,7 +329,7 @@ export class RunnerClient {
       if (!this.failingSince.size && !this.lostText.size) { rmSync(file, { force: true }); return; }
       mkdirSync(this.spoolDir, { recursive: true });
       const kept: KeptState = { failing: Object.fromEntries(this.failingSince), lost: Object.fromEntries(this.lostText) };
-      writeFileSync(`${file}.tmp`, JSON.stringify(kept));
+      writeFileSync(`${file}.tmp`, JSON.stringify(kept), { flush: true }); // on disk before it replaces the old file
       renameSync(`${file}.tmp`, file);
     } catch (e) {
       console.error(`Could not write ${file} (${(e as NodeJS.ErrnoException).code ?? 'unknown error'}). A restart may forget how long reports have failed.`);
@@ -332,9 +348,13 @@ export class RunnerClient {
     return readdirSync(this.spoolDir).filter((f) => f.endsWith('.jsonl')).map((f) => join(this.spoolDir, f))
       .sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs || a.localeCompare(b));
   }
+  /** The lines of a kept file that still wait: without those dealt with that could not be taken out. */
+  private waitingIn(file: string): string[] {
+    return linesOf(file).slice(this.dealt.get(file) ?? 0);
+  }
   /** How many reports are waiting to be sent. */
   pending(): number {
-    return this.spoolFiles().reduce((n, f) => n + linesOf(f).length, 0);
+    return this.spoolFiles().reduce((n, f) => n + this.waitingIn(f).length, 0);
   }
 
   /**
@@ -346,7 +366,7 @@ export class RunnerClient {
     this.readState();
     const waiting = new Set<string>(), tooLong = new Set<string>();
     for (const file of this.spoolFiles()) {
-      for (const line of linesOf(file)) {
+      for (const line of this.waitingIn(file)) {
         const item = readLine(line);
         if (!item) continue;
         // The id comes from the line: the file name is cleaned, so it may not be the id.
@@ -366,7 +386,8 @@ export class RunnerClient {
    * text is wrong) cannot ever be sent, so it is dropped. So is a kept line that holds no usable report (see `readLine`), for
    * example one cut short by a full disk. Each drop prints one line, without the report's contents. A log
    * piece that would start past the end of the server's log is not dropped: a note takes the lost text's place and the
-   * piece follows it (see `sendLog`). Returns true when everything it found was sent or dropped.
+   * piece follows it (see `sendLog`). A file that cannot be written again is said, and the others are still sent (see
+   * `takeOut`). Returns true when everything it found was sent or dropped.
    */
   flush(): Promise<boolean> {
     return this.flushOnce().then((flushed) => flushed === 'sent');
@@ -380,22 +401,21 @@ export class RunnerClient {
     this.readState();
     let flushed: Flushed = 'sent';
     for (const file of this.spoolFiles()) {
-      const lines = linesOf(file);
-      // Jobs whose finish is done with. Their shift is forgotten only after the file no longer holds what came before it.
-      const finished: string[] = [];
-      let sent = 0;
+      const lines = this.waitingIn(file);
+      // How many lines from the file's start are done with: those of an earlier flush that could not take them out too.
+      let done = this.dealt.get(file) ?? 0;
       for (const line of lines) {
         const item = readLine(line);
         if (!item) {
           console.error(`Dropped an unreadable line from ${file}.`);
           if (this.failingSince.delete(fingerprint(line))) this.writeState();
-          sent++;
+          done++;
           continue;
         }
         try { await this.send(item); } catch (e) {
           const trouble = troubleOf(e);
           if (trouble === null) throw e;
-          if (trouble === 'server') { this.takeOut(file, sent); this.forgetShifts(finished); return 'stopped'; }
+          if (trouble === 'server') { this.takeOut(file, done); return 'stopped'; }
           if (trouble === 'report') {
             if (!this.failedTooLong(line)) { flushed = 'held'; break; }
             console.error(`Dropped the ${item.op} report of job ${item.job}: the server has failed on it for 24 hours.`);
@@ -403,25 +423,45 @@ export class RunnerClient {
           if (trouble === 'refused') console.error(`Dropped the ${item.op} report of job ${item.job}: the server refused it (${(e as ApiError).status}).`);
         }
         if (this.failingSince.delete(fingerprint(line))) this.writeState();
-        if (item.op === 'finish') finished.push(item.job);
-        sent++;
+        done++;
       }
-      this.takeOut(file, sent);
-      this.forgetShifts(finished);
+      this.takeOut(file, done);
     }
     return flushed;
   }
   /**
-   * Takes the first `dealt` lines, the ones a flush sent or dropped, out of a kept file and leaves the rest; with nothing
-   * left the file is removed. The file is read again, because a report of the job may have been kept while the flush was
-   * sending: that line waits for the next flush. Counting from the start is safe: only `keep()` adds lines, always at the
-   * end, and only one flush runs at a time. Reading and writing are one synchronous step, so no line can come in between.
+   * Takes the first `done` lines, the ones sent or dropped, out of a kept file and leaves the rest; with nothing left the
+   * file is removed. The file is read again, because a report of the job may have been kept while the flush was sending:
+   * that line waits for the next flush. Counting from the start is safe: only `keep()` adds lines, always at the end, and
+   * only one flush runs at a time. Reading and writing are one synchronous step, so no line can come in between. When the
+   * file cannot be written it stays as it was, and `done` is remembered (see `dealt`). The shift of a finished job's log is
+   * forgotten only once the file no longer holds what came before its finish.
    */
-  private takeOut(file: string, dealt: number) {
-    const lines = linesOf(file).slice(dealt);
-    if (!lines.length) { rmSync(file, { force: true }); return; }
+  private takeOut(file: string, done: number) {
+    const lines = linesOf(file);
+    const left = lines.slice(done);
     const tmp = `${file}.tmp`;
-    writeFileSync(tmp, `${lines.join('\n')}\n`);
-    renameSync(tmp, file);
+    try {
+      if (!left.length) rmSync(file, { force: true });
+      else {
+        writeFileSync(tmp, `${left.join('\n')}\n`, { flush: true }); // on disk before it replaces the old file
+        renameSync(tmp, file);
+      }
+    } catch (e) {
+      this.dealt.set(file, done);
+      // Only the file and the code: never a line of the file.
+      console.error(`Could not rewrite ${file} (${(e as NodeJS.ErrnoException).code ?? 'unknown error'}). It stays as it was for now.`);
+      // A half-written copy would only take up room. When it cannot be removed, the next rewrite writes over it.
+      try { rmSync(tmp, { force: true }); } catch { /* said above */ }
+      return;
+    }
+    this.dealt.delete(file);
+    const finished = [...this.ended].filter((job) => this.file(job) === file);
+    for (const job of finished) this.ended.delete(job);
+    for (const line of lines.slice(0, done)) {
+      const item = readLine(line);
+      if (item?.op === 'finish') finished.push(item.job);
+    }
+    this.forgetShifts(finished);
   }
 }
