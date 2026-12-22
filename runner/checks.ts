@@ -1,6 +1,10 @@
 // Runs the commands that say a task is done. Each check is `{cmd, expect}`: `exit0` passes when the command exits 0;
 // `contains:<text>` passes when what the command printed (output and errors together) holds that text, whatever its exit.
 // "Could not run" is not "failed": a command that cannot start, or that runs past its time, says nothing about the change.
+// Nor does one the system stopped. When that happens to a program inside `sh -c`, the shell ends with 128 plus the
+// signal's number (the sandbox program passes that on) and no signal is seen here, so two such numbers are read as
+// stopped: 137 (killed at once, as for lack of memory) and 143 (asked to stop, as when the computer shuts down). Other
+// numbers stay failures, also 134 and 139: a program that crashes by itself is the change's fault.
 // Two settings save and steady test runs, both off unless asked for: `cacheDir` skips a command that already passed on
 // these files (the full suite always runs), and `rerun` runs a failed command again up to twice before it counts.
 // A check runs code that nobody has reviewed yet, so every command starts in the sandbox the caller gives
@@ -114,6 +118,8 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
       couldNotRun = Boolean(r.error || r.timedOut || r.signal || o.signal?.aborted);
       ok = !couldNotRun && (expect.kind === 'exit0' ? r.code === 0 : output.includes(expect.text));
       tries++;
+      // Only now: a contains: check that found its text passed, whatever number the command ended with.
+      couldNotRun ||= !ok && (r.code === 137 || r.code === 143);
       // A command that moved the commit is not run again: its second run would hide what the first one said.
       if (!ok && o.expectedCommit && !o.signal?.aborted && (await movedCommit(o.cwd, o.expectedCommit))) break;
     } while (!ok && !couldNotRun && o.rerun && tries <= RERUNS);
@@ -127,7 +133,7 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
     }
     runs.push({ report: { ...base, exit: r.code, ok, flaky: ok && tries > 1, duration_ms: duration }, output });
     if (couldNotRun) {
-      const why = r.timedOut ? `"${spec.cmd}" ran longer than ${o.timeoutS} seconds and was stopped` : r.error ? `"${spec.cmd}" could not start: ${r.error}` : r.signal ? `"${spec.cmd}" was stopped by a signal (${r.signal})` : `"${spec.cmd}" was stopped because the job was stopped`;
+      const why = r.timedOut ? `"${spec.cmd}" ran longer than ${o.timeoutS} seconds and was stopped` : r.error ? `"${spec.cmd}" could not start: ${r.error}` : r.signal ? `"${spec.cmd}" was stopped by a signal (${r.signal})` : o.signal?.aborted ? `"${spec.cmd}" was stopped because the job was stopped` : r.code === 137 ? `"${spec.cmd}" was stopped by the system (exit 137); the computer may have run out of memory.` : `"${spec.cmd}" was asked to stop by the system (exit 143), as happens when the computer shuts down.`;
       return { result: { outcome: 'could_not_run', detail: why }, runs };
     }
     if (!ok) return { result: { outcome: 'failed', failed: { cmd: spec.cmd, exit: r.code, output_tail: tail(output) } }, runs };
