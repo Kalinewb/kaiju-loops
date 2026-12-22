@@ -96,16 +96,21 @@ export function storeEvents(ctx: EngineContext, machineId: string, jobId: string
     checked.push(p.value);
   }
   return inTransaction(ctx, (ob) => {
-    // The person whose work it was: the attempt's, or, for a role job, the one its payload names (when they are still there).
-    const attempt = job.attempt_id ? db.prepare('SELECT person_id FROM attempts WHERE id=?').get(job.attempt_id) as { person_id: string | null } | undefined
-      : job.kind === 'role' ? db.prepare("SELECT p.id AS person_id FROM people p WHERE p.id = json_extract(?, '$.person_id')").get(job.payload) as { person_id: string | null } | undefined : undefined;
+    // The person whose work it was: for a review or a role job the one its payload names, when they are still there; else the attempt's.
+    const named = job.kind === 'review' || job.kind === 'role'
+      ? db.prepare("SELECT p.id AS person_id FROM people p WHERE p.id = json_extract(?, '$.person_id')").get(job.payload) as { person_id: string } | undefined : undefined;
+    const worker = named ?? (job.attempt_id ? db.prepare('SELECT person_id FROM attempts WHERE id=?').get(job.attempt_id) as { person_id: string | null } | undefined : undefined);
+    const personId = worker?.person_id ?? null;
+    // A run is kept under that person's own provider when it is of the run's kind, else under the oldest provider of the kind.
+    const providerOf = (kind: string) => (db.prepare('SELECT v.id FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=? AND v.kind=?').get(personId, kind)
+      ?? db.prepare('SELECT id FROM providers WHERE kind=? ORDER BY created_at LIMIT 1').get(kind)) as { id: string } | undefined;
     let stored = 0;
     for (const e of checked) {
       if (e.kind === 'model_run') {
         const d = e.data;
-        const provider = d.provider_kind ? db.prepare('SELECT id FROM providers WHERE kind=? ORDER BY created_at LIMIT 1').get(d.provider_kind) as { id: string } | undefined : undefined;
+        const provider = d.provider_kind ? providerOf(d.provider_kind) : undefined;
         const added = Number(db.prepare(`INSERT OR IGNORE INTO model_runs (id, job_id, attempt_id, task_id, project_id, person_id, role, provider_id, model_id, effort, started_at, ended_at, cost_usd, cost_estimated, tokens_in, tokens_out, tokens_cache, state)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(e.id, job.id, job.attempt_id, job.task_id, job.project_id, attempt?.person_id ?? null, d.role, provider?.id ?? null, d.model_id, d.effort,
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(e.id, job.id, job.attempt_id, job.task_id, job.project_id, personId, d.role, provider?.id ?? null, d.model_id, d.effort,
           d.started_at, d.ended_at, d.cost_usd, d.cost_estimated ? 1 : 0, d.tokens_in, d.tokens_out, d.tokens_cache, d.state).changes);
         stored += added;
         // The figures belong to the run: a replay of the run adds none. Without a provider row there is nowhere to keep them.

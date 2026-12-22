@@ -42,14 +42,15 @@ interface MachineRow { id: string; engineer_slots: number; test_slots: number }
 type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; files: string };
 
 /**
- * Where the provider of a build, review, triage, split or lead is and the key to get in: the provider of the task's assigned person (of
- * the product manager, for triage), when it is the kind the job names. Read when the job is handed out and never written to
- * a row. Nothing to send gives undefined.
+ * Where the provider of a build, review, triage, split or lead is and the key to get in: the provider of the person the job
+ * is for, when it is the kind the job names. A review, triage, split or lead job names that person in its payload; a build,
+ * and a review queued before reviews did, is for the task's assigned person. Read when the job is handed out and never
+ * written to a row. Nothing to send gives undefined.
  */
 function connectionOf(ctx: EngineContext, job: JobRow, payload: JobPayload): ProviderConnection | undefined {
   if (payload.kind === 'checks' || payload.kind === 'merge' || payload.kind === 'batch' || payload.kind === 'bisect' || payload.kind === 'deploy' || !payload.role.provider_kind) return undefined;
   const sql = `SELECT v.id, v.kind, v.base_url FROM people p JOIN providers v ON v.id = p.provider_id`;
-  const provider = (payload.kind === 'role'
+  const provider = (payload.kind === 'role' || (payload.kind === 'review' && payload.person_id !== undefined)
     ? payload.person_id ? ctx.db.prepare(`${sql} WHERE p.id=?`).get(payload.person_id) : undefined
     : job.task_id ? ctx.db.prepare(`SELECT v.id, v.kind, v.base_url FROM tasks t JOIN people p ON p.id = t.assignee_person_id JOIN providers v ON v.id = p.provider_id
         WHERE t.id=?`).get(job.task_id) : undefined) as { id: string; kind: string; base_url: string | null } | undefined;

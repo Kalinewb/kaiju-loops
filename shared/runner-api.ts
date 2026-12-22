@@ -82,7 +82,10 @@ export interface ChecksPayload extends PayloadBase {
   layers?: ProjectChecks;
 }
 export interface ReviewPayload extends PayloadBase {
-  kind: 'review'; role: RoleInfo; base_sha: string; head_sha: string; max_seconds: number; max_usd: number | null;
+  kind: 'review';
+  /** The person the work is for: their provider is used and its cost is theirs. null when there is none; left out on a job queued before it was sent. */
+  person_id?: string | null;
+  role: RoleInfo; base_sha: string; head_sha: string; max_seconds: number; max_usd: number | null;
   /** The texts of the project's active lessons, newest first. */
   lessons?: string[];
 }
