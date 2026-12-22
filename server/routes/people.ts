@@ -2,7 +2,6 @@
 // `working` rests. Every change is one line in the undo log, so one Undo takes it back, and the open screens are told.
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
-import { words } from '../../shared/words.ts';
 import { defaultsOf, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, Problem, SettingsChange } from '../../shared/setup-schema.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -57,7 +56,7 @@ registerUndoable('people', {
     try {
       if (readPerson(db, id)) db.prepare(`UPDATE people SET ${COLUMNS.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
       else db.prepare(`INSERT INTO people (id, ${COLUMNS.join(', ')}) VALUES (?,${COLUMNS.map(() => '?').join(',')})`).run(id, ...values);
-    } catch { throw new HttpError(409, words('restore_need_gone').plain, { code: 'restore_need_gone', tech: words('restore_need_gone').tech }); }
+    } catch { throw refusal(409, 'restore_need_gone'); }
   },
 });
 

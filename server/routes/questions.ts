@@ -10,8 +10,9 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { inTransaction, setPhase } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { QUESTION_REFUSAL_CODES, words } from '../../shared/words.ts';
-import { HttpError, jsonObject } from '../http/errors.ts';
+import { words } from '../../shared/words.ts';
+import { jsonObject } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
 
 export type { OpenQuestion, QuestionChoice, QuestionKind };
@@ -22,12 +23,6 @@ export const ALREADY_DISMISSED = words('question_already_dismissed').plain;
 export const NO_CHOICE = words('question_no_choice').plain;
 export const WRONG_CHOICE = words('question_wrong_choice').plain;
 export const HOLDS_TASK = words('question_holds_task').plain;
-
-/** A refusal: the plain wording is the message, and the code and technical wording travel with it. */
-function refusal(status: number, code: (typeof QUESTION_REFUSAL_CODES)[number]): HttpError {
-  const w = words(code);
-  return new HttpError(status, w.plain, { code, tech: w.tech });
-}
 
 interface QuestionRow {
   id: string; kind: QuestionKind; task_id: string | null; blocks_text: string | null; choices: string; state: 'open' | 'answered' | 'dismissed';

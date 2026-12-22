@@ -10,14 +10,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Auth, ApiTokens, LoginLimiter, isPrivateIp, MIN_PASSWORD, PERSON_SCOPES, tokenMay, scopeNeeded } from '../auth.ts';
 import { BUSY_WORDS, isBusy } from '../db.ts';
 import { HttpError, jsonObject, minutesLeft } from './errors.ts';
-import { words } from '../../shared/words.ts';
+import { refusal as wordRefusal } from './refusal.ts';
 import type { TOKEN_REFUSAL_CODES } from '../../shared/words.ts';
 
 /** What the guard tells every later route about the request. */
 /** A refusal of a token route: the plain wording is the message; the code and the technical wording travel with it. */
 function tokenRefusal(status: number, code: (typeof TOKEN_REFUSAL_CODES)[number], params?: Record<string, string>): HttpError {
-  const w = words(code, params);
-  return new HttpError(status, w.plain, { code, tech: w.tech });
+  return wordRefusal(status, code, params);
 }
 
 export interface Env {

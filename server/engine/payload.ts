@@ -4,8 +4,7 @@ import { assessChange } from '../../shared/risk.ts';
 import type { Area, Assessment, Risk } from '../../shared/risk.ts';
 import type { BuildPayload, CheckSpec, ChecksPayload, ChecksResult, Effort, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
 import { readProjectChecks, selectChecks } from '../../shared/check-layers.ts';
-import { words } from '../../shared/words.ts';
-import { HttpError } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
 import { storedChecks, storedList } from './stored-list.ts';
 
 /** A run that costs more than this is stopped, whatever the provider. */
@@ -157,7 +156,7 @@ export function lessonsFor(db: DatabaseSync, projectId: string): string[] {
 export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: string, attemptId: string): JobPayload {
   const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId) as TaskRow | undefined;
   const attempt = db.prepare('SELECT * FROM attempts WHERE id=?').get(attemptId) as AttemptRow | undefined;
-  if (!task || !attempt) { const w = words('runner_job_task_gone'); throw new HttpError(404, w.plain, { code: 'runner_job_task_gone', tech: w.tech }); }
+  if (!task || !attempt) throw refusal(404, 'runner_job_task_gone');
   const project = db.prepare('SELECT * FROM projects WHERE id=?').get(task.project_id) as unknown as ProjectRow;
   const base = {
     project: { id: project.id, key: project.key, name: project.name, repo_url: project.repo_url, main_branch: project.main_branch },

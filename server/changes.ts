@@ -5,8 +5,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { StreamMessage } from '../shared/api.ts';
 import { OWNER_ID } from './auth.ts';
 import { transaction } from './db.ts';
-import { HttpError } from './http/errors.ts';
-import { UNDO_CODES, words } from '../shared/words.ts';
+import { refusal } from './http/refusal.ts';
+import { words } from '../shared/words.ts';
 
 export type Row = Record<string, unknown>;
 
@@ -60,12 +60,6 @@ export function record(db: DatabaseSync, c: ChangeInput): string {
   return id;
 }
 
-/** An Undo refusal: the plain wording is the message, and the code and technical wording travel with it. */
-function refusal(status: number, code: (typeof UNDO_CODES)[number], table?: string): HttpError {
-  const w = words(code, table === undefined ? {} : { table });
-  return new HttpError(status, w.plain, { code, tech: w.tech });
-}
-
 interface ChangeRow { id: string; actor: string; via: string; table_name: string; row_id: string; before: string | null; after: string | null; undone_by: string | null }
 const parse = (s: string | null): Row | null => (s === null ? null : JSON.parse(s) as Row);
 
@@ -77,11 +71,11 @@ export function undo(db: DatabaseSync, changeId: string, by: { actor: string; vi
   return transaction(db, () => {
     const c = db.prepare('SELECT * FROM changes WHERE id=?').get(changeId) as ChangeRow | undefined;
     if (!c) throw refusal(404, 'undo_not_found');
-    if (c.undone_by) throw refusal(409, 'undo_already', c.table_name);
+    if (c.undone_by) throw refusal(409, 'undo_already', { table: c.table_name });
     const how = tables.get(c.table_name);
-    if (!how) throw refusal(409, 'undo_unknown_table', c.table_name);
+    if (!how) throw refusal(409, 'undo_unknown_table', { table: c.table_name });
     const before = parse(c.before), after = parse(c.after);
-    if (!same(how.read(db, c.row_id, after), after)) throw refusal(409, 'undo_changed_since', c.table_name);
+    if (!same(how.read(db, c.row_id, after), after)) throw refusal(409, 'undo_changed_since', { table: c.table_name });
     how.write(db, c.row_id, before);
     const next = record(db, { ...by, table: c.table_name, rowId: c.row_id, before: after, after: before });
     db.prepare('UPDATE changes SET undone_by=? WHERE id=?').run(next, c.id);
