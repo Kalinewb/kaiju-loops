@@ -14,11 +14,12 @@ import type { WordCode, WordParams } from '../../shared/words.ts';
 // Loading this also registers the Undo of "Shape it".
 import { readShape, shapeIntoTask } from '../engine/idea-shape.ts';
 import { readPin, writePin } from '../engine/pin.ts';
+import { localTime } from '../engine/claim.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 // now.ts imports projectId from here: both sides use the other only inside functions.
-import { LOOP_FIELDS, loopWhy } from './now.ts';
+import { awayWhy, LOOP_FIELDS, loopWhy, recorded } from './now.ts';
 import type { LoopFields } from './now.ts';
 import { projectOf } from './project-of.ts';
 import type { EngineContext } from '../engine/context.ts';
@@ -78,33 +79,53 @@ function progressOf(g: GoalRow): Words {
   return { tech: `${g.merged}/${g.total} tasks merged`, plain: `${g.merged} of ${g.total} ${g.total === 1 ? 'task' : 'tasks'} merged` };
 }
 
+interface TriageTask { assignee_owner: number; cause_code: string | null; cause_tech: string | null; cause_plain: string | null }
+
+/** Who keeps a task in triage and why it waits, from its open wait. */
+function triageTask(db: DatabaseSync, taskId: string): TriageTask {
+  return db.prepare(`SELECT t.assignee_owner, ph.cause_code, ph.cause_tech, ph.cause_plain FROM tasks t
+    LEFT JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
+    WHERE t.id=?`).get(taskId) as unknown as TriageTask;
+}
+
 /**
- * What to say about an idea's task while the project's loop is not running: nobody shapes it until it is. The words for
- * `code`, followed by the loop's own reason. Null when the loop is running.
+ * What to say about an idea's task while nobody can shape it: the project's loop is not running, or it is and the
+ * project's computer is asleep. For a loop that is not running: the words for `code`, followed by the loop's own reason.
+ * For a computer that is away: the matching words that name it. Null when neither holds.
  */
-export function loopWaitNote(db: DatabaseSync, code: WordCode, project: string, params: WordParams): (Words & { code: string }) | null {
+export function loopWaitNote(db: DatabaseSync, code: 'idea_saved_waiting' | 'idea_shape_waiting', project: string, params: { id: string; taskId?: string }, now: number): (Words & { code: string }) | null {
   const loop = db.prepare(`SELECT ${LOOP_FIELDS} FROM projects p LEFT JOIN loops l ON l.project_id=p.id LEFT JOIN machines m ON m.id=p.machine_id WHERE p.id=?`)
     .get(project) as unknown as LoopFields;
   const why = loopWhy(loop);
-  if (!why) return null;
-  const w = words(code, params);
-  return { code: w.code, tech: `${w.tech}. ${why.tech}`, plain: `${w.plain} ${why.plain}` };
+  if (why) {
+    const w = words(code, params);
+    return { code: w.code, tech: `${w.tech}. ${why.tech}`, plain: `${w.plain} ${why.plain}` };
+  }
+  if (!awayWhy({ ...loop, ...triageTask(db, params.taskId!), stage: 'triage' }, now)) return null;
+  const w = words(code === 'idea_saved_waiting' ? 'idea_saved_away' : 'idea_shape_away', {
+    ...params, machineName: loop.machine_name ?? undefined, since: loop.machine_seen_at === null ? undefined : localTime(loop.machine_seen_at, now),
+  });
+  return { code: w.code, tech: w.tech, plain: w.plain };
 }
 
-/** The line under a shaping idea. */
-function shapingStatus(db: DatabaseSync, ideaId: string, taskIds: string[]): Words {
+/** The line under a shaping idea: why nobody can shape it, else the wait recorded for its task. */
+function shapingStatus(db: DatabaseSync, ideaId: string, taskIds: string[], now: number): Words {
   const task = db.prepare("SELECT id, project_id FROM tasks WHERE source='idea' AND source_ref=? AND stage='triage' ORDER BY seq LIMIT 1").get(ideaId) as { id: string; project_id: string } | undefined;
-  const waits = task ? loopWaitNote(db, 'idea_shape_waiting', task.project_id, { id: ideaId, taskId: task.id }) : null;
+  const waits = task ? loopWaitNote(db, 'idea_shape_waiting', task.project_id, { id: ideaId, taskId: task.id }, now) : null;
   if (waits) return { tech: waits.tech, plain: waits.plain };
-  return { tech: `shaping · triage: ${taskIds.join(', ') || 'no task yet'}`, plain: 'Waiting for the product manager to shape it. It joins the queue once it has its checks.' };
+  const tech = `shaping · triage: ${taskIds.join(', ') || 'no task yet'}`;
+  const cause = task ? triageTask(db, task.id) : null;
+  const said = cause && cause.cause_code !== 'waiting_pm' ? recorded(cause.cause_code, cause.cause_tech, cause.cause_plain) : null;
+  if (said) return { tech: `${tech} · ${said.tech}`, plain: said.plain };
+  return { tech, plain: 'Waiting for the product manager to shape it. It joins the queue once it has its checks.' };
 }
 
-function ideas(db: DatabaseSync, scope: string | null): PlanIdea[] {
+function ideas(db: DatabaseSync, scope: string | null, now: number): PlanIdea[] {
   const rows = db.prepare(`SELECT i.id, i.project_id, i.text, i.state, i.task_ids, p.name AS project FROM ideas i LEFT JOIN projects p ON p.id=i.project_id
     WHERE i.state IN ('new','shaping') ORDER BY i.created_at DESC, i.rowid DESC`).all() as unknown as { id: string; project_id: string | null; text: string; state: 'new' | 'shaping'; task_ids: string; project: string | null }[];
   return rows.filter(inScope(scope)).map((i) => ({
     id: i.id, text: i.text, project: i.project, projectId: i.project_id, state: i.state,
-    status: i.state === 'shaping' ? shapingStatus(db, i.id, JSON.parse(i.task_ids) as string[]) : null,
+    status: i.state === 'shaping' ? shapingStatus(db, i.id, JSON.parse(i.task_ids) as string[], now) : null,
   }));
 }
 
@@ -230,7 +251,7 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
     const scope = projectId(db, c.req.query('project'));
     const goals: PlanGoal[] = openGoals(db).filter(inScope(scope)).map((g) => ({ id: g.id, title: g.title, project: g.project, progress: progressOf(g), merged: g.merged, total: g.total }));
     const closed = closedGoals(db, scope);
-    return c.json({ goals, ideas: ideas(db, scope), projects: projects(db), ...(closed.length && { closed }) } satisfies Plan);
+    return c.json({ goals, ideas: ideas(db, scope, ctx.now()), projects: projects(db), ...(closed.length && { closed }) } satisfies Plan);
   });
 
   app.get('/api/queue', (c) => c.json({ tasks: queue(db, projectId(db, c.req.query('project'))) }));
@@ -346,7 +367,7 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const changeId = record(db, { ...by(c), table: 'idea_shape', rowId: id, before, after: readShape(db, id) });
       return {
         changeId,
-        note: loopWaitNote(db, 'idea_shape_waiting', target, { id, taskId }) ?? words('idea_shaping', { id, taskId }),
+        note: loopWaitNote(db, 'idea_shape_waiting', target, { id, taskId }, ctx.now()) ?? words('idea_shaping', { id, taskId }),
       };
     }, 'tasks');
   });

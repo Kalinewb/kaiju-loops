@@ -43,6 +43,11 @@ const attempt = (v: unknown): string => { const n = count(v); return n === undef
 const who = (v: unknown, fallback = 'The engineer') => text(v, fallback);
 const project = (v: unknown) => text(v, 'The project');
 const since = (v: unknown) => { const s = text(v, ''); return s ? ` since ${s}` : ''; };
+/** What is said about an idea while the project's computer is away; reads without a name and without a time. */
+const ideaAway = (p: WordParams) => {
+  const name = text(p.machineName, '');
+  return `The computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. The product manager shapes the idea when it is back.`;
+};
 const STAGE_NAMES: Record<string, string> = { prototype: 'Prototype', development: 'In development', maintained: 'Maintained' };
 /** "the Maintained stage", or "the project's stage" when it is not one of the three. */
 const theStage = (v: unknown) => { const s = text(v, ''); return Object.hasOwn(STAGE_NAMES, s) ? `the ${STAGE_NAMES[s]} stage` : 'the project\'s stage'; };
@@ -919,6 +924,15 @@ const T = {
   // The same while nobody can shape it: the project's loop is not running. The loop's own reason follows as a second sentence.
   idea_saved_waiting: { tech: (p) => `idea ${String(p.id ?? '')} saved and waiting as ${String(p.taskId ?? '')} (triage): the loop is not running`, plain: () => 'Saved. The product manager shapes it once this project\'s loop is running.' },
   idea_shape_waiting: { tech: (p) => `idea ${String(p.id ?? '')} waiting as ${String(p.taskId ?? '')} (triage): the loop is not running`, plain: () => 'The product manager shapes it once this project\'s loop is running.' },
+  // The loop runs but the project's computer is asleep. tech: id, taskId, since.  plain: machineName, since.
+  idea_saved_away: {
+    tech: (p) => `idea ${String(p.id ?? '')} saved and waiting as ${String(p.taskId ?? '')} (triage): machine asleep${since(p.since)}`,
+    plain: (p) => `Saved. ${ideaAway(p)}`,
+  },
+  idea_shape_away: {
+    tech: (p) => `idea ${String(p.id ?? '')} waiting as ${String(p.taskId ?? '')} (triage): machine asleep${since(p.since)}`,
+    plain: (p) => ideaAway(p),
+  },
   idea_dropped: { tech: (p) => `idea ${String(p.id ?? '')} dropped`, plain: () => 'Idea dropped.' },
   ask_bad_question: { tech: () => 'ask refused: q is not waiting, merged or failed', plain: () => 'VibMngr can answer three questions so far: why tasks are waiting, what merged today and what failed today. Nothing was changed.' },
   loop_finish_hidden: { tech: () => 'loop settings refused: finish_by sent while goal is not fast', plain: () => 'A finish date only applies when the loop goes fast. Nothing was changed.' },
@@ -1171,8 +1185,8 @@ export const PROVIDER_CONNECT_REFUSAL_CODES = ['provider_connect_no_name', 'prov
 /** The reasons the routes that correct and remove an AI provider refuse (besides the unknown id and the taken address). */
 export const PROVIDER_CHANGE_REFUSAL_CODES = ['provider_change_no_name', 'provider_change_bad_address', 'provider_change_nothing', 'provider_change_not_here', 'provider_in_use', 'provider_has_history'] as const satisfies readonly WordCode[];
 
-/** The answers for a sent or shaped idea whose project's loop is not running. */
-export const IDEA_WAIT_CODES = ['idea_saved_waiting', 'idea_shape_waiting'] as const satisfies readonly WordCode[];
+/** The answers for a sent or shaped idea whose project's loop is not running, or whose computer is away. */
+export const IDEA_WAIT_CODES = ['idea_saved_waiting', 'idea_shape_waiting', 'idea_saved_away', 'idea_shape_away'] as const satisfies readonly WordCode[];
 
 /** The notes the Plan routes answer with when a goal is added, renamed or moved, a task goes to the top, or an idea is shaped or dropped. */
 export const PLAN_NOTE_CODES = ['goal_added', 'goal_same_name', 'goal_renamed', 'goal_at_end', 'goal_moved', 'task_already_top', 'task_top', 'task_top_of_group', 'idea_shaping', 'idea_dropped', 'goal_finished', 'goal_dropped'] as const satisfies readonly WordCode[];

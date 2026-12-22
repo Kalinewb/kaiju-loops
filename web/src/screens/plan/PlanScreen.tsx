@@ -17,8 +17,9 @@ import { ClosedGoals } from './ClosedGoals.tsx';
 import { AddGoal, PlanLists } from './PlanLists.tsx';
 
 // A goal's place and a task's pin both change the queue, and Top and the engine's stage changes publish only `tasks`.
-// Undo of "Use this summary" takes goals away and announces only `loops`.
-const TOPICS = ['plan', 'tasks', 'loops'] as const;
+// Undo of "Use this summary" takes goals away and announces only `loops`. The line under an idea also says why nobody
+// shapes it: a loop that starts or stops announces `loops`, and a computer that goes away or comes back only `machines`.
+const TOPICS = ['plan', 'tasks', 'loops', 'machines'] as const;
 
 const id = encodeURIComponent;
 const addGoal = (title: string) => req<Changed>('POST', '/goals', { title });

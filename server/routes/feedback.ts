@@ -252,7 +252,7 @@ export function feedbackRoutes(app: Hono<Env>, ctx: EngineContext) {
     told('plan', project?.key);
     if (project) told('tasks', project.key);
     c.header('X-Change-Id', changeId);
-    const waits = project ? loopWaitNote(db, 'idea_saved_waiting', project.id, { id, taskId }) : null;
+    const waits = project ? loopWaitNote(db, 'idea_saved_waiting', project.id, { id, taskId }, ctx.now()) : null;
     return c.json({ id, note: waits ?? words(project ? 'idea_saved_shaping' : 'idea_saved_no_project', { id, taskId }) }, 201);
   });
 
