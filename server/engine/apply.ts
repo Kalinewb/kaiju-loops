@@ -67,8 +67,13 @@ export function hasStartedTask(db: DatabaseSync, projectId: string): boolean {
  * it leaves no Undo line. Returns true when it wrote 'stopped'. Call inside the caller's transaction.
  */
 export function settleStoppingLoop(db: DatabaseSync, projectId: string): boolean {
-  const loop = db.prepare('SELECT state FROM loops WHERE project_id=?').get(projectId) as { state: string } | undefined;
+  const loop = db.prepare('SELECT state, state_reason_code FROM loops WHERE project_id=?').get(projectId) as { state: string; state_reason_code: string | null } | undefined;
   if (loop?.state !== 'stopping' || hasStartedTask(db, projectId)) return false;
+  // A loop that stopped because its Finish-by date came keeps that reason: only the state moves.
+  if (loop.state_reason_code === 'loop_finished') {
+    db.prepare("UPDATE loops SET state='stopped' WHERE project_id=?").run(projectId);
+    return true;
+  }
   const w = words('loop_stopped_owner');
   db.prepare("UPDATE loops SET state='stopped', state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template' WHERE project_id=?")
     .run(w.code, w.tech, w.plain, projectId);

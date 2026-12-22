@@ -23,6 +23,7 @@ import { takeBisect } from './bisect-job.ts';
 import { busyEngineers } from './busy.ts';
 import { endLostBatches, takeBatch } from './batch-job.ts';
 import { takeDeploy } from './deploy-job.ts';
+import { finishDueLoops } from './finish-by.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { providerHolds, showsHold as showsLimitHold, taskHold } from './hold.ts';
 import type { Hold, ProviderHold } from './hold.ts';
@@ -395,6 +396,7 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     const { db } = ctx;
     const machine = db.prepare('SELECT id, engineer_slots, test_slots FROM machines WHERE id=?').get(machineId) as MachineRow | undefined;
     if (!machine) return null;
+    if (finishDueLoops(db, ctx.now()).length) ob.add('loops');
     endLostBatches(ctx);
     const engineerLeased = leasedCount(db, machineId, ['build', 'review', 'role']);
     const engineerFree = req.free_engineer_slots > 0 && engineerLeased < machine.engineer_slots;
