@@ -173,6 +173,22 @@ function reviewRole(db: DatabaseSync, task: TaskRow, tier: Tier, strong: boolean
   return { person_id: reviewer.id, role: { provider_kind: reviewer.kind ?? null, model: fixed ?? modelFor(reviewer.kind, reviewer.models, used) ?? null, tier: used, effort: reviewer.effort }, ...withInstructions(db, reviewer.id) };
 }
 
+/** The review role of this attempt from the rows as they are now: the risk rules go by the files it really changed. */
+function reviewOf(db: DatabaseSync, task: TaskRow, attempt: AttemptRow) {
+  const tier = attempt.tier ?? task.model_tier ?? 'standard';
+  return reviewRole(db, task, tier, assessAttempt(db, task.id, storedList(attempt.files_changed)).rules.reviewTier === 'strong');
+}
+
+/**
+ * `reviewRole` for a review that is already queued: who reviews and how, as it is now, since the owner may have changed the
+ * Reviewer or their AI provider while it waited. Undefined when the task or the attempt is gone.
+ */
+export function reviewRoleNow(db: DatabaseSync, taskId: string, attemptId: string): ReturnType<typeof reviewRole> | undefined {
+  const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId) as TaskRow | undefined;
+  const attempt = db.prepare('SELECT * FROM attempts WHERE id=?').get(attemptId) as AttemptRow | undefined;
+  return task && attempt ? reviewOf(db, task, attempt) : undefined;
+}
+
 /** The `instructions` key of a payload for this person, or no key when there is nothing to say. */
 function withInstructions(db: DatabaseSync, personId: string | null): { instructions?: string } {
   const instructions = personInstructions(db, personId);
@@ -229,12 +245,11 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
     };
     return p;
   }
-  // The review and the merge go by the files the attempt really changed.
-  const rules = () => assessAttempt(db, task.id, storedList(attempt.files_changed));
   if (kind === 'review') {
-    const p: ReviewPayload = { kind, ...base, ...reviewRole(db, task, tier, rules().rules.reviewTier === 'strong'), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD, ...withLessons };
+    const p: ReviewPayload = { kind, ...base, ...reviewOf(db, task, attempt), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD, ...withLessons };
     return p;
   }
-  const p: MergePayload = { kind, ...base, head_sha: attempt.head_sha ?? '', project_stage: rules().effective };
+  // The merge, like the review, goes by the files the attempt really changed.
+  const p: MergePayload = { kind, ...base, head_sha: attempt.head_sha ?? '', project_stage: assessAttempt(db, task.id, storedList(attempt.files_changed)).effective };
   return p;
 }

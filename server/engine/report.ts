@@ -103,12 +103,17 @@ export function storeEvents(ctx: EngineContext, machineId: string, jobId: string
       ? db.prepare("SELECT p.id AS person_id FROM people p WHERE p.id = json_extract(?, '$.person_id')").get(job.payload) as { person_id: string } | undefined : undefined;
     const worker = named ?? (job.attempt_id ? db.prepare('SELECT person_id FROM attempts WHERE id=?').get(job.attempt_id) as { person_id: string | null } | undefined : undefined);
     const personId = worker?.person_id ?? null;
-    // A start job has no person and names its provider: its run is kept under that one. Any other run is kept under that
-    // person's own provider when it is of the run's kind, else under the oldest provider of the kind.
-    const chosen = job.kind === 'role' ? (JSON.parse(job.payload) as { provider_id?: string }).provider_id : undefined;
-    const providerOf = (kind: string) => (chosen !== undefined ? db.prepare('SELECT id FROM providers WHERE id=?').get(chosen)
-      : db.prepare('SELECT v.id FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=? AND v.kind=?').get(personId, kind)
+    // The run is kept under the provider the job was handed out with (claim.ts), which its payload names, while that one is
+    // still there and of the run's kind: the person may have been moved since. A start job names the owner's choice, and its
+    // run is kept under that one or none. Else it is the person's own provider when it is of the run's kind, else the oldest
+    // provider of the kind.
+    const { provider_id: handed, role_name } = JSON.parse(job.payload) as { provider_id?: string; role_name?: string };
+    const providerOf = (kind: string): { id: string } | undefined => {
+      const named = db.prepare('SELECT id, kind FROM providers WHERE id=?').get(handed ?? null) as { id: string; kind: string } | undefined;
+      if (role_name === 'start' || named?.kind === kind) return named;
+      return (db.prepare('SELECT v.id FROM people p JOIN providers v ON v.id = p.provider_id WHERE p.id=? AND v.kind=?').get(personId, kind)
         ?? db.prepare('SELECT id FROM providers WHERE kind=? ORDER BY created_at LIMIT 1').get(kind)) as { id: string } | undefined;
+    };
     let stored = 0;
     for (const e of checked) {
       if (e.kind === 'model_run') {

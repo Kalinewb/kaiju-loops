@@ -201,6 +201,7 @@ test('a limit of a job that names a kind but no person holds everybody of that k
   const w = engineers(t);
   const build = w.claim()!;
   w.s.db.prepare('UPDATE attempts SET person_id=NULL').run();
+  w.s.db.prepare("UPDATE jobs SET payload = json_remove(payload, '$.provider_id')").run();
   w.finish(build, limit());
   w.task(2, 'eng-a');
   w.task(3, 'eng-b');
@@ -214,6 +215,7 @@ test('a limit of a person who has since moved to another kind of provider holds 
   const build = w.claim()!;
   w.s.db.prepare("INSERT INTO providers (id, kind, name, created_at) VALUES ('pv-c','claude-code','pv-c',?)").run(T0);
   w.s.db.prepare("UPDATE people SET provider_id='pv-c' WHERE id='eng-a'").run();
+  w.s.db.prepare("UPDATE jobs SET payload = json_remove(payload, '$.provider_id')").run();
   w.finish(build, limit());
   assert.deepEqual(w.holds(), [['openai-compat', null, RESET]]);
 });

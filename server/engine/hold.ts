@@ -55,8 +55,8 @@ interface LimitedJob { job_id: string | null; kind: string | null; person_id: st
 
 /**
  * The provider a limited job really used, so that moving its person afterwards moves no limit: the one its payload names
- * (a start job, which has no person), else that of its newest model run that has one, else the person's provider today
- * when it is of the job's kind. Null when none of these tells.
+ * (written when the job was handed out, or chosen for a start job), else that of its newest model run that has one, else
+ * the person's provider today when it is of the job's kind. Null when none of these tells.
  */
 function limitedProvider(db: DatabaseSync, job: LimitedJob): string | null {
   if (job.provider_id !== null) return job.provider_id;

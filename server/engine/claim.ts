@@ -33,6 +33,7 @@ import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
 import { leadDue, startLeadJob } from './lead-job.ts';
 import { editsKey } from './machines.ts';
+import { reviewRoleNow } from './payload.ts';
 import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
 import { nextTriageTask, openTriageJobs, personOfTemplate, pmPerson, startTriageJob } from './triage.ts';
 import { queuedChecks } from './queue.ts';
@@ -43,30 +44,39 @@ import { systemEvent } from './system-event.ts';
 interface MachineRow { id: string; engineer_slots: number; test_slots: number }
 type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; files: string };
 
+interface HandedProvider { id: string; kind: string; base_url: string | null }
+
 /**
- * Where the provider of a build, review, triage, split, lead or start job is and the key to get in: the provider of the person
- * the job is for, when it is the kind the job names. A review, triage, split or lead job names that person in its payload; a
- * start job has no person and names the provider itself; a build, and a review queued before reviews named one, is for the
- * task's assigned person. Read when the job is handed out and never written to a row. Nothing to send gives undefined.
+ * The AI provider a build, review, triage, split, lead or start job is run with: the provider of the person the job is for,
+ * when it is the kind the job names. A review, triage, split or lead job names that person in its payload; a start job has no
+ * person and names the provider itself; a build, and a review queued before reviews named one, is for the task's assigned
+ * person. Other jobs, and a job whose provider is not known, give undefined.
  */
-function connectionOf(ctx: EngineContext, job: JobRow, payload: JobPayload): ProviderConnection | undefined {
+function providerOfJob(db: DatabaseSync, job: JobRow, payload: JobPayload): HandedProvider | undefined {
   if (payload.kind === 'checks' || payload.kind === 'merge' || payload.kind === 'batch' || payload.kind === 'bisect' || payload.kind === 'deploy' || !payload.role.provider_kind) return undefined;
   const sql = `SELECT v.id, v.kind, v.base_url FROM people p JOIN providers v ON v.id = p.provider_id`;
   const provider = (payload.kind === 'role' && payload.role_name === 'start'
-    ? ctx.db.prepare('SELECT id, kind, base_url FROM providers WHERE id=?').get(payload.provider_id)
+    ? db.prepare('SELECT id, kind, base_url FROM providers WHERE id=?').get(payload.provider_id)
     : payload.kind === 'role' || (payload.kind === 'review' && payload.person_id !== undefined)
-    ? payload.person_id ? ctx.db.prepare(`${sql} WHERE p.id=?`).get(payload.person_id) : undefined
-    : job.task_id ? ctx.db.prepare(`SELECT v.id, v.kind, v.base_url FROM tasks t JOIN people p ON p.id = t.assignee_person_id JOIN providers v ON v.id = p.provider_id
-        WHERE t.id=?`).get(job.task_id) : undefined) as { id: string; kind: string; base_url: string | null } | undefined;
-  if (!provider || provider.kind !== payload.role.provider_kind) return undefined;
-  const base_url = provider.base_url?.trim();
-  const api_key = providerKey(ctx.dataDir, provider.id);
-  return base_url || api_key ? { ...(base_url ? { base_url } : {}), ...(api_key ? { api_key } : {}) } : undefined;
+    ? payload.person_id ? db.prepare(`${sql} WHERE p.id=?`).get(payload.person_id) : undefined
+    : job.task_id ? db.prepare(`SELECT v.id, v.kind, v.base_url FROM tasks t JOIN people p ON p.id = t.assignee_person_id JOIN providers v ON v.id = p.provider_id
+        WHERE t.id=?`).get(job.task_id) : undefined) as HandedProvider | undefined;
+  return provider?.kind === payload.role.provider_kind ? provider : undefined;
 }
 
+/**
+ * The job as the runner gets it, with where its provider is and the key to get in: both are read now and never written to a
+ * row. Which provider that was is written to the stored payload, once, so that the run's cost and limit stay with it even
+ * when the person is moved to another while the job runs.
+ */
 function claimed(ctx: EngineContext, job: JobRow): ClaimedJob {
   const payload = JSON.parse(job.payload) as ClaimedJob['payload'];
-  const connection = connectionOf(ctx, job, payload);
+  const provider = providerOfJob(ctx.db, job, payload);
+  if (!provider) return { id: job.id, lease_until: job.lease_until!, payload };
+  ctx.db.prepare("UPDATE jobs SET payload = json_insert(payload, '$.provider_id', ?) WHERE id=?").run(provider.id, job.id);
+  const base_url = provider.base_url?.trim();
+  const api_key = providerKey(ctx.dataDir, provider.id);
+  const connection: ProviderConnection | undefined = base_url || api_key ? { ...(base_url ? { base_url } : {}), ...(api_key ? { api_key } : {}) } : undefined;
   return { id: job.id, lease_until: job.lease_until!, payload, ...(connection ? { connection } : {}) };
 }
 
@@ -203,8 +213,22 @@ function takeStart(ctx: EngineContext, ob: Outbox, machineId: string): JobRow | 
 }
 
 /**
+ * Writes who reviews as it is now into a queued review, so that moving the Reviewer to another AI provider sends that
+ * provider's model to that provider. A review queued before reviews named a person is left as it is.
+ */
+function refreshReviewer(db: DatabaseSync, job: JobRow, payload: ReviewPayload): void {
+  if (payload.person_id === undefined || !job.task_id || !job.attempt_id) return;
+  const current = reviewRoleNow(db, job.task_id, job.attempt_id);
+  if (!current) return;
+  delete payload.instructions;
+  Object.assign(payload, current);
+  db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify(payload), job.id);
+}
+
+/**
  * Takes the next queued review whose provider is not held (by a usage limit or by the pace), in the order of leaseNext.
- * The others stay queued, and their tasks say why they wait. The tasks whose review is held are added to `held`.
+ * The others stay queued, and their tasks say why they wait. The tasks whose review is held are added to `held`. Each is
+ * judged, and handed out, for the Reviewer as they are now.
  */
 function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
@@ -214,6 +238,7 @@ function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]
   for (const job of queued) {
     const payload = JSON.parse(job.payload) as ReviewPayload;
     const task = job.task_id ? getTask(db, job.task_id) : undefined;
+    refreshReviewer(db, job, payload);
     // Who reviews: the person the job names; a review queued before reviews named one is for the task's assigned person.
     const provider = providerOfWork(db, payload.person_id !== undefined ? payload.person_id : task?.assignee_person_id, payload.role.provider_kind);
     const hold = longer(providerHold(holds, provider), paceHold(ctx, job.project_id, provider));

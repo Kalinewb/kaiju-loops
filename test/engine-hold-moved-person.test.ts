@@ -129,7 +129,7 @@ test('with no model run and no person, everybody of that kind waits', (t) => {
   const w = world(t);
   const build = w.claim()!;
   w.s.db.prepare('UPDATE attempts SET person_id=NULL').run();
-  w.s.db.prepare("UPDATE jobs SET payload = json_remove(payload, '$.person_id')").run();
+  w.s.db.prepare("UPDATE jobs SET payload = json_remove(payload, '$.person_id', '$.provider_id')").run();
   w.finish(build, LIMIT);
   assert.deepEqual(w.holds(), [['openai-compat', null, RESET]]);
   w.give('N-1', 'eng-b');

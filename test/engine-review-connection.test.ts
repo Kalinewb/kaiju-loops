@@ -113,7 +113,7 @@ test('a review whose named person is gone is kept under the attempt\'s person', 
   const review = w.claim();
   w.s.db.prepare("DELETE FROM people WHERE id='rev'").run();
   assert.equal(w.store(review, [modelRun(1, 'review')]), 1);
-  assert.deepEqual(runs(w), [{ role: 'review', person_id: 'eng', provider_id: 'pv-eng' }]);
+  assert.deepEqual(runs(w), [{ role: 'review', person_id: 'eng', provider_id: 'pv-rev' }]);
 });
 
 test('a run whose person has no provider of its kind is kept under the oldest provider of that kind', (t) => {
@@ -121,8 +121,8 @@ test('a run whose person has no provider of its kind is kept under the oldest pr
     const w = world(t);
     w.provider('pv-cli', 'claude-code', null, T0 - 1);
     w.toReview();
-    const review = w.claim();
     w.s.db.prepare("UPDATE people SET provider_id=? WHERE id='rev'").run(providerId);
+    const review = w.claim();
     assert.equal(w.store(review, [modelRun(2, 'review')]), 1);
     assert.deepEqual(runs(w), [{ role: 'review', person_id: 'rev', provider_id: 'pv-eng' }], String(providerId));
     assert.deepEqual(samples(w), [{ used_pct: 2, provider_id: 'pv-eng' }], String(providerId));

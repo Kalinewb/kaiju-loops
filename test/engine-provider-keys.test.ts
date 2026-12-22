@@ -165,7 +165,7 @@ test('a Claude Code job, a job with no person, and a job whose provider is not t
   const mixed = world({ baseUrl: 'http://127.0.0.1:1234/v1' }); t.after(mixed.s.close);
   mixed.keepKey();
   mixed.toReview();
-  mixed.s.db.prepare("UPDATE jobs SET payload = json_set(payload, '$.role.provider_kind', 'claude-code') WHERE kind='review'").run();
+  mixed.s.db.prepare("UPDATE jobs SET payload = json_set(json_remove(payload, '$.person_id'), '$.role.provider_kind', 'claude-code') WHERE kind='review'").run();
   const other = mixed.claim()!;
   assert.equal(other.payload.kind, 'review');
   assert.equal('connection' in other, false);
