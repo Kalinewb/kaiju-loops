@@ -1,6 +1,6 @@
 // How careful the loop is with one change: what the project's stage asks for, and the raise for sensitive areas.
-// The table is "Stage and risk" in docs/design/screens.md, with no approval gate (docs/ARCHITECTURE.md, answer 1):
-// where the screen says "yours for high", the change merges by itself and the owner is told. Pure: no I/O.
+// The table is "Stage and risk" in docs/design/screens.md. Whether a change waits for the owner's OK before it merges
+// is the project's choice, read by shared/approvals.ts (high-risk changes by default), not part of this table. Pure: no I/O.
 import type { Words } from './api.ts';
 import type { ProjectStage } from './runner-api.ts';
 import { words } from './words.ts';
@@ -14,8 +14,6 @@ export interface Rules {
   review: 'none' | 'ai';
   reviewTier: 'standard' | 'strong';
   merge: 'automatic';
-  /** It merges, and the owner is told in "Needs you" with "Undo this merge". */
-  tellOwner: boolean;
   deploy: 'after_every_merge' | 'after_clean_batch' | 'on_release';
   mainLineFails: 'keep_going' | 'stop_and_repair' | 'stop_and_undo';
   maxSize: 'any' | 'M' | 'S';
@@ -23,8 +21,8 @@ export interface Rules {
 
 export const STAGES: readonly Stage[] = ['prototype', 'development', 'maintained'];
 
-type Row = Omit<Rules, 'reviewTier' | 'tellOwner'> & {
-  /** A high-risk change is reviewed on the strong tier and the owner is told. */
+type Row = Omit<Rules, 'reviewTier'> & {
+  /** A high-risk change is reviewed on the strong tier. */
   extraCareForHighRisk: boolean;
 };
 
@@ -37,7 +35,7 @@ const TABLE: Record<Stage, Row> = {
 export function rulesFor(stage: Stage, risk: Risk): Rules {
   const { extraCareForHighRisk, ...row } = TABLE[stage];
   const extra = extraCareForHighRisk && risk === 'high';
-  return { ...row, reviewTier: extra ? 'strong' : 'standard', tellOwner: extra };
+  return { ...row, reviewTier: extra ? 'strong' : 'standard' };
 }
 
 /** A part of the project the owner marked as sensitive, under a name in their own words. */

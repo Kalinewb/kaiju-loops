@@ -5,12 +5,12 @@ import { STAGES, assessChange, effectiveStage, rulesFor, sensitiveHits, type Are
 const RISKS: Risk[] = ['low', 'medium', 'high'];
 
 const TABLE: Record<Stage, Rules> = {
-  prototype: { tests: 'own', review: 'none', reviewTier: 'standard', merge: 'automatic', tellOwner: false, deploy: 'after_every_merge', mainLineFails: 'keep_going', maxSize: 'any' },
-  development: { tests: 'own_and_affected', review: 'ai', reviewTier: 'standard', merge: 'automatic', tellOwner: false, deploy: 'after_clean_batch', mainLineFails: 'stop_and_repair', maxSize: 'M' },
-  maintained: { tests: 'full', review: 'ai', reviewTier: 'standard', merge: 'automatic', tellOwner: false, deploy: 'on_release', mainLineFails: 'stop_and_undo', maxSize: 'S' },
+  prototype: { tests: 'own', review: 'none', reviewTier: 'standard', merge: 'automatic', deploy: 'after_every_merge', mainLineFails: 'keep_going', maxSize: 'any' },
+  development: { tests: 'own_and_affected', review: 'ai', reviewTier: 'standard', merge: 'automatic', deploy: 'after_clean_batch', mainLineFails: 'stop_and_repair', maxSize: 'M' },
+  maintained: { tests: 'full', review: 'ai', reviewTier: 'standard', merge: 'automatic', deploy: 'on_release', mainLineFails: 'stop_and_undo', maxSize: 'S' },
 };
 const expected = (stage: Stage, risk: Risk): Rules =>
-  stage === 'maintained' && risk === 'high' ? { ...TABLE[stage], reviewTier: 'strong', tellOwner: true } : TABLE[stage];
+  stage === 'maintained' && risk === 'high' ? { ...TABLE[stage], reviewTier: 'strong' } : TABLE[stage];
 
 const AREAS: Area[] = [
   { name: 'login and tokens', globs: ['server/auth*', 'server/token?.ts'] },
