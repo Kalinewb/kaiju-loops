@@ -11,10 +11,11 @@
 // is held with the cause `held_for_ok`, its attempt stays open, and one question asks the owner. `owner_approve` then moves
 // it to merging with the merge job.
 //
-// Left for later tasks, deliberately (nothing here pretends to do them):
-// - TODO held -> ready on an answered question (KL-028). The owner's Stop is done (`owner_stop`: ready, building, tests,
-//   review or merging -> held, no question), and so is the owner's Start (`owner_start`: held -> ready); their Undo is the tasks table's whole-row Undo (server/engine/task-undo.ts).
-// - TODO merged -> ready on a revert after a red batch (KL-018, KL-019).
+// Two moves are made outside next(), by their own code: held -> ready when the owner picks a 'retry' answer (the questions
+// route, server/routes/questions.ts), and merged -> ready on a revert after a red batch (the bisect's finish,
+// server/engine/bisect-finish.ts). The owner's Stop is done here (`owner_stop`: ready, building, tests, review or merging ->
+// held, no question), and so is the owner's Start (`owner_start`: held -> ready); their Undo is the tasks table's whole-row
+// Undo (server/engine/task-undo.ts).
 import type { ApprovalKind } from './approvals.ts';
 import { timeOfDay } from './time-of-day.ts';
 import type { WordParams } from './words.ts';
