@@ -232,7 +232,10 @@ export function sandboxAvailable(check: SandboxCheck = {}): boolean {
 
 /** Which of the two this machine does, for the screen that shows it. */
 export function sandboxStatus(check: SandboxCheck = {}): SandboxStatus {
-  const { ok, why } = probe(check);
+  return statusOf(probe(check), check);
+}
+
+function statusOf({ ok, why }: { ok: boolean; why: string }, check: SandboxCheck): SandboxStatus {
   const linux = (check.platform ?? process.platform) === 'linux';
   return ok
     ? {
@@ -260,7 +263,17 @@ export function sandboxStatus(check: SandboxCheck = {}): SandboxStatus {
  * process can still do the work. allowUnsandboxed lifts both refusals.
  */
 export function createSandboxSpawner(access: Access, options: SandboxOptions = {}): Spawner {
+  return spawnerWithStatus(access, options).spawn;
+}
+
+/** The same Spawner, with the status of the one check that chose it, so a log line cannot disagree with the run. */
+export function spawnerWithStatus(access: Access, options: SandboxOptions = {}): { spawn: Spawner; status: SandboxStatus } {
   const found = probe(options);
+  const status = statusOf(found, options);
+  return { spawn: chooseSpawner(access, options, found), status };
+}
+
+function chooseSpawner(access: Access, options: SandboxOptions, found: { ok: boolean; why: string }): Spawner {
   if (!found.ok) {
     if ((options.platform ?? process.platform) !== 'linux' || options.allowUnsandboxed) return passThroughSpawner;
     if (access.mode === 'write') {

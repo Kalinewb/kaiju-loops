@@ -8,8 +8,8 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Access, Spawner } from './adapters/types.ts';
 import { git } from './git.ts';
-import { createSandboxSpawner } from './sandbox.ts';
-import type { Placed, SandboxOptions } from './sandbox.ts';
+import { spawnerWithStatus } from './sandbox.ts';
+import type { Placed, SandboxOptions, SandboxStatus } from './sandbox.ts';
 
 export interface RunSandbox {
   /** The run's worktree. */
@@ -23,8 +23,8 @@ export interface RunSandbox {
   options?: SandboxOptions;
 }
 
-/** The Spawner for one run. Throws a SandboxError when the run may not start on this machine. */
-export async function spawnerForRun({ cwd, access, secretFiles, signIn, options = {} }: RunSandbox): Promise<Spawner> {
+/** The Spawner for one run, and the status of the check that chose it. Throws a SandboxError when the run may not start on this machine. */
+export async function spawnerForRun({ cwd, access, secretFiles, signIn, options = {} }: RunSandbox): Promise<{ spawn: Spawner; status: SandboxStatus }> {
   const worktree = realpathSync(cwd);
   const gitFolder = async (which: string) => realpathSync((await git(worktree, ['rev-parse', '--path-format=absolute', which])).out);
   const clone = await gitFolder('--git-common-dir');
@@ -40,7 +40,7 @@ export async function spawnerForRun({ cwd, access, secretFiles, signIn, options 
 
   // The provider's process has to reach its model, so it always has the network. RoleRun.access.network still says what
   // the agent's tools may reach, and the adapter holds them to it: the sandbox does not.
-  return createSandboxSpawner({ ...access, writable, network: true }, {
+  return spawnerWithStatus({ ...access, writable, network: true }, {
     ...options,
     extraReadonly: [...readonly, ...(options.extraReadonly ?? [])],
     extraSecrets: [...secretFiles, ...(options.extraSecrets ?? [])],

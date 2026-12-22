@@ -117,10 +117,11 @@ function reportRun(env: JobEnv, role: ModelRunRole, kind: string | null, r: Role
 async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter, work: Work): Promise<RoleResult> {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vibmngr-run-')));
   try {
-    const spawn = await spawnerForRun({
+    const { spawn, status } = await spawnerForRun({
       cwd: work.cwd, access: work.access, secretFiles: env.secretFiles ?? [],
       signIn: signInFor(adapter.kind, env.sandbox?.home ?? homedir(), scratch), options: env.sandbox,
     });
+    env.log(`${role}: ${status.code}: ${status.tech}\n`);
     const run = roleRun(env, work, spawn);
     const startedAt = env.now();
     const res = await adapter.run(run);
