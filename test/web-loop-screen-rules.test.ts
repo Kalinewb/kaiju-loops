@@ -27,6 +27,7 @@ async function loop(t: TestContext, rules = RULES) {
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
   const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
   const m = await mount(t, () => createElement(Later));
+  m.net.on('GET /api/projects/p1/areas', () => ({ areas: [] }));
   m.net.on(`GET ${URL}`, () => ({ rules }));
   m.net.on('GET /api/projects/p1/people', () => ({ people: [], choices: { providers: [] } }));
   await act(async () => { setMe({ user: { id: 'u', name: 'O' }, mode: 'simple', setup: 'guided' }); show(true); });

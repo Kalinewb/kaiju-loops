@@ -29,6 +29,7 @@ async function loop(t: TestContext, o: { people?: unknown[]; mode?: 'simple' | '
   const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
   const m = await mount(t, () => createElement(Later));
   const stored = (o.people ?? PEOPLE).map((p) => ({ ...(p as object) }));
+  m.net.on('GET /api/projects/p1/areas', () => ({ areas: [] }));
   m.net.on('GET /api/projects/p1/rules', () => ({ rules: RULES }));
   m.net.on(`GET ${PEOPLE_URL}`, () => (o.peopleFails ? json(500, { error: 'The people could not be read.' }) : { people: stored, choices: { providers: [] } }));
   await act(async () => { setMe({ user: { id: 'u', name: 'O' }, mode: o.mode ?? 'simple', setup: 'guided' }); show(true); });

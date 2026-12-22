@@ -25,6 +25,7 @@ async function loop(t: TestContext, o: { failFirst?: boolean } = {}) {
   const m = await mount(t, () => createElement(Later));
   let failed = !o.failFirst;
   m.net.on(`GET ${URL}`, () => { if (!failed) { failed = true; return json(500, { error: 'The loop settings could not be read.' }); } return ANSWER; });
+  m.net.on('GET /api/projects/p1/areas', () => ({ areas: [] }));
   m.net.on('GET /api/projects/p1/rules', () => ({ rules: [] }));
   m.net.on('GET /api/projects/p1/people', () => ({ people: [], choices: { providers: [] } }));
   await act(async () => { setMe({ user: { id: 'u', name: 'O' }, mode: 'simple', setup: 'all' }); show(true); });

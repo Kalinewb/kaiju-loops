@@ -11,6 +11,8 @@ import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
 import { AddPerson } from './AddPerson.tsx';
+import { Areas } from './Areas.tsx';
+import type { AreaRow } from './Areas.tsx';
 import { LoopSettings } from './LoopSettings.tsx';
 import { People } from './People.tsx';
 import type { PersonRow } from './People.tsx';
@@ -29,6 +31,8 @@ export function LoopScreen() {
   const rows = rules.data?.rules.map(({ id, labelPlain, labelTech }) => ({ id, labelPlain, labelTech }));
 
   const people = useResource<{ people: PersonRow[]; choices?: Choices }>(`/api/projects/${encodeURIComponent(project)}/people`, TOPICS);
+
+  const areas = useResource<{ areas: AreaRow[] }>(`/api/projects/${encodeURIComponent(project)}/areas`, TOPICS);
 
   // A person's change: the server's text is shown when it refuses, and Undo is offered only when something was recorded.
   const change = async (id: string, what: SettingsChange): Promise<boolean> => {
@@ -73,6 +77,21 @@ export function LoopScreen() {
   const move = (id: string, place: number) => changed(req<Changed>('POST', `/rules/${encodeURIComponent(id)}/move`, { to: place + 1 }));
   const remove = (id: string) => changed(req<Changed>('DELETE', `/rules/${encodeURIComponent(id)}`));
 
+  const removeArea = (id: string) => changed(req<Changed>('DELETE', `/areas/${encodeURIComponent(id)}`));
+  // Adding says what the server said; a refusal keeps the form and its text.
+  const addArea = async (name: string, globs: string[]): Promise<boolean> => {
+    try {
+      const done = await req<Changed>('POST', `/projects/${encodeURIComponent(project)}/areas`, { name, globs });
+      const changeId = done.changeId;
+      if (changeId) offerUndo(done.note.plain, () => undoChange(changeId));
+      else toast(done.note.plain);
+      return true;
+    } catch (x) {
+      toast((x as Error).message, { tone: 'bad' });
+      return false;
+    }
+  };
+
   return (
     <Page title={`${project} · loop`}>
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
@@ -80,6 +99,8 @@ export function LoopScreen() {
       <LoopSettings project={project} />
       {(rules.error || !rows) && <LoadState error={rules.error} onRetry={rules.reload} />}
       {rows && <Rules rows={rows} onMove={move} onRemove={remove} />}
+      {(areas.error || !areas.data) && <LoadState error={areas.error} onRetry={areas.reload} />}
+      {areas.data && <Areas rows={areas.data.areas} onRemove={removeArea} onAdd={addArea} />}
       {(people.error || !people.data) && <LoadState error={people.error} onRetry={people.reload} />}
       {people.data && <People rows={people.data.people} choices={people.data.choices} onChange={change} />}
       {people.data && <AddPerson choices={people.data.choices} onAdd={add} />}
