@@ -6,6 +6,7 @@ import { LoadState } from '../../components/LoadState.tsx';
 import { Words } from '../../components/Words.tsx';
 import { useResource } from '../../lib/resource.ts';
 import { ConnectProvider } from './ConnectProvider.tsx';
+import { ProviderChange } from './ProviderChange.tsx';
 import { ProviderKey } from './ProviderKey.tsx';
 import { ProviderModels } from './ProviderModels.tsx';
 
@@ -28,6 +29,7 @@ function Row({ p, people, reload }: { p: ProviderEntry; people: number; reload: 
       <p className="text-mut">{usage(p.usedBy, people)}</p>
       {p.kind === 'openai-compat' && <ProviderKey p={p} reload={reload} />}
       {p.kind === 'openai-compat' && <ProviderModels p={p} reload={reload} />}
+      {p.kind === 'openai-compat' && <ProviderChange p={p} reload={reload} />}
     </li>
   );
 }
@@ -38,7 +40,7 @@ export function Providers() {
   const people = res.data?.people ?? 0;
   return (
     <section aria-labelledby="providers-heading" className="box space-y-3 p-5">
-      <h2 id="providers-heading" className="text-lg">AI providers</h2>
+      <h2 id="providers-heading" tabIndex={-1} className="text-lg">AI providers</h2>
       <p className="text-mut">Each person in a loop can use a different one.</p>
       {res.state === 'loading' || res.state === 'error' ? <LoadState error={res.error} onRetry={res.reload} /> : (
         // One place for the Connect row, so it keeps the keyboard when the first provider turns the sentence into a list.
