@@ -21,6 +21,7 @@ import { askRoutes } from './routes/ask.ts';
 import { insightsRoutes } from './routes/insights.ts';
 import { meterRoutes } from './routes/meters.ts';
 import { providerRoutes } from './routes/providers.ts';
+import { providerModelRoutes } from './routes/provider-models.ts';
 import { sampleRoutes } from './routes/sample.ts';
 import { nowRoutes } from './routes/now.ts';
 import { planRoutes } from './routes/plan.ts';
@@ -109,6 +110,7 @@ export function createApp(o: AppOptions) {
   insightsRoutes(app, engine); // the figures of the Insights charts
   meterRoutes(app, engine); // the top bar's Week and 5-hour meters
   providerRoutes(app, engine); // the AI providers the server knows
+  providerModelRoutes(app, engine); // the models of an OpenAI-compatible one
   sampleRoutes(app, engine); // the sample data: fill it, or take all of it away
   askRoutes(app, engine); // its Ask box
   questionRoutes(app, engine); // "Needs you" on it

@@ -5,6 +5,7 @@
 import type { Words } from './api.ts';
 import { JOIN_CODE_MINUTES } from './machines.ts';
 import { boardColumnName } from './board.ts';
+import { tierWord } from './setup-schema.ts';
 import { STUCK_STAGES } from './stuck.ts';
 
 /** What a template may read. Plain texts use only the names and figures marked (plain) in each code's comment. */
@@ -256,6 +257,14 @@ const T = {
   provider_key_no_provider: { tech: () => 'provider key refused: no provider has this id', plain: () => 'This AI provider is not in VibMngr any more, so nothing was changed. Reload the page.' },
   provider_key_not_needed: { tech: () => 'provider key refused: only an openai-compat provider takes a key; a command-line provider signs in on its machine', plain: () => 'This AI provider takes no key here: it signs in on the machine that runs it. Nothing was changed.' },
   provider_key_empty: { tech: () => 'provider key refused: api_key is missing, not text, blank or longer than 4096 characters', plain: () => 'There is no usable key here, so nothing was changed. Paste the key from your AI provider: it can be up to 4096 characters long.' },
+  // Saving the list of an openai-compat provider's models. No wording takes a parameter.
+  provider_models_saved: { tech: () => 'provider model list saved', plain: () => 'Models saved.' },
+  provider_models_same: { tech: () => 'provider model list unchanged: the same list is stored already', plain: () => 'These models are already saved, so nothing was changed.' },
+  provider_models_not_needed: { tech: () => 'provider models refused: only an openai-compat provider takes a model list', plain: () => 'This AI provider brings its own models, so nothing was changed.' },
+  provider_models_bad: {
+    tech: () => 'provider models refused: models must be a list of at most 20 entries, each with a one-line id of 1 to 200 characters used once, a tier of small, standard or strong, and an optional one-line label of at most 60 characters',
+    plain: () => `Each model needs a name and a strength (${tierWord('small')}, ${tierWord('standard')} or ${tierWord('strong')}), and a name only once. Nothing was changed.`,
+  },
   // The product manager said it cannot be split.
   split_declined: {
     tech: () => 'split answer: can_split is false',

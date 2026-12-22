@@ -133,6 +133,14 @@ const routes = [
     state: (s: Server) => texts(s, 'SELECT name AS v FROM providers ORDER BY rowid'),
     unchanged: '', changed: 'Acme',
   },
+  {
+    name: 'PUT /api/providers/:id/models',
+    method: 'PUT', path: () => '/api/providers/api1/models', body: { models: [{ id: 'one', tier: 'small' }] },
+    ok: 200, again: { path: '/api/providers/api1/models', body: { models: [{ id: 'two', tier: 'strong' }] }, changed: '[{"id":"two","tier":"strong","label":"two"}]' },
+    seed: (s: Server) => { s.db.prepare("INSERT INTO providers (id, kind, name, created_at) VALUES ('api1','openai-compat','Acme',0)").run(); },
+    state: (s: Server) => texts(s, 'SELECT models AS v FROM providers'),
+    unchanged: '[]', changed: '[{"id":"one","tier":"small","label":"one"}]',
+  },
 ];
 
 for (const r of routes) {
