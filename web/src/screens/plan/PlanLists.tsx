@@ -35,6 +35,8 @@ export interface PlanListsProps {
   onAddGoal?: (title: string) => Promise<Changed>;
   /** Renames a goal. When not given, no way to rename one is drawn. */
   onRename?: (goalId: string, title: string) => Promise<Changed>;
+  /** Marks a goal done or drops it. When not given, no such buttons are drawn. */
+  onClose?: (goalId: string, state: 'done' | 'dropped') => Promise<Changed>;
   onMove: (goalId: string, dir: 'up' | 'down') => Promise<Changed>;
   onTop: (taskId: string) => Promise<Changed>;
   onShape: (ideaId: string, projectId?: string) => Promise<Changed>;
@@ -89,7 +91,7 @@ export function AddGoal({ onAddGoal, onUndo }: { onAddGoal: (title: string) => P
   );
 }
 
-export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, onMove, onTop, onShape, onDrop, onUndo }: PlanListsProps) {
+export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, onClose, onMove, onTop, onShape, onDrop, onUndo }: PlanListsProps) {
   const simple = useMode() === 'simple';
   const eink = useAppearance()[0] === 'eink';
   const [busy, once] = useOnce();
@@ -125,6 +127,8 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, 
               <Button disabled={busy || i === 0} aria-label={`Move up: ${g.title}`} onClick={() => change(() => onMove(g.id, 'up'))}>Move up</Button>
               <Button disabled={busy || i === goals.length - 1} aria-label={`Move down: ${g.title}`} onClick={() => change(() => onMove(g.id, 'down'))}>Move down</Button>
               {onRename && <Button aria-label={`Rename: ${g.title}`} aria-expanded={renaming === g.id} onClick={() => setRenaming(g.id)}>Rename</Button>}
+              {onClose && <Button disabled={busy} aria-label={`Mark done: ${g.title}`} onClick={() => change(() => onClose(g.id, 'done'))}>Mark done</Button>}
+              {onClose && <Button disabled={busy} aria-label={`Drop: ${g.title}`} onClick={() => change(() => onClose(g.id, 'dropped'))}>Drop goal</Button>}
               {onRename && renaming === g.id && (
                 <RenameGoal key={g.id} goalId={g.id} title={g.title} onRename={onRename} onUndo={onUndo} onClose={() => setRenaming((r) => (r === g.id ? null : r))} />
               )}

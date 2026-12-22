@@ -16,6 +16,7 @@ const TOPICS = ['plan', 'tasks'] as const;
 const id = encodeURIComponent;
 const addGoal = (title: string) => req<Changed>('POST', '/goals', { title });
 const renameGoal = (goalId: string, title: string) => req<Changed>('PATCH', `/goals/${id(goalId)}`, { title });
+const closeGoal = (goalId: string, state: 'done' | 'dropped') => req<Changed>('PATCH', `/goals/${id(goalId)}`, { state });
 const moveGoal = (goalId: string, dir: 'up' | 'down') => req<Changed>('POST', `/goals/${id(goalId)}/move`, { dir });
 const topTask = (taskId: string) => req<Changed>('POST', `/tasks/${id(taskId)}/top`, {});
 const shapeIdea = (ideaId: string, project?: string) => req<Changed>('POST', `/ideas/${id(ideaId)}/shape`, project ? { project } : {});
@@ -39,7 +40,7 @@ export function PlanScreen() {
       {nothing && <div className="box p-4"><AddGoal onAddGoal={addGoal} onUndo={undoChange} /></div>}
       {data && !nothing && (
         <PlanLists goals={data.goals} queue={data.queue} ideas={data.ideas} projects={data.projects}
-          onAddGoal={addGoal} onRename={renameGoal} onMove={moveGoal} onTop={topTask} onShape={shapeIdea} onDrop={dropIdea} onUndo={undoChange} />
+          onAddGoal={addGoal} onRename={renameGoal} onClose={closeGoal} onMove={moveGoal} onTop={topTask} onShape={shapeIdea} onDrop={dropIdea} onUndo={undoChange} />
       )}
     </Page>
   );
