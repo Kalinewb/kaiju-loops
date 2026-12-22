@@ -42,7 +42,10 @@ function assigneesOf(db: DatabaseSync, t: Row): AssigneeChoice[] {
   const people = db.prepare('SELECT id, name, template, model_tier FROM people WHERE project_id=? AND working=1 ORDER BY sort, rowid').all(t.project_id) as unknown as PersonRow[];
   return [
     { value: 'auto', label: { tech: 'Automatic (the lead decides)', plain: 'Automatic (the lead decides)' } },
-    ...people.map((p) => ({ value: p.id, label: { tech: `${p.template} · ${p.name} · ${p.model_tier}`, plain: tierWord(p.model_tier) ? `${p.name} · ${tierWord(p.model_tier)}` : p.name } })),
+    ...people.map((p) => {
+      const word = tierWord(p.model_tier);
+      return { value: p.id, label: { tech: `${p.template} · ${p.name} · ${p.model_tier}`, plain: word ? `${p.name} · ${word}` : p.name } };
+    }),
     { value: 'owner', label: { tech: 'Me: the loop leaves it alone', plain: 'Me: the loop leaves it alone' } },
   ];
 }

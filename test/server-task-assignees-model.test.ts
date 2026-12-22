@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TaskDetail } from '../shared/task-detail.ts';
+import { tierWord } from '../shared/setup-schema.ts';
 import { T0, joinMachine, seedProject } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
 
@@ -18,4 +19,16 @@ test('the plain label names the strength, the technical label is unchanged', asy
   assert.equal(label('pe2').plain, 'Bo · Stronger');
   assert.equal(label('pe1').tech, 'engineer · Ada · standard');
   assert.equal(label('pe2').tech, 'engineer · Bo · strong');
+});
+
+test('the lighter tier is named too', async (t) => {
+  const s = setup({ app: { now: () => T0 } }); t.after(s.close);
+  await s.login();
+  seedProject(s.db, joinMachine(s.db).machine_id);
+  s.db.prepare('INSERT INTO people (id, project_id, template, name, model_tier) VALUES (?,?,?,?,?)').run('pe3', 'p1', 'engineer', 'Cy', 'small');
+  const d: TaskDetail = (await s.call('GET', '/api/tasks/N-1')).json;
+  const label = d.assignees.find((a) => a.value === 'pe3')!.label;
+  assert.equal(label.plain, `Cy · ${tierWord('small')}`);
+  assert.equal(label.plain, 'Cy · Lighter');
+  assert.equal(label.tech, 'engineer · Cy · small');
 });
