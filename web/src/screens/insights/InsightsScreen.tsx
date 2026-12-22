@@ -2,6 +2,7 @@
 // screen reads GET /api/insights for the chosen time range (three choices, Hick's law) and keeps the old figures on
 // screen while the new ones arrive.
 import { useRef, useState } from 'react';
+import { count } from '../../../../shared/insights.ts';
 import type { InsightsAnswer } from '../../../../shared/insights.ts';
 import { insightsFinding } from '../../../../shared/insights-finding.ts';
 import { Button } from '../../components/Button.tsx';
@@ -24,12 +25,25 @@ const TOPICS = ['events', 'tasks'] as const;
 /** The start of the range, in whole epoch milliseconds. */
 const startOf = (key: RangeKey) => Math.floor(Date.now() - RANGES.find((r) => r.key === key)!.ms);
 
+/** The heading line: since when, how many attempts each project rests on, and whether sleeping hours count. */
+export function headingLine(a: InsightsAnswer, tz: string): string {
+  const day = new Date(a.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: tz });
+  const projects = a.data.share.projects.map((p) => `${p.name} ${count(p.attempts)} ${p.attempts === 1 ? 'attempt' : 'attempts'}`);
+  return [
+    `Since ${day}`,
+    projects.length ? projects.join(', ') : 'no attempts yet',
+    a.asleep ? 'the time includes hours a machine slept' : 'the time leaves out hours a machine slept',
+  ].join(' · ');
+}
+
 export function InsightsScreen() {
   const [range, setRange] = useState<{ key: RangeKey; since: number }>(() => ({ key: 'week', since: startOf('week') }));
+  const [asleep, setAsleep] = useState(false);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   // The project chosen in the top bar; 'all' adds nothing to the question.
   const [scope] = useScope();
   const query = new URLSearchParams({ since: String(range.since), tz });
+  if (asleep) query.set('asleep', '1');
   if (scope !== ALL_PROJECTS) query.set('project', scope);
   const { data, error, reload, refreshing } = useResource<InsightsAnswer>(`/api/insights?${query}`, TOPICS);
   // The last figures that arrived, so a new range does not blank the page while it is read.
@@ -42,6 +56,7 @@ export function InsightsScreen() {
 
   return (
     <Page title="Insights">
+      {shown && <p className="figures">{headingLine(shown, tz)}</p>}
       <p className="text-mut">Each chart is titled with the question it answers and says how much it rests on.</p>
       <div role="group" aria-label="Time range" className="flex flex-wrap gap-2">
         {RANGES.map((r) => (
@@ -49,6 +64,8 @@ export function InsightsScreen() {
             className={range.key === r.key ? 'underline decoration-2 underline-offset-8' : ''}
             onClick={() => setRange({ key: r.key, since: startOf(r.key) })}>{r.label}</Button>
         ))}
+        <Button variant="plain" aria-pressed={asleep} onClick={() => setAsleep((v) => !v)}
+          className={asleep ? 'underline decoration-2 underline-offset-8' : ''}>Count the hours a machine slept</Button>
       </div>
       {error && <LoadState error={error} onRetry={reload} />}
       {finding && (
