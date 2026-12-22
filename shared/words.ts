@@ -813,6 +813,8 @@ const T = {
   feedback_note_too_long: { tech: (p) => `feedback refused: note is longer than ${count(p.max) ?? 1000} characters`, plain: (p) => `What you wrote under "Say more" is too long. Keep it under ${count(p.max) ?? 1000} characters. Nothing was saved.` },
   feedback_saved_good: { tech: () => 'feedback stored; a lesson was made from it (verdict good)', plain: () => 'Saved as a lesson: the team keeps doing this.' },
   feedback_saved_bad: { tech: () => 'feedback stored with no outcome; the product manager picks it up (verdict bad)', plain: () => 'Saved. The product manager turns it into a task or a rule, and tells you which.' },
+  idea_saved_shaping: { tech: (p) => `idea ${String(p.id ?? '')} saved and shaping as ${String(p.taskId ?? '')} (triage)`, plain: () => 'Saved. The product manager is shaping it: it gets a size, a risk level and its checks, then joins the queue.' },
+  idea_saved_no_project: { tech: (p) => `idea ${String(p.id ?? '')} saved with no project (state new)`, plain: () => 'Saved. It has no project yet: choose one on Plan, under Ideas, and press "Shape it".' },
   loops_not_set_up: { tech: () => 'loop start refused: the project setup_state is not ready', plain: () => 'Finish setting up this project before you start its loop. Nothing was changed.' },
   loops_no_machine: { tech: () => 'loop start refused: the project has no machine_id', plain: () => 'Choose the machine this project runs on before you start its loop. Nothing was changed.' },
   loops_no_loop_row: { tech: () => 'loops undo refused: there is no loops row to restore, and a loops row cannot be deleted by undo', plain: () => 'A loop cannot be removed on its own, so nothing was changed.' },

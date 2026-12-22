@@ -10,9 +10,9 @@ import type { Changed, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '
 import { compareTasks } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import { words } from '../../shared/words.ts';
-import { setPhase } from '../engine/apply.ts';
+// Loading this also registers the Undo of "Shape it".
+import { readShape, shapeIntoTask } from '../engine/idea-shape.ts';
 import { readPin, writePin } from '../engine/pin.ts';
-import { WAITING_PM } from '../engine/waiting.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
@@ -29,8 +29,6 @@ import { jsonObject, optionalBody } from '../http/errors.ts';
 export type { Changed, Plan, PlanGoal, PlanIdea, PlanProject, QueueTask } from '../../shared/plan.ts';
 
 const TITLE_MAX = 200;
-const TASK_TITLE_MAX = 120;
-
 
 // ---------- reading ----------
 
@@ -164,36 +162,6 @@ registerUndoable('ideas', {
   write: (db, id, row) => { db.prepare('UPDATE ideas SET state=? WHERE id=?').run(String(row!.state), id); },
 });
 
-// "Shape it" changes the idea and makes its task, so one line holds both.
-function readShape(db: DatabaseSync, ideaId: string): Row | null {
-  const idea = db.prepare('SELECT state, task_ids FROM ideas WHERE id=?').get(ideaId) as Row | undefined;
-  if (!idea) return null;
-  const task = db.prepare("SELECT * FROM tasks WHERE source='idea' AND source_ref=? ORDER BY seq LIMIT 1").get(ideaId) as Row | undefined;
-  return { ...idea, task: task ? { ...task } : null };
-}
-function writeShape(db: DatabaseSync, ideaId: string, row: Row): void {
-  const now = readShape(db, ideaId)!.task as Row | null;
-  const then = row.task as Row | null;
-  if (now && !then) {
-    if (db.prepare('SELECT 1 FROM task_deps WHERE dep_id=? OR task_id=?').get(String(now.id), String(now.id))) throw refusal(409, 'plan_work_started');
-    // Anything recorded about the task (a job, an attempt, an event) still points at it, and SQLite refuses.
-    // The wait recorded when it was shaped goes with it; any other phase means work started, and the delete is refused.
-    try {
-      db.prepare("DELETE FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code='waiting_pm'").run(String(now.id));
-      db.prepare('DELETE FROM tasks WHERE id=?').run(String(now.id));
-    }
-    catch { throw refusal(409, 'plan_work_started'); }
-  } else if (then && !now) {
-    const columns = Object.keys(then);
-    try {
-      db.prepare(`INSERT INTO tasks (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(',')})`).run(...columns.map((c) => then[c] as SQLInputValue));
-      setPhase(db, { id: String(then.id), project_id: String(then.project_id) }, WAITING_PM, Date.now());
-    } catch { throw refusal(409, 'restore_newer_work'); }
-  }
-  db.prepare('UPDATE ideas SET state=?, task_ids=? WHERE id=?').run(String(row.state), String(row.task_ids), ideaId);
-}
-registerUndoable('idea_shape', { topic: 'plan', read: readShape, write: (db, id, row) => writeShape(db, id, row!) });
-
 // ---------- the routes ----------
 
 function goalTitle(v: unknown): string {
@@ -212,12 +180,6 @@ function newIdea(db: DatabaseSync, id: string): { project_id: string | null; tex
   if (!idea) throw refusal(404, 'plan_no_idea');
   if (idea.state !== 'new') throw refusal(409, 'plan_idea_done');
   return idea;
-}
-
-/** The first line of an idea, short enough to be a task's title. The whole text stays in the task's description. */
-function taskTitle(text: string): string {
-  const line = text.trim().split('\n')[0].trim();
-  return line.length <= TASK_TITLE_MAX ? line : `${line.slice(0, TASK_TITLE_MAX - 1).trimEnd()}…`;
 }
 
 export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publish' | 'now'>): void {
@@ -339,15 +301,8 @@ export function planRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
         if (all.length !== 1) throw refusal(409, all.length ? 'plan_needs_project' : 'plan_no_projects');
         target = all[0].id;
       }
-      const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(target) as { key: string };
-      const { seq } = db.prepare('SELECT coalesce(max(seq), 0) + 1 AS seq FROM tasks WHERE project_id=?').get(target) as { seq: number };
-      const taskId = `${key}-${seq}`;
       const before = readShape(db, id);
-      const now = ctx.now();
-      db.prepare("INSERT INTO tasks (id, project_id, seq, title, body, source, source_ref, stage, stage_since, created_at, updated_at) VALUES (?,?,?,?,?,'idea',?,'triage',?,?,?)")
-        .run(taskId, target, seq, taskTitle(idea.text), idea.text, id, now, now, now);
-      setPhase(db, { id: taskId, project_id: target }, WAITING_PM, now);
-      db.prepare("UPDATE ideas SET state='shaping', task_ids=? WHERE id=?").run(JSON.stringify([...(JSON.parse(idea.task_ids) as string[]), taskId]), id);
+      const taskId = shapeIntoTask(db, { id, ...idea }, target, ctx.now());
       const changeId = record(db, { ...by(c), table: 'idea_shape', rowId: id, before, after: readShape(db, id) });
       return {
         changeId,

@@ -5,6 +5,7 @@ import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
 import { SidePanel } from '../components/SidePanel.tsx';
 import type { FeedbackChoices } from '../../../shared/feedback.ts';
+import { words } from '../../../shared/words.ts';
 import { ApiError, api } from '../lib/api.ts';
 import { useResource } from '../lib/resource.ts';
 import { ALL_PROJECTS, useProjectChoices, useScope } from '../lib/scope.ts';
@@ -12,7 +13,8 @@ import { offerUndo, undoChange } from '../lib/undo.ts';
 import { useOnce } from '../lib/ui.ts';
 
 export const NOT_BUILT = 'This is not built yet.';
-export const IDEA_SAVED = 'Saved. The product manager is shaping it: it gets a size, a risk level and its checks, then joins the queue.';
+/** Shown when a reply carries no sentence of its own. */
+export const IDEA_SAVED = words('idea_saved_shaping').plain;
 
 /** What the Idea and Feedback panels choose from. When it cannot be read, each panel says so and offers 'Try again'; an idea can still be sent, to the project the select shows. */
 export const CHOICES_URL = '/api/feedback/choices';
@@ -37,17 +39,17 @@ export function IdeaPanel({ onClose }: { onClose: () => void }) {
   const loading = !choices && (!error || retrying);
   const retry = () => { select.current?.focus(); setRetrying(true); reload(); };
   const [text, setText] = useState('');
-  const [problem, setProblem] = useState(''); const [saved, setSaved] = useState(false);
+  const [problem, setProblem] = useState(''); const [saved, setSaved] = useState(''); // the sentence after a send; empty while the form shows
   const [busy, once] = useOnce();
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => area.current?.focus(), []); // after the panel has taken the keyboard
   const send = () => once(async () => {
     setProblem('');
     try {
-      const { changeId } = await api.sendIdea({ text: text.trim(), project: project === ALL_PROJECTS ? undefined : project });
-      setSaved(true);
+      const { reply, changeId } = await api.sendIdea({ text: text.trim(), project: project === ALL_PROJECTS ? undefined : project });
+      setSaved(reply.note?.plain ?? IDEA_SAVED);
       // Undo takes the idea back and puts the form back with what was written, to change or send again.
-      if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); setSaved(false); }, 'Idea taken back.');
+      if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); setSaved(''); }, 'Idea taken back.');
     }
     catch (x) { setProblem(x instanceof ApiError && x.status === 404 ? NOT_BUILT : (x as Error).message); }
   });
@@ -55,7 +57,7 @@ export function IdeaPanel({ onClose }: { onClose: () => void }) {
     <SidePanel title="Idea" onClose={onClose}>
       {saved ? (
         <div className="space-y-4">
-          <p role="status">{IDEA_SAVED}</p>
+          <p role="status">{saved}</p>
           <Button variant="plain" onClick={onClose}>Close</Button>
         </div>
       ) : (

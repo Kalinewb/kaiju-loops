@@ -98,7 +98,7 @@ export function Ask({ since }: { since: number }) {
   const [asked, setAsked] = useState(false);
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState('');
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(''); // the sentence after a sent idea; empty when there is none
   // The words of an idea taken back by Undo while the input held other words: shown under the input until put back.
   const [back, setBack] = useState('');
   const [sending, once] = useOnce();
@@ -113,16 +113,16 @@ export function Ask({ since }: { since: number }) {
     if (!sent) return;
     setProblem('');
     try {
-      const { changeId } = await api.sendIdea(scope === ALL_PROJECTS ? { text: sent } : { text: sent, project: scope });
+      const { reply, changeId } = await api.sendIdea(scope === ALL_PROJECTS ? { text: sent } : { text: sent, project: scope });
       // Only what was sent is cleared away: other words in the input were not sent, so they stay and nothing says "Saved".
       if (typed.current !== idea) return;
-      write(''); setAsked(false); setNote(''); setShown(null); setSaved(true); setBack('');
+      write(''); setAsked(false); setNote(''); setShown(null); setSaved(reply.note?.plain ?? IDEA_SAVED); setBack('');
       // Undo takes the idea back and puts the words back in the input. If other words are there, they stay and the idea's
       // words wait on a line under the input (replacing any earlier one), so neither is lost.
       if (changeId) offerUndo('Idea added.', async () => {
         await undoChange(changeId);
         if (typed.current.trim()) setBack(sent); else { write(sent); setBack(''); }
-        setSaved(false);
+        setSaved('');
       }, 'Idea taken back.');
     } catch (x) { setProblem((x as Error).message); }
   });
@@ -131,7 +131,7 @@ export function Ask({ since }: { since: number }) {
     e.preventDefault();
     if (sending) return;
     const t = classifyTyped(text);
-    setSaved(false); setProblem('');
+    setSaved(''); setProblem('');
     if (t.kind === 'empty') return;
     if (t.kind !== 'idea') setBack('');
     if (t.kind === 'idea') { void addIdea(text); return; }
@@ -141,7 +141,7 @@ export function Ask({ since }: { since: number }) {
   };
 
   const chip = (q: AskQuestion) => (
-    <Button key={q} ref={(el) => { openers.current[q] = el; }} aria-expanded={shown === q} onClick={() => { setSaved(false); open(q); }}>{ASK_BUTTONS[q]}</Button>
+    <Button key={q} ref={(el) => { openers.current[q] = el; }} aria-expanded={shown === q} onClick={() => { setSaved(''); open(q); }}>{ASK_BUTTONS[q]}</Button>
   );
 
   return (
@@ -160,7 +160,7 @@ export function Ask({ since }: { since: number }) {
       {note && <p role="status" className="text-sm">{note}</p>}
       {/* This button goes away once the idea is saved, so the keyboard moves to the input first. */}
       {asked && <Button onClick={() => { input.current?.focus(); void addIdea(text); }}>Add it as an idea</Button>}
-      {saved && <p role="status">{IDEA_SAVED}</p>}
+      {saved && <p role="status">{saved}</p>}
       {/* The idea's line is a polite live region that is always in the page (empty and out of the layout until an idea is
           taken back), so a screen reader says the words when they appear. The button sits beside it, not inside it. */}
       <div className={back ? 'flex flex-wrap items-center gap-2' : 'sr-only'}>

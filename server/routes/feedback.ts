@@ -1,5 +1,5 @@
-// What the owner sends from the "+ Idea" and "Feedback" panels (docs/ARCHITECTURE.md section 6). An idea waits in
-// state 'new' to be shaped. Good feedback becomes a lesson at once; bad feedback is stored with no outcome, which
+// What the owner sends from the "+ Idea" and "Feedback" panels (docs/ARCHITECTURE.md section 6). An idea for a project
+// goes to its product manager at once (engine/idea-shape.ts); one for no project waits in state 'new'. Good feedback becomes a lesson at once; bad feedback is stored with no outcome, which
 // marks it for the product manager. Each success is one line in the undo log, so one Undo takes all of it back.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
@@ -11,6 +11,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { ideaTask, removeIdeaTask, restoreIdeaTask, shapeIntoTask } from '../engine/idea-shape.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
@@ -42,6 +43,7 @@ export const NOTE_TOO_LONG = words('feedback_note_too_long', { max: NOTE_MAX }).
 // ---------- Undo ----------
 // The keys are this module's own, not the table names: whoever else changes ideas registers its own way of undoing.
 // Both kinds of line only ever add or remove whole rows, so a row that was changed since is left alone.
+// An idea's line holds the bare idea row, or { idea, task } when the idea was shaped as it was sent.
 
 const IDEA_UNDO = 'idea_sent';
 const FEEDBACK_UNDO = 'feedback_sent';
@@ -59,12 +61,28 @@ function insert(db: DatabaseSync, table: 'ideas' | 'feedback' | 'lessons', row: 
 
 const readIdea = (db: DatabaseSync, id: string) => one(db, 'SELECT * FROM ideas WHERE id=?', id);
 
+const isShaped = (row: Row | null | undefined): row is Row & { idea: Row; task: Row } => !!row && 'task' in row;
+
+/** The same shape as was recorded. With nothing recorded (the line of an Undo) the idea only has to be absent. */
+function readSent(db: DatabaseSync, id: string, recorded?: Row | null): Row | null {
+  const idea = readIdea(db, id);
+  return idea && isShaped(recorded) ? { idea, task: ideaTask(db, id) } : idea;
+}
+
 registerUndoable(IDEA_UNDO, {
   topic: 'plan',
-  read: readIdea,
+  read: readSent,
   write(db, id, row) {
-    if (row) insert(db, 'ideas', row);
-    else db.prepare('DELETE FROM ideas WHERE id=?').run(id);
+    if (isShaped(row)) {
+      insert(db, 'ideas', row.idea);
+      restoreIdeaTask(db, row.task);
+    } else if (row) {
+      insert(db, 'ideas', row);
+    } else {
+      const task = ideaTask(db, id);
+      if (task) removeIdeaTask(db, String(task.id));
+      db.prepare('DELETE FROM ideas WHERE id=?').run(id);
+    }
   },
 });
 
@@ -178,14 +196,18 @@ export function feedbackRoutes(app: Hono<Env>, ctx: EngineContext) {
     if (!text) throw refusal(400, 'feedback_no_idea');
     if (text.length > IDEA_MAX) throw refusal(400, 'feedback_idea_too_long', { max: IDEA_MAX });
     const id = randomUUID();
-    const { changeId, project } = transaction(db, () => {
+    const { changeId, project, taskId } = transaction(db, () => {
       const project = projectNamed(db, body.project);
-      insert(db, 'ideas', { id, project_id: project?.id ?? null, text, state: 'new', created_at: ctx.now() });
-      return { project, changeId: record(db, { actor: c.get('actor'), via: c.get('via'), table: IDEA_UNDO, rowId: id, before: null, after: readIdea(db, id) }) };
+      const now = ctx.now();
+      insert(db, 'ideas', { id, project_id: project?.id ?? null, text, state: 'new', created_at: now });
+      const taskId = project ? shapeIntoTask(db, { id, text, task_ids: '[]' }, project.id, now) : undefined;
+      const after = taskId ? { idea: readIdea(db, id), task: ideaTask(db, id) } : readIdea(db, id);
+      return { project, taskId, changeId: record(db, { actor: c.get('actor'), via: c.get('via'), table: IDEA_UNDO, rowId: id, before: null, after }) };
     });
     told('plan', project?.key);
+    if (project) told('tasks', project.key);
     c.header('X-Change-Id', changeId);
-    return c.json({ id }, 201);
+    return c.json({ id, note: words(project ? 'idea_saved_shaping' : 'idea_saved_no_project', { id, taskId }) }, 201);
   });
 
   app.post('/api/feedback', async (c) => {

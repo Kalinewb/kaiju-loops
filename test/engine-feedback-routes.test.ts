@@ -31,7 +31,7 @@ function task(db: DatabaseSync, id: string, title: string, mergedAt: number | nu
     VALUES (?,'p1',?,?,?,1,'["npm test"]',?,1,1)`).run(id, seq, title, mergedAt === null ? 'ready' : 'merged', mergedAt);
 }
 
-test('an idea is saved as new, for a project named by key or id or for none', async (t) => {
+test('an idea for a project named by key or id is being shaped, and one for none is saved as new', async (t) => {
   const s = await server(t);
   project(s.db);
   const r = await s.call('POST', '/api/ideas', { text: '  Export as CSV \n', project: 'N' });
@@ -40,10 +40,10 @@ test('an idea is saved as new, for a project named by key or id or for none', as
   assert.equal((await s.call('POST', '/api/ideas', { text: 'By id', project: 'p1' })).status, 201);
   assert.equal((await s.call('POST', '/api/ideas', { text: 'x'.repeat(IDEA_MAX) })).status, 201);
   const rows = all(s.db, 'ideas');
-  assert.deepEqual(rows.map((i) => [i.project_id, i.state]), [['p1', 'new'], ['p1', 'new'], [null, 'new']]);
+  assert.deepEqual(rows.map((i) => [i.project_id, i.state]), [['p1', 'shaping'], ['p1', 'shaping'], [null, 'new']]);
   assert.equal(rows[0].id, r.json.id);
   assert.equal(rows[0].text, 'Export as CSV');
-  assert.deepEqual(s.seen, [{ topic: 'plan', project: 'N' }, { topic: 'plan', project: 'N' }, { topic: 'plan' }]);
+  assert.deepEqual(s.seen, [{ topic: 'plan', project: 'N' }, { topic: 'tasks', project: 'N' }, { topic: 'plan', project: 'N' }, { topic: 'tasks', project: 'N' }, { topic: 'plan' }]);
   assert.equal(all(s.db, 'changes').length, 3);
 });
 

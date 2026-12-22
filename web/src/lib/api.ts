@@ -1,6 +1,6 @@
 // The fetch wrapper: one place that talks to /api, turns every failure into an ApiError with plain words, and tells
 // connection.ts whether the server was reached. Lifted from Kaiju Planner's api.ts, with its types stripped.
-import type { ApiProblem, Me, PrefsPatch } from '../../../shared/api.ts';
+import type { ApiProblem, Me, PrefsPatch, Words } from '../../../shared/api.ts';
 import { connection } from './connection.ts';
 
 const OFFLINE = "Can't reach VibMngr right now. Check your connection, then try again.";
@@ -81,6 +81,6 @@ export const api = {
   authStatus: () => req<{ passwordSet: boolean; loggedIn: boolean; minPassword: number }>('GET', '/auth/status'),
   makeToken: (name: string, scope: TokenLevel) => req<MadeToken>('POST', '/tokens', { name, scope }),
   removeToken: (id: string) => req<{ ok: true }>('DELETE', `/tokens/${encodeURIComponent(id)}`),
-  sendIdea: (b: { text: string; project?: string }) => recorded<unknown>('POST', '/ideas', b),
+  sendIdea: (b: { text: string; project?: string }) => recorded<{ id: string; note?: Words }>('POST', '/ideas', b),
   sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }) => recorded<unknown>('POST', '/feedback', b),
 };
