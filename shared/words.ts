@@ -900,6 +900,7 @@ const T = {
   start_unreadable: { tech: () => 'start talk answer refused: not an object with exactly the asked questions or summary', plain: () => 'The answer about your idea could not be read.' },
   start_questions: { tech: () => 'start talk answer refused: questions are missing, more than 3, or not one line each', plain: () => 'The questions about your idea were missing, too many or badly written, so they were not used.' },
   start_summary: { tech: () => 'start talk answer refused: the summary is missing or incomplete', plain: () => 'The summary of your idea was missing or incomplete, so it was not used.' },
+  start_repeated: { tech: () => 'start talk answer refused: every question was already answered', plain: () => 'The questions were ones you had already answered, so they were not used.' },
   // ---------- a round of the start talk that got no answer (server/engine/start-job.ts) ----------
   // tech: detail, window.  plain: until (the time of day the limit lifts). The error text is never in the plain wording.
   start_talk_failed: { tech: (p) => `start talk failed: ${text(p.detail, 'no detail given')}`, plain: () => 'Something went wrong, so your idea got no answer. Try again.' },

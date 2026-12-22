@@ -118,9 +118,9 @@ test('idea, questions, answers and summary, from end to end', async (t) => {
 test('the answers of earlier rounds are kept', async (t) => {
   const w = await world(t);
   await w.round({ idea: IDEA }, ASKS);
-  await w.round({ answers: ANSWERS }, ASKS);
+  await w.round({ answers: ANSWERS }, { outcome: 'ok', answer: { questions: ['How often?', 'Is it shared?'], summary: null } });
   const payload = await w.round({ answers: ['Often.', 'No.'] }, GIVES);
-  assert.deepEqual(payload.talk.answered, [...PAIRS, { question: QUESTIONS[0], answer: 'Often.' }, { question: QUESTIONS[1], answer: 'No.' }]);
+  assert.deepEqual(payload.talk.answered, [...PAIRS, { question: 'How often?', answer: 'Often.' }, { question: 'Is it shared?', answer: 'No.' }]);
   assert.match(payload.prompt, /round 3\./);
 });
 

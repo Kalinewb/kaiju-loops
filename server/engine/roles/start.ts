@@ -39,7 +39,7 @@ export const START_SCHEMA = object({
 });
 
 export interface StartSummary { name: string; text: string; first_steps: string[]; stage: ProjectStage }
-export type StartRefusalCode = 'start_unreadable' | 'start_questions' | 'start_summary';
+export type StartRefusalCode = 'start_unreadable' | 'start_questions' | 'start_summary' | 'start_repeated';
 export type StartAnswer =
   | { ok: true; questions: string[] }
   | { ok: true; summary: StartSummary }
@@ -80,8 +80,14 @@ function readSummary(raw: Record<string, unknown>): StartSummary | null {
   return { name, text, first_steps, stage: raw.stage as ProjectStage };
 }
 
-/** Check one answer of the start talk. `last` is true in the last round, where only a summary is taken. Never throws. */
-export function readStartAnswer(raw: unknown, { last }: { last: boolean }): StartAnswer {
+/** A question as it is compared: white space, letter case and the punctuation at its end do not make it another one. */
+const asked = (question: string) => question.trim().replace(/\s+/g, ' ').toLowerCase().replace(/[\p{P} ]+$/u, '');
+
+/**
+ * Check one answer of the start talk. `last` is true in the last round, where only a summary is taken. `answered` is what
+ * was asked and answered so far; those questions are not asked again. Never throws.
+ */
+export function readStartAnswer(raw: unknown, { last, answered = [] }: { last: boolean; answered?: { question: string; answer: string }[] }): StartAnswer {
   try {
     if (!isObj(raw) || !hasExactly(raw, Object.keys(START_SCHEMA.properties))) return no('start_unreadable');
     const { questions, summary } = raw;
@@ -95,13 +101,15 @@ export function readStartAnswer(raw: unknown, { last }: { last: boolean }): Star
 
     if (last) return no('start_summary');
     if (questions.length < 1 || questions.length > MAX_QUESTIONS) return no('start_questions');
-    const asked = new Set<string>();
+    const before = new Set(answered.map((a) => asked(a.question)));
+    const fresh = new Map<string, string>();
     for (const q of questions as unknown[]) {
       const line = oneLine(q, MAX_QUESTION);
       if (line === null) return no('start_questions');
-      asked.add(line);
+      const key = asked(line);
+      if (!before.has(key) && !fresh.has(key)) fresh.set(key, line);
     }
-    return { ok: true, questions: [...asked] };
+    return fresh.size ? { ok: true, questions: [...fresh.values()] } : no('start_repeated');
   } catch {
     return no('start_unreadable');
   }
@@ -124,6 +132,7 @@ export function startPrompt({ idea, answered, round }: { idea: string; answered:
       : [
         `Either ask 1 to ${MAX_QUESTIONS} short questions, each on one line, that follow from the answers so far, and set summary to null,`,
         'or, when you already know enough, give the summary and an empty list of questions.',
+        'Never ask something they have already answered.',
       ]),
     `The summary has a name (at most ${MAX_NAME} characters), what will be built in plain sentences (at most ${MAX_TEXT} characters),`,
     `1 to ${MAX_STEPS} first steps of one line each, and the stage: ${STAGES.join(', ')}.`,

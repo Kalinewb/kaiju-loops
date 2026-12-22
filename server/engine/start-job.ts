@@ -110,7 +110,8 @@ function outcomeOf(job: JobRow): Outcome {
   }
   if (result.outcome === 'env_failed') return failed('start_talk_machine', { detail });
   if (result.outcome !== 'ok') return failed('start_talk_failed', { detail });
-  const answer = readStartAnswer(result.answer, { last: (JSON.parse(job.payload) as Stored).round >= MAX_ROUNDS });
+  const { round, talk } = JSON.parse(job.payload) as Stored;
+  const answer = readStartAnswer(result.answer, { last: round >= MAX_ROUNDS, answered: talk.answered });
   if (!answer.ok) return failed(answer.code);
   return 'questions' in answer ? { ...at('questions'), questions: answer.questions } : { ...at('summary'), summary: answer.summary };
 }
