@@ -730,6 +730,7 @@ const T = {
   area_bad_paths: { tech: () => 'area refused: globs is not a list of 1 to 20 safe paths inside the repository', plain: () => 'List one to twenty files or folders inside the project, with no more than twenty in all. Nothing was changed.' },
   refusal_area_gone: { tech: () => 'request refused: no sensitive area has this id', plain: () => 'This area is not there any more. Nothing was changed.' },
   approvals_bad_kinds: { tech: () => 'approvals refused: approvals is not a list of every_change, high_risk, sensitive_area', plain: () => 'Choose from: every change, high-risk changes, changes in a sensitive area. Nothing was changed.' },
+  checks_bad: { tech: () => 'checks refused: static and full must be lists of up to 20 {cmd, expect}, timeout_s a whole number from 30 to 21600', plain: () => 'Give each check a command on one line and what it should show: that it ends without an error, or a text its output contains. Up to 20 in each list. Nothing was changed.' },
   area_added: { tech: (p) => `area ${String(p.id ?? '')} added`, plain: () => 'Area added. It now gets extra care.' },
   area_same: { tech: (p) => `area ${String(p.id ?? '')} already has that name`, plain: () => 'There is already an area with this name.' },
   area_removed: { tech: (p) => `area ${String(p.id ?? '')} removed`, plain: () => 'Area removed. It no longer gets extra care.' },

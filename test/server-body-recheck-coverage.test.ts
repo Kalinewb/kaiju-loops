@@ -144,6 +144,13 @@ const routes = [
     unchanged: '["high_risk"]', changed: '[]',
   },
   {
+    name: 'PATCH /api/projects/:project/checks', method: 'PATCH', path: '/api/projects/p1/checks',
+    body: { full: [{ cmd: 'npm test', expect: 'exit0' }] }, ok: 200,
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT check_config AS v FROM projects'),
+    unchanged: '{}', changed: '{"full":[{"cmd":"npm test","expect":"exit0"}]}',
+  },
+  {
     name: 'POST /api/rules/:id/move', method: 'POST', path: '/api/rules/r1/move', body: { to: 2 }, ok: 200,
     seed: seedRules,
     state: (s: Server) => texts(s, 'SELECT id AS v FROM assign_rules ORDER BY sort'),

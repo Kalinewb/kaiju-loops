@@ -27,6 +27,7 @@ import './engine/task-undo.ts'; // the one Undo for the tasks table: a pin, and 
 import { peopleRoutes } from './routes/people.ts';
 import { areaRoutes } from './routes/areas.ts';
 import { approvalRoutes } from './routes/approvals.ts';
+import { projectCheckRoutes } from './routes/project-checks.ts';
 import { ruleRoutes } from './routes/rules.ts';
 import { loopRoutes } from './routes/loops.ts';
 import { loopSettingsRoutes } from './routes/loop-settings.ts';
@@ -121,6 +122,7 @@ export function createApp(o: AppOptions) {
   ruleRoutes(app, engine);
   areaRoutes(app, engine);
   approvalRoutes(app, engine);
+  projectCheckRoutes(app, engine);
   peopleRoutes(app, engine);
   projectRoutes(app, engine);
   loopRoutes(app, engine);
