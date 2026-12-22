@@ -745,6 +745,13 @@ const T = {
   backup_no_place: { tech: () => 'safety copy refused: the server was started with no copy folder given, so there is nowhere to write a copy (503)', plain: () => 'VibMngr was started without a place for safety copies, so no copy was made. Ask whoever set up VibMngr to start it the usual way.' },
   backup_not_copied: { tech: () => 'safety copy failed: the copy could not be written to the manual-copies folder; the unfinished file was removed and the cause is in the server log (500)', plain: () => 'VibMngr could not make a safety copy of its data. Ask whoever set up VibMngr to check the free disk space on the server, then try again.' },
   backup_daily_failed: { tech: () => 'daily safety copy failed: the copy could not be written to the daily-copies folder; the unfinished file was removed, no earlier copy was deleted, and the cause is in the server log', plain: () => "Today's safety copy could not be made, so the copies from earlier days were kept. The disk may be full: ask whoever set up VibMngr to free some space." },
+  // ---------- sample data (server/routes/sample.ts); tech: n (projects), count (tasks).  plain: the same numbers ----------
+  sample_present: { tech: () => 'fill refused: the sample_data marker is already there (409)', plain: () => 'Sample data is already there, so nothing was added.' },
+  sample_owner_only: { tech: () => 'sample data refused: the token is not a full token (403)', plain: () => 'Only you, or a full access token, can add or remove sample data. Nothing was changed.' },
+  sample_filled: {
+    tech: (p) => `sample data added: ${count(p.n) ?? '?'} projects, ${count(p.count) ?? '?'} tasks`,
+    plain: (p) => (count(p.n) === undefined || count(p.count) === undefined ? 'Sample data was added.' : `Sample data was added: ${count(p.n)} projects and ${count(p.count)} tasks.`),
+  },
   // ---------- task detail and "Assigned to" refusals (server/routes/tasks.ts, task-assign.ts) ----------
   // tech: none.  plain: none.
   refusal_task_gone: { tech: () => 'task refused: no task has that id', plain: () => 'That task is not there any more. Go back to Now and pick another one.' },

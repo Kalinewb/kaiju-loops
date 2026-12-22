@@ -16,6 +16,7 @@ const LEVELS: Record<string, TokenScope> = {
   'GET /api/insights': 'read',
   'GET /api/meters': 'read',
   'GET /api/providers': 'read',
+  'GET /api/sample': 'read',
   'GET /api/jobs/:id/log': 'read',
   'GET /api/loops/:project/settings': 'read',
   'GET /api/loops': 'read',
@@ -67,6 +68,9 @@ const LEVELS: Record<string, TokenScope> = {
   'POST /api/tasks/:id/start': 'operate',
   'POST /api/tasks/:id/stop': 'operate',
   'PATCH /api/me/prefs': 'operate',
+  // by the token rule; the route itself also refuses an operate token (server/routes/sample.ts)
+  'POST /api/sample': 'operate',
+  'DELETE /api/sample': 'operate',
   'POST /api/undo/:changeId': 'operate',
   // the keys to the house (full)
   'GET /api/backups': 'full',
