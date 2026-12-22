@@ -198,12 +198,19 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
     eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: byOwner ? 'owner' : event.type === 'lease_lost' ? 'system' : 'runner', actorId: byOwner || event.type === 'lease_lost' ? null : machineId, kind: e.kind, text: e.text, data: e.data });
   }
   if (t.question) writeQuestion(db, { projectId: before.project_id, taskId, question: t.question, now });
+  let hintRead = false;
   for (const j of t.jobs) {
     if (!attemptRef) continue;
     createJob(db, {
       kind: j.kind, projectId: before.project_id, taskId, attemptId: attemptRef, machineId, priority: jobPriority(before),
       payload: buildPayload(db, j.kind, taskId, attemptRef),
     }, now);
+    // The build is sent the owner's hint in its payload (server/engine/payload.ts): the task's story says so, once for each attempt.
+    if (j.kind === 'build' && typeof before.hint === 'string' && before.hint.trim() !== '') {
+      const n = t.attemptCreate?.n ?? attempt?.n;
+      eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: 'system', actorId: null, kind: 'hint_read', text: { code: 'hint_read', params: { n } }, data: { attempt: n } });
+      hintRead = true;
+    }
   }
   // The task that just built sees its place in line, and after a test run starts the ones behind it move up.
   if (machineId && (event.type === 'checks_started' || t.jobs.some((j) => j.kind === 'checks') && attemptRef)) refreshTestWaits(db, machineId);
@@ -216,7 +223,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   // waits for the owner's OK before it merges.
   if (event.type === 'review_done' && (t.stage === 'merging' || t.stage === 'held') && event.result.verdict) createFollowUpTasks(db, before, event.result.verdict, now);
   ob.add('tasks', project.key);
-  if (t.events.length) ob.add('events', project.key);
+  if (t.events.length || hintRead) ob.add('events', project.key);
   if (t.question) ob.add('questions', project.key);
   if (!running && settleStoppingLoop(db, project.id)) ob.add('loops');
   return t;

@@ -694,6 +694,11 @@ const T = {
   hint_task_ended: { tech: () => 'hint refused: the task stage is merged or dropped', plain: () => 'This task is already finished or dropped, so a hint would never be read. Nothing was changed.' },
   hint_saved: { tech: () => 'hint saved on the task; read by the next attempt, not by one already running', plain: () => 'Hint saved. The next attempt at this task will read it. An attempt already at work does not see it.' },
   hint_same: { tech: () => 'hint unchanged: the task already holds this text', plain: () => 'This hint is already saved. The next attempt at this task will read it.' },
+  // The line in a task's story when a build is sent the owner's hint (server/engine/apply.ts). tech: n.  plain: n (the attempt number).
+  hint_read: {
+    tech: (p) => `hint read: sent to the build of ${attempt(p.n).toLowerCase()} in the job payload`,
+    plain: (p) => `Your hint was read before ${count(p.n) === undefined ? 'this attempt' : `attempt ${count(p.n)}`} started.`,
+  },
   // ---------- feedback and idea refusals (server/routes/feedback.ts) ----------
   // tech: none.  plain: max for the two limits.
   feedback_no_idea: { tech: () => 'idea refused: text is missing or empty', plain: () => 'Write what should be built or fixed, then press "Add" again. Nothing was saved.' },
