@@ -118,15 +118,30 @@ export function assessAttempt(db: DatabaseSync, taskId: string, files: string[])
   return assessChange({ stage: t.stage, risk: t.risk ?? 'medium', files, areas });
 }
 
+interface PersonRow { model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null }
+const PERSON_COLUMNS = 'p.model_id, p.model_tier, p.effort, v.kind, v.models';
+
 /** With `strong`, the risk rules ask for the strong tier: a person's own fixed model is used only when it is a strong one. */
 function role(db: DatabaseSync, task: TaskRow, tier: Tier, strong = false): RoleInfo {
   const person = task.assignee_person_id
-    ? db.prepare('SELECT p.model_id, p.model_tier, p.effort, v.kind, v.models FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.id=?').get(task.assignee_person_id) as { model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null } | undefined
+    ? db.prepare(`SELECT ${PERSON_COLUMNS} FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.id=?`).get(task.assignee_person_id) as PersonRow | undefined
     : undefined;
   const used: Tier = strong ? 'strong' : tier;
   const listed = listedModel(person?.models, used);
   const fixed = !strong || person?.model_tier === 'strong' ? person?.model_id : null;
   return { provider_kind: person?.kind ?? null, model: fixed ?? listed ?? null, tier: used, effort: task.effort ?? person?.effort ?? 'medium' };
+}
+
+/**
+ * The role of a review: the project's first working Reviewer (their provider, model, strength and effort), the tier raised
+ * to strong when the risk rules ask. With no working Reviewer the review is run as the task's assignee, as a build is.
+ */
+function reviewRole(db: DatabaseSync, task: TaskRow, tier: Tier, strong: boolean): RoleInfo {
+  const reviewer = db.prepare(`SELECT ${PERSON_COLUMNS} FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.project_id=? AND p.template='reviewer' AND p.working=1 ORDER BY p.sort, p.rowid LIMIT 1`).get(task.project_id) as PersonRow | undefined;
+  if (!reviewer) return role(db, task, tier, strong);
+  const used: Tier = strong ? 'strong' : reviewer.model_tier;
+  const fixed = !strong || reviewer.model_tier === 'strong' ? reviewer.model_id : null;
+  return { provider_kind: reviewer.kind ?? null, model: fixed ?? listedModel(reviewer.models, used) ?? null, tier: used, effort: reviewer.effort };
 }
 
 const LESSONS_MAX = 10;
@@ -171,7 +186,7 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
   // The review and the merge go by the files the attempt really changed.
   const rules = () => assessAttempt(db, task.id, storedList(attempt.files_changed));
   if (kind === 'review') {
-    const p: ReviewPayload = { kind, ...base, role: role(db, task, tier, rules().rules.reviewTier === 'strong'), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD, ...withLessons };
+    const p: ReviewPayload = { kind, ...base, role: reviewRole(db, task, tier, rules().rules.reviewTier === 'strong'), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD, ...withLessons };
     return p;
   }
   const p: MergePayload = { kind, ...base, head_sha: attempt.head_sha ?? '', project_stage: rules().effective };
