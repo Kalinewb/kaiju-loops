@@ -26,6 +26,48 @@ older version made. Keep that folder safe: it holds your login.
 
 Other settings, all optional: `PORT` (default 3210), `HOST`, `VIBMNGR_SESSION_DAYS` (how long a login lasts, default 14).
 
+## Add a machine
+
+Loops only do their work on a machine that has joined VibMngr. Until one has, nothing runs. The computer you started
+VibMngr on can be that machine, or you can use another one.
+
+1. Open VibMngr, go to the Loops tab and press "Add a machine".
+2. VibMngr shows one line. It looks like this, with your own address in place of `<server>` and its own code:
+   `curl -fsSL https://<server>/install-runner.sh | bash -s -- --join CODE --server ...`
+3. Paste that line into a terminal on the computer that will do the work, and press Enter. The code works once and for
+   10 minutes. If it runs out, press "Add a machine" again for a fresh line.
+
+`install/runner-install.sh` is the script behind that line. It installs the runner for the user who runs it (run it as
+yourself, not with `sudo`) and keeps it running as a service. It is safe to run again: it updates the files, keeps the
+machine's token and restarts the service. It never prints the code or the token. If the computer has no service
+manager it can use, the script says so and prints the command to start the runner by hand.
+
+The computer needs Node 24 or newer, git and curl (the script also needs tar to unpack the download). The script checks
+for them and says what is missing. The AI tool you use (for example Claude Code) must also be installed and signed in on
+that computer, because the work is done there.
+
+To see what the script would do without changing anything, add `--dry-run` to the end of the line.
+
+### Run the runner by hand
+
+If you would rather not use the script, run the runner yourself from a VibMngr folder on that computer. Join once with
+the code from "Add a machine" and your VibMngr address:
+
+```
+npm run runner -- --join CODE --server URL
+```
+
+After that, start it with:
+
+```
+npm run runner
+```
+
+The first command trades the code for a private token, saves it in the runner's folder and stops. The runner always
+needs to know where VibMngr is, so either add `--server URL` to the second command too, or set `VIBMNGR_SERVER` once.
+The runner's folder is `/var/lib/vibmngr-runner` unless you choose another with `--home` or `VIBMNGR_RUNNER_HOME`
+(use the same one both times). All the options are described at the top of `runner/index.ts`.
+
 ## Test it
 
 ```
