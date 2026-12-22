@@ -1,7 +1,7 @@
 // The board on Now: Ready, Building, Tests, Review and Merged today. UX: a column shows a handful of cards and "and N
 // more" (Miller, Chunking), a board flows left to right (Jakob), and columns are regions (Common Region). E-ink has
 // pages instead. A card is one button, so its words follow the mode here; "Show technical detail" belongs to the detail.
-import { useId, useState } from 'react';
+import { createContext, useContext, useId, useState } from 'react';
 import { PRIORITY_LETTER, boardColumns } from '../../../../shared/board.ts';
 import type { BoardCard, BoardColumn } from '../../../../shared/board.ts';
 import type { Words } from '../../../../shared/api.ts';
@@ -13,9 +13,13 @@ import { useAppearance } from '../../lib/appearance.ts';
 import { clock } from '../../lib/live.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useNarrow } from '../../lib/narrow.ts';
+import { useNewCards } from '../../lib/seen-cards.ts';
 
 const PER_COLUMN = 4;
 const TONE: Record<Priority, Tone> = { critical: 'bad', high: 'warn', medium: 'acc', low: 'neutral' };
+
+// The ids of the cards that moved since the owner last looked; a card in it says "new".
+const NewCards = createContext<ReadonlySet<string>>(new Set());
 
 const midnight = () => new Date().setHours(0, 0, 0, 0);
 
@@ -23,9 +27,11 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (id: string) => void 
   const simple = useMode() === 'simple';
   const say = (w: Words) => (simple ? w.plain : <span className="mono">{w.tech}</span>);
   const { letter, word } = PRIORITY_LETTER[card.priority];
+  const fresh = useContext(NewCards).has(card.id);
   return (
     <button type="button" onClick={() => onOpen(card.id)} className="box block min-h-target w-full p-3 text-left [overflow-wrap:anywhere] hover:border-fg">
       <span className="flex items-center gap-2">
+        {fresh && <Chip tone="acc">new</Chip>}
         <span role="img" aria-label={word} title={word}><Chip tone={TONE[card.priority]}>{letter}</Chip></span>
         {!simple && <span className="mono text-sm text-mut">{card.id}</span>}
       </span>
@@ -114,11 +120,14 @@ function PhoneBoard({ columns, onOpen }: { columns: BoardColumn[]; onOpen: (id: 
 /** `since` is when "today" began; left out, it is this device's midnight. */
 export function Board({ cards, onOpen, since = midnight() }: { cards: readonly BoardCard[]; onOpen: (id: string) => void; since?: number }) {
   const narrow = useNarrow();
+  const fresh = useNewCards(cards);
   const columns = boardColumns(cards, since);
-  if (narrow) return <PhoneBoard columns={columns} onOpen={onOpen} />;
+  if (narrow) return <NewCards.Provider value={fresh}><PhoneBoard columns={columns} onOpen={onOpen} /></NewCards.Provider>;
   return (
+    <NewCards.Provider value={fresh}>
     <div className="grid items-start gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))]">
       {columns.map((c) => <Column key={c.key} column={c} onOpen={onOpen} />)}
     </div>
+    </NewCards.Provider>
   );
 }
