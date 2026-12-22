@@ -15,7 +15,7 @@ import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
 import { listedModel } from './payload.ts';
 import { MAX_ANSWER, MAX_IDEA, MAX_ROUNDS, START_SCHEMA, readStartAnswer, startPrompt } from './roles/start.ts';
-import type { StartSummary } from './roles/start.ts';
+import type { StartRefusedLine, StartSummary } from './roles/start.ts';
 import { readSampleMarker } from './sample-projects.ts';
 
 /** The most one round of questions may take and cost. */
@@ -28,8 +28,10 @@ export const START_JOBS = "kind='role' AND json_extract(payload,'$.role_name')='
 export const START_SETTING_UP = "project_id IN (SELECT id FROM projects WHERE setup_state='setting_up')";
 
 export type StartTalkInput = StartPayload['talk'];
-/** The round is kept with the job, because in the last one only a summary is taken. */
-type Stored = StartPayload & { round: number };
+/** Why the answer before was not used, when the prompt says so. */
+type Line = 'start_repeated' | StartRefusedLine;
+/** The round is kept with the job, because in the last one only a summary is taken; the line, so that a failed try keeps it. */
+type Stored = StartPayload & { round: number; line?: Line };
 
 export interface StartTalk {
   state: 'none' | 'waiting' | 'thinking' | 'questions' | 'summary' | 'failed';
@@ -129,17 +131,30 @@ function outcomeOf(job: JobRow): Outcome {
   return 'questions' in answer ? { ...at('questions'), questions: answer.questions } : { ...at('summary'), summary: answer.summary };
 }
 
+/** The failures of a round that got no answer at all: an error, the machine, a usage limit, a failed or a lost job. */
+const NO_ANSWER: ReadonlySet<WordCode> = new Set<WordCode>(['start_talk_failed', 'start_talk_machine', 'start_talk_limit', 'start_talk_lost']);
+const isRefusal = (code: WordCode | undefined): code is StartRefusedLine =>
+  code === 'start_summary' || code === 'start_questions' || code === 'start_unreadable';
+
 /**
- * Which round a new job is: the first while nothing is answered; after that one more than the last job's when it asked
- * questions, and the same when it did not (the same round is being tried again). One case differs: when the last job's
- * questions had all been answered before, the model has nothing left to ask, and the same prompt would most likely bring
- * the same answer. The new job is then the last round, which takes only a summary, and `repeated` says why.
+ * Which round a new job is, and which line its prompt gets. It is the first while nothing is answered; after that one more
+ * than the last job's when it asked questions, and the same when it did not (the same round is being tried again). The line
+ * says why the answer before was not used, so that the same paid mistake is not asked for again:
+ * - the last job's questions had all been answered before: the model has nothing left to ask, so the new job is the last
+ *   round, which takes only a summary;
+ * - the last round's answer could not be used: the last round again, told what was wrong with that answer only;
+ * - the last job got no answer at all: the same round, with the line that job had.
+ * In every other case there is no line: a refused answer of an earlier round is asked again as it was.
  */
-function roundOf(previous: JobRow | undefined, answered: number): { round: number; repeated: boolean } {
-  if (!answered || !previous) return { round: 1, repeated: false };
+function roundOf(previous: JobRow | undefined, answered: number): { round: number; line?: Line } {
+  if (!answered || !previous) return { round: 1 };
   const { state, failure } = outcomeOf(previous);
-  if (failure?.code === 'start_repeated') return { round: MAX_ROUNDS, repeated: true };
-  return { round: (JSON.parse(previous.payload) as Stored).round + (state === 'questions' ? 1 : 0), repeated: false };
+  const code = failure?.code;
+  if (code === 'start_repeated') return { round: MAX_ROUNDS, line: code };
+  const { round, line } = JSON.parse(previous.payload) as Stored;
+  if (round >= MAX_ROUNDS && isRefusal(code)) return { round: MAX_ROUNDS, line: code };
+  if (code && NO_ANSWER.has(code)) return { round, line };
+  return { round: round + (state === 'questions' ? 1 : 0) };
 }
 
 /**
@@ -160,12 +175,13 @@ export function makeStartJob(ctx: EngineContext, ob: Outbox, projectId: string, 
   const place = placeFor(ctx, machines);
   if (!place) return { ok: false, missing: 'provider' };
   const { machineId, provider } = place;
-  const { round, repeated } = roundOf(newestJob(db, projectId), answered.length);
+  const { round, line } = roundOf(newestJob(db, projectId), answered.length);
+  const why = line === 'start_repeated' ? { repeated: true } : { refused: line };
   const payload: Stored = {
     kind: 'role', role_name: 'start', person_id: null, provider_id: provider.id, project,
-    prompt: startPrompt({ idea, answered, round, repeated }), schema: START_SCHEMA,
+    prompt: startPrompt({ idea, answered, round, ...why }), schema: START_SCHEMA,
     role: { provider_kind: provider.kind, model: provider.model, tier: 'small', effort: 'low' },
-    max_seconds: START_MAX_SECONDS, max_usd: START_MAX_USD, talk: { idea, answered }, round,
+    max_seconds: START_MAX_SECONDS, max_usd: START_MAX_USD, talk: { idea, answered }, round, ...(line && { line }),
   };
   const jobId = createJob(db, { kind: 'role', projectId, machineId, payload }, ctx.now());
   ob.add('loops');
