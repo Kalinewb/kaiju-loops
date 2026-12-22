@@ -3,12 +3,13 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ApiTokens } from '../auth.ts';
 import { transaction } from '../db.ts';
+import { JOIN_CODE_MS } from '../../shared/machines.ts';
 import { HEARTBEAT_SECONDS, LEASE_SECONDS } from '../../shared/runner-api.ts';
 import type { Command, HelloRequest, HelloResponse, JoinRequest, JoinResponse } from '../../shared/runner-api.ts';
 import { extendLeases, getJob } from './jobs.ts';
 
-/** A join code works for 10 minutes, once. */
-export const JOIN_CODE_MS = 10 * 60_000;
+/** A join code works once, for JOIN_CODE_MS (defined in shared/machines.ts). */
+export { JOIN_CODE_MS };
 const KEY = 'join-code:';
 const hash = (code: string) => createHash('sha256').update(code).digest('hex');
 

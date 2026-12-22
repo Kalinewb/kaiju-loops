@@ -3,6 +3,7 @@
 // Every code has both, so a plain text always exists before any model improves it (AGENTS.md rule 2).
 // Pure: no I/O. Times and counts arrive already formatted by the caller ("01:22", 3), so this file never reads a clock.
 import type { Words } from './api.ts';
+import { JOIN_CODE_MINUTES } from './machines.ts';
 
 /** What a template may read. Plain texts use only the names and figures marked (plain) in each code's comment. */
 export type WordParams = Record<string, string | number | boolean | undefined>;
@@ -547,7 +548,9 @@ const T = {
   // A piece of the job log was refused by the server for good; the runner leaves this note in its place. No params.
   log_part_refused: { tech: () => 'a piece of the job log was refused by the server for good and was not saved', plain: () => 'Part of this log could not be saved: the server refused it.' },
   machine_join_address_refused: { tech: () => 'join code refused: host is not a host name or IP address with an optional port', plain: () => 'This address could not be used to make the line for adding a machine, so nothing was changed. Open VibMngr by its usual address and try again.' },
-  machine_join_note: { tech: () => 'join code: single use, expires after 10 minutes', plain: () => 'Run this on the computer you want to add. It works once, for 10 minutes.' },
+  machine_join_note: { tech: () => `join code: single use, expires after ${JOIN_CODE_MINUTES} minutes`, plain: () => `Run this on the computer you want to add. It works once, for ${JOIN_CODE_MINUTES} minutes.` },
+  machine_join_run_out: { tech: () => `join code shown on Add a machine has passed its ${JOIN_CODE_MINUTES}-minute life; a new one must be requested`, plain: () => 'This code has run out. Press Add a machine for a fresh one.' },
+  machine_join_lifetime: { tech: () => `join code: single use, valid for ${JOIN_CODE_MINUTES} minutes; request a new one with Add a machine`, plain: () => `The code works once and for ${JOIN_CODE_MINUTES} minutes. Press Add a machine again for a fresh one.` },
   // The repository reader's answer was refused (KL-039). One fixed sentence each; nothing the model wrote is ever put in. No params.
   read_unreadable: { tech: () => 'setup read refused: the answer is not an object with exactly the schema keys', plain: () => 'The reading of the project could not be understood, so nothing was filled in.' },
   read_text: { tech: () => 'setup read refused: tools, how_to_test, release or activity is not a string of 1 to 200 characters on one line', plain: () => 'The reading of the project had a description that was missing, too long or not on one line, so nothing was filled in.' },
@@ -593,7 +596,7 @@ const T = {
   // The runner's join route and its token and events refusals.
   runner_join_needs_https: { tech: () => 'join refused: plain http from outside the home network would send the machine token in the clear', plain: () => 'A machine can only join over HTTPS when it is not on your home network. Use the https:// address of VibMngr.' },
   runner_join_too_many: { tech: (p) => `join refused: this address is locked out after too many wrong join codes${count(p.minutes) === undefined ? '' : `; retry in ${Math.ceil(count(p.minutes)!)} min`} (429)`, plain: (p) => `Too many wrong join codes came from this address. Try again in ${count(p.minutes) === undefined ? 'a few minutes' : `${Math.ceil(count(p.minutes)!)} minute(s)`}.` },
-  runner_join_wrong_code: { tech: () => 'join refused: the join code is unknown, already spent, or older than 10 minutes (401); the failure counts toward the lockout', plain: () => 'This join code is not valid. It may have been used already, or it is older than 10 minutes. Make a new one with "Add a machine".' },
+  runner_join_wrong_code: { tech: () => `join refused: the join code is unknown, already spent, or older than ${JOIN_CODE_MINUTES} minutes (401); the failure counts toward the lockout`, plain: () => `This join code is not valid. It may have been used already, or it is older than ${JOIN_CODE_MINUTES} minutes. Make a new one with "Add a machine".` },
   runner_token_no_machine: { tech: () => 'runner request refused: the bearer token is not bound to a machine (403)', plain: () => 'This token does not belong to a machine.' },
   runner_events_bad_list: { tech: () => 'events refused: "events" was not an array or held more than 500 entries (400)', plain: () => 'Send "events" as a list of at most 500.' },
   runner_join_bad_body: { tech: (p) => `join refused: the request body could not be read (400): ${text(p.problem, 'no detail')}`, plain: () => 'The request to add this machine could not be read. Nothing was changed.' },

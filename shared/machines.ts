@@ -1,6 +1,10 @@
 // What GET /api/machines and POST /api/machines/join-code answer. Pure types. Never a token, a hash or a stored code.
 import type { Words } from './api.ts';
 
+/** A join code works once, for this long. The one place the ten minutes is written. */
+export const JOIN_CODE_MS = 10 * 60_000;
+export const JOIN_CODE_MINUTES = JOIN_CODE_MS / 60_000;
+
 export type MachineState = 'ready' | 'running' | 'asleep' | 'offline';
 
 export interface MachineEntry {

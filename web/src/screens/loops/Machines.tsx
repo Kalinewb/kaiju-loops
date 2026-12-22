@@ -7,6 +7,7 @@ import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Words } from '../../components/Words.tsx';
 import { req } from '../../lib/api.ts';
+import { words } from '../../../../shared/words.ts';
 import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 
@@ -67,8 +68,8 @@ export function Machines() {
             {!runOut && <Button onClick={() => void copy(join.command)}>Copy</Button>}
           </div>
           {runOut
-            ? <p role="status" className="text-mut">This code has run out. Press Add a machine for a fresh one.</p>
-            : <p className="text-mut">The code works once and for 10 minutes. Press Add a machine again for a fresh one.</p>}
+            ? <p role="status" className="text-mut">{words('machine_join_run_out').plain}</p>
+            : <p className="text-mut">{words('machine_join_lifetime').plain}</p>}
         </div>
       )}
     </section>
