@@ -4,11 +4,12 @@
 // made-up idea arrives, as one the owner shaped would, and the usage meters rise a little.
 //
 // addLiveSample writes the setup once; startLiveSample is what the server process runs: it starts and stops the sample
-// runner and its timer as the data says, so a restart picks up where it was. stopLiveSample is for removal.
+// runner and its timer as the data says, so a restart picks up where it was. It also looks every few seconds whether
+// another program (the sample command) filled or removed the data. stopLiveSample is for removal.
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, platform, totalmem } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { RUNNER_VERSION } from '../../runner/index.ts';
 import { makeScratchRepo, sampleIdeas, startSampleRunner } from '../../runner/sample-runner.ts';
@@ -25,6 +26,10 @@ import { WAITING_PM } from './waiting.ts';
 
 /** How often a made-up idea arrives. */
 export const IDEA_EVERY_MS = 3 * 60_000;
+/** How often the server looks whether another program filled or removed the sample data. */
+const WATCH_EVERY_MS = 5000;
+/** What a fill or a removal changes on the open screens. */
+export const SAMPLE_TOPICS: StreamMessage['topic'][] = ['tasks', 'loops', 'plan', 'questions', 'events', 'machines'];
 /** How many made-up ideas there are (sampleIdeas). After the last, no more arrive. */
 export const IDEA_COUNT = 12;
 const IDEA_ID = 'sample-live-idea-';
@@ -50,10 +55,19 @@ type LiveMarker = SampleMarker & { liveMachine?: string; liveFolder?: string };
 interface Setup { projectId: string; folder: string }
 
 const readMarker = (db: DatabaseSync): LiveMarker | null => readSampleMarker(db);
+/** The marker as it is stored, to tell whether it changed. Null without sample data. */
+const markerText = (db: DatabaseSync): string | null =>
+  (db.prepare("SELECT value FROM settings WHERE key='sample_data'").get() as { value: string } | undefined)?.value ?? null;
 const tokenFile = (folder: string) => join(folder, 'home', 'token');
 
 function report(e: unknown): void {
   console.warn(`The live sample stopped working, so the sample projects may stand still.\n${details(e)}`);
+}
+
+/** Deletes the folder of one live setup, and the folder around it once that is empty. */
+function deleteFolder(dataDir: string, name: string): void {
+  rmSync(join(dataDir, LIVE_FOLDER, name), { recursive: true, force: true });
+  try { rmdirSync(join(dataDir, LIVE_FOLDER)); } catch { /* another setup is in it */ }
 }
 
 /** The live setup, when all of it is there: the project, its machine and that machine's key. */
@@ -68,17 +82,22 @@ function liveSetup(db: DatabaseSync, dataDir: string): Setup | null {
 /**
  * Makes the sample project live: its repository becomes a scratch one under the data folder, it moves to a machine of its
  * own that joins with a fresh join code, and its loop runs with the Prototype crew. The other sample projects stay where
- * they are. Returns false, and changes nothing, without sample data or when it is live already.
+ * they are. Returns false, and changes nothing, without sample data or when it is live already, also when another program
+ * made it live, or removed the data, while this call was at it.
  */
 export function addLiveSample(db: DatabaseSync, dataDir: string, now: number): boolean {
-  const marker = readMarker(db);
-  if (!marker || !dataDir || liveSetup(db, dataDir)) return false;
-  if (!db.prepare('SELECT 1 FROM projects WHERE id=?').get(marker.live)) return false;
+  const before = readMarker(db);
+  if (!before || !dataDir || liveSetup(db, dataDir)) return false;
+  if (!db.prepare('SELECT 1 FROM projects WHERE id=?').get(before.live)) return false;
   const name = randomUUID();
   const folder = join(dataDir, LIVE_FOLDER, name);
+  let added: { earlier: string | undefined } | null;
   try {
     const origin = makeScratchRepo(folder);
-    transaction(db, () => {
+    added = transaction(db, () => {
+      // Read again: from here on no other program can change it.
+      const marker = readMarker(db);
+      if (!marker || liveSetup(db, dataDir)) return null;
       const { code } = createJoinCode(db, now);
       spendJoinCode(db, code, now);
       const { machine_id, token } = registerMachine(db, {
@@ -92,14 +111,22 @@ export function addLiveSample(db: DatabaseSync, dataDir: string, now: number): b
           state_reason_code=NULL, state_reason_tech=NULL, state_reason_plain=NULL, state_reason_plain_by=NULL WHERE project_id=?`).run(now, marker.live);
       const live: LiveMarker = { ...marker, machines: [...marker.machines, machine_id], liveMachine: machine_id, liveFolder: name };
       db.prepare("UPDATE settings SET value=? WHERE key='sample_data'").run(JSON.stringify(live));
+      return { earlier: marker.liveFolder };
     });
   } catch (e) {
     rmSync(folder, { recursive: true, force: true });
     throw e;
   }
+  if (!added) {
+    deleteFolder(dataDir, name);
+    return false;
+  }
   // A setup made again (its machine or key was lost) leaves no earlier folder behind.
-  if (marker.liveFolder) rmSync(join(dataDir, LIVE_FOLDER, marker.liveFolder), { recursive: true, force: true });
-  for (const watcher of watchers.get(db) ?? []) void watcher.sync();
+  if (added.earlier) rmSync(join(dataDir, LIVE_FOLDER, added.earlier), { recursive: true, force: true });
+  for (const watcher of watchers.get(db) ?? []) {
+    watcher.seen();
+    void watcher.sync();
+  }
   return true;
 }
 
@@ -126,10 +153,12 @@ function addUsage(db: DatabaseSync, marker: SampleMarker, now: number): void {
 
 /**
  * The next made-up idea, already shaped into a task that waits for the product manager. Nothing when the live loop is not
- * running or all have arrived. The last one says so in the moves feed. Returns the project's key when one was added.
+ * running, when the project was moved off the sample's machine (made-up work must never reach a real AI provider) or when
+ * all have arrived. The last one says so in the moves feed. Returns the project's key when one was added.
  */
-function addIdea(db: DatabaseSync, projectId: string, now: number): string | null {
-  const project = db.prepare("SELECT p.key FROM projects p JOIN loops l ON l.project_id=p.id WHERE p.id=? AND l.state='running'").get(projectId) as { key: string } | undefined;
+function addIdea(db: DatabaseSync, { live: projectId, liveMachine }: LiveMarker, now: number): string | null {
+  const project = db.prepare("SELECT p.key FROM projects p JOIN loops l ON l.project_id=p.id WHERE p.id=? AND p.machine_id=? AND l.state='running'")
+    .get(projectId, liveMachine ?? null) as { key: string } | undefined;
   if (!project) return null;
   const { had } = db.prepare('SELECT count(*) AS had FROM ideas WHERE project_id=? AND instr(id, ?) = 1').get(projectId, IDEA_ID) as { had: number };
   if (had >= IDEA_COUNT) return null;
@@ -166,6 +195,8 @@ export interface LiveSampleOptions {
   now?: () => number;
   /** Runs `run` every `ms` and returns how to end that. Tests pass their own, so that they need not wait. */
   every?: (run: () => void, ms: number) => () => void;
+  /** The same for the short timer that notices what another program did with the sample data. */
+  watch?: (run: () => void, ms: number) => () => void;
   /** For the sample runner: how often it asks for work and how long each made-up piece of work takes. */
   pollMs?: number;
   workMs?: number;
@@ -183,6 +214,8 @@ export interface LiveSample {
 /** One LiveSample as removal and setup see it. */
 interface Watcher {
   sync(): Promise<void>;
+  /** The sample data as it is now was made by this process, which tells the screens itself. */
+  seen(): void;
   /** For removal: ends the timer and the runner now; settles once it has let go of its folder. Null when none was at work. */
   halt(): Promise<unknown> | null;
 }
@@ -216,33 +249,47 @@ export function startLiveSample(o: LiveSampleOptions): LiveSample {
       if (!marker) { void sync(); return; }
       const key = transaction(db, () => {
         addUsage(db, marker, now());
-        return addIdea(db, marker.live, now());
+        return addIdea(db, marker, now());
       });
       publish({ topic: 'events' }); // the moves feed and the meters
       if (key) for (const topic of ['plan', 'tasks'] as const) publish({ topic, project: key });
     } catch (e) { report(e); }
   };
 
+  /** For a runner that has let go: it may have written its folder again after a removal. The current setup's stays. */
+  const clear = (folder: string): void => {
+    const current = readMarker(db)?.liveFolder;
+    if (!current || basename(folder) !== current) deleteFolder(dataDir, basename(folder));
+  };
+
   /** Ends what is at work now. */
   const end = (): void => {
     if (!running) return;
-    const { handle, cancel } = running;
+    const { folder, handle, cancel } = running;
     running = undefined;
     cancel();
-    ending = Promise.all([ending, handle.stop().catch(report)]);
+    ending = Promise.all([ending, handle.stop().then(() => clear(folder)).catch(report)]);
   };
 
   const step = async () => {
     if (closed) return;
     addLiveSample(db, dataDir, now());
     const live = liveSetup(db, dataDir);
-    if (running && running.folder !== live?.folder) end();
+    if (running && running.folder !== live?.folder) {
+      hush(running.handle); // its key went with the setup
+      end();
+    }
     if (running || !live) return;
     starting = true;
     try {
       const handle = await startSampleRunner({ folder: live.folder, server: o.server, name: MACHINE_NAME, pollMs: o.pollMs, workMs: o.workMs });
       // Removed or stopped while it was starting.
-      if (closed || liveSetup(db, dataDir)?.folder !== live.folder) { await handle.stop(); return; }
+      if (closed || liveSetup(db, dataDir)?.folder !== live.folder) {
+        if (!closed) hush(handle);
+        await handle.stop();
+        clear(live.folder);
+        return;
+      }
       // Jobs for any other address are refused, and the data folder may have moved since the setup.
       db.prepare('UPDATE projects SET repo_url=? WHERE id=?').run(handle.origin, live.projectId);
       running = { folder: live.folder, handle, cancel: (o.every ?? everyTimer)(tick, IDEA_EVERY_MS) };
@@ -252,8 +299,26 @@ export function startLiveSample(o: LiveSampleOptions): LiveSample {
   };
   const sync = async (): Promise<void> => { chain = chain.then(step).catch(report); await chain; };
 
+  // What this process last acted on. A change made by another program shows as a difference.
+  let seen = markerText(db);
+  let unreadable = false;
+  const look = () => {
+    let value: string | null;
+    try { value = markerText(db); } catch (e) {
+      if (!unreadable) report(e);
+      unreadable = true;
+      return;
+    }
+    unreadable = false;
+    if (value === seen) return;
+    seen = value;
+    void sync().then(() => { if (!closed) for (const topic of SAMPLE_TOPICS) publish({ topic }); }).catch(report);
+  };
+  const unwatch = (o.watch ?? everyTimer)(look, WATCH_EVERY_MS);
+
   const watcher: Watcher = {
     sync,
+    seen: () => { seen = markerText(db); },
     halt: () => {
       if (!running && !starting) return null;
       if (running) hush(running.handle);
@@ -270,6 +335,7 @@ export function startLiveSample(o: LiveSampleOptions): LiveSample {
     runner: () => running?.handle,
     stop: async () => {
       closed = true;
+      unwatch();
       set.delete(watcher);
       await chain;
       end();
@@ -284,6 +350,7 @@ export function startLiveSample(o: LiveSampleOptions): LiveSample {
  */
 export function stopLiveSample(db: DatabaseSync): { discard(): void; resume(): void } {
   const marker = readMarker(db);
+  const before = markerText(db);
   const location = db.location();
   const dataDir = location ? dirname(location) : null;
   const jobs = marker
@@ -294,12 +361,17 @@ export function stopLiveSample(db: DatabaseSync): { discard(): void; resume(): v
   const discard = () => {
     if (!dataDir) return;
     for (const { id } of jobs) rmSync(join(dataDir, 'logs', id), { recursive: true, force: true });
-    if (!marker?.liveFolder) return;
-    rmSync(join(dataDir, LIVE_FOLDER, marker.liveFolder), { recursive: true, force: true });
-    try { rmdirSync(join(dataDir, LIVE_FOLDER)); } catch { /* a newer setup is in it */ }
+    if (marker?.liveFolder) deleteFolder(dataDir, marker.liveFolder);
   };
   return {
     discard: () => { if (stopping.length) void Promise.all(stopping).then(discard).catch(report); else discard(); },
-    resume: () => { for (const w of watching) void w.sync(); },
+    resume: () => {
+      // Only a removal that happened counts: one that found nothing must not hide what another program did.
+      const changed = markerText(db) !== before;
+      for (const w of watching) {
+        if (changed) w.seen();
+        void w.sync();
+      }
+    },
   };
 }

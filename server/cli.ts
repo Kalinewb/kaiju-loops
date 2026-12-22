@@ -81,8 +81,7 @@ function sample(what: 'fill' | 'remove' | 'status'): number {
       return 1;
     }
     console.log(`${filled.note.plain}\nThe projects: ${sampleNames()}.`);
-    // A server that is already running starts the live sample project only when it starts.
-    console.log('If VibMngr is running, restart it so that the live sample project starts moving.');
+    console.log('If VibMngr is running, it shows them within a few seconds.');
     return 0;
   }
   // Read before the removal, which leaves nothing to count.

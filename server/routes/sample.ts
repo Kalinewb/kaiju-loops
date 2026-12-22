@@ -2,16 +2,13 @@
 // owner (or a full token) may do either. Neither writes an undo line: the way back from a fill is DELETE, and the way
 // back from a removal is POST.
 import type { Context, Hono } from 'hono';
-import type { StreamMessage } from '../../shared/api.ts';
 import { tokenMay } from '../auth.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { SAMPLE_TOPICS } from '../engine/sample-live.ts';
 import { fillSampleData, removeSampleData, sampleCounts, sampleIsPresent } from '../engine/sample.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
-
-/** What a fill or a removal changes on the open screens. */
-const TOPICS: StreamMessage['topic'][] = ['tasks', 'loops', 'plan', 'questions', 'events', 'machines'];
 
 /**
  * Refuses a token that may not call the owner-only routes. server/auth.ts names those by path and these are not among
@@ -22,7 +19,7 @@ function requireOwner(c: Context<Env>): void {
 }
 
 export function sampleRoutes(app: Hono<Env>, ctx: EngineContext) {
-  const changed = () => { for (const topic of TOPICS) ctx.publish({ topic }); };
+  const changed = () => { for (const topic of SAMPLE_TOPICS) ctx.publish({ topic }); };
 
   app.get('/api/sample', (c) => c.json({ present: sampleIsPresent(ctx.db), projects: sampleCounts(ctx.db).projects }));
 

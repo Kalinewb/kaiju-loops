@@ -43,7 +43,7 @@ test('fill, status, a second fill refused, remove, status', (t) => {
   const added = /Sample data was added: 3 projects and (\d+) tasks\./.exec(filled.out);
   assert.ok(added && Number(added[1]) > 0, filled.out);
   assert.ok(filled.out.includes(NAMES), filled.out);
-  assert.ok(filled.out.includes('restart it'), filled.out);
+  assert.ok(filled.out.includes('within a few seconds') && !filled.out.includes('restart'), filled.out);
   assert.equal(present(dir), true);
 
   // No server runs here, so nothing has been added since the fill.
