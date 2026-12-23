@@ -147,6 +147,11 @@ const HOME_SECRETS = [
   '.composer/auth.json', '.config/composer/auth.json', '.m2/settings.xml', '.gradle/gradle.properties',
   '.nuget/NuGet/NuGet.Config', '.terraform.d/credentials.tfrc.json', '.vault-token', '.config/hub', '.config/glab-cli',
   '.config/op', '.password-store', '.local/share/keyrings', '.pgpass', '.my.cnf',
+  '.m2/settings-security.xml', '.terraformrc', '.config/containers/auth.json', '.config/rclone', '.config/doctl', '.config/netlify',
+  '.local/share/com.vercel.cli', '.local/share/opencode/auth.json', '.fly/config.yml', '.railway/config.json',
+  '.cache/huggingface/token', '.cache/huggingface/stored_tokens',
+  // Browsers keep signed-in sessions in these.
+  '.mozilla', '.config/google-chrome', '.config/chromium', '.config/BraveSoftware',
 ];
 
 /**
@@ -160,6 +165,10 @@ const STAND_INS: Record<string, string> = Object.fromEntries(Object.entries({
   '.config/composer/auth.json': 'empty.json',
   '.docker/config.json': 'empty.json',
   '.terraform.d/credentials.tfrc.json': 'empty.json',
+  '.m2/settings-security.xml': 'maven-settings-security.xml',
+  '.config/containers/auth.json': 'empty.json',
+  '.railway/config.json': 'empty.json',
+  '.local/share/opencode/auth.json': 'empty.json',
 }).map(([name, file]) => [name, fileURLToPath(new URL(`./stand-ins/${file}`, import.meta.url))]));
 
 /** Variables that name the folder to use instead of one under the home folder. */

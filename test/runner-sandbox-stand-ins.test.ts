@@ -1,20 +1,15 @@
 // A secret file whose tool refuses an empty one is covered by a valid empty file of its kind (runner/stand-ins/).
 import test from 'node:test';
-import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { Access } from '../runner/adapters/types.ts';
 import { bwrapArgv, createSandboxSpawner, sandboxStatus } from '../runner/sandbox.ts';
-import type { SandboxOptions } from '../runner/sandbox.ts';
+import { PLANTED, argsFor, ended, fakeHome, folder, has, plant, standIn } from './helpers/sandbox-secrets.ts';
 import { setup } from './helpers/server.ts';
 
-const standIn = (file: string): string => fileURLToPath(new URL(`../runner/stand-ins/${file}`, import.meta.url));
 const NAMES: [string, string][] = [
   ['.nuget/NuGet/NuGet.Config', 'NuGet.Config'],
   ['.m2/settings.xml', 'maven-settings.xml'],
@@ -22,56 +17,19 @@ const NAMES: [string, string][] = [
   ['.config/composer/auth.json', 'empty.json'],
   ['.docker/config.json', 'empty.json'],
   ['.terraform.d/credentials.tfrc.json', 'empty.json'],
+  ['.m2/settings-security.xml', 'maven-settings-security.xml'],
+  ['.config/containers/auth.json', 'empty.json'],
+  ['.railway/config.json', 'empty.json'],
+  ['.local/share/opencode/auth.json', 'empty.json'],
 ];
-const PLANTED = 'planted-fake-value';
 
+const FILES = NAMES.map(([name]) => name);
 const access: Access = { mode: 'read', writable: [], tools: [], network: false };
 const scripted = { skip: process.platform === 'win32' && 'the stand-in for bwrap is a script run as a program, and links need rights there' };
 
-async function folder(t: TestContext): Promise<string> {
-  const path = await realpath(await mkdtemp(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'vibmngr-stand-ins-')));
-  t.after(() => rm(path, { recursive: true, force: true }));
-  return path;
-}
-
-async function plant(path: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${PLANTED}\n`);
-}
-
-async function fakeHome(t: TestContext, names = NAMES.map(([name]) => name)): Promise<string> {
-  const home = join(await folder(t), 'home');
-  await mkdir(home);
-  for (const name of names) await plant(join(home, name));
-  return home;
-}
-
-function ended(child: ChildProcess): Promise<{ code: number | null; out: string; err: string }> {
-  let out = '';
-  let err = '';
-  child.stdout?.on('data', (chunk) => { out += chunk; });
-  child.stderr?.on('data', (chunk) => { err += chunk; });
-  return new Promise((resolve, reject) => {
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, out, err }));
-  });
-}
-
-/** The arguments the Spawner passes to a program standing in for bwrap. */
-async function argsFor(t: TestContext, options: SandboxOptions): Promise<string[]> {
-  const bwrap = join(await folder(t), 'fake-bwrap');
-  await writeFile(bwrap, `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)));\n`);
-  await chmod(bwrap, 0o755);
-  const spawner = createSandboxSpawner(access, { uid: 1234, platform: 'linux', available: () => true, bwrap, ...options });
-  const args = JSON.parse((await ended(spawner('tool', [], { cwd: '/', stdio: 'pipe' }))).out) as string[];
-  return args.slice(0, args.indexOf('--'));
-}
-
-const has = (args: string[], words: string[]): boolean => args.some((_, i) => words.every((word, j) => args[i + j] === word));
-
 test('each file whose tool refuses an empty one is covered by its stand-in, read-only', scripted, async (t) => {
-  const home = await fakeHome(t);
-  const args = await argsFor(t, { home });
+  const home = await fakeHome(t, [], FILES);
+  const args = await argsFor(t, access, { home });
   for (const [name, file] of NAMES) {
     const path = join(home, name);
     assert.ok(has(args, ['--ro-bind', standIn(file), path]), name);
@@ -81,25 +39,25 @@ test('each file whose tool refuses an empty one is covered by its stand-in, read
 });
 
 test('a linked file is covered at the place it leads to', scripted, async (t) => {
-  const home = await fakeHome(t, []);
+  const home = await fakeHome(t, [], []);
   const real = join(await folder(t), 'vault', 'docker.json');
   await plant(real);
   await mkdir(join(home, '.docker'));
   await symlink(real, join(home, '.docker/config.json'));
-  const args = await argsFor(t, { home });
+  const args = await argsFor(t, access, { home });
   assert.ok(has(args, ['--ro-bind', standIn('empty.json'), real]));
   assert.ok(!args.includes(join(home, '.docker/config.json')));
 });
 
 test('a name that does not exist adds no argument', scripted, async (t) => {
-  const args = await argsFor(t, { home: await fakeHome(t, []), hidden: [] });
+  const args = await argsFor(t, access, { home: await fakeHome(t, [], []), hidden: [] });
   assert.ok(!args.some((word) => NAMES.some(([name, file]) => word.endsWith(name) || word === standIn(file))));
 });
 
 test('one of the names that is a folder is emptied', scripted, async (t) => {
-  const home = await fakeHome(t, []);
+  const home = await fakeHome(t, [], []);
   await plant(join(home, '.m2/settings.xml', 'key'));
-  const args = await argsFor(t, { home });
+  const args = await argsFor(t, access, { home });
   assert.ok(has(args, ['--tmpfs', join(home, '.m2/settings.xml')]));
   assert.ok(!args.includes(standIn('maven-settings.xml')));
 });
@@ -145,7 +103,7 @@ test('the stand-ins are valid empty files, and NuGet keeps its one public source
   assert.doesNotMatch(nuget, /password|apikey|credential|token|username/i);
 });
 
-test('the runner package holds all three stand-ins', async (t) => {
+test('the runner package holds every stand-in', async (t) => {
   const s = setup(); t.after(s.close);
   const res = await s.raw('/runner-package.tgz');
   assert.equal(res.status, 200);
@@ -156,9 +114,9 @@ test('the runner package holds all three stand-ins', async (t) => {
 });
 
 test('a file the run was given by name is not covered', scripted, async (t) => {
-  const home = await fakeHome(t);
+  const home = await fakeHome(t, [], FILES);
   const given = join(home, '.docker/config.json');
-  const args = await argsFor(t, { home, extraReadonly: [given] });
+  const args = await argsFor(t, access, { home, extraReadonly: [given] });
   assert.ok(has(args, ['--ro-bind', given, given]));
   assert.ok(!has(args, ['--ro-bind', standIn('empty.json'), given]));
   assert.ok(has(args, ['--ro-bind', standIn('empty.json'), join(home, '.composer/auth.json')]));
@@ -167,7 +125,7 @@ test('a file the run was given by name is not covered', scripted, async (t) => {
 const here = sandboxStatus();
 
 test('inside a real sandbox each file reads as its stand-in', { skip: !here.sandboxed && `bwrap cannot start a sandbox here: ${here.tech}` }, async (t) => {
-  const home = await fakeHome(t);
+  const home = await fakeHome(t, [], FILES);
   // The made-up home is under /tmp, which the sandbox replaces, so the folder holding it is given.
   const spawner = createSandboxSpawner(access, { home, extraReadonly: [dirname(home)] });
   const script = `console.log(JSON.stringify(process.argv.slice(1).map((path) => require('node:fs').readFileSync(path, 'utf8'))));`;

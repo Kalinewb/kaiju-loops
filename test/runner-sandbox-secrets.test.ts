@@ -1,92 +1,48 @@
 import test from 'node:test';
-import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ChildProcess } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, symlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { Access } from '../runner/adapters/types.ts';
 import { SandboxError, bwrapArgv, createSandboxSpawner, sandboxStatus } from '../runner/sandbox.ts';
 import type { SandboxOptions } from '../runner/sandbox.ts';
+import { PLANTED, argsFor, ended, fakeHome, folder, has, plant, standIn } from './helpers/sandbox-secrets.ts';
 
 const FOLDERS = [
   '.ssh', '.aws', '.gnupg', '.azure', '.config/gcloud', '.config/gh', '.kube', '.claude', '.codex', '.gemini',
   '.config/pip', '.config/glab-cli', '.config/op', '.password-store', '.local/share/keyrings',
+  '.config/rclone', '.config/doctl', '.config/netlify', '.local/share/com.vercel.cli', '.mozilla', '.config/google-chrome',
+  '.config/chromium', '.config/BraveSoftware',
 ];
 const FILES = [
   '.netrc', '.git-credentials', '.config/git/credentials', '.npmrc', '.docker/config.json', '.claude.json',
   '.cargo/credentials', '.cargo/credentials.toml', '.pypirc', '.yarnrc', '.yarnrc.yml', '.gem/credentials',
   '.composer/auth.json', '.config/composer/auth.json', '.m2/settings.xml', '.gradle/gradle.properties',
   '.nuget/NuGet/NuGet.Config', '.terraform.d/credentials.tfrc.json', '.vault-token', '.config/hub', '.pgpass', '.my.cnf',
+  '.local/share/gem/credentials', '.m2/settings-security.xml', '.terraformrc', '.config/containers/auth.json', '.fly/config.yml',
+  '.railway/config.json', '.cache/huggingface/token', '.cache/huggingface/stored_tokens', '.local/share/opencode/auth.json',
 ];
-const PLANTED = 'planted-fake-value';
 /** The files covered by a valid empty file of their kind, not by /dev/null. */
-const standIn = (file: string): string => fileURLToPath(new URL(`../runner/stand-ins/${file}`, import.meta.url));
 const STAND_INS: Record<string, string> = {
   '.nuget/NuGet/NuGet.Config': standIn('NuGet.Config'), '.m2/settings.xml': standIn('maven-settings.xml'),
   '.composer/auth.json': standIn('empty.json'), '.config/composer/auth.json': standIn('empty.json'),
   '.docker/config.json': standIn('empty.json'), '.terraform.d/credentials.tfrc.json': standIn('empty.json'),
+  '.m2/settings-security.xml': standIn('maven-settings-security.xml'), '.config/containers/auth.json': standIn('empty.json'),
+  '.railway/config.json': standIn('empty.json'), '.local/share/opencode/auth.json': standIn('empty.json'),
 };
 
 const access = (over: Partial<Access> = {}): Access => ({ mode: 'read', writable: [], tools: [], network: false, ...over });
 const scripted = { skip: process.platform === 'win32' && 'the stand-in is a script run as a program, and links need rights there' };
 
-/** A folder of its own under the temporary folder, with no links in its path. */
-async function folder(t: TestContext): Promise<string> {
-  // /tmp where there is one: it is what the sandbox makes private, and short enough for a socket's path.
-  const path = await realpath(await mkdtemp(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'vibmngr-secrets-')));
-  t.after(() => rm(path, { recursive: true, force: true }));
-  return path;
-}
-
-async function plant(path: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${PLANTED}\n`);
-}
-
-/** A fake home holding the named folders (each with a planted key) and files. */
-async function fakeHome(t: TestContext, folders = FOLDERS, files = FILES): Promise<string> {
-  const home = join(await folder(t), 'home');
-  await mkdir(home);
-  for (const name of folders) await plant(join(home, name, 'key'));
-  for (const name of files) await plant(join(home, name));
-  return home;
-}
-
-interface Ended { code: number | null; out: string; err: string }
-function ended(child: ChildProcess): Promise<Ended> {
-  let out = '';
-  let err = '';
-  child.stdout?.on('data', (chunk) => { out += chunk; });
-  child.stderr?.on('data', (chunk) => { err += chunk; });
-  return new Promise((resolve, reject) => {
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, out, err }));
-  });
-}
-
-/** The arguments the Spawner really passes, taken from a stand-in for bwrap, so no sandbox is needed. */
-async function argsFor(t: TestContext, given: Access, options: SandboxOptions): Promise<string[]> {
-  const bwrap = join(await folder(t), 'stand-in');
-  await writeFile(bwrap, `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)));\n`);
-  await chmod(bwrap, 0o755);
-  const spawner = createSandboxSpawner(given, { uid: 1234, platform: 'linux', available: () => true, bwrap, ...options });
-  const args = JSON.parse((await ended(spawner('tool', [], { cwd: '/', stdio: 'pipe' }))).out) as string[];
-  return args.slice(0, args.indexOf('--'));
-}
-
 /** Where in the arguments this run of words starts, or -1. */
 const position = (args: string[], words: string[]): number => args.findIndex((_, i) => words.every((word, j) => args[i + j] === word));
 const emptied = (path: string): string[] => ['--tmpfs', path];
 const blanked = (path: string): string[] => ['--ro-bind', '/dev/null', path];
-const has = (args: string[], words: string[]): boolean => position(args, words) >= 0;
 const mentions = (args: string[], path: string): boolean => args.includes(path);
 
 test('every secret folder is emptied and every secret file is blanked', scripted, async (t) => {
-  const home = await fakeHome(t);
+  const home = await fakeHome(t, FOLDERS, FILES);
   const args = await argsFor(t, access(), { home });
   for (const name of FOLDERS) assert.ok(has(args, emptied(join(home, name))), name);
   for (const name of FILES) {
@@ -115,7 +71,7 @@ test('the arguments are decided from the facts given, without looking at the dis
 });
 
 test('a sign-in folder or file the run was given is not hidden, and the other secrets still are', scripted, async (t) => {
-  const home = await fakeHome(t);
+  const home = await fakeHome(t, FOLDERS, FILES);
   const login = join(home, '.claude');
   const file = join(home, '.claude.json');
   const args = await argsFor(t, access(), { home, extraWritable: [login], extraReadonly: [file] });
@@ -128,7 +84,7 @@ test('a sign-in folder or file the run was given is not hidden, and the other se
 });
 
 test('a secret inside a folder the run was given is hidden after that folder is bound', scripted, async (t) => {
-  const home = await fakeHome(t);
+  const home = await fakeHome(t, FOLDERS, FILES);
   const config = join(home, '.config');
   for (const [given, options, flag] of [
     [access(), { extraWritable: [config] }, '--bind'],
@@ -145,7 +101,7 @@ test('a secret inside a folder the run was given is hidden after that folder is 
 });
 
 test('a folder given from inside a hidden one is put back after the hide', scripted, async (t) => {
-  const home = await fakeHome(t);
+  const home = await fakeHome(t, FOLDERS, FILES);
   const inner = join(home, '.claude', 'projects');
   await mkdir(inner);
   const args = await argsFor(t, access(), { home, extraWritable: [inner] });
@@ -155,7 +111,7 @@ test('a folder given from inside a hidden one is put back after the hide', scrip
 });
 
 test('a folder that is only the run\'s own writable folder does not uncover a secret of the same name', scripted, async (t) => {
-  const home = await fakeHome(t);
+  const home = await fakeHome(t, FOLDERS, FILES);
   const ssh = join(home, '.ssh');
   const args = await argsFor(t, access({ mode: 'write', writable: [ssh] }), { home });
   assert.ok(position(args, emptied(ssh)) > position(args, ['--bind', ssh, ssh]));
@@ -238,7 +194,7 @@ const here = sandboxStatus();
 const real = { skip: !here.sandboxed && `bwrap cannot start a sandbox here: ${here.tech}` };
 
 test('inside the sandbox a planted key cannot be read and a hidden socket does not answer', real, async (t) => {
-  const home = await fakeHome(t);
+  const home = await fakeHome(t, FOLDERS, FILES);
   const base = dirname(home);
   const open = join(home, 'notes');
   await plant(open);
