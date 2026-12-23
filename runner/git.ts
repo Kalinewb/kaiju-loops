@@ -23,11 +23,14 @@ export class GitError extends Error {
 /** A name that is safe as a folder: the runner does not trust what the server sends for paths. */
 export const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '_') || '_';
 
-/** Runs git and returns its output; a non-zero exit throws a GitError with git's own words. */
-export async function git(cwd: string | undefined, args: string[], o: { env?: Record<string, string>; timeoutMs?: number; allowFail?: boolean; maxBytes?: number } = {}): Promise<{ out: string; code: number | null; err: string }> {
+/**
+ * Runs git and returns its output; a non-zero exit throws a GitError with git's own words. `out` has no white space at its
+ * ends; `raw` is the output as it came, for a list whose names must stay as they are.
+ */
+export async function git(cwd: string | undefined, args: string[], o: { env?: Record<string, string>; timeoutMs?: number; allowFail?: boolean; maxBytes?: number } = {}): Promise<{ out: string; raw: string; code: number | null; err: string }> {
   const r = await exec('git', args, { cwd, env: gitEnv(o.env), timeoutMs: o.timeoutMs ?? 5 * 60_000, maxBytes: o.maxBytes });
   if (!o.allowFail && r.code !== 0) throw new GitError(`git ${args[0]} failed: ${(r.error ?? r.stderr.trim()) || `exit ${r.code}`}`, args, r.stderr);
-  return { out: r.stdout.trim(), code: r.code, err: r.stderr };
+  return { out: r.stdout.trim(), raw: r.stdout, code: r.code, err: r.stderr };
 }
 
 export interface ProjectRef { id: string; key: string; repo_url: string | null; main_branch: string }
@@ -185,13 +188,23 @@ function leftOut(dir: string, path: string): boolean {
 }
 
 /**
- * The submodule folders in an index, from `ls-files -s -z`. `git add` runs git inside each of them, and that git obeys the
- * config found there, which can name a program. So this throws when it may miss one: a list that was cut short, or a name
- * that cannot be handed back to git as it is (not valid text).
+ * The entries of a `git ls-files -z` list, with their names as they are. Throws when the list was cut short: what is
+ * missing then could be the very entry that has to be left out. Only the untrimmed output tells: of
+ * a long one the last `maxBytes` characters are kept, and those can begin with white space that is part of a name.
  */
-function submodulesIn(list: string): string[] {
-  if (list.length >= MANY_BYTES) throw new Error('there are too many files to list');
-  const paths = list.split('\0').filter((entry) => entry.startsWith('160000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1));
+async function listed(dir: string, args: string[], maxBytes: number): Promise<string[]> {
+  const { raw } = await git(dir, [...QUIET, 'ls-files', '-z', ...args], { maxBytes });
+  if (raw.length >= maxBytes) throw new Error('there are too many files to list');
+  return raw.split('\0').filter(Boolean);
+}
+
+/**
+ * The submodule folders among the entries of an index (`ls-files -s`). `git add` runs git inside each of them, and that git
+ * obeys the config found there, which can name a program. So this throws when a name cannot be handed back to git as it is
+ * (not valid text).
+ */
+function submodulesIn(entries: string[]): string[] {
+  const paths = entries.filter((entry) => entry.startsWith('160000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1));
   if (paths.some((path) => path.includes('\uFFFD'))) throw new Error('the name of a submodule folder is not valid text');
   return paths;
 }
@@ -199,17 +212,18 @@ function submodulesIn(list: string): string[] {
 /**
  * Commits what an attempt's worktree holds that no commit does, as 'Unfinished work on <task>', and leaves the attempt's
  * branch on it. Files that .gitignore names stay out, and so does what changed in a submodule. No hook runs and nothing is
- * signed. Only for when nothing else uses the worktree.
+ * signed. Only for when nothing else uses the worktree. Throws, before anything is added, when a list of its files has
+ * `listBytes` characters or more.
  */
-async function commitUnfinished(dir: string, branch: string, taskId: string): Promise<void> {
+export async function commitUnfinished(dir: string, branch: string, taskId: string, listBytes = MANY_BYTES): Promise<void> {
   if (!existsSync(join(dir, '.git'))) return;
   await removeKilledLocks(dir, branch);
   const run = (args: string[], o: { allowFail?: boolean } = {}) => git(dir, [...QUIET, ...args], { ...o, maxBytes: MANY_BYTES });
   const head = (await run(['rev-parse', 'HEAD'])).out;
   // The engineer may write the index, and a mark in it could hide a changed file.
   await run(['read-tree', 'HEAD']);
-  const submodules = submodulesIn((await run(['ls-files', '-s', '-z'])).out);
-  const added = (await run(['ls-files', '-z', '--others', '--exclude-standard'])).out.split('\0').filter(Boolean);
+  const submodules = submodulesIn(await listed(dir, ['-s'], listBytes));
+  const added = await listed(dir, ['--others', '--exclude-standard'], listBytes);
   await run(['add', '-A', '--', '.', ...[...submodules, ...added.filter((path) => leftOut(dir, path))].map((path) => `:(exclude,literal)${path}`)]);
   const tree = (await run(['write-tree'])).out;
   const ref = `refs/heads/${branch}`;

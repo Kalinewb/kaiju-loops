@@ -14,7 +14,7 @@ import type { RunnerConfig } from '../runner/index.ts';
 import { registryOf } from '../runner/adapters/index.ts';
 import { fakeAdapter } from '../runner/adapters/fake.ts';
 import type { RoleResult, RoleRun, RunState } from '../runner/adapters/types.ts';
-import { pruneAttemptRefs } from '../runner/git.ts';
+import { commitUnfinished, git, pruneAttemptRefs } from '../runner/git.ts';
 import { words } from '../shared/words.ts';
 import type { BuildPayload } from '../shared/runner-api.ts';
 import { makeRemote, pushCommit, sh, tempDir } from './helpers/git.ts';
@@ -285,7 +285,7 @@ test('what a killed sandbox leaves behind and a repository inside the folder sta
  * Makes a repository in the folder `sub` whose own config names a program for reading its files, and changes a file in it.
  * git starts the program when it looks into the folder. An fsmonitor program would prove nothing: the runner turns that off.
  */
-function plantProgram(w: World, dir: string): { sub: string; fired: string; arm(): void } {
+function plantProgram(w: { home: string }, dir: string): { sub: string; fired: string; arm(): void } {
   const fired = join(w.home, 'fired'), program = join(w.home, 'left-behind'), sub = join(dir, 'sub');
   writeFileSync(program, `#!/bin/sh\ntouch '${fired}'\ncat\n`); chmodSync(program, 0o755);
   put(sub, 'file.txt', 'before\n'); put(sub, '.gitattributes', '* filter=planted\n');
@@ -349,6 +349,53 @@ test('nor when a file of the project was replaced by a folder with a repository 
   assert.equal(existsSync(fired), false, 'nothing was started');
   assert.equal(sh(w.repo, 'show', `${w.kept()[0]}:mine.txt`), 'not committed');
 });
+
+test('a repository in a folder whose name begins with a space stays out too: names are used as they are', async (t) => {
+  const w = await world(t);
+  await w.build((dir) => {
+    put(dir, ' looked-at/file.txt', 'a clone made to read\n'); sh(join(dir, ' looked-at'), 'init', '-q'); commit(join(dir, ' looked-at'), 'inside');
+    put(dir, 'mine.txt', 'not committed\n');
+    return 'limit';
+  });
+  assert.deepEqual(sh(w.repo, 'diff', '--name-only', 'refs/remotes/origin/main', w.kept()[0]).split('\n'), ['mine.txt']);
+});
+
+/** A path that is mostly spaces and comes after every other name in a list. */
+const SPACES = `z/${`${' '.repeat(200)}/`.repeat(5)}file.txt`;
+
+for (const { name, tracked, args } of [
+  { name: 'the files git knows', tracked: true, args: ['-s'] },
+  { name: 'the new files', tracked: false, args: ['--others', '--exclude-standard'] },
+]) {
+  test(`when the list of ${name} is cut in the middle of white space, nothing is added and no program is started`, async (t) => {
+    const home = tempDir('vibmngr-cut-list-'), dir = join(home, 'files');
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    put(dir, 'README.md', 'hello\n');
+    sh(dir, 'init', '-q', '-b', 'work'); commit(dir, 'Start');
+    const trap = plantProgram({ home }, dir);
+    if (tracked) { put(dir, SPACES, 'far down\n'); commit(dir, 'A folder with a repository in it'); } else put(dir, SPACES, 'far down\n');
+    trap.arm();
+    put(dir, 'mine.txt', 'not committed\n');
+    rmSync(trap.fired, { force: true });
+
+    // The limit that keeps the list from the middle of the spaces on, so that the folder with the program is not in it.
+    const list = (...which: string[]) => git(dir, ['ls-files', '-z', ...which]).then((r) => r.raw);
+    const whole = await list(...args), limit = whole.length - whole.indexOf(' '.repeat(200)) - 100;
+    const left = whole.slice(-limit);
+    assert.ok(left.trim().length < limit && !left.includes('sub'), 'the cut falls on white space, after the folder');
+    assert.ok((await list(...(tracked ? ['--others', '--exclude-standard'] : ['-s']))).length < limit, 'the other list is whole');
+
+    const tip = sh(dir, 'rev-parse', 'work'), tree = sh(dir, 'rev-parse', 'work^{tree}');
+    await assert.rejects(commitUnfinished(dir, 'work', 'N-1', limit), /there are too many files to list/);
+    assert.equal(sh(dir, 'write-tree'), tree, 'nothing was added');
+    assert.equal(sh(dir, 'rev-parse', 'work'), tip, 'nothing was committed');
+    assert.equal(existsSync(trap.fired), false, 'nothing was started');
+
+    await commitUnfinished(dir, 'work', 'N-1', whole.length + 1);
+    assert.equal(sh(dir, 'show', 'work:mine.txt'), 'not committed', 'a whole list is not refused');
+    assert.equal(existsSync(trap.fired), false, 'nor is anything started then');
+  });
+}
 
 test('when the unfinished work cannot be committed, the log says so and the result of the run stays what it was', async (t) => {
   if (process.getuid?.() === 0) return t.skip('root can read every file');

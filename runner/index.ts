@@ -211,9 +211,11 @@ export class Runner {
     if (!kept.length) return;
     const { discard = [] } = await this.client.worktrees(kept);
     for (const d of discard) {
+      const which = `${d.project.key}/${attemptName(d.task_id, d.n)}`;
+      // Each heartbeat tries a stuck one again, and what went wrong is said the first time only.
+      const log = (text: string) => { if (!this.stuck.has(which)) console.error(text.trim()); };
       // Each on its own: one that cannot be removed must not keep the others on the disk.
-      try { await discardAttempt(this.home, { id: '', repo_url: null, ...d.project }, d.task_id, d.n, this.now(), (t) => console.error(t.trim())); } catch (e) {
-        const which = `${d.project.key}/${attemptName(d.task_id, d.n)}`;
+      try { await discardAttempt(this.home, { id: '', repo_url: null, ...d.project }, d.task_id, d.n, this.now(), log); } catch (e) {
         if (this.stuck.has(which)) continue;
         this.stuck.add(which);
         console.error(`could not remove the worktree of task ${d.task_id}, attempt ${d.n} (project ${d.project.key}): ${(e as Error).message}`);
