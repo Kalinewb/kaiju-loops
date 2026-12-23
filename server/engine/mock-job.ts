@@ -20,7 +20,7 @@ import { NOT_SET_ASIDE, backMark, currentLooksJob, goBack, jobBefore, projectLoo
 import type { Before, WentBack } from './looks-job.ts';
 import { modelFor } from './payload.ts';
 import { MOCK_SCHEMA, mockPrompt, readMock } from './roles/mock.ts';
-import { setupCost } from './setup-cost.ts';
+import { setupSpend } from './setup-cost.ts';
 import { setupOutcome } from './setup-outcome.ts';
 import type { SetupCodes } from './setup-outcome.ts';
 import { START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
@@ -149,15 +149,15 @@ export const goBackToMock = (db: DatabaseSync, projectId: string): WentBack =>
 
 /** Where the mock of a project stands, and what every mock has cost. */
 export function projectMock(db: DatabaseSync, projectId: string): MockState {
-  const usd = setupCost(db, projectId, MOCK_JOBS);
+  const spent = setupSpend(db, projectId, MOCK_JOBS);
   const project = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(projectId) as { setup_state: string } | undefined;
   const settingUp = project?.setup_state === 'setting_up';
   const can_make = settingUp && !!chosenLook(db, projectId);
   const job = currentMockJob(db, projectId);
-  if (!job) return { can_make, ...at('none'), cost_usd: usd };
+  if (!job) return { can_make, ...at('none'), ...spent };
   const wait = job.state === 'queued' ? { wait: queuedWait(db, job, MOCK_WAITS) } : {};
   const outcome = outcomeOf(job, titleOf(db, projectId));
-  return { can_make, ...outcome, ...wait, ...backMark(outcome.state, settingUp, () => mockBefore(db, projectId)), cost_usd: usd };
+  return { can_make, ...outcome, ...wait, ...backMark(outcome.state, settingUp, () => mockBefore(db, projectId)), ...spent };
 }
 
 /**

@@ -282,7 +282,7 @@ export function Promises({ draftId }: { draftId: string }) {
             );
           })}
           {!list!.outdated && writeButton('Write them again')}
-          <p>{costLine(list!.cost_usd)}</p>
+          <p>{costLine(list!.cost_usd, list!.cost_partial)}</p>
         </div>
       )}
       {!placed && refusal}

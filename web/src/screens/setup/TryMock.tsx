@@ -205,14 +205,14 @@ export function TryMock({ draftId }: { draftId: string }) {
           </div>
         </div>
       )}
-      {offered === 'failed' && mock!.cost_usd > 0 && <p>{costLine(mock!.cost_usd)}</p>}
+      {offered === 'failed' && mock!.cost_usd > 0 && <p>{costLine(mock!.cost_usd, mock!.cost_partial)}</p>}
       {offered === 'done' && shown && (
         <div className="space-y-2">
           <LockedFrame title="Mock of your idea" css={shown.css} html={opened?.of === shown.html ? openedAt(shown.html, opened.screen) : shown.html}
             className="h-[640px] w-full" />
           <p className="text-sm text-mut">Click through it. Nothing here is real yet.</p>
           <Button onClick={make}>Make it again</Button>
-          <p>{costLine(mock!.cost_usd)}</p>
+          <p>{costLine(mock!.cost_usd, mock!.cost_partial)}</p>
         </div>
       )}
       {!inRow && refusal}

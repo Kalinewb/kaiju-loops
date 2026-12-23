@@ -32,6 +32,8 @@ interface Talk {
   /** Why the round has not been picked up yet; only while 'waiting'. */
   wait?: { code: string; tech: string; plain: string };
   cost_usd: number;
+  /** Present only when some of that work reported no price, so `cost_usd` leaves it out. */
+  cost_partial?: true;
 }
 /** What POST /api/projects/:id/start-talk/use answers (server/routes/project-start.ts). */
 interface Used { changeId: string | null; note: { tech: string; plain: string } }
@@ -241,7 +243,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
                 <p>If one is wrong, change your idea above and ask again.</p>
             </>
           )}
-          <p>{costLine(talk.cost_usd)}</p>
+          <p>{costLine(talk.cost_usd, talk.cost_partial)}</p>
           {draftId && <UseSummary key={draftId} draftId={draftId} advanced={advanced} onRefused={(why) => setNotUsed(why === null ? null : { why })} />}
         </div>
       )}

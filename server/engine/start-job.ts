@@ -19,7 +19,7 @@ import { listedModel } from './payload.ts';
 import { MAX_ANSWER, MAX_IDEA, MAX_ROUNDS, START_SCHEMA, asksAssumptions, readStartAnswer, startPrompt } from './roles/start.ts';
 import type { StartRefusedLine, StartSummary } from './roles/start.ts';
 import { sampleMachines } from './sample-projects.ts';
-import { setupCost } from './setup-cost.ts';
+import { setupSpend } from './setup-cost.ts';
 import { setupOutcome } from './setup-outcome.ts';
 import type { SetupCodes } from './setup-outcome.ts';
 
@@ -50,6 +50,8 @@ export interface StartTalk {
   wait?: { code: WordCode; tech: string; plain: string };
   /** What every round for this project has cost together. */
   cost_usd: number;
+  /** Present only when some of that work reported no price, so `cost_usd` leaves it out. */
+  cost_partial?: true;
 }
 
 /** A job was queued, or none was because this is missing. */
@@ -219,7 +221,7 @@ export function startTalk(db: DatabaseSync, projectId: string): StartTalk {
   const job = newestJob(db, projectId);
   if (!job) return { state: 'none', idea: '', answered: [], questions: [], summary: null, failure: null, cost_usd: 0 };
   const { talk } = JSON.parse(job.payload) as Stored;
-  const usd = setupCost(db, projectId, START_JOBS);
+  const spent = setupSpend(db, projectId, START_JOBS);
   const wait = job.state === 'queued' ? { wait: queuedWait(db, job, START_WAITS) } : {};
-  return { ...outcomeOf(job), ...wait, idea: talk.idea, answered: talk.answered, cost_usd: usd };
+  return { ...outcomeOf(job), ...wait, idea: talk.idea, answered: talk.answered, ...spent };
 }

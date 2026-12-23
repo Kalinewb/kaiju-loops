@@ -8,3 +8,13 @@ export function setupCost(db: DatabaseSync, projectId: string, jobs: string): nu
     .get(projectId) as { usd: number };
   return usd;
 }
+
+/**
+ * The same sum as a step's answer gives it. `cost_partial` is there only when a run used tokens and reported no price (a
+ * provider reached by an address reports none), so the sum leaves work out. A run that never got to work does not count.
+ */
+export function setupSpend(db: DatabaseSync, projectId: string, jobs: string): { cost_usd: number; cost_partial?: true } {
+  const unpriced = db.prepare(`SELECT 1 FROM model_runs WHERE cost_usd IS NULL AND COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0) > 0
+    AND job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${jobs}) LIMIT 1`).get(projectId);
+  return { cost_usd: setupCost(db, projectId, jobs), ...(unpriced ? { cost_partial: true as const } : {}) };
+}

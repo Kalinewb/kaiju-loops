@@ -27,8 +27,12 @@ interface Refused { at: number | 'draw' | 'back'; why: ReturnType<typeof bothWor
 
 const PRESSED = 'underline decoration-2 underline-offset-8';
 
+/** The cost itself, as every setup step says it. `partial`: some of the work reported no price, so the figure leaves it out. */
+export const costWords = (cost: number, partial?: true) =>
+  (cost > 0 ? `Cost: ${usd(cost, true)}${partial ? ', and some of the work reported no cost' : ''}.` : 'No cost was reported.');
+
 /** What a model run for the start talk or the example screens cost, in one sentence. */
-export const costLine = (cost: number) => `Nothing else was started. ${cost > 0 ? `Cost: ${usd(cost, true)}.` : 'No cost was reported.'}`;
+export const costLine = (cost: number, partial?: true) => `Nothing else was started. ${costWords(cost, partial)}`;
 
 /** The keyboard is in a field where text is typed. */
 function typing(): boolean {
@@ -218,8 +222,8 @@ export function ChooseLook({ draftId }: { draftId: string }) {
       )}
       {refused && !inCard && <Refusal why={refused.why} line={refused.at === 'back' ? alertLine : undefined} />}
       {/* A drawing that failed may have been paid for, and Try again pays again. */}
-      {(state === 'done' || (state === 'failed' && looks!.cost_usd > 0)) && <p>{costLine(looks!.cost_usd)}</p>}
-      {(state === 'done' || state === 'failed') && looks!.cost_usd > 0 && <p>This covers every drawing so far.</p>}
+      {(state === 'done' || (state === 'failed' && looks!.cost_usd > 0)) && <p>{costLine(looks!.cost_usd, looks!.cost_partial)}</p>}
+      {(state === 'done' || state === 'failed') && looks!.cost_usd > 0 && !looks!.cost_partial && <p>This covers every drawing so far.</p>}
     </section>
   );
 }

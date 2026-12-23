@@ -18,7 +18,7 @@ import { NOT_SET_ASIDE, backMark, goBack, jobBefore } from './looks-job.ts';
 import type { Before, WentBack } from './looks-job.ts';
 import { currentMockJob, earlierChanged, projectMock } from './mock-job.ts';
 import { PROMISES_SCHEMA, promisesPrompt, readPromises } from './roles/promises.ts';
-import { setupCost } from './setup-cost.ts';
+import { setupSpend } from './setup-cost.ts';
 import { START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
 import type { WaitCodes } from './start-job.ts';
 
@@ -156,14 +156,14 @@ export const goBackToPromises = (db: DatabaseSync, projectId: string): WentBack 
 
 /** Where the list of a project stands, and what every writing of it has cost. */
 export function projectPromises(db: DatabaseSync, projectId: string): PromiseState {
-  const usd = setupCost(db, projectId, PROMISES_JOBS);
+  const spent = setupSpend(db, projectId, PROMISES_JOBS);
   const project = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(projectId) as { setup_state: string } | undefined;
   const mock = mockNow(db, projectId);
   const settingUp = project?.setup_state === 'setting_up';
   const can_make = settingUp && mock.jobId !== null && mock.undecided === 0;
   const head = { can_make, undecided: mock.undecided };
   const job = newestJob(db, projectId);
-  if (!job) return { ...head, ...at('none'), outdated: false, cost_usd: usd };
+  if (!job) return { ...head, ...at('none'), outdated: false, ...spent };
   const { state, lines, failure } = outcomeOf(job);
   const outdated = isOutdated(job, mock);
   let wait: PromiseState['wait'];
@@ -175,7 +175,7 @@ export function projectPromises(db: DatabaseSync, projectId: string): PromiseSta
     } else wait = queuedWait(db, job, PROMISES_WAITS);
   }
   const back = backMark(state, settingUp, () => promisesBefore(db, projectId));
-  return { ...head, state, lines: lines.map(({ place: _place, ...line }) => line), outdated, ...(wait && { wait }), ...back, failure, cost_usd: usd };
+  return { ...head, state, lines: lines.map(({ place: _place, ...line }) => line), outdated, ...(wait && { wait }), ...back, failure, ...spent };
 }
 
 /** A job was queued, or none was: this is missing or undecided, or one already runs on a machine. */

@@ -23,4 +23,6 @@ export interface Looks {
   failure: { code: WordCode; tech: string; plain: string } | null;
   /** What every drawing for this project has cost together. */
   cost_usd: number;
+  /** Present only when some of that work reported no price, so `cost_usd` leaves it out. */
+  cost_partial?: true;
 }

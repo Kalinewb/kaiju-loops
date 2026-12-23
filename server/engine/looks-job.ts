@@ -15,7 +15,7 @@ import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { LOOKS_SCHEMA, looksPrompt, readLooks } from './roles/looks.ts';
-import { setupCost } from './setup-cost.ts';
+import { setupSpend } from './setup-cost.ts';
 import { setupOutcome } from './setup-outcome.ts';
 import type { SetupCodes } from './setup-outcome.ts';
 import { START_JOBS, START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
@@ -129,15 +129,15 @@ export const goBackToLooks = (db: DatabaseSync, projectId: string): WentBack =>
 
 /** Where the example screens of a project stand, and what every drawing has cost. */
 export function projectLooks(db: DatabaseSync, projectId: string): Looks {
-  const usd = setupCost(db, projectId, LOOKS_JOBS);
+  const spent = setupSpend(db, projectId, LOOKS_JOBS);
   const project = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(projectId) as { setup_state: string } | undefined;
   const settingUp = project?.setup_state === 'setting_up';
   const can_draw = settingUp && !!startTalk(db, projectId).summary;
   const job = currentLooksJob(db, projectId);
-  if (!job) return { can_draw, ...at('none'), cost_usd: usd };
+  if (!job) return { can_draw, ...at('none'), ...spent };
   const wait = job.state === 'queued' ? { wait: queuedWait(db, job, LOOKS_WAITS) } : {};
   const outcome = outcomeOf(job);
-  return { can_draw, ...outcome, ...wait, ...backMark(outcome.state, settingUp, () => looksBefore(db, projectId)), cost_usd: usd };
+  return { can_draw, ...outcome, ...wait, ...backMark(outcome.state, settingUp, () => looksBefore(db, projectId)), ...spent };
 }
 
 /** A job was queued, or none was: one already runs on a machine, or this is missing. */

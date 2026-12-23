@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { ProjectFound, ProjectRead } from '../../../../shared/project-read.ts';
 import type { CheckSpec } from '../../../../shared/runner-api.ts';
-import { usd } from '../../../../shared/insights.ts';
 import { SETUP } from '../../../../shared/setup-schema.ts';
 import type { SettingsChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
@@ -16,6 +15,7 @@ import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
+import { costWords } from './ChooseLook.tsx';
 
 type Both = ReturnType<typeof bothWords>;
 
@@ -186,7 +186,7 @@ export function ReadProject({ draftId, stage, onChange }: { draftId: string; sta
           <ul className="space-y-1 [overflow-wrap:anywhere]">
             {LINES.map(([key, name]) => <li key={key}><span className="font-medium">{name}:</span> {now.found![key]}</li>)}
           </ul>
-          <p className="text-mut">{now.cost_usd > 0 ? `Cost: ${usd(now.cost_usd, true)}.` : 'No cost was reported.'}</p>
+          <p className="text-mut">{costWords(now.cost_usd, now.cost_partial)}</p>
           <Suggestions draftId={draftId} found={now.found} stage={stage} onChange={onChange} />
           {press('Read again')}
         </>
