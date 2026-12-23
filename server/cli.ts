@@ -1,6 +1,7 @@
 // Usage: node server/cli.ts set-password   (prompts; in a terminal, typing is not shown)   |   VIBMNGR_NEW_PASSWORD=... node server/cli.ts set-password
 //        node server/cli.ts sample   (fills the sample data)   |   sample --remove   |   sample --status
 //        node server/cli.ts help   (or --help, -h, or nothing: lists the commands, each with what it does)
+//        node server/cli.ts sample --help   (or sample -h, sample help: the same list)
 // Any other command, and any word after set-password, is refused with exit code 1, before the data is opened.
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,8 +20,10 @@ const COMMANDS = [
 ].join('\n');
 
 const [command, ...options] = process.argv.slice(2);
+const asksForHelp = (word: string | undefined): boolean => word === 'help' || word === '--help' || word === '-h';
 // Both of these end before the data is opened, which would create it or upgrade it.
-if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+// Not after set-password: a word there could be the new password, so it is refused below.
+if (command === undefined || asksForHelp(command) || (command === 'sample' && options.length === 1 && asksForHelp(options[0]))) {
   console.log(COMMANDS);
   process.exit(0);
 }
