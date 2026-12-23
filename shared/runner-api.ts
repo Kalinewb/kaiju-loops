@@ -113,7 +113,11 @@ export interface ReviewPayload extends PayloadBase {
   /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
   instructions?: string;
 }
-export interface MergePayload extends PayloadBase { kind: 'merge'; head_sha: string; project_stage: ProjectStage }
+export interface MergePayload extends PayloadBase {
+  kind: 'merge'; head_sha: string; project_stage: ProjectStage;
+  /** The longest one command may run when the tests run again: the project's limit. Left out on a job queued before it was sent. */
+  timeout_s?: number;
+}
 /**
  * Work for one role outside any attempt: it reads the main line and answers as data. Today that is the product manager's
  * triage of one task. `schema` is the shape of the answer; the server checks the answer in full before it uses any of it.

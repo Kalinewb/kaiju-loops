@@ -1,7 +1,8 @@
 // Puts a finished attempt on the main line: fast-forward when the main line has not moved, rebase when it has, then push.
 // Only the commit that was built is merged: files that are at another commit when the merge starts push nothing.
 // When the main line changed files near the attempt's (the same file or folder), the task's checks run again on the
-// rebased commit first, so two changes that each pass alone cannot break the main line together.
+// rebased commit first, so two changes that each pass alone cannot break the main line together. They run as the
+// ordinary tests do: under the project's time limit, and a command that failed is run again up to twice.
 // Merges to a project's main line happen only on the project's one machine, one at a time per repository (serial()),
 // which is why no lock across machines is needed. A conflict is reported as a conflict, never forced.
 import { execFile } from 'node:child_process';
@@ -16,7 +17,9 @@ import { serial } from './process.ts';
 import { checkSandbox } from './run-sandbox.ts';
 
 const PUSH_TRIES = 3;
+/** For a job that a server queued without the project's limit. */
 const CHECK_TIMEOUT_S = 600;
+const RERUNS = 2;
 
 /** Every path changed between two commits, as it is named. A move counts for the folder it left and the one it reached. */
 async function pathsChanged(repo: string, from: string, to: string): Promise<string[]> {
@@ -39,14 +42,25 @@ async function restore(dir: string, sha: string) {
 }
 
 /**
- * The task's checks on `sha`, one at a time: a command may commit, and the next one must still judge the commit that
- * will be pushed.
+ * The task's checks on `sha`, one at a time: a command may commit, and the next run must still judge the commit that
+ * will be pushed. A command that failed is run again up to twice, each time on that commit, so that one which fails by
+ * chance does not throw away a finished change. One that could not run is not run again.
  */
-async function recheck(dir: string, sha: string, checks: CheckSpec[], sandbox: CheckSandbox, log: (t: string) => void): Promise<ChecksResult> {
+async function recheck(dir: string, sha: string, checks: CheckSpec[], sandbox: CheckSandbox, timeoutS: number, log: (t: string) => void): Promise<ChecksResult> {
+  const putBack = () => git(dir, ['reset', '--hard', '--quiet', sha]);
   for (const check of checks) {
-    const { result } = await runChecks([check], { cwd: dir, sandbox, timeoutS: CHECK_TIMEOUT_S, log });
-    if (result.outcome !== 'passed') return result;
-    if ((await git(dir, ['rev-parse', 'HEAD'])).out !== sha) await git(dir, ['reset', '--hard', '--quiet', sha]);
+    for (let run = 1; ; run++) {
+      // Not runChecks' `rerun`: that runs again in the files the run before left.
+      const { result } = await runChecks([check], { cwd: dir, sandbox, timeoutS, log });
+      if (result.outcome === 'passed') {
+        if (run > 1) log(`"${check.cmd}" failed at first and passed when it was run again (run ${run} of ${RERUNS + 1}).\n`);
+        break;
+      }
+      if (result.outcome !== 'failed' || run > RERUNS) return result;
+      log(`failed; run again (${run} of ${RERUNS})\n`);
+      await putBack();
+    }
+    if ((await git(dir, ['rev-parse', 'HEAD'])).out !== sha) await putBack();
   }
   return { outcome: 'passed' };
 }
@@ -117,7 +131,7 @@ export async function mergeAttempt(
             log(`${main} changed files near this change (${near.slice(0, 20).join(', ')}): running the checks again\n`);
             const notInstalled = await install(wt.dir);
             if (notInstalled) return { outcome: 'error', detail: notInstalled };
-            const result = await recheck(wt.dir, sha, p.task.checks, sandbox, log);
+            const result = await recheck(wt.dir, sha, p.task.checks, sandbox, p.timeout_s ?? CHECK_TIMEOUT_S, log);
             if (result.outcome === 'failed') {
               const detail = `"${result.failed!.cmd}" failed once the change was combined with the newer work on ${main}, so nothing was pushed.`;
               log(`${detail}\n`);

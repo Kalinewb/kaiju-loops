@@ -268,6 +268,9 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
     return p;
   }
   // The merge, like the review, goes by the files the attempt really changed.
-  const p: MergePayload = { kind, ...base, head_sha: attempt.head_sha ?? '', project_stage: assessAttempt(db, task.id, storedList(attempt.files_changed)).effective };
+  const p: MergePayload = {
+    kind, ...base, head_sha: attempt.head_sha ?? '', project_stage: assessAttempt(db, task.id, storedList(attempt.files_changed)).effective,
+    timeout_s: readCheckConfig(project.check_config).timeout_s,
+  };
   return p;
 }
