@@ -120,13 +120,24 @@ function readLoop(db: DatabaseSync, id: string, recorded?: Row | null): Row | nu
   const team = recorded?.team as Record<string, Row> | undefined;
   return row && team ? { ...row, team: Object.fromEntries(Object.entries(team).map(([other, was]) => [other, readLoop(db, other, was)])) } : row;
 }
+/**
+ * A checking loop finishes no tasks, and the engine settles only loops that do, so one that was made a checking loop since
+ * would stay 'stopping' for good. It is stopped at once, as the engine words it: a finished loop keeps its reason.
+ */
+function halted(row: Row): Row {
+  if (row.state_reason_code === 'loop_finished') return { ...row, state: 'stopped' };
+  const w = words('loop_stopped_owner');
+  return { ...row, state: 'stopped', state_reason_code: w.code, state_reason_tech: w.tech, state_reason_plain: w.plain, state_reason_plain_by: 'template' };
+}
+
 /** Puts the row back; the start time only when the row carries it, so an older line leaves it as it is. */
 function writeLoop(db: DatabaseSync, id: string, row: Row | null): void {
-  const loop = db.prepare('SELECT project_id FROM loops WHERE id=?').get(id) as { project_id: string } | undefined;
+  const loop = db.prepare('SELECT project_id, job FROM loops WHERE id=?').get(id) as { project_id: string; job: string } | undefined;
   if (row === null || !loop) throw refusal(409, 'loops_no_loop_row');
+  const to = loop.job === 'check' && row.state === 'stopping' ? halted(row) : row;
   const cols: string[] = [...REASON, ...('started_at' in row ? ['started_at'] : [])];
   db.prepare(`UPDATE loops SET ${cols.map((c) => `${c}=?`).join(', ')} WHERE id=?`)
-    .run(...cols.map((c) => (row[c] ?? null) as string | number | null), id);
+    .run(...cols.map((c) => (to[c] ?? null) as string | number | null), id);
   for (const [other, was] of Object.entries((row.team ?? {}) as Record<string, Row>)) writeLoop(db, other, was);
   // Put back to 'stopping' after its last started task ended: no task is left to move it on, so it is stopped now.
   settleStoppingLoop(db, loop.project_id);
