@@ -22,7 +22,7 @@ const FULL = {
 };
 const EMPTY = { daily: [], manual: [], last_error: null };
 const PUT = 'Put this copy back';
-const LINE = 'Putting a copy back replaces your projects, tasks and settings with the ones in it. VibMngr first makes a copy of how things are now, so you can undo it. Your password, logins and access tokens stay.';
+const LINE = 'Putting a copy back replaces your projects, tasks and settings with the ones in it. VibMngr first makes a copy of how things are now, so you can undo it, and keeps the ten newest of these. Your password, logins and access tokens stay.';
 const NOTE = 'The safety copy was put back.';
 const WORKING = 'A computer is working on a task right now.';
 const ASKED_PATH = `/api/backups/manual/${encodeURIComponent('vibmngr asked #1.db')}/restore`;

@@ -18,6 +18,7 @@ import type { SampleMarker } from './engine/sample-projects.ts';
 import { systemEvent } from './engine/system-event.ts';
 import { HttpError } from './http/errors.ts';
 import { refusal } from './http/refusal.ts';
+import { removeOldRestoreCopies } from './old-restore-copies.ts';
 
 /** The file a copy is read from while it is put back, with what SQLite keeps beside it. One left by a crash goes. */
 const RESTORING = /^\.restoring-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.db(-journal|-wal|-shm)?$/;
@@ -233,6 +234,8 @@ export function putCopyBack(ctx: EngineContext, file: string): CopyBack {
 
   // The copy is back from here on, so a failure is not the restore's: the sweep ends these jobs on its next turn.
   try { endJobs(ctx); } catch (e) { console.error(e); }
+  // The one just kept and the one put back stay whatever their age, so that Undo always finds its file.
+  removeOldRestoreCopies(dataDir, [kept, basename(file)]);
   for (const topic of Object.keys(TOPICS) as StreamMessage['topic'][]) ctx.publish({ topic });
   return { kept, stopped, note: words('copy_back_done', { stopped }) };
 }

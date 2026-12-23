@@ -135,7 +135,7 @@ export function SafetyCopies() {
       {!data ? <LoadState error={error} problem={problem} onRetry={reload} /> : (
         <>
           {data.last_error && <p className="rounded-ui border border-warn bg-warns px-3 py-2 text-warn [overflow-wrap:anywhere]">Warning: <CopyFailure backups={data} /></p>}
-          {data.daily.length + data.manual.length > 0 && <p>Putting a copy back replaces your projects, tasks and settings with the ones in it. VibMngr first makes a copy of how things are now, so you can undo it. Your password, logins and access tokens stay.</p>}
+          {data.daily.length + data.manual.length > 0 && <p>Putting a copy back replaces your projects, tasks and settings with the ones in it. VibMngr first makes a copy of how things are now, so you can undo it, and keeps the ten newest of these. Your password, logins and access tokens stay.</p>}
           <Copies title="Made every day" kind="daily" copies={data.daily} whens={whens} busy={busy} onPutBack={restore} />
           <Copies title="Made when you asked" kind="manual" copies={asked} whens={whens} busy={busy} onPutBack={restore} />
           {before.length > 0 && <Copies title="Made before a copy was put back" line="Put one of these back to return to how things were before." kind="manual" copies={before} whens={whens} busy={busy} onPutBack={restore} />}

@@ -22,6 +22,8 @@ npm start
 
 Your data lives in the `data` folder next to the code (set `VIBMNGR_DATA` to keep it somewhere else). VibMngr makes
 a safety copy of it every day in `data/daily-copies`, keeping the last seven.
+When you put a copy back, VibMngr first makes a copy of how things are now, so you can undo it, and keeps the ten newest of
+these. Copies you asked for are never removed.
 
 Before a new version of VibMngr opens your data for the first time, it also saves a whole copy in
 `data/pre-update-copies`. The 10 newest of these stay, and so does the newest one from each earlier form of the data.
