@@ -109,7 +109,7 @@ export function taskStatus(db: DatabaseSync, id: string, now: number): Words | n
   const t = db.prepare(`${TASK_COLUMNS} WHERE t.id=?`).get(id) as unknown as TaskRow | undefined;
   if (!t) return null;
   if (t.stage === 'triage') return statusOf(t, now, 0, !!db.prepare(`SELECT 1 FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS} AND state='leased'`).get(t.id));
-  if (t.stage !== 'ready') return statusOf(t, now, 0, false, stoppedSplitWhy(db, t));
+  if (t.stage !== 'ready') return statusOf(t, now, 0, false, splitWhy(db, t, now));
   const queue = db.prepare(`${TASK_COLUMNS} WHERE t.stage='ready' AND t.project_id=? ORDER BY t.stage_since, t.id`).all(t.project_id) as unknown as TaskRow[];
   return statusOf(t, now, placesAhead(readyInOrder(queue)).get(t.id));
 }
@@ -137,30 +137,41 @@ export function loopWhy(t: LoopFields & { stage?: string }): Words | null {
 }
 
 /**
- * Why a held task that waits to be split is not being split when no loop of its project runs: the loop's own reason, as for
- * a ready task, since nothing happens until a loop is started. Null otherwise. A split runs under any running loop of the
- * project (project-loops.ts `projectLoop`), so a stopped Build loop beside a running maintenance loop holds nothing.
- * Worked out when read, never stored. Now's detail and the answer to Ask use this one rule.
+ * Why a held task that waits to be split cannot be split, whatever its recorded wait says. With no loop of its project
+ * running it is the loop's own reason, as for a ready task, since nothing happens until a loop is started. With one running
+ * it is its computer, when that stopped answering. Null otherwise. A split runs under any running loop of the project
+ * (project-loops.ts `projectLoop`), so a stopped Build loop beside a running maintenance loop holds nothing.
+ * Worked out when read, never stored. The task's detail and the answer to Ask use this one rule.
  */
-export function stoppedSplitWhy(db: DatabaseSync, t: LoopFields & { id: string; stage: string }): Words | null {
-  return t.stage === 'held' && !t.others_run && splitNotBegun(db, t.id) ? loopWhy(t) : null;
+export function splitWhy(db: DatabaseSync, t: LoopFields & { id: string; stage: string }, now: number): Words | null {
+  if (t.stage !== 'held' || !splitNotBegun(db, t.id)) return null;
+  return t.others_run ? machineAway(t, now) : loopWhy(t);
 }
 
 /** A shaping task with one of these recorded does not start when the computer is back, so it keeps its own words. */
 const NOT_WAITING_FOR_MACHINE = ['triage_stopped', 'triage_machine_stopped'];
 
 /**
- * Why a task waits when its computer stopped answering ('asleep'; one that is 'offline' never said hello and changes
- * nothing), or null when it does not wait for that. Worked out when read, never stored. A ready or shaping task needs a
+ * That the computer stopped answering ('asleep'; one that is 'offline' never said hello and changes nothing), with its name
+ * and since when; null when it did not.
+ */
+function machineAway(t: LoopFields, now: number): Words | null {
+  if (t.machine_state !== 'asleep') return null;
+  return say('waiting_machine_away', { machineName: t.machine_name ?? undefined, since: t.machine_seen_at === null ? undefined : localTime(t.machine_seen_at, now) });
+}
+
+/**
+ * Why a task waits when its computer is away (machineAway), or null when it does not wait for that; a task that waits to be
+ * split is splitWhy's. Worked out when read, never stored. A ready or shaping task needs a
  * running loop; started work that waits for its tests or review also goes on in a loop that is stopping.
  */
 export function awayWhy(t: LoopFields & { stage: string; assignee_owner: number; cause_code: string | null }, now: number): Words | null {
-  if (t.machine_state !== 'asleep' || t.assignee_owner || t.cause_code === 'asleep') return null;
+  if (t.assignee_owner || t.cause_code === 'asleep') return null;
   const running = t.loop_state === 'running';
   const waits = t.stage === 'ready' ? running
     : t.stage === 'triage' ? running && !NOT_WAITING_FOR_MACHINE.includes(t.cause_code ?? '')
     : (t.stage === 'tests' || t.stage === 'review') && (t.cause_code === 'waiting_tests' || t.cause_code === 'waiting_review') && (running || t.loop_state === 'stopping');
-  return waits ? say('waiting_machine_away', { machineName: t.machine_name ?? undefined, since: t.machine_seen_at === null ? undefined : localTime(t.machine_seen_at, now) }) : null;
+  return waits ? machineAway(t, now) : null;
 }
 
 const causeOf = (t: TaskRow) => recorded(t.cause_code, t.cause_tech, t.cause_plain);
@@ -187,7 +198,7 @@ function triageStatus(t: TaskRow, now: number, shaping: boolean): Words {
 
 /**
  * What is happening to a task and for how long. The board adds the project's name and, once merged, the time. `unsplit` is
- * why a held task's split cannot begin (stoppedSplitWhy), which goes before what was recorded.
+ * why a held task's split cannot begin (splitWhy), which goes before what was recorded.
  */
 function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false, unsplit: Words | null = null): Words {
   // These are not on the board, but the task's detail says them.
