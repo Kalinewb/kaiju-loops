@@ -2,7 +2,7 @@
 // the form it answers in, and how the answer is read. Nothing calls this yet: the server's job, the page and Confirm come
 // later. The answer is model output and never trusted: only the schema's keys are read, every sentence is checked
 // (shared/promises.ts), and a refusal never repeats anything the model wrote. No database, job or route here.
-import { MAX_ADDED, MAX_ADDED_TEXT, MAX_SCREENS } from '../../../shared/locked-mock.ts';
+import { MAX_ADDED_TEXT } from '../../../shared/locked-mock.ts';
 import { MAX_NOT_INCLUDED, MAX_PROMISES, MAX_SENTENCE, MIN_PROMISES, MIN_SENTENCE, checkPromises } from '../../../shared/promises.ts';
 import type { Promises } from '../../../shared/promises.ts';
 import type { Answered } from '../../../shared/start-talk.ts';
@@ -14,6 +14,9 @@ import {
 
 /** The most characters a prompt may have. */
 export const PROMISES_PROMPT_MAX = 24_000;
+
+// The most kept screens and parts a prompt names; the caller puts the screens first.
+const MAX_KEPT = 100;
 
 export const PROMISES_SCHEMA = object({
   promises: object({
@@ -78,7 +81,7 @@ export function promisesPrompt({ idea, answered, summary, kept }: {
       idea: cut(idea, MAX_IDEA),
       answered: answeredData(answered.slice(0, MAX_ROUNDS * MAX_QUESTIONS).map((a) => ({ ...a, question: cut(a.question, MAX_QUESTION), answer: cut(a.answer, MAX_ANSWER) }))),
       summary: { name: cut(summary.name, MAX_NAME), text: cut(summary.text, MAX_TEXT) },
-      kept: kept.slice(0, MAX_SCREENS + MAX_ADDED).map((k) => cut(k, MAX_ADDED_TEXT)),
+      kept: kept.slice(0, MAX_KEPT).map((k) => cut(k, MAX_ADDED_TEXT)),
     })].join('\n');
     if (prompt.length <= PROMISES_PROMPT_MAX || share < 0.01) return prompt;
   }

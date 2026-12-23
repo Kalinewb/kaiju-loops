@@ -80,3 +80,33 @@ test('the prompt stays under its limit, however long or awkward the texts are', 
     assert.ok(data.idea.startsWith(ch) && data.summary.text.startsWith(ch) && data.kept.length > 0);
   }
 });
+
+const keptIn = (prompt: string) => (JSON.parse(prompt.split('\n').at(-1)!) as { kept: string[] }).kept;
+const items = (n: number) => Array.from({ length: n }, (_, i) => `zebraitem ${i + 1}`);
+
+test('5 screens and 16 parts all reach the prompt, whole and in the order given', () => {
+  const kept = [
+    ...Array.from({ length: 5 }, (_, i) => `zebrascreen ${i + 1}`),
+    ...Array.from({ length: 16 }, (_, i) => `zebrapart ${i + 1}`),
+  ];
+  assert.deepEqual(keptIn(promisesPrompt({ ...INPUT, kept })), kept);
+});
+
+test('the prompt names 100 kept items, and no more', () => {
+  assert.deepEqual(keptIn(promisesPrompt({ ...INPUT, kept: items(100) })), items(100));
+  assert.deepEqual(keptIn(promisesPrompt({ ...INPUT, kept: items(101) })), items(100));
+});
+
+test('100 long kept items are all named, and the prompt stays under its limit', () => {
+  const kept = items(100).map((item) => item.padEnd(160, 'z'));
+  const prompt = promisesPrompt({
+    idea: 'A chore list for a shared flat. '.repeat(10),
+    answered: Array.from({ length: 6 }, (_, i) => ({ question: `Who does chore number ${i + 1}?`, answer: 'Whoever is free that day.' })),
+    summary: { name: 'Chores', text: 'A list of chores that everyone in the flat can see and mark as done. '.repeat(4) },
+    kept,
+  });
+  assert.ok(prompt.length <= PROMISES_PROMPT_MAX, `${prompt.length} characters`);
+  const got = keptIn(prompt);
+  assert.equal(got.length, 100);
+  for (const [i, text] of got.entries()) assert.ok(text.startsWith(`zebraitem ${i + 1}`) && kept[i]!.startsWith(text), `item ${i + 1}`);
+});
