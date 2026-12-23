@@ -73,6 +73,15 @@ export function openFolders(folder: string): void {
   } catch { /* see above */ }
 }
 
+/**
+ * `git clean` with `flags` in the worktree at `dir`. git cannot empty a read-only folder, so only when it failed the
+ * folders are opened (openFolders) and it cleans once more. A second failure is thrown.
+ */
+export async function cleanWorktree(dir: string, flags: string): Promise<void> {
+  const clean = () => git(dir, ['clean', flags]);
+  await clean().catch(() => { openFolders(dir); return clean(); });
+}
+
 /** The marker a merge sets in the clone while it works on an attempt (see mergeAttempt); it must not outlive the attempt. */
 export const mergeMarkRef = (taskId: string, n: number) => `refs/merging/${branchFor(taskId, n)}`;
 

@@ -28,7 +28,7 @@ import { join } from 'node:path';
 import type { InstallSpec } from '../shared/runner-api.ts';
 import { isPackageFile } from '../shared/package-files.ts';
 import { runChecks } from './checks.ts';
-import { changedFiles, git, openFolders, removeInPlace } from './git.ts';
+import { changedFiles, cleanWorktree, git, removeInPlace } from './git.ts';
 import type { RunnerHome } from './git.ts';
 import { installSandbox } from './run-sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
@@ -112,9 +112,7 @@ async function onlyCommitted(dir: string, commit: string): Promise<void> {
   const index = (await git(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])).out;
   removeInPlace(index);
   removeInPlace(`${index}.lock`);
-  const clean = () => git(dir, ['clean', '-ffdxq']);
-  // git cannot empty a read-only folder.
-  await clean().catch(() => { openFolders(dir); return clean(); });
+  await cleanWorktree(dir, '-ffdxq');
   await sameFiles(dir, commit);
 }
 

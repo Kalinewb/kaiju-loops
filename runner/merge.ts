@@ -12,7 +12,7 @@ import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shar
 import { runChecks } from './checks.ts';
 import type { CheckSandbox } from './checks.ts';
 import { installPackages } from './install.ts';
-import { RunnerHome, branchFor, ensureClone, mergeMarkRef, ensureWorktree, git, gitEnv, removeAttempt } from './git.ts';
+import { RunnerHome, branchFor, cleanWorktree, ensureClone, mergeMarkRef, ensureWorktree, git, gitEnv, removeAttempt, removeKilledLocks } from './git.ts';
 import { serial } from './process.ts';
 import { checkSandbox } from './run-sandbox.ts';
 
@@ -38,7 +38,7 @@ function nearby(mainFiles: string[], ownFiles: string[]): string[] {
 async function restore(dir: string, sha: string) {
   await git(dir, ['rebase', '--abort'], { allowFail: true });
   await git(dir, ['reset', '--hard', '--quiet', sha]);
-  await git(dir, ['clean', '-ffdq']);
+  await cleanWorktree(dir, '-ffdq');
 }
 
 /**
@@ -88,6 +88,9 @@ export async function mergeAttempt(
   // the checks does not stop other tasks from getting their files.
   return serial(`merge ${repo}`, async () => {
     try {
+      // Only this attempt's own job uses the worktree now, so a lock that is there was left by a git command that was
+      // killed (a runner stopped during an earlier merge), and it would stop the git commands to come.
+      await removeKilledLocks(wt.dir, branchFor(p.task.id, p.attempt.n));
       for (let tries = 0; tries < PUSH_TRIES; tries++) {
         const tip = await serial(repo, async () => {
           await git(repo, ['fetch', 'origin', `+refs/heads/${main}:${remoteMain}`]);
