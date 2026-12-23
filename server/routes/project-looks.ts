@@ -4,6 +4,7 @@
 // The choice has one undo line.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
+import { MAX_LOOK_NOTE } from '../../shared/looks.ts';
 import type { Looks } from '../../shared/looks.ts';
 import type { LooksOpinion } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
@@ -18,9 +19,6 @@ import { hasExactly, isObj } from '../engine/roles/start.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
-
-/** The most the owner may write about the screens they saw. */
-export const MAX_LOOK_NOTE = 500;
 
 /** The reasons asking for screens, or choosing one, is refused. A project that is not there is `refusal_project_gone`. */
 export const PROJECT_LOOKS_REFUSAL_CODES = [

@@ -2,6 +2,9 @@
 // chose (GET and POST /api/projects/:id/looks).
 import type { WordCode } from './words.ts';
 
+/** The most the owner may write about the screens they saw. */
+export const MAX_LOOK_NOTE = 500;
+
 export interface Looks {
   /** The start talk has a summary and the project is still being set up, so screens can be asked for. */
   can_draw: boolean;

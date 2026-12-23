@@ -1,9 +1,10 @@
 // "Choose a look" on Add a project (PRODUCT.md "From idea to a working app", step 2): three example screens drawn from the
 // summary, to like, dislike, draw again or choose. Nothing is drawn until the owner asks, and nothing is built. Three, not
 // ten (UX: Hick's Law), each with its picture first and the same two marks people know (Jakob's Law). A wait says what it
-// is (Doherty), and choosing is saved at once with Undo (Flow).
+// is (Doherty), and choosing, or taking the choice back, is saved at once with Undo (Flow).
 import { useEffect, useRef, useState } from 'react';
 import { usd } from '../../../../shared/insights.ts';
+import { MAX_LOOK_NOTE } from '../../../../shared/looks.ts';
 import type { Looks } from '../../../../shared/looks.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
@@ -23,8 +24,6 @@ type Mark = 'liked' | 'disliked';
 /** A refused press: `at` is the card whose button it was, or 'draw'. */
 interface Refused { at: number | 'draw'; why: ReturnType<typeof bothWords> }
 
-/** The most the server takes (server/routes/project-looks.ts). */
-const MAX_NOTE = 500;
 const PRESSED = 'underline decoration-2 underline-offset-8';
 
 /** What a model run for the start talk or the example screens cost, in one sentence. */
@@ -60,6 +59,7 @@ export function ChooseLook({ draftId }: { draftId: string }) {
 
   const heading = useRef<HTMLHeadingElement>(null);
   const chosenMark = useRef<HTMLParagraphElement>(null);
+  const chooseButtons = useRef<(HTMLButtonElement | null)[]>([]);
 
   // A pressed button that the answer takes off the page would take the keyboard with it, so it is handed on.
   const pressed = useRef<{ button: Element; to: () => HTMLElement | null } | null>(null);
@@ -72,16 +72,15 @@ export function ChooseLook({ draftId }: { draftId: string }) {
     if (!at || at === document.body || at === p.button) p.to()?.focus();
   });
 
-  // When screens that were waited for arrive, the keyboard moves to them, but not out of a field. Screens that were already
-  // there when the page opened move nothing.
+  // When a drawing that was waited for has ended, what was refused during the wait is no longer true. Screens that arrived
+  // get the keyboard, but not out of a field. Screens that were already there when the page opened move nothing.
   const waited = useRef(false);
   useEffect(() => {
     if (state === 'waiting' || state === 'drawing') { waited.current = true; return; }
     if (!waited.current || state === undefined || state === 'none') return;
     waited.current = false;
-    if (state !== 'done') return;
     setRefused(null);
-    if (!typing()) heading.current?.focus();
+    if (state === 'done' && !typing()) heading.current?.focus();
   }, [state]);
 
   const draw = (body: Partial<Opinion>) => once(async () => {
@@ -99,11 +98,12 @@ export function ChooseLook({ draftId }: { draftId: string }) {
     }
   });
 
-  const choose = (place: number) => once(async () => {
+  // `look` is the card's place to choose it, or null to take the choice back; `to` gets the keyboard from the button.
+  const choose = (place: number, look: number | null, to: () => HTMLElement | null) => once(async () => {
     setRefused(null);
-    keep(() => chosenMark.current);
+    keep(to);
     try {
-      const done = await req<Chosen>('POST', `${path}/choose`, { look: place });
+      const done = await req<Chosen>('POST', `${path}/choose`, { look });
       const said = advanced ? done.note.tech : done.note.plain;
       const { changeId } = done;
       if (changeId) offerUndo(said, () => undoChange(changeId));
@@ -171,21 +171,23 @@ export function ChooseLook({ draftId }: { draftId: string }) {
                   ))}
                   {looks!.chosen === i
                     ? <p ref={chosenMark} tabIndex={-1} className="flex min-h-target items-center px-4 font-semibold">Chosen</p>
-                    : <Button aria-label={`Choose this look: ${name}`} onClick={() => choose(i)}>Choose this look</Button>}
+                    : <Button ref={(el) => { chooseButtons.current[i] = el; }} aria-label={`Choose this look: ${name}`} onClick={() => choose(i, i, () => chosenMark.current)}>Choose this look</Button>}
+                  {looks!.chosen === i && <Button aria-label={`Take back: ${name}`} onClick={() => choose(i, null, () => chooseButtons.current[i] ?? null)}>Take back</Button>}
                 </div>
                 {inCard && refused!.at === i && <Refusal why={refused!.why} />}
               </li>
             ))}
           </ul>
           <p className="text-sm text-mut">These are only pictures of an idea. Buttons in them do nothing yet.</p>
-          <Field label="What should be different?" hint={`Optional, at most ${MAX_NOTE} characters.`}>
-            {(c) => <textarea {...c} rows={2} maxLength={MAX_NOTE} className="min-h-target w-full rounded-ui border border-field bg-panel px-3 py-2" value={note} onChange={(e) => setNote(e.target.value)} />}
+          <Field label="What should be different?" hint={`Optional, at most ${MAX_LOOK_NOTE} characters.`}>
+            {(c) => <textarea {...c} rows={2} maxLength={MAX_LOOK_NOTE} className="min-h-target w-full rounded-ui border border-field bg-panel px-3 py-2" value={note} onChange={(e) => setNote(e.target.value)} />}
           </Field>
           <Button onClick={() => draw({ opinion: { liked: places('liked'), disliked: places('disliked'), note } })}>Draw three others</Button>
         </>
       )}
       {refused && !inCard && <Refusal why={refused.why} />}
-      {state === 'done' && <p>{costLine(looks!.cost_usd)}</p>}
+      {/* A drawing that failed may have been paid for, and Try again pays again. */}
+      {(state === 'done' || (state === 'failed' && looks!.cost_usd > 0)) && <p>{costLine(looks!.cost_usd)}</p>}
     </section>
   );
 }
