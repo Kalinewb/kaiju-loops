@@ -15,6 +15,7 @@ import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { LOOKS_SCHEMA, looksPrompt, readLooks } from './roles/looks.ts';
+import { setupCost } from './setup-cost.ts';
 import { setupOutcome } from './setup-outcome.ts';
 import type { SetupCodes } from './setup-outcome.ts';
 import { START_JOBS, START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
@@ -128,8 +129,7 @@ export const goBackToLooks = (db: DatabaseSync, projectId: string): WentBack =>
 
 /** Where the example screens of a project stand, and what every drawing has cost. */
 export function projectLooks(db: DatabaseSync, projectId: string): Looks {
-  const { usd } = db.prepare(`SELECT COALESCE(sum(cost_usd), 0) AS usd FROM model_runs WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${LOOKS_JOBS})`)
-    .get(projectId) as { usd: number };
+  const usd = setupCost(db, projectId, LOOKS_JOBS);
   const project = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(projectId) as { setup_state: string } | undefined;
   const settingUp = project?.setup_state === 'setting_up';
   const can_draw = settingUp && !!startTalk(db, projectId).summary;

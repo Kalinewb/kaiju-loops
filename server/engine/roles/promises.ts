@@ -1,7 +1,7 @@
 // "Check the promises" (docs/PRODUCT.md "From idea to a working app", step 4), the machine's half: what a model is asked,
-// the form it answers in, and how the answer is read. Nothing calls this yet: the server's job, the page and Confirm come
-// later. The answer is model output and never trusted: only the schema's keys are read, every sentence is checked
-// (shared/promises.ts), and a refusal never repeats anything the model wrote. No database, job or route here.
+// the form it answers in, and how the answer is read. server/engine/promises-job.ts calls them. The answer is model
+// output and never trusted: only the schema's keys are read, every sentence is checked (shared/promises.ts), and a refusal
+// never repeats anything the model wrote. No database, job or route here.
 import { MAX_ADDED_TEXT } from '../../../shared/locked-mock.ts';
 import { MAX_NOT_INCLUDED, MAX_PROMISES, MAX_SENTENCE, MIN_PROMISES, MIN_SENTENCE, checkPromises } from '../../../shared/promises.ts';
 import type { Promises } from '../../../shared/promises.ts';

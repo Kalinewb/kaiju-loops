@@ -1,6 +1,6 @@
 // "Check the promises" (docs/PRODUCT.md "From idea to a working app", step 4): what a list of promises must be before a
-// person may see it. Nothing calls this yet: the server's job, the page and Confirm come later. Pure, no I/O. A refusal
-// is a short technical reason that never repeats the text.
+// person may see it. server/engine/promises-job.ts calls it. Pure, no I/O. A refusal is a short technical reason that
+// never repeats the text.
 // The plain-sentence check is the one the plain-words job uses; it is not written a second time here.
 import { readPlain } from '../server/engine/plain.ts';
 

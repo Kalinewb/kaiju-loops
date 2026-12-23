@@ -12,6 +12,7 @@ import type { EngineContext, Outbox } from './context.ts';
 import { createJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { READ_SCHEMA, buildReadPrompt, readSetupSuggestions } from './roles/setup.ts';
+import { setupCost } from './setup-cost.ts';
 import { setupOutcome } from './setup-outcome.ts';
 import type { SetupCodes } from './setup-outcome.ts';
 import { machinesFor, placeFor, queuedWait } from './start-job.ts';
@@ -92,8 +93,7 @@ function outcomeOf(job: JobRow): Outcome {
  * than the project has now counts as none.
  */
 export function projectRead(db: DatabaseSync, projectId: string): ProjectRead {
-  const { usd } = db.prepare(`SELECT COALESCE(sum(cost_usd), 0) AS usd FROM model_runs WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${READ_JOBS})`)
-    .get(projectId) as { usd: number };
+  const usd = setupCost(db, projectId, READ_JOBS);
   const job = db.prepare(`SELECT * FROM jobs WHERE project_id=? AND ${READ_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(projectId) as JobRow | undefined;
   const now = db.prepare('SELECT repo_url FROM projects WHERE id=?').get(projectId) as { repo_url: string | null } | undefined;
   if (!job || (JSON.parse(job.payload) as ReadPayload).project.repo_url !== now?.repo_url) return { ...at('none'), cost_usd: usd };

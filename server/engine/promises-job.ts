@@ -18,6 +18,7 @@ import { NOT_SET_ASIDE, backMark, goBack, jobBefore } from './looks-job.ts';
 import type { Before, WentBack } from './looks-job.ts';
 import { currentMockJob, earlierChanged, projectMock } from './mock-job.ts';
 import { PROMISES_SCHEMA, promisesPrompt, readPromises } from './roles/promises.ts';
+import { setupCost } from './setup-cost.ts';
 import { START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
 import type { WaitCodes } from './start-job.ts';
 
@@ -155,8 +156,7 @@ export const goBackToPromises = (db: DatabaseSync, projectId: string): WentBack 
 
 /** Where the list of a project stands, and what every writing of it has cost. */
 export function projectPromises(db: DatabaseSync, projectId: string): PromiseState {
-  const { usd } = db.prepare(`SELECT COALESCE(sum(cost_usd), 0) AS usd FROM model_runs WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${PROMISES_JOBS})`)
-    .get(projectId) as { usd: number };
+  const usd = setupCost(db, projectId, PROMISES_JOBS);
   const project = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(projectId) as { setup_state: string } | undefined;
   const mock = mockNow(db, projectId);
   const settingUp = project?.setup_state === 'setting_up';

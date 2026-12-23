@@ -19,6 +19,7 @@ import { listedModel } from './payload.ts';
 import { MAX_ANSWER, MAX_IDEA, MAX_ROUNDS, START_SCHEMA, asksAssumptions, readStartAnswer, startPrompt } from './roles/start.ts';
 import type { StartRefusedLine, StartSummary } from './roles/start.ts';
 import { sampleMachines } from './sample-projects.ts';
+import { setupCost } from './setup-cost.ts';
 import { setupOutcome } from './setup-outcome.ts';
 import type { SetupCodes } from './setup-outcome.ts';
 
@@ -218,8 +219,7 @@ export function startTalk(db: DatabaseSync, projectId: string): StartTalk {
   const job = newestJob(db, projectId);
   if (!job) return { state: 'none', idea: '', answered: [], questions: [], summary: null, failure: null, cost_usd: 0 };
   const { talk } = JSON.parse(job.payload) as Stored;
-  const { usd } = db.prepare(`SELECT COALESCE(sum(cost_usd), 0) AS usd FROM model_runs WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${START_JOBS})`)
-    .get(projectId) as { usd: number };
+  const usd = setupCost(db, projectId, START_JOBS);
   const wait = job.state === 'queued' ? { wait: queuedWait(db, job, START_WAITS) } : {};
   return { ...outcomeOf(job), ...wait, idea: talk.idea, answered: talk.answered, cost_usd: usd };
 }
