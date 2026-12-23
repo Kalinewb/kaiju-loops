@@ -48,6 +48,7 @@ import { projectReadRoutes } from './routes/project-read.ts';
 import { projectLooksRoutes } from './routes/project-looks.ts';
 import { projectMockRoutes } from './routes/project-mock.ts';
 import { projectPromisesRoutes } from './routes/project-promises.ts';
+import { projectConfirmRoutes } from './routes/project-confirm.ts';
 import { questionRoutes } from './routes/questions.ts';
 import { machineRoutes } from './routes/machines.ts';
 import { runnerJoinRoute, runnerRoutes } from './routes/runner.ts';
@@ -144,6 +145,7 @@ export function createApp(o: AppOptions) {
   projectLooksRoutes(app, engine); // "Choose a look": three example screens, and the one the owner chose
   projectMockRoutes(app, engine); // "Try the mock": the clickable mock in that look, and what the owner keeps of it
   projectPromisesRoutes(app, engine); // "Check the promises": the sentences the app must keep, and the owner's changes to them
+  projectConfirmRoutes(app, engine); // "Confirm": the mock's parts and the promises become plan items
   loopRoutes(app, engine);
   projectLoopRoutes(app, engine); // every loop of a project: add, change, start, stop, remove
   loopSettingsRoutes(app, engine); // a loop's preset, goal and pace

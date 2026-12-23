@@ -1284,6 +1284,17 @@ const T = {
   promises_line_changed: { tech: () => 'promises line changed', plain: () => 'The sentence was changed.' },
   promises_line_removed: { tech: () => 'promises line removed', plain: () => 'The sentence was removed from the list.' },
   promises_line_same: { tech: () => 'promises line already reads that way: no change', plain: () => 'The sentence says that already, so nothing was changed.' },
+  // ---------- confirming the plan (server/routes/project-confirm.ts) ----------
+  // tech: n.  plain: n. No text of an item is put in.
+  confirm_usage_unknown: { tech: () => 'no usage estimate: nothing has been built for this project', plain: () => 'Usage: not known yet.' },
+  confirm_no_promises: { tech: () => 'confirm refused: there is no finished list of promises', plain: () => 'Check the promises first. The plan is made from them and from the mock. Nothing was changed.' },
+  confirm_outdated: { tech: () => 'confirm refused: the mock or a choice on it changed after the promises were written', plain: () => 'You changed the mock after the promises were written. Write them again first. Nothing was changed.' },
+  confirm_bad_request: { tech: () => 'confirm refused: the body is not {}', plain: () => 'That could not be read. Try again. Nothing was changed.' },
+  confirm_added: {
+    tech: (p) => `plan confirmed: ${count(p.n) ?? 'some'} plan items added from the mock and the promises`,
+    plain: (p) => { const n = count(p.n); return n === undefined ? 'Added to the plan.' : `Added ${plural(n, 'thing', 'things')} to the plan.`; },
+  },
+  confirm_nothing: { tech: () => 'confirm: every item is in the plan already, nothing added', plain: () => 'The plan has all of this already, so nothing was added.' },
   // ---------- a round of the start talk that got no answer (server/engine/start-job.ts) ----------
   // tech: detail, window.  plain: until (the time of day the limit lifts). The error text is never in the plain wording.
   start_talk_failed: { tech: (p) => `start talk failed: ${text(p.detail, 'no detail given')}`, plain: () => 'Something went wrong, so your idea got no answer. Try again.' },

@@ -190,6 +190,12 @@ const routes = [
     unchanged: '', changed: 'You can add your own recipe.',
   },
   {
+    name: 'POST /api/projects/:id/confirm', method: 'POST', path: '/api/projects/d1/confirm', body: {}, ok: 200,
+    seed: seedPromises,
+    state: (s: Server) => texts(s, 'SELECT count(*) AS v FROM plan_items'),
+    unchanged: '0', changed: '6',
+  },
+  {
     name: 'POST /api/projects/:project/plan-items', method: 'POST', path: '/api/projects/p1/plan-items',
     body: { kind: 'promise', text: 'Third promise' }, ok: 201,
     seed: seedItems, state: itemTexts,
