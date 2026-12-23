@@ -139,5 +139,8 @@ export function checkSandbox(facts: SandboxFacts, install?: InstallSpec): CheckS
   });
 }
 
-/** The sandbox of the project's install command (runner/install.ts): a check's, with the network on. */
-export const installSandbox = (facts: SandboxFacts): CheckSandbox => commandSandbox(facts, true, false, () => undefined);
+/**
+ * The sandbox of the project's install command (runner/install.ts): a check's, with the network on. A refusal speaks of
+ * the tests, which the install is for, except before a build, where it is the AI that is not started.
+ */
+export const installSandbox = (facts: SandboxFacts, building = false): CheckSandbox => commandSandbox(facts, true, !building, () => undefined);

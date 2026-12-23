@@ -73,7 +73,7 @@ export interface SandboxCheck {
 export interface SandboxOptions extends Partial<SandboxMachine>, SandboxCheck {
   /** Lets a run that changes files, or one with network, go ahead on Linux without a sandbox. */
   allowUnsandboxed?: boolean;
-  /** The commands are a task's checks, with no AI in them, so a refusal speaks of the tests. */
+  /** The commands are a task's checks, or the install before them, with no AI in them, so a refusal speaks of the tests. */
   checks?: boolean;
   /** More read-only folders, looked up again at each start, for what is written after the Spawner was made. */
   lateReadonly?: () => string[];

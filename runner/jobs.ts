@@ -164,7 +164,7 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
   const wt = await createWorktree(env.home, ref, p.task.id, p.attempt.n);
   env.log(`worktree ${p.attempt.branch} from ${wt.baseSha.slice(0, 12)}\n`);
   // Before the engineer starts: it may not install packages itself.
-  const notInstalled = p.install ? await installPackages(env, wt.dir, ref.main_branch, p.install) : null;
+  const notInstalled = p.install ? await installPackages({ ...env, building: true }, wt.dir, ref.main_branch, p.install) : null;
   if (notInstalled) {
     await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
     return { outcome: 'env_failed', files_changed: [], detail: notInstalled };

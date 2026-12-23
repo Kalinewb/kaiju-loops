@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runChecks } from '../runner/checks.ts';
 import { RunnerHome, createWorktree } from '../runner/git.ts';
+import { installPackages } from '../runner/install.ts';
 import { runChecksJob } from '../runner/jobs.ts';
 import { checkSandbox } from '../runner/run-sandbox.ts';
 import { createSandboxSpawner, sandboxStatus } from '../runner/sandbox.ts';
@@ -15,7 +16,7 @@ import { claimWork } from '../server/engine/claim.ts';
 import { finishWork } from '../server/engine/report.ts';
 import type { ClaimedJob, JobResult } from '../shared/runner-api.ts';
 import { clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
-import { makeRemote, sh } from './helpers/git.ts';
+import { makeRemote, pushCommit, sh } from './helpers/git.ts';
 import { setup } from './helpers/server.ts';
 
 const MISSING = { platform: 'linux', available: () => false } as const;
@@ -55,6 +56,34 @@ test('a refused check carries its own two wordings, could not run, and the try i
   finish(claim(), result);
   assert.equal(one<{ counted: number }>(s.db, 'SELECT counted FROM attempts').counted, 0);
   assert.equal(one<{ attempts_count: number }>(s.db, "SELECT attempts_count FROM tasks WHERE id='N-1'").attempts_count, 0);
+});
+
+test('with an install command, the refused install speaks of the tests before tests and of the AI before a build', async (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'vibmngr-refused-install-'));
+  const remote = makeRemote();
+  t.after(() => { remote.close(); rmSync(base, { recursive: true, force: true }); });
+  // With a package file on the main line, a refused install stops the job.
+  const seed = pushCommit(remote.remote, { 'package.json': '{}\n' }, 'Add packages');
+  const home = new RunnerHome(join(base, 'runner'));
+  const project = { id: 'p1', key: 'N', name: 'Notch', main_branch: 'main', repo_url: remote.remote };
+  const wt = await createWorktree(home, project, 'N-1', 1);
+  const install = { cmd: 'true', timeout_s: 30 };
+  const env = { home, sandbox: MISSING, adapters: {} as never, defaultAdapter: null, secrets: {}, emit: () => {}, log: () => {}, signal: new AbortController().signal, now: Date.now };
+
+  const tested = await runChecksJob(env, {
+    kind: 'checks', project, attempt: { id: 'a1', n: 1, branch: 'loop/N-1-a1' },
+    task: { id: 'N-1', title: 't', body: '', hint: null, checks: [{ cmd: 'true', expect: 'exit0' }], files: [], allow_test_edits: false },
+    base_sha: seed, head_sha: sh(wt.dir, 'rev-parse', 'HEAD'), timeout_s: 30, install,
+    ownerOnlyGlobs: [], testGlobs: DEFAULT_TEST_GLOBS, protectedGlobs: [], appendOnlyGlobs: [], allowPaths: [], ownerAllowPaths: [],
+  });
+  assert.equal(tested.outcome, 'could_not_run');
+  assert.ok(tested.detail!.includes(PLAIN) && tested.detail!.includes(TECH), tested.detail);
+  assert.doesNotMatch(tested.detail!, /The AI was not started/);
+
+  const other = await createWorktree(home, project, 'N-2', 1);
+  const refused = await installPackages({ ...env, building: true }, other.dir, 'main', install);
+  assert.match(refused!, /The AI was not started, because this machine cannot keep it inside the project folder/);
+  assert.doesNotMatch(refused!, /The tests were not run/);
 });
 
 test('a refused build keeps the wordings about the AI', () => {
