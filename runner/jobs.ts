@@ -9,7 +9,7 @@ import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
-import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, removeKilledLocks, safeName } from './git.ts';
+import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, markBuilding, markBuilt, removeKilledLocks, resumeWork, safeName } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { installAgain, installPackages } from './install.ts';
@@ -94,13 +94,19 @@ function lessonLines(lessons: string[] | undefined): string[] {
   return one.length ? ['', 'The owner has asked for these in this project:', ...one.map((l) => `- ${l}`)] : [];
 }
 
-export function buildPrompt(p: BuildPayload): string {
+/** What the engineer is told when the files already hold the unfinished work of an attempt that was cut off. */
+const RESUMED_LINES = 'An earlier try at this task was cut off, and its unfinished work is in your files, not committed yet. It was never tested, so check it before you go on, and commit it together with your own changes.';
+
+/** `resumed`: the unfinished work really is in the files, which is not certain just because the server asked for it. */
+export function buildPrompt(p: BuildPayload, resumed = false): string {
   const parts = [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim()];
   if (p.task.hint) parts.push('', `A hint from the owner: ${p.task.hint}`);
   parts.push(...lessonLines(p.lessons));
   if (p.task.files.length) parts.push('', `Files this task is expected to touch: ${p.task.files.join(', ')}`);
   parts.push('', 'The change is done when these commands pass:', ...p.task.checks.map((c) => `- ${c.cmd} (${c.expect})`));
-  if (p.last_failure) parts.push('', `The last attempt failed. What happened:\n${p.last_failure}`);
+  // The last failure of an attempt that was cut off says nothing about the work, so these two sentences take its place.
+  if (resumed) parts.push('', RESUMED_LINES);
+  else if (p.last_failure) parts.push('', `The last attempt failed. What happened:\n${p.last_failure}`);
   return parts.join('\n');
 }
 
@@ -159,6 +165,9 @@ async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter
 
 const limitOf = (res: RoleResult) => (res.limit ? { window: res.limit.window, ...(res.limit.resetsAt !== undefined ? { resets_at: res.limit.resetsAt } : {}), tech: res.limit.tech } : undefined);
 
+/** How a run can end when it was cut off before the engineer was done: its unfinished work is worth keeping. */
+const CUT_OFF: readonly BuildResult['outcome'][] = ['limit', 'timeout', 'budget', 'aborted'];
+
 export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResult> {
   const chosen = pick(env, p.role);
   if (typeof chosen === 'string') return { outcome: 'env_failed', files_changed: [], detail: chosen };
@@ -173,8 +182,12 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
     await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
     return { outcome: 'env_failed', files_changed: [], detail: notInstalled };
   }
+  // From here on what is in the files is this attempt's own work, also when this runner is killed.
+  markBuilding(env.home, ref, p.task.id, p.attempt.n);
+  // After the install, which removes whatever no commit holds.
+  const resumed = p.resume ? await resumeWork(env.home, ref, p.task.id, p.attempt.n, env.now(), env.log) : false;
   const res = await runRole(env, 'build', chosen.adapter, {
-    cwd: wt.dir, system: systemText(ENGINEER, p.instructions), prompt: buildPrompt(p), model: chosen.model, effort: p.role.effort,
+    cwd: wt.dir, system: systemText(ENGINEER, p.instructions), prompt: buildPrompt(p, resumed), model: chosen.model, effort: p.role.effort,
     access: { mode: 'write', writable: [wt.dir], tools: ['read', 'edit', 'shell'], network: false }, output: { schema: BUILD_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
   })
     // However the run ended, and before any other git command: nothing else uses the worktree now, so a lock that is there
@@ -201,8 +214,9 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
     else if (notNoted) result = { outcome: 'env_failed', files_changed: [], detail: notNoted };
     else result = { outcome: 'ok', head_sha: head, base_sha: wt.baseSha, files_changed: await changedFiles(wt.dir, wt.baseSha, head) };
   }
-  if (result.outcome !== 'ok') await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
-  return result;
+  if (result.outcome === 'ok') markBuilt(env.home, ref, p.task.id, p.attempt.n);
+  else await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now(), CUT_OFF.includes(result.outcome) ? env.log : undefined);
+  return resumed ? { ...result, resumed } : result;
 }
 
 /** Holds the attempt against the change rules. Returns the result that ends the job, or null when the change is clean. */

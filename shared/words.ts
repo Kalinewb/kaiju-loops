@@ -949,6 +949,11 @@ const T = {
     tech: (p) => `hint read: sent to the build of ${attempt(p.n).toLowerCase()} in the job payload`,
     plain: (p) => `Your hint was read before ${count(p.n) === undefined ? 'this attempt' : `attempt ${count(p.n)}`} started.`,
   },
+  // The line in a task's story when a build started with the unfinished work of a cut-off attempt (server/engine/apply.ts). tech: n.  plain: none.
+  work_resumed: {
+    tech: (p) => `${attempt(p.n)} went on from the unfinished work kept from the attempt before it, on top of the main line`,
+    plain: () => 'It goes on from where the last try was cut off.',
+  },
   // ---------- feedback and idea refusals (server/routes/feedback.ts) ----------
   // tech: none.  plain: max for the two limits.
   feedback_no_idea: { tech: () => 'idea refused: text is missing or empty', plain: () => 'Write what should be built or fixed, then press "Add" again. Nothing was saved.' },

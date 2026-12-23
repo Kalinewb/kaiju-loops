@@ -1,10 +1,12 @@
 // The runner's git: one clone per project, one worktree per attempt on `loop/<task>-a<n>`, and a safety net for
-// discarded attempts under `refs/attempts/<task>/<time>` (kept for 14 days). Layout under the runner's home:
+// discarded attempts under `refs/attempts/<task>/<time>` (kept for 14 days). `refs/unfinished/<task>/a<n>` names what
+// attempt n kept, so that the attempt after it can go on from it. Layout under the runner's home:
 //   repos/<project>/                      the clone (no files checked out; worktrees do the work)
 //   worktrees/<project>/<task>-a<n>/      one attempt's files
+//   building/<project>/<task>-a<n>        there while the engineer of that attempt is at work
 // The runner only ever reads the user's git config; it never writes it (a clone's own config is the runner's to write). Commits it makes itself use the author and
 // committer from the environment (GIT_AUTHOR_NAME and friends), with a plain default when none is set.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { exec, gitEnv, serial } from './process.ts';
 
@@ -166,16 +168,114 @@ export function keptAttempts(home: RunnerHome): { project: string; task_id: stri
   }));
 }
 
+/** For git commands on files an engineer may have written: no hook and no file watcher of any config is started. */
+const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+const MANY_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Is this new file one to leave out of unfinished work? A repository inside the folder, anything that is no ordinary file
+ * or link, and the empty read-only files a killed sandbox leaves where it kept something from a run.
+ */
+function leftOut(dir: string, path: string): boolean {
+  if (path.endsWith('/')) return true;
+  try {
+    const found = lstatSync(join(dir, path));
+    return !(found.isSymbolicLink() || (found.isFile() && (found.size > 0 || (found.mode & 0o200) !== 0)));
+  } catch { return true; }
+}
+
+/**
+ * Commits what an attempt's worktree holds that no commit does, as 'Unfinished work on <task>', and leaves the attempt's
+ * branch on it. Files that .gitignore names stay out. No hook runs and nothing is signed. Only for when nothing else uses
+ * the worktree.
+ */
+async function commitUnfinished(dir: string, branch: string, taskId: string): Promise<void> {
+  if (!existsSync(join(dir, '.git'))) return;
+  await removeKilledLocks(dir, branch);
+  const run = (args: string[], o: { allowFail?: boolean } = {}) => git(dir, [...QUIET, ...args], { ...o, maxBytes: MANY_BYTES });
+  const head = (await run(['rev-parse', 'HEAD'])).out;
+  // The engineer may write the index, and a mark in it could hide a changed file.
+  await run(['read-tree', 'HEAD']);
+  const added = (await run(['ls-files', '-z', '--others', '--exclude-standard'])).out.split('\0').filter(Boolean);
+  await run(['add', '-A', '--', '.', ...added.filter((path) => leftOut(dir, path)).map((path) => `:(exclude,literal)${path}`)]);
+  const tree = (await run(['write-tree'])).out;
+  const ref = `refs/heads/${branch}`;
+  const tip = (await run(['rev-parse', '--verify', '--quiet', ref], { allowFail: true })).out;
+  // An engineer that left the branch: its commits stay reachable as a second parent.
+  const aside = tip !== '' && (await run(['merge-base', '--is-ancestor', tip, head], { allowFail: true })).code !== 0;
+  let commit = head;
+  if (aside || tree !== (await run(['rev-parse', `${head}^{tree}`])).out) {
+    commit = (await run(['commit-tree', tree, '-p', head, ...(aside ? ['-p', tip] : []), '-m', `Unfinished work on ${taskId}`])).out;
+  }
+  if (commit !== tip) await run(['update-ref', '--no-deref', ref, commit]);
+}
+
+const unfinishedRef = (taskId: string, n: number) => `refs/unfinished/${taskId}/a${n}`;
+
+/** Outside the worktree and the clone, which an engineer may write. */
+const buildMark = (home: RunnerHome, p: { key: string }, taskId: string, n: number) => join(home.root, 'building', safeName(p.key), `${safeName(taskId)}-a${n}`);
+
+/**
+ * Marks that the engineer of an attempt is at work. Only then is what is not committed the attempt's own work: after the
+ * build, tests and merges change the files too, and committing those could undo the finished change.
+ */
+export function markBuilding(home: RunnerHome, p: { key: string }, taskId: string, n: number): void {
+  const mark = buildMark(home, p, taskId, n);
+  mkdirSync(dirname(mark), { recursive: true });
+  writeFileSync(mark, '');
+}
+
+export const markBuilt = (home: RunnerHome, p: { key: string }, taskId: string, n: number) => rmSync(buildMark(home, p, taskId, n), { force: true });
+
+/**
+ * The work that attempt `n` of a task kept on this machine, when it is not older than it is kept for. Null when that
+ * attempt kept nothing here.
+ */
+async function keptWork(repo: string, taskId: string, n: number, now: number): Promise<string | null> {
+  const marked = await git(repo, ['rev-parse', '--verify', '--quiet', unfinishedRef(taskId, n)], { allowFail: true });
+  if (marked.code !== 0) return null;
+  const refs = (await git(repo, ['for-each-ref', '--points-at', marked.out, '--format=%(refname)', `refs/attempts/${taskId}/`])).out.split('\n').filter(Boolean);
+  return refs.some((ref) => now - Number(ref.split('/').pop()) <= KEEP_ATTEMPTS_MS) ? marked.out : null;
+}
+
+/**
+ * Puts the work that the attempt before `n` kept on top of the main line in the new worktree of attempt `n`, as changes
+ * that are not committed. Returns whether it did; when not, the worktree is as it was and the log says why.
+ */
+export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, log: (text: string) => void): Promise<boolean> {
+  const repo = home.repoDir(p), dir = home.worktreeDir(p, taskId, n);
+  const clean = (why: string) => { log(`${why}, so this attempt starts clean\n`); return false; };
+  return serial(repo, async () => {
+    const kept = await keptWork(repo, taskId, n - 1, now);
+    if (!kept) return clean('no unfinished work of the last attempt is kept on this machine');
+    // merge-tree works out the result without touching any file, so a conflict leaves nothing behind.
+    const merged = await git(dir, [...QUIET, 'merge-tree', '--write-tree', '--no-messages', 'HEAD', kept], { allowFail: true, maxBytes: MANY_BYTES });
+    if (merged.code === 1) return clean('the unfinished work of the last attempt conflicts with the main line');
+    if (merged.code !== 0) return clean(`the unfinished work of the last attempt could not be put on the main line (${merged.err.trim()})`);
+    const tree = merged.out.split('\n')[0];
+    if (tree === (await git(dir, ['rev-parse', 'HEAD^{tree}'])).out) return clean('the last attempt left nothing that the main line does not have');
+    const put = await git(dir, [...QUIET, 'read-tree', '-m', '-u', 'HEAD', tree], { allowFail: true });
+    if (put.code !== 0) return clean(`the unfinished work of the last attempt could not be written into the files (${put.err.trim()})`);
+    log(`going on from the unfinished work of the last attempt (${kept.slice(0, 12)}), on top of the main line\n`);
+    return true;
+  });
+}
+
 /**
  * An attempt is over without a merge: its commits are kept under refs/attempts/<task>/<time> (when it made any), then
- * its merge marker, worktree and branch are removed.
+ * its merge marker, worktree and branch are removed. With `unfinished` (its log), an attempt that was still being built
+ * has what is not committed committed first, so that it is kept too; when that does not work, the log says so and the
+ * rest goes on.
  */
-export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number): Promise<string | null> {
+export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, unfinished?: (text: string) => void): Promise<string | null> {
   const repo = home.repoDir(p);
   return serial(repo, async () => {
     if (!existsSync(repo)) return null;
     const dir = home.worktreeDir(p, taskId, n), branch = branchFor(taskId, n);
     let kept: string | null = null;
+    if (unfinished && existsSync(buildMark(home, p, taskId, n))) {
+      try { await commitUnfinished(dir, branch, taskId); } catch (e) { unfinished(`the uncommitted work could not be kept: ${(e as Error).message}\n`); }
+    }
     const head = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { allowFail: true });
     if (head.code === 0 && head.out) {
       const base = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${p.main_branch}`], { allowFail: true });
@@ -184,11 +284,13 @@ export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, 
         while ((await git(repo, ['rev-parse', '--verify', '--quiet', `refs/attempts/${taskId}/${at}`], { allowFail: true })).code === 0) at++;
         kept = `refs/attempts/${taskId}/${at}`;
         await git(repo, ['update-ref', kept, head.out]);
+        await git(repo, ['update-ref', '--no-deref', unfinishedRef(taskId, n), head.out]);
       }
     }
     // A marker that outlives its attempt would let a later, different commit of the same name skip the changed-files check.
     await git(repo, ['update-ref', '-d', mergeMarkRef(taskId, n)], { allowFail: true });
     await removeWorktree(repo, dir, branch);
+    markBuilt(home, p, taskId, n);
     return kept;
   });
 }
@@ -213,6 +315,11 @@ export function pruneAttemptRefs(repo: string, now: number, maxAgeMs: number = K
     for (const ref of refs) {
       const at = Number(ref.split('/').pop());
       if (Number.isFinite(at) && now - at > maxAgeMs) { await git(repo, ['update-ref', '-d', ref]); gone.push(ref); }
+    }
+    // A name for work that is not kept any more goes too.
+    for (const ref of (await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/unfinished'])).out.split('\n').filter(Boolean)) {
+      const task = ref.split('/')[2];
+      if (!(await git(repo, ['for-each-ref', '--points-at', ref, '--format=%(refname)', `refs/attempts/${task}/`])).out) await git(repo, ['update-ref', '-d', ref]);
     }
     return gone;
   });

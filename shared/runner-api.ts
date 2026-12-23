@@ -96,7 +96,9 @@ export interface BuildPayload extends PayloadBase { kind: 'build'; role: RoleInf
   /** The texts of the project's active lessons, newest first. */
   lessons?: string[];
   /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
-  instructions?: string }
+  instructions?: string;
+  /** The attempt before this one was cut off: go on from the work it kept, when there is some on this machine. */
+  resume?: true }
 export interface ChecksPayload extends PayloadBase {
   kind: 'checks';
   /** The commit the attempt started from; '' when it is not known. */
@@ -383,6 +385,8 @@ export interface BuildResult {
   /** limit: which limit, and when it lifts (epoch ms). */
   limit?: { window: string; resets_at?: number; tech: string };
   detail?: string;
+  /** The run started with the unfinished work of the attempt before it in its files. */
+  resumed?: true;
 }
 /** One change rule the attempt broke. `tech` names the lines that were lost, when some were. */
 export interface RuleBlock { rule: string; path?: string; tech: string }
@@ -624,6 +628,7 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
     if (raw.question !== undefined) value.question = raw.question as string;
     if (raw.detail !== undefined) value.detail = raw.detail as string;
     if (limit) value.limit = limit;
+    if (raw.resumed === true) value.resumed = true;
     return { ok: true, value };
   }
   if (kind === 'checks') {

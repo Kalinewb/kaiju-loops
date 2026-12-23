@@ -11,14 +11,14 @@ import type { AdapterRegistry } from './adapters/index.ts';
 import { connectionEnvFor, defaultAdapters, machineSecrets } from './adapters/index.ts';
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { codeMark } from './code-mark.ts';
-import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs, removeLeftoverCheckouts } from './git.ts';
+import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs, removeLeftoverCheckouts, safeName } from './git.ts';
 import { removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
 import { hiddenForms, makeLogHider, redact, redactDeep, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { words } from '../shared/words.ts';
 import { HEARTBEAT_SECONDS, MAX_KEPT_ATTEMPTS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
-import type { ClaimedJob, FinishRequest, HelloRequest, JobPayload, KeptAttempt, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
+import type { BuildPayload, ClaimedJob, FinishRequest, HelloRequest, JobPayload, KeptAttempt, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
 
 export const RUNNER_VERSION = '0.1.0';
 /**
@@ -202,14 +202,17 @@ export class Runner {
     return keptAttempts(this.home).filter((k) => !busy.has(attemptName(k.task_id, k.n))).slice(0, MAX_KEPT_ATTEMPTS);
   }
 
-  /** Clears away the worktrees of attempts that are over. Their commits are kept under refs/attempts. */
+  /**
+   * Clears away the worktrees of attempts that are over. Their commits are kept under refs/attempts. So is what was not
+   * committed when the attempt was still being built: a runner that was killed then had no chance to keep it.
+   */
   private async clearEnded(): Promise<void> {
     const kept = this.idleAttempts();
     if (!kept.length) return;
     const { discard = [] } = await this.client.worktrees(kept);
     for (const d of discard) {
       // Each on its own: one that cannot be removed must not keep the others on the disk.
-      try { await discardAttempt(this.home, { id: '', repo_url: null, ...d.project }, d.task_id, d.n, this.now()); } catch (e) {
+      try { await discardAttempt(this.home, { id: '', repo_url: null, ...d.project }, d.task_id, d.n, this.now(), (t) => console.error(t.trim())); } catch (e) {
         const which = `${d.project.key}/${attemptName(d.task_id, d.n)}`;
         if (this.stuck.has(which)) continue;
         this.stuck.add(which);
@@ -223,6 +226,18 @@ export class Runner {
     if (this.now() - this.prunedAt < PRUNE_EVERY_MS) return;
     this.prunedAt = this.now(); // noted before it starts, so two heartbeats never prune at once
     await pruneAllAttemptRefs(this.home, this.prunedAt).catch((e: Error) => console.error(`removing old kept attempts: ${e.message}`));
+  }
+
+  /**
+   * Before a build that goes on from kept work: an earlier attempt of its task may still have its worktree here (this
+   * runner was killed, and no heartbeat has cleared it yet). The server has ended it, so its work is kept now.
+   */
+  private async keepLeftovers(p: BuildPayload, log: (text: string) => void): Promise<void> {
+    const ref = { id: p.project.id, key: p.project.key, repo_url: null, main_branch: p.project.main_branch };
+    const earlier = this.idleAttempts().filter((k) => k.project === safeName(ref.key) && k.task_id === safeName(p.task.id) && k.n < p.attempt.n);
+    for (const k of earlier) {
+      try { await discardAttempt(this.home, ref, p.task.id, k.n, this.now(), log); } catch (e) { log(`an earlier attempt could not be cleared away: ${(e as Error).message}\n`); }
+    }
   }
 
   /** One heartbeat: keeps the leases of the jobs it holds, obeys what the server says (stop a job), and tidies up. */
@@ -314,6 +329,7 @@ export class Runner {
     // What a project's commands print was hidden already, before it was cut to its end (`hide`): a key that a cut goes
     // through is not recognised here any more. The hiding below is for whole keys in every other text.
     try {
+      if (job.payload.kind === 'build' && job.payload.resume) await this.keepLeftovers(job.payload, env.log);
       const result: JobResult = await runJob(env, job.payload);
       body = { result: redactDeep(result, secrets) };
     } catch (e) {

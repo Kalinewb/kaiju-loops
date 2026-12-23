@@ -228,6 +228,10 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
     .run(t.stage, t.stage, now, now, t.task.attemptsCount ?? null, t.task.solo === undefined ? null : t.task.solo ? 1 : 0, riskReasons, t.task.assigneePersonId ?? null,
       t.task.mergedSha ? now : null, t.task.mergedSha ?? null, rc, rt, rp, rb, taskId);
 
+  // Said only when the runner really did go on from kept work, and before what came of the run.
+  if (event.type === 'build_done' && event.result.resumed && attempt) {
+    eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: 'system', actorId: null, kind: 'assigned', text: { code: 'work_resumed', params: { n: attempt.n } }, data: { attempt: attempt.n } });
+  }
   for (const e of t.events) {
     const byOwner = event.type === 'owner_stop' || event.type === 'owner_start' || event.type === 'owner_approve';
     eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: byOwner ? 'owner' : event.type === 'lease_lost' ? 'system' : 'runner', actorId: byOwner || event.type === 'lease_lost' ? null : machineId, kind: e.kind, text: e.text, data: e.data });
@@ -259,7 +263,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   // waits for the owner's OK before it merges.
   if (event.type === 'review_done' && (t.stage === 'merging' || t.stage === 'held') && event.result.verdict) createFollowUpTasks(db, before, event.result.verdict, now);
   ob.add('tasks', project.key);
-  if (t.events.length || hintRead) ob.add('events', project.key);
+  if (t.events.length || hintRead || (event.type === 'build_done' && event.result.resumed)) ob.add('events', project.key);
   if (t.question) ob.add('questions', project.key);
   if (!running && settleStoppingLoop(db, project.id)) ob.add('loops');
   return t;

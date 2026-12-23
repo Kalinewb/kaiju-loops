@@ -6,6 +6,7 @@ import type { BuildPayload, CheckSpec, ChecksPayload, ChecksResult, Effort, Inst
 import { readProjectChecks, selectChecks } from '../../shared/check-layers.ts';
 import { refusal } from '../http/refusal.ts';
 import { personInstructions } from './instructions.ts';
+import { resumes } from './resume.ts';
 import { storedChecks, storedList } from './stored-list.ts';
 
 /** A run that costs more than this is stopped, whatever the provider. */
@@ -248,7 +249,7 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
   const lessons = kind === 'build' || kind === 'review' ? lessonsFor(db, project.id) : [];
   const withLessons = lessons.length ? { lessons } : {};
   if (kind === 'build') {
-    const p: BuildPayload = { kind, ...base, role: role(assignee(db, task), task, tier), last_failure: lastFailure(db, task.id), max_seconds: BUILD_MAX_SECONDS, max_usd: BUILD_MAX_USD, ...withLessons, ...withInstructions(db, task.assignee_person_id) };
+    const p: BuildPayload = { kind, ...base, role: role(assignee(db, task), task, tier), last_failure: lastFailure(db, task.id), max_seconds: BUILD_MAX_SECONDS, max_usd: BUILD_MAX_USD, ...withLessons, ...withInstructions(db, task.assignee_person_id), ...(resumes(db, task.id, attempt.n) ? { resume: true as const } : {}) };
     return p;
   }
   if (kind === 'checks') {
