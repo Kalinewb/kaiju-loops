@@ -1,9 +1,9 @@
 // "What do you want to build?" on Add a project (PRODUCT.md "Starting a project" and "Dry run"): type an idea, answer a few
 // questions, read a plain summary. While a message still waits it can be taken back. Only the question agent runs. The summary changes nothing until "Use this summary" is
-// pressed, which fills in the project and offers Undo (UX: Tesler's Law, nothing known is typed twice). Nothing is read until
-// a draft exists, and a talk left half-way is picked up again (UX: Zeigarnik effect). A wait says what it is (Doherty).
+// pressed, which fills in the project and offers Undo (UX: Tesler's Law, nothing known is typed twice). Under a summary,
+// "Choose a look" (ChooseLook.tsx) offers example screens. Nothing is read until a draft exists, and a talk left half-way is
+// picked up again (UX: Zeigarnik effect). A wait says what it is (Doherty).
 import { useEffect, useId, useRef, useState } from 'react';
-import { usd } from '../../../../shared/insights.ts';
 import { DECIDE_FOR_ME } from '../../../../shared/start-talk.ts';
 import type { Answered, SentAnswer } from '../../../../shared/start-talk.ts';
 import { Button } from '../../components/Button.tsx';
@@ -15,6 +15,7 @@ import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
+import { ChooseLook, costLine } from './ChooseLook.tsx';
 
 /** What GET and POST /api/projects/:id/start-talk answer (server/engine/start-job.ts). */
 interface Talk {
@@ -194,59 +195,60 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   const whyNoAnswers = busy ? 'Sending…' : questions.some((q) => !replyTo(q).decide && !replyTo(q).text.trim()) ? 'Answer every question first.' : null;
 
   return (
-    <section aria-labelledby="start-talk" className="box space-y-3 p-5">
-      <h2 id="start-talk" className="text-lg">What do you want to build?</h2>
-      <textarea ref={ideaBox} aria-labelledby="start-talk" aria-describedby="start-talk-only" rows={3} className={BOX} value={idea} onChange={(e) => setTyped(e.target.value)} />
-      <p id="start-talk-only" className="text-sm text-mut">Only the question agent runs, on a small model. Nothing else is started.</p>
-      <Reasoned why={whyNoAsk} onPress={() => send({ idea })}>Ask me questions</Reasoned>
-      {refused && <p ref={refusedLine} role="alert" tabIndex={-1} className="text-bad">{said(refused.why)}</p>}
-      {url && !talk && read.state === 'error' && (
-        <div className="flex flex-wrap items-center gap-3">
-          <p role="status">The questions about your idea could not be loaded. {read.problem && said(read.problem)}</p>
-          <Button onClick={read.reload}>Load again</Button>
-        </div>
-      )}
-      {thinking && (
-        <div className="flex flex-wrap items-center gap-3">
-          <div role="status">
-            <p>{held ? 'Your idea is waiting to be asked' : 'Thinking of questions'}</p>
-            {state === 'waiting' && talk?.wait && <p className="text-mut"><Words t={talk.wait} /></p>}
+    <>
+      <section aria-labelledby="start-talk" className="box space-y-3 p-5">
+        <h2 id="start-talk" className="text-lg">What do you want to build?</h2>
+        <textarea ref={ideaBox} aria-labelledby="start-talk" aria-describedby="start-talk-only" rows={3} className={BOX} value={idea} onChange={(e) => setTyped(e.target.value)} />
+        <p id="start-talk-only" className="text-sm text-mut">Only the question agent runs, on a small model. Nothing else is started.</p>
+        <Reasoned why={whyNoAsk} onPress={() => send({ idea })}>Ask me questions</Reasoned>
+        {refused && <p ref={refusedLine} role="alert" tabIndex={-1} className="text-bad">{said(refused.why)}</p>}
+        {url && !talk && read.state === 'error' && (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="status">The questions about your idea could not be loaded. {read.problem && said(read.problem)}</p>
+            <Button onClick={read.reload}>Load again</Button>
           </div>
-          {state === 'waiting' && talk && <Button onClick={() => takeBack(talk)}>Take it back</Button>}
-        </div>
-      )}
-      {state === 'questions' && (
-        <div className="space-y-3">
-          {questions.map((q, i) => {
-            const { text, decide } = replyTo(q);
-            return (
-              <div key={q} className="space-y-1">
-                <Field label={q} hint={decide ? 'The app will choose, and the summary will say what it chose.' : undefined}>
-                  {/* Typing is an answer, so it switches the choice off. */}
-                  {(c) => <textarea {...c} ref={i === 0 ? first : undefined} rows={2} className={BOX} value={decide ? '' : text} onChange={(e) => reply(q, { text: e.target.value, decide: false })} />}
-                </Field>
-                <Button aria-label={`${DECIDE_FOR_ME}: ${q}`} aria-pressed={decide} className={decide ? 'underline decoration-2 underline-offset-8' : undefined}
-                  onClick={() => reply(q, { text, decide: !decide })}>{DECIDE_FOR_ME}</Button>
-              </div>
-            );
-          })}
-          <Reasoned why={whyNoAnswers} onPress={() => send({ answers: questions.map((q) => (replyTo(q).decide ? { decide: true } : replyTo(q).text)) })}>Send answers</Reasoned>
-        </div>
-      )}
-      {state === 'summary' && talk?.summary && (
-        <div className="space-y-2">
-          <h3 ref={summaryHeading} tabIndex={-1} className="font-medium">{talk.summary.name}</h3>
-          <p>{talk.summary.text}</p>
-          <p>First steps:</p>
-          <ol className="list-decimal pl-6">{talk.summary.first_steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
-          {!!talk.summary.assumptions?.length && (
-            <>
-              <h4 className="font-medium">What we assumed</h4>
-              <ul className="list-disc pl-6">{talk.summary.assumptions.map((line, i) => <li key={i}>{line}</li>)}</ul>
-              <p>If one is wrong, change your idea above and ask again.</p>
+        )}
+        {thinking && (
+          <div className="flex flex-wrap items-center gap-3">
+            <div role="status">
+              <p>{held ? 'Your idea is waiting to be asked' : 'Thinking of questions'}</p>
+              {state === 'waiting' && talk?.wait && <p className="text-mut"><Words t={talk.wait} /></p>}
+            </div>
+            {state === 'waiting' && talk && <Button onClick={() => takeBack(talk)}>Take it back</Button>}
+          </div>
+        )}
+        {state === 'questions' && (
+          <div className="space-y-3">
+            {questions.map((q, i) => {
+              const { text, decide } = replyTo(q);
+              return (
+                <div key={q} className="space-y-1">
+                  <Field label={q} hint={decide ? 'The app will choose, and the summary will say what it chose.' : undefined}>
+                    {/* Typing is an answer, so it switches the choice off. */}
+                    {(c) => <textarea {...c} ref={i === 0 ? first : undefined} rows={2} className={BOX} value={decide ? '' : text} onChange={(e) => reply(q, { text: e.target.value, decide: false })} />}
+                  </Field>
+                  <Button aria-label={`${DECIDE_FOR_ME}: ${q}`} aria-pressed={decide} className={decide ? 'underline decoration-2 underline-offset-8' : undefined}
+                    onClick={() => reply(q, { text, decide: !decide })}>{DECIDE_FOR_ME}</Button>
+                </div>
+              );
+            })}
+            <Reasoned why={whyNoAnswers} onPress={() => send({ answers: questions.map((q) => (replyTo(q).decide ? { decide: true } : replyTo(q).text)) })}>Send answers</Reasoned>
+          </div>
+        )}
+        {state === 'summary' && talk?.summary && (
+          <div className="space-y-2">
+            <h3 ref={summaryHeading} tabIndex={-1} className="font-medium">{talk.summary.name}</h3>
+            <p>{talk.summary.text}</p>
+            <p>First steps:</p>
+            <ol className="list-decimal pl-6">{talk.summary.first_steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
+            {!!talk.summary.assumptions?.length && (
+              <>
+                <h4 className="font-medium">What we assumed</h4>
+                <ul className="list-disc pl-6">{talk.summary.assumptions.map((line, i) => <li key={i}>{line}</li>)}</ul>
+                <p>If one is wrong, change your idea above and ask again.</p>
             </>
           )}
-          <p>Nothing else was started. {talk.cost_usd > 0 ? `Cost: ${usd(talk.cost_usd, true)}.` : 'No cost was reported.'}</p>
+          <p>{costLine(talk.cost_usd)}</p>
           {draftId && <UseSummary key={draftId} draftId={draftId} advanced={advanced} onRefused={(why) => setNotUsed(why === null ? null : { why })} />}
         </div>
       )}
@@ -258,5 +260,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
         </div>
       )}
     </section>
+    {state === 'summary' && talk?.summary && draftId && <ChooseLook key={draftId} draftId={draftId} />}
+    </>
   );
 }

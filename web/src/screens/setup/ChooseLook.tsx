@@ -1,0 +1,191 @@
+// "Choose a look" on Add a project (PRODUCT.md "From idea to a working app", step 2): three example screens drawn from the
+// summary, to like, dislike, draw again or choose. Nothing is drawn until the owner asks, and nothing is built. Three, not
+// ten (UX: Hick's Law), each with its picture first and the same two marks people know (Jakob's Law). A wait says what it
+// is (Doherty), and choosing is saved at once with Undo (Flow).
+import { useEffect, useRef, useState } from 'react';
+import { usd } from '../../../../shared/insights.ts';
+import type { Looks } from '../../../../shared/looks.ts';
+import { Button } from '../../components/Button.tsx';
+import { Field } from '../../components/Field.tsx';
+import { LockedFrame } from '../../components/LockedFrame.tsx';
+import { Said, Words } from '../../components/Words.tsx';
+import { bothWords, req } from '../../lib/api.ts';
+import { useMode } from '../../lib/mode.ts';
+import { markStale, useResource } from '../../lib/resource.ts';
+import { toast } from '../../lib/toast.ts';
+import { cx, useOnce } from '../../lib/ui.ts';
+import { offerUndo, undoChange } from '../../lib/undo.ts';
+
+/** What POST /api/projects/:id/looks/choose answers (server/routes/project-looks.ts). */
+interface Chosen { changeId: string | null; note: { tech: string; plain: string } }
+type Opinion = { opinion: { liked: number[]; disliked: number[]; note: string } };
+type Mark = 'liked' | 'disliked';
+/** A refused press: `at` is the card whose button it was, or 'draw'. */
+interface Refused { at: number | 'draw'; why: ReturnType<typeof bothWords> }
+
+/** The most the server takes (server/routes/project-looks.ts). */
+const MAX_NOTE = 500;
+const PRESSED = 'underline decoration-2 underline-offset-8';
+
+/** What a model run for the start talk or the example screens cost, in one sentence. */
+export const costLine = (cost: number) => `Nothing else was started. ${cost > 0 ? `Cost: ${usd(cost, true)}.` : 'No cost was reported.'}`;
+
+/** The keyboard is in a field where text is typed. */
+function typing(): boolean {
+  const at = document.activeElement;
+  if (at?.nodeName === 'TEXTAREA') return true;
+  return at?.nodeName === 'INPUT' && !['checkbox', 'radio', 'range', 'button', 'submit'].includes(at.getAttribute('type') ?? 'text');
+}
+
+const Refusal = ({ why }: { why: Refused['why'] }) => <p role="alert" className="text-bad"><Said {...why} /></p>;
+
+export function ChooseLook({ draftId }: { draftId: string }) {
+  const path = `/projects/${encodeURIComponent(draftId)}/looks`;
+  const read = useResource<Looks>(`/api${path}`, ['loops', 'machines']);
+  const advanced = useMode() === 'advanced';
+  const [, once] = useOnce();
+  const [refused, setRefused] = useState<Refused | null>(null);
+  // What the last request for screens was answered with, shown until they have been read again.
+  const [sent, setSent] = useState<{ looks: Looks; over: Looks | undefined } | null>(null);
+  const [note, setNote] = useState('');
+  // Marks name screens by place, so they belong to one drawing and are gone when other screens are shown.
+  const [marked, setMarked] = useState<{ of: string; marks: (Mark | undefined)[] }>({ of: '', marks: [] });
+  const latest = useRef(read.data);
+  latest.current = read.data;
+
+  const looks = sent && sent.over === read.data ? sent.looks : read.data;
+  const state = looks?.state;
+  const drawn = state === 'done' ? JSON.stringify(looks!.looks) : '';
+  const marks = marked.of === drawn ? marked.marks : [];
+
+  const heading = useRef<HTMLHeadingElement>(null);
+  const chosenMark = useRef<HTMLParagraphElement>(null);
+
+  // A pressed button that the answer takes off the page would take the keyboard with it, so it is handed on.
+  const pressed = useRef<{ button: Element; to: () => HTMLElement | null } | null>(null);
+  const keep = (to: () => HTMLElement | null) => { pressed.current = document.activeElement ? { button: document.activeElement, to } : null; };
+  useEffect(() => {
+    const p = pressed.current;
+    if (!p || p.button.isConnected) return;
+    pressed.current = null;
+    const at = document.activeElement;
+    if (!at || at === document.body || at === p.button) p.to()?.focus();
+  });
+
+  // When screens that were waited for arrive, the keyboard moves to them, but not out of a field. Screens that were already
+  // there when the page opened move nothing.
+  const waited = useRef(false);
+  useEffect(() => {
+    if (state === 'waiting' || state === 'drawing') { waited.current = true; return; }
+    if (!waited.current || state === undefined || state === 'none') return;
+    waited.current = false;
+    if (state !== 'done') return;
+    setRefused(null);
+    if (!typing()) heading.current?.focus();
+  }, [state]);
+
+  const draw = (body: Partial<Opinion>) => once(async () => {
+    setRefused(null);
+    keep(() => heading.current);
+    try {
+      const reply = await req<Looks>('POST', path, body);
+      waited.current = true;
+      setSent({ looks: reply, over: latest.current });
+      setNote('');
+      setMarked({ of: '', marks: [] });
+    } catch (x) {
+      setRefused({ at: 'draw', why: bothWords(x) });
+      read.reload();
+    }
+  });
+
+  const choose = (place: number) => once(async () => {
+    setRefused(null);
+    keep(() => chosenMark.current);
+    try {
+      const done = await req<Chosen>('POST', `${path}/choose`, { look: place });
+      const said = advanced ? done.note.tech : done.note.plain;
+      const { changeId } = done;
+      if (changeId) offerUndo(said, () => undoChange(changeId));
+      else toast(said);
+      markStale('loops'); // the card says 'Chosen' at once
+    } catch (x) {
+      setRefused({ at: place, why: bothWords(x) });
+      read.reload();
+    }
+  });
+
+  const mark = (place: number, as: Mark) => {
+    const next = [...marks];
+    next[place] = next[place] === as ? undefined : as;
+    setMarked({ of: drawn, marks: next });
+  };
+  const places = (as: Mark) => looks!.looks.flatMap((_, i) => (marks[i] === as ? [i] : []));
+
+  // The server takes no request here, so nothing is offered.
+  if (looks && !looks.can_draw && looks.state === 'none') return null;
+
+  // A card's refusal is shown in the card; when the cards are gone it is still said.
+  const inCard = state === 'done' && typeof refused?.at === 'number';
+
+  return (
+    <section aria-labelledby="choose-look" className="box space-y-3 p-5">
+      <h2 id="choose-look" ref={heading} tabIndex={-1} className="text-lg">Choose a look</h2>
+      {!looks && read.state === 'error' && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="status">The example screens could not be loaded. {read.problem && <Said {...read.problem} />}</p>
+          <Button onClick={read.reload}>Load again</Button>
+        </div>
+      )}
+      {state === 'none' && (
+        <div className="space-y-2">
+          <p>See three example screens for your idea. Nothing is built or started.</p>
+          <Button onClick={() => draw({})}>Draw three examples</Button>
+        </div>
+      )}
+      {state === 'waiting' && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div role="status">{looks!.wait && <Words t={looks!.wait} />}</div>
+          <Button onClick={() => draw({})}>Ask again</Button>
+        </div>
+      )}
+      {state === 'drawing' && <p role="status">Drawing the examples</p>}
+      {state === 'failed' && (
+        <div className="space-y-2">
+          <div role="status">{looks!.failure && <Words t={looks!.failure} />}</div>
+          <Button onClick={() => draw({})}>Try again</Button>
+        </div>
+      )}
+      {state === 'done' && (
+        <>
+          <ul className="flex flex-wrap gap-3">
+            {looks!.looks.map(({ name, line, html, css }, i) => (
+              <li key={i} className={cx('box flex min-w-0 max-w-[26rem] flex-1 basis-72 flex-col gap-2 p-3', looks!.chosen === i && 'outline-2 outline-fg')}>
+                <h3 className="font-medium [overflow-wrap:anywhere]">{name}</h3>
+                <p className="grow [overflow-wrap:anywhere]">{line}</p>
+                <LockedFrame title={`Example: ${name}`} html={html} css={css} className="h-[520px] w-full max-w-[390px]" />
+                <div className="flex flex-wrap items-center gap-2">
+                  {([['liked', 'I like this'], ['disliked', 'Not for me']] as const).map(([as, label]) => (
+                    <Button key={as} aria-label={`${label}: ${name}`} aria-pressed={marks[i] === as} className={marks[i] === as ? PRESSED : undefined}
+                      onClick={() => mark(i, as)}>{label}</Button>
+                  ))}
+                  {looks!.chosen === i
+                    ? <p ref={chosenMark} tabIndex={-1} className="flex min-h-target items-center px-4 font-semibold">Chosen</p>
+                    : <Button aria-label={`Choose this look: ${name}`} onClick={() => choose(i)}>Choose this look</Button>}
+                </div>
+                {inCard && refused!.at === i && <Refusal why={refused!.why} />}
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm text-mut">These are only pictures of an idea. Buttons in them do nothing yet.</p>
+          <Field label="What should be different?" hint={`Optional, at most ${MAX_NOTE} characters.`}>
+            {(c) => <textarea {...c} rows={2} maxLength={MAX_NOTE} className="min-h-target w-full rounded-ui border border-field bg-panel px-3 py-2" value={note} onChange={(e) => setNote(e.target.value)} />}
+          </Field>
+          <Button onClick={() => draw({ opinion: { liked: places('liked'), disliked: places('disliked'), note } })}>Draw three others</Button>
+        </>
+      )}
+      {refused && !inCard && <Refusal why={refused.why} />}
+      {state === 'done' && <p>{costLine(looks!.cost_usd)}</p>}
+    </section>
+  );
+}
