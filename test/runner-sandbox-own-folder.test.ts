@@ -99,6 +99,7 @@ test('the folder the Claude adapter makes for a run carries the worktree\'s name
   const worktree = await w.worktree('N-1');
   const sandboxed = await w.spawner(worktree);
   let folder = '', args: string[] = [];
+  let closed: Promise<unknown> | undefined;
   const r: RoleRun = {
     runId: 'r1', cwd: worktree, system: '', prompt: 'Look.', model: 'sonnet', effort: 'low',
     access: { mode: 'read', writable: [], tools: ['read'], network: false }, budget: { maxSeconds: 30 }, env: {},
@@ -106,11 +107,13 @@ test('the folder the Claude adapter makes for a run carries the worktree\'s name
     spawn: (_command, given, options) => {
       folder = dirname(given[given.indexOf('--settings') + 1]!);
       const child = sandboxed('provider', [], { cwd: worktree, stdio: 'ignore' });
+      closed = new Promise((done) => child.on('close', done));
       args = child.spawnargs;
       return passThroughSpawner(process.execPath, ['-e', ''], options);
     },
   };
   await createClaudeCodeAdapter().run(r);
+  await closed; // The stand-in writes into the test's folder, which is removed when the test ends.
   assert.equal(dirname(folder), dirname(worktree));
   assert.match(basename(folder), /^\.claude-run-N-1-a1-[^-]+$/);
   assert.ok(args.includes(folder));
