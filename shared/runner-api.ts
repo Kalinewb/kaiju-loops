@@ -193,6 +193,31 @@ export interface StartPayload {
   /** The idea, and the questions answered so far. */
   talk: { idea: string; answered: Answered[] };
 }
+/** What the owner said about the example screens seen before: the ones liked and not liked, and their own words. */
+export interface LooksOpinion {
+  liked: { name: string; line: string }[];
+  disliked: { name: string; line: string }[];
+  note: string;
+}
+/**
+ * Three example screens for an idea, to choose a look from. Like a start job: no repository, task or person, so the runner
+ * works in an empty folder of its own, and the prompt holds everything the run needs.
+ */
+export interface LooksPayload {
+  kind: 'role';
+  role_name: 'looks';
+  person_id: null;
+  provider_id: string;
+  /** `repo_url` may be empty and is never used. */
+  project: ProjectInfo;
+  prompt: string;
+  schema: object;
+  role: RoleInfo;
+  max_seconds: number;
+  max_usd: number | null;
+  /** What was said about earlier looks, or null for the first ones. */
+  opinion: LooksOpinion | null;
+}
 /**
  * Reading a project for its setup: a model reads the main line and suggests how to set the project up. There is no task
  * and no person yet. The runner adds measured facts to the prompt, and file text for an AI that cannot open files.
@@ -298,7 +323,7 @@ export interface LookPayload {
   /** The paths changed since the person's last look; empty when there is none to go by. */
   files: string[];
 }
-export type JobPayload = LookPayload | BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | GoalsPayload | StartPayload | ReadPayload | PlainPayload | BatchPayload | BisectPayload | DeployPayload;
+export type JobPayload = LookPayload | BuildPayload | ChecksPayload | ReviewPayload | MergePayload | RolePayload | LeadPayload | GoalsPayload | StartPayload | LooksPayload | ReadPayload | PlainPayload | BatchPayload | BisectPayload | DeployPayload;
 
 /**
  * Where a provider is and how to get in, for a build, review or role job whose provider needs it. Added when the job is
@@ -306,10 +331,10 @@ export type JobPayload = LookPayload | BuildPayload | ChecksPayload | ReviewPayl
  */
 export interface ProviderConnection { base_url?: string; api_key?: string }
 /**
- * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, goals, look-around, start, read, plain, batch, bisect and deploy jobs (the lead, the goals planning, the look-around, the start questions, the reading of a project and the plain-words job have no task).
+ * A job as handed out. P is what the job may be: by default every kind the server hands out today, which is all but the lead, goals, look-around, start, looks, read, plain, batch, bisect and deploy jobs (the lead, the goals planning, the look-around, the start questions, the example screens, the reading of a project and the plain-words job have no task).
  * Reading `payload.task` stays safe on the default. The runner reads it as ClaimedJob<JobPayload>, since it can be handed any kind.
  */
-export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload | GoalsPayload | LookPayload | StartPayload | ReadPayload | PlainPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
+export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload | GoalsPayload | LookPayload | StartPayload | LooksPayload | ReadPayload | PlainPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
 
 // ---------- results ----------
 export interface BuildResult {
