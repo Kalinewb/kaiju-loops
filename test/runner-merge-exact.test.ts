@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { RunnerHome, createWorktree } from '../runner/git.ts';
 import { mergeAttempt } from '../runner/merge.ts';
 import type { CheckSpec, MergePayload } from '../shared/runner-api.ts';
@@ -137,4 +137,22 @@ test('a merge interrupted after it pushed a rebased commit is answered as merged
   const pushed = remoteMain(w.remote.remote);
   assert.deepEqual(await w.merge(head), { outcome: 'merged', sha: pushed });
   assert.equal(remoteMain(w.remote.remote), pushed);
+});
+
+test('a merge stopped in the middle of its rebase is finished, not reported as a conflict', async (t) => {
+  const w = world(); t.after(w.close);
+  const { wt, head } = await w.build();
+  w.newer();
+  w.refusePushes();
+  assert.equal((await w.merge(head)).outcome, 'error');
+  w.allowPushes();
+  const tip = pushCommit(w.remote.remote, { 'src/later.txt': 'later\n' }, 'work pushed after that');
+  // What a runner that was stopped during the next rebase leaves behind.
+  sh(wt.dir, 'fetch', '-q', 'origin', 'main');
+  assert.throws(() => sh(wt.dir, 'rebase', '--exec', 'false', 'FETCH_HEAD'));
+  assert.ok(existsSync(resolve(wt.dir, sh(wt.dir, 'rev-parse', '--git-path', 'rebase-merge'))), 'a rebase is left in progress');
+  const r = await w.merge(head);
+  assert.equal(r.outcome, 'merged', r.detail);
+  assert.equal(remoteMain(w.remote.remote), r.sha);
+  assert.equal(sh(w.remote.remote, 'rev-parse', 'refs/heads/main^'), tip);
 });
