@@ -5,7 +5,8 @@
 // The keyboard: after "Drop" and "Open again" it goes to the section's heading, after "Save" or "Cancel" to that row's
 // "Change", and after a move it follows the item (to its other move button at the end of its group, to the heading when
 // it is on another E-ink page). A refused change keeps what was typed and gives the keyboard back to the pressed button.
-// After a change of place or state, a keyboard the owner has put somewhere else in the meantime stays there.
+// After a saved or refused change, a keyboard the owner has put somewhere else in the meantime stays there.
+// While a change runs no other row can be opened and the typed text is locked, so its answer cannot lose anything typed.
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Changed, PlanItem, PlanItems as Answer } from '../../../../shared/plan.ts';
@@ -113,10 +114,11 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
   // "Save" and "Cancel" take the form away, so the keyboard goes back to the row's "Change".
   const [leftForm, setLeftForm] = useState<string | null>(null);
   useEffect(() => {
-    if (leftForm === null) return;
+    // "Change" is switched off while a change is saved, and a switched-off button cannot take the keyboard.
+    if (leftForm === null || busy) return;
     buttons.current.get(`change:${leftForm}`)?.focus();
     setLeftForm(null);
-  }, [leftForm]);
+  }, [leftForm, busy]);
   const close = (itemId: string) => { setEdit(null); setLeftForm(itemId); };
 
   const save = (e: FormEvent, item: PlanItem) => {
@@ -125,10 +127,17 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     const text = edit.text.trim();
     if (!text) { setEdit({ ...edit, blank: true }); return; }
     if (text === item.text) { close(item.id); return; }
+    const form = e.currentTarget as HTMLFormElement;
     // Taken now: "Save" is switched off while the change is saved, which drops the keyboard.
     const node = buttons.current.get(`save:${item.id}`);
     void once(async () => {
-      if (await send(() => req<Changed>('PATCH', address(item.id), { text }))) { close(item.id); return; }
+      if (await send(() => req<Changed>('PATCH', address(item.id), { text }))) {
+        // The keyboard follows only when the owner has not taken it elsewhere while the change was saved.
+        const here = document.activeElement;
+        if (!here || here === document.body || here === buttons.current.get(`change:${item.id}`) || form.contains(here)) close(item.id);
+        else setEdit(null);
+        return;
+      }
       if (node) pressed.current = { key: 'save', id: item.id, from: 0, node, made: false };
       setEnded((n) => n + 1);
     });
@@ -166,7 +175,7 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
                 {words(item)}
                 {item.state === 'open' && (
                   <>
-                    <Button ref={keep(`change:${item.id}`)} aria-label={`Change: ${item.text}`} aria-expanded={edit?.id === item.id} onClick={() => setEdit({ id: item.id, text: item.text })}>Change</Button>
+                    <Button ref={keep(`change:${item.id}`)} aria-label={`Change: ${item.text}`} aria-expanded={edit?.id === item.id} disabled={busy} onClick={() => setEdit({ id: item.id, text: item.text })}>Change</Button>
                     {(['up', 'down'] as const).map((dir) => (
                       <Button key={dir} ref={keep(`${dir}:${item.id}`)} disabled={busy || i === (dir === 'up' ? 0 : group.items.length - 1)} aria-label={`Move ${dir}: ${item.text}`}
                         onClick={(e) => change({ key: dir, id: item.id, from: i, node: e.currentTarget }, () => req<Changed>('POST', `${address(item.id)}/move`, { dir }))}>Move {dir}</Button>
@@ -179,11 +188,11 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
                   <form className="flex basis-full flex-wrap items-end gap-3" onSubmit={(e) => save(e, item)}>
                     <div className="min-w-0 flex-1 basis-60">
                       <Field label="What it should say" error={edit.blank ? 'Write what it should say.' : null}>
-                        {(c) => <input {...c} type="text" value={edit.text} onChange={(e) => setEdit({ id: item.id, text: e.target.value })} />}
+                        {(c) => <input {...c} type="text" readOnly={busy} value={edit.text} onChange={(e) => setEdit({ id: item.id, text: e.target.value })} />}
                       </Field>
                     </div>
                     <Button ref={keep(`save:${item.id}`)} type="submit" disabled={busy}>Save</Button>
-                    <Button type="button" onClick={() => close(item.id)}>Cancel</Button>
+                    <Button type="button" disabled={busy} onClick={() => close(item.id)}>Cancel</Button>
                   </form>
                 )}
               </div>

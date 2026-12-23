@@ -62,14 +62,15 @@ async function screen(t: TestContext, o: Options = {}) {
     return label && find(root, (n) => n.nodeName === 'INPUT' && n.attributes.id === (label.attributes.for ?? props(label).htmlFor));
   };
   const type = async (value: string) => { await act(async () => { props(field()!).onChange({ target: { value } }); }); };
-  const submit = async () => {
+  /** Sends the form without waiting for the answer. */
+  const send = async () => {
     const form = find(root, (n) => n.nodeName === 'FORM' && n.textContent.includes('What it should say'))!;
-    await act(async () => { props(form).onSubmit({ preventDefault() {} }); });
-    await later();
+    await act(async () => { props(form).onSubmit({ preventDefault() {}, currentTarget: form }); });
   };
+  const submit = async () => { await send(); await later(); };
   const changes = () => m.net.sent.filter((s) => s.method !== 'GET').map((s) => [s.method, s.path, s.body]);
   const asked = () => m.net.sent.filter((s) => s.path.includes('plan-items') && s.method === 'GET').length;
-  return { ...m, root, labelled, button, click, answers, heading, field, type, submit, changes, asked, later };
+  return { ...m, root, labelled, button, click, answers, heading, field, type, send, submit, changes, asked, later };
 }
 const active = () => (globalThis as any).document.activeElement as Node_ | null;
 
@@ -147,6 +148,48 @@ test('a refusal keeps the typed text', async (t) => {
   assert.match(m.view(), /Make it shorter\. Nothing was changed\./);
   assert.equal(props(m.field()!).value, 'A very long wish');
   assert.ok(active() === m.button('Save'));
+});
+
+/** A "Save" of "Sign in" that the server has not answered yet. */
+async function saving(t: TestContext, answer: () => Response | object) {
+  const m = await screen(t);
+  let go!: () => void;
+  const held = new Promise<void>((r) => { go = r; });
+  m.net.on('PATCH /api/plan-items/a%2F1', async () => { await held; return answer(); });
+  await m.click(m.labelled('Change: Sign in'));
+  await m.type('Log in');
+  await m.send();
+  const input = () => m.field()!.attributes;
+  return { ...m, input, answered: async () => { await act(async () => { go(); }); await m.later(); } };
+}
+const off = (n: Node_ | undefined) => n!.attributes.disabled === '';
+const readOnly = (attributes: Record<string, string>) => Object.keys(attributes).some((k) => k.toLowerCase() === 'readonly');
+
+for (const [name, answer] of [['saved', done], ['refused', () => json(400, { error: 'Make it shorter.' })]] as const) {
+  test(`while a change is saved nothing else can be typed over it, and it is ${name}`, async (t) => {
+    const m = await saving(t, answer);
+    for (const text of ['Sign in', 'Sign out']) assert.ok(off(m.labelled(`Change: ${text}`)), text);
+    assert.ok(off(m.button('Cancel')));
+    assert.ok(readOnly(m.input()));
+    await m.answered();
+    assert.equal(off(m.labelled('Change: Sign out')), false);
+    if (name === 'saved') {
+      assert.equal(m.field(), undefined);
+      assert.ok(active() === m.labelled('Change: Sign in'));
+    } else {
+      assert.equal(props(m.field()!).value, 'Log in');
+      assert.equal(readOnly(m.input()), false);
+    }
+  });
+}
+
+test('a keyboard put elsewhere while a change is saved stays there', async (t) => {
+  const m = await saving(t, done);
+  const elsewhere = m.heading()!;
+  (elsewhere as any).focus();
+  await m.answered();
+  assert.equal(m.field(), undefined);
+  assert.ok(active() === elsewhere);
 });
 
 test('a move sends one request however often it is pressed, and the keyboard follows the item', async (t) => {
