@@ -2,7 +2,8 @@
 // same controls and the same checks (fields.tsx), and each step is saved as it is filled in, so it can be left and
 // resumed. Next and Finish wait for the saves on their way, and stay when one failed. UX: one question first; progress
 // towards an end is shown; one filled button; a wait says what it is (Doherty Threshold); the end is true (Peak-End Rule).
-// A screen may name the form, word the last button, leave fields out and draw something above the first step's fields.
+// A screen may name the form, word the last button and the wait, leave fields out and draw something above the first
+// step's fields.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { SETUP } from '../../../shared/setup-schema.ts';
@@ -24,9 +25,13 @@ interface WizardProps extends SettingsProps {
   omit?: readonly string[];
   /** Drawn above the fields of the first step. It is given the settings, to apply what is still being typed. */
   top?: (settings: Settings) => ReactNode;
+  /** The words of a wait, when it is not a save that is waited for. */
+  waitWords?: string;
+  /** True while what the last button asks for is on its way, also when an earlier form asked: that button is off. */
+  sending?: boolean;
 }
 
-export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, ...props }: WizardProps) {
+export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, waitWords = 'Saving…', sending = false, ...props }: WizardProps) {
   const settings = useSettings(props);
   const { steps } = SETUP[props.kind];
   const fields = SETUP[props.kind].fields.filter((f) => !omit.includes(f.key));
@@ -66,7 +71,7 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
   };
 
   const next = () => {
-    if (busy.current) return;
+    if (busy.current || (last && sending)) return;
     overtaken.current = false;
     const complete = settings.complete(own);
     const pending = settings.pending();
@@ -118,8 +123,8 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
       )}
       <div className="flex justify-between gap-3">
         <Button disabled={at === 0 || waiting} onClick={() => { overtake(); settings.flush(own); go(at - 1); }}>Back</Button>
-        <p role="status" className="self-center text-sm text-mut">{waiting && 'Saving…'}</p>
-        <Button type="submit" variant="filled" disabled={waiting}>{last ? finishLabel : 'Next'}</Button>
+        <p role="status" className="self-center text-sm text-mut">{(waiting || sending) && waitWords}</p>
+        <Button type="submit" variant="filled" disabled={waiting || (last && sending)}>{last ? finishLabel : 'Next'}</Button>
       </div>
     </form>
   );

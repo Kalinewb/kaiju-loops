@@ -2,14 +2,16 @@
 // person's fields follow, and nothing is sent until "Add this person". The form is one question per step when the setup
 // view is Guided, and one page otherwise; both fill in the same draft, so switching keeps it. It is given the choices and
 // `onAdd`, and fetches nothing. UX: a template gives a working start (Postel's law); one question at a time (Hick's Law,
-// chunking); progress is shown (Zeigarnik effect); the caller offers Undo (user control and freedom).
-import { useRef, useState } from 'react';
+// chunking); progress is shown (Zeigarnik effect); the caller offers Undo (user control and freedom); a wait says what it
+// is (Doherty Threshold). Each opening of the form is its own, with its own draft, typed text and wait.
+import { useReducer, useState } from 'react';
 import { PERSON_TEMPLATES, personFromTemplate } from '../../../../shared/presets.ts';
 import { SETUP, defaultsOf, validateChange } from '../../../../shared/setup-schema.ts';
 import type { Choices, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { useSetupView } from '../../lib/setup-view.ts';
 import { FieldList, useSettings } from '../../setup/fields.tsx';
+import type { TypedText } from '../../setup/fields.tsx';
 import { Wizard } from '../../setup/Wizard.tsx';
 
 // The template chosen is kept in the draft, but is not a field to fill in: the chips are how it is chosen.
@@ -36,8 +38,24 @@ function Jobs({ chosen, onPick }: { chosen: unknown; onPick: (id: string) => voi
   );
 }
 
+const ADDING = 'Adding this person…';
+
+/** One opening of the form. The answer to an add touches only the opening it was sent from. */
+interface Opening {
+  draft: { current: SettingsChange };
+  /** Text typed and not applied, such as a refused name: it outlives a change of view and a ready-made job. */
+  typed: TypedText;
+  /** The ready-made job last pressed. */
+  last: string | null;
+  /** True while this opening's add is on its way. Changed in place, so a second press before the next draw sees it. */
+  adding: boolean;
+}
+const newOpening = (): Opening => ({ draft: { current: defaultsOf('person') }, typed: new Map(), last: null, adding: false });
+
 interface FormProps {
   draft: { current: SettingsChange };
+  typed: TypedText;
+  adding: boolean;
   choices?: Choices;
   onTemplate: (id: string) => void;
   /** Adds the person, and closes the form when that worked. */
@@ -46,21 +64,21 @@ interface FormProps {
 }
 
 /** What both views share: typing stores into the draft and answers true, so nothing is sent until the last button. */
-function useDraft(draft: FormProps['draft'], choices?: Choices) {
+function useDraft(draft: FormProps['draft'], typed: TypedText, choices?: Choices) {
   const [, redraw] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);
   const keep = (change: SettingsChange) => { draft.current = { ...draft.current, ...change }; redraw((n) => n + 1); return true; };
-  return { props: { kind: 'person' as const, values: draft.current, choices, onChange: keep }, problem, setProblem };
+  return { props: { kind: 'person' as const, values: draft.current, typed, choices, onChange: keep }, problem, setProblem };
 }
 
 const Told = ({ problem }: { problem: string | null }) => (problem ? <p role="alert" className="text-sm text-bad">{problem}</p> : null);
 
-function OnePage({ draft, choices, onTemplate, onSend, onClose }: FormProps) {
-  const [busy, setBusy] = useState(false);
-  const { props, problem, setProblem } = useDraft(draft, choices);
+function OnePage({ draft, typed, adding, choices, onTemplate, onSend, onClose }: FormProps) {
+  const { props, problem, setProblem } = useDraft(draft, typed, choices);
   const settings = useSettings(props);
 
   async function add() {
+    if (adding) return;
     setProblem(null);
     // What is still being typed counts, and a field that is missing is marked beside the field.
     settings.flush(FIELDS);
@@ -71,9 +89,7 @@ function OnePage({ draft, choices, onTemplate, onSend, onClose }: FormProps) {
       if (!result.ok && complete) setProblem(Object.values(result.errors)[0].plain);
       return;
     }
-    setBusy(true);
     await onSend(result.change);
-    setBusy(false);
   }
 
   return (
@@ -82,15 +98,16 @@ function OnePage({ draft, choices, onTemplate, onSend, onClose }: FormProps) {
       <FieldList fields={FIELDS} settings={settings} />
       <Told problem={problem} />
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="filled" disabled={busy} onClick={(e) => { e.preventDefault(); void add(); }}>Add this person</Button>
+        <Button type="submit" variant="filled" disabled={adding} onClick={(e) => { e.preventDefault(); void add(); }}>Add this person</Button>
         <Button variant="quiet" onClick={onClose}>Close</Button>
+        <p role="status" className="self-center text-sm text-mut">{adding && ADDING}</p>
       </div>
     </form>
   );
 }
 
-function Steps({ draft, choices, onTemplate, onSend, onClose }: FormProps) {
-  const { props, problem, setProblem } = useDraft(draft, choices);
+function Steps({ draft, typed, adding, choices, onTemplate, onSend, onClose }: FormProps) {
+  const { props, problem, setProblem } = useDraft(draft, typed, choices);
 
   // Each step has checked its own fields; this is the last look at the whole.
   function add() {
@@ -102,7 +119,7 @@ function Steps({ draft, choices, onTemplate, onSend, onClose }: FormProps) {
 
   return (
     <div className="space-y-2">
-      <Wizard {...props} onChange={(change) => { setProblem(null); return props.onChange(change); }} label="Add a person" finishLabel="Add this person" omit={['template']} onDone={add}
+      <Wizard {...props} onChange={(change) => { setProblem(null); return props.onChange(change); }} label="Add a person" finishLabel="Add this person" omit={['template']} onDone={add} waitWords={ADDING} sending={adding}
         top={(settings) => <Jobs chosen={draft.current.template} onPick={(id) => { settings.flush(FIELDS); onTemplate(id); }} />} />
       <Told problem={problem} />
       <Button variant="quiet" onClick={onClose}>Close</Button>
@@ -115,40 +132,44 @@ export function AddPerson({ choices, onAdd }: {
   /** Resolves to false when the person was not added: the form and its values stay. */
   onAdd: (values: SettingsChange) => Promise<boolean> | boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [opening, setOpening] = useState<Opening | null>(null);
   // A new key makes the form start again from the draft, so no half-typed text or old save outlives a template.
   const [key, setKey] = useState(0);
-  const draft = useRef<SettingsChange>(defaultsOf('person'));
-  const last = useRef<string | null>(null);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   const view = useSetupView();
-  // Here, not in a view: switching views while the server answers must not allow a second request.
-  const adding = useRef(false);
+
+  if (!opening) {
+    return <Button className="w-full border-dashed" onClick={() => setOpening(newOpening())}>Add a person</Button>;
+  }
+  const { draft, typed } = opening;
 
   // A template sets the whole form. What the person changed since the last start is kept; a template value is not.
-  function applyTemplate(id: string) {
-    const was = { ...defaultsOf('person'), ...(last.current ? fromTemplate(last.current) : {}) };
+  function applyTemplate(from: Opening, id: string) {
+    const was = { ...defaultsOf('person'), ...(from.last ? fromTemplate(from.last) : {}) };
     const kept: SettingsChange = {};
     for (const f of FIELDS) {
       if (Object.hasOwn(draft.current, f.key) && !same(draft.current[f.key], was[f.key])) kept[f.key] = draft.current[f.key];
     }
     draft.current = { ...defaultsOf('person'), ...fromTemplate(id, kept) };
-    last.current = id;
+    from.last = id;
     setKey((n) => n + 1);
   }
-  const close = () => { setOpen(false); draft.current = defaultsOf('person'); last.current = null; setKey((n) => n + 1); };
+  // Closes that opening only: one opened after it stays as it is.
+  const close = (from: Opening) => setOpening((now) => (now === from ? null : now));
 
-  async function send(values: SettingsChange) {
-    if (adding.current) return;
-    adding.current = true;
+  // Kept with the opening, not in a view: switching views while the server answers must not allow a second request.
+  async function send(from: Opening, values: SettingsChange) {
+    if (from.adding) return;
+    from.adding = true;
+    redraw();
     let ok = false;
     try { ok = (await onAdd(values)) !== false; } catch { ok = false; }
-    adding.current = false;
-    if (ok) close();
+    from.adding = false;
+    if (ok) close(from);
+    else redraw();
   }
 
-  if (!open) {
-    return <Button className="w-full border-dashed" onClick={() => setOpen(true)}>Add a person</Button>;
-  }
   const Form = view === 'guided' ? Steps : OnePage;
-  return <Form key={key} draft={draft} choices={choices} onTemplate={applyTemplate} onSend={send} onClose={close} />;
+  return <Form key={key} draft={draft} typed={typed} adding={opening.adding} choices={choices}
+    onTemplate={(id) => applyTemplate(opening, id)} onSend={(values) => send(opening, values)} onClose={() => close(opening)} />;
 }

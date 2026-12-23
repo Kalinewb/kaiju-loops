@@ -21,7 +21,15 @@ export interface SettingsProps {
   choices?: Choices;
   /** Only what changed. Answer (or resolve to) false when it was not saved, and the stored value comes back. */
   onChange: (change: SettingsChange) => unknown;
+  /**
+   * Where typed text waits until it is applied, when the caller keeps it: the next form given the same store shows it,
+   * and says what is wrong with what was refused. Without it, typed text goes when the form does.
+   */
+  typed?: TypedText;
 }
+
+/** Typed and not yet applied, by field. */
+export type TypedText = Map<string, string>;
 
 /** A date input's day, as the last moment of that day here: "finish by Friday" includes Friday. */
 function endOfDay(day: string): number | string {
@@ -55,7 +63,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 interface Store {
   /** Typed and not yet applied. */
-  typed: Map<string, string>;
+  typed: TypedText;
   /** Applied, and not yet seen in `values`. `base` is what was stored at the time. */
   sent: Map<string, { value: SettingValue; base: unknown }>;
   errors: Map<string, Problem>;
@@ -82,9 +90,22 @@ function threeOf(options: readonly Option[], chosen: SettingValue, before: reado
   return options.filter((o) => picked.includes(o));
 }
 
-export function useSettings({ kind, values, choices, onChange }: SettingsProps) {
-  // A ref, not state: leaving a field and pressing Next arrive before the next draw, and must not send twice.
-  const store = useRef<Store>({ typed: new Map(), sent: new Map(), errors: new Map(), newest: new Map(), pending: new Set(), failed: new Set(), three: new Map(), open: new Set() }).current;
+export function useSettings({ kind, values, choices, onChange, typed }: SettingsProps) {
+  const check = (field: SetupField, raw: unknown) => validateChange(kind, { [field.key]: raw }, { choices, now: Date.now() });
+
+  // Changed in place, not replaced: leaving a field and pressing Next arrive before the next draw, and must not send twice.
+  const [store] = useState<Store>(() => {
+    const kept = typed ?? new Map<string, string>();
+    const errors = new Map<string, Problem>();
+    // Text that an earlier form refused is still wrong, and says so from the first draw.
+    for (const field of SETUP[kind].fields) {
+      const raw = kept.get(field.key);
+      if (raw === undefined) continue;
+      const result = check(field, parse(field, raw));
+      if (!result.ok) errors.set(field.key, result.errors[field.key]);
+    }
+    return { typed: kept, sent: new Map(), errors, newest: new Map(), pending: new Set(), failed: new Set(), three: new Map(), open: new Set() };
+  });
   const [, redraw] = useReducer((n: number) => n + 1, 0);
 
   // Once the stored value moves (the save arrived, or Undo), it is what counts.
@@ -95,8 +116,6 @@ export function useSettings({ kind, values, choices, onChange }: SettingsProps) 
     return s ? s.value : valueOf(field, values);
   };
   const allValues = (): Record<string, unknown> => ({ ...values, ...Object.fromEntries([...store.sent].map(([k, s]) => [k, s.value])) });
-
-  const check = (field: SetupField, raw: unknown) => validateChange(kind, { [field.key]: raw }, { choices, now: Date.now() });
 
   /** Sends one change. Until the stored values move, what was sent is what is shown. */
   function send(change: SettingsChange): void {
