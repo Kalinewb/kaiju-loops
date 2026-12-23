@@ -1,6 +1,7 @@
 // What waits for the owner's OK in one project: three plain choices that save at once and offer Undo. It reads its own
 // answer and sends the whole new list on each change. UX: Hick's law (three choices); Visibility of system status (the
-// line says what happens when nothing is chosen); every target is 44 px (Fitts's law).
+// line says what happens when nothing is chosen); every target is 44 px (Fitts's law). Undo takes its turn among the
+// saves, so it and a later tick cannot overtake each other (forgiving Undo; Doherty threshold).
 import { useId } from 'react';
 import { APPROVAL_KINDS } from '../../../../shared/approvals.ts';
 import type { ApprovalKind } from '../../../../shared/approvals.ts';
@@ -8,7 +9,8 @@ import { LoadState } from '../../components/LoadState.tsx';
 import { recorded } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
 import { useSaveQueue } from '../../lib/save-queue.ts';
-import { tellChange } from '../../lib/tell.ts';
+import { toast } from '../../lib/toast.ts';
+import { offerUndo, undoChange } from '../../lib/undo.ts';
 
 const LABELS: Record<ApprovalKind, string> = {
   every_change: 'Every change',
@@ -29,12 +31,23 @@ export function Approvals({ project }: { project: string }) {
   // saved one stays.
   const shown = list.value ?? chosen;
 
+  const withBox = (base: ApprovalKind[], kind: ApprovalKind, on: boolean) => APPROVAL_KINDS.filter((k) => (k === kind ? on : base.includes(k)));
+
+  // Undo of one tick is a save too: it shows that box as `was` at once and waits for the saves made before it. The message
+  // that offers it tells a refusal, so the queue does not.
+  const takeBack = (changeId: string, kind: ApprovalKind, was: boolean) => new Promise<void>((done, failed) => list.save(
+    (base) => withBox(base, kind, was),
+    async () => { await undoChange(changeId); done(); },
+    failed,
+  ));
+
   // Each save sends the whole list.
   const change = (kind: ApprovalKind, on: boolean) => list.save(
-    (base) => APPROVAL_KINDS.filter((k) => (k === kind ? on : base.includes(k))),
+    (base) => withBox(base, kind, on),
     async (approvals) => {
       const { changeId } = await recorded('PATCH', path, { approvals });
-      tellChange(changeId, 'Changed what waits for your OK.', 'Nothing was changed.');
+      if (changeId) offerUndo('Changed what waits for your OK.', () => takeBack(changeId, kind, !on));
+      else toast('Nothing was changed.');
     },
   );
 
