@@ -7,7 +7,7 @@
 // The runner only ever reads the user's git config; it never writes it (a clone's own config is the runner's to write). Commits it makes itself use the author and
 // committer from the environment (GIT_AUTHOR_NAME and friends), with a plain default when none is set.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { exec, gitEnv, serial } from './process.ts';
 
 export { gitEnv };
@@ -181,15 +181,50 @@ export function createWorktree(home: RunnerHome, p: ProjectRef, taskId: string, 
   }));
 }
 
-/** The attempt's worktree, made again from its branch when it is gone (a runner that restarted). */
+/**
+ * The folders whose records are locked with exactly the reason git gives while it makes a checkout, by their real paths
+ * (git records them so). The lock stays on when git was stopped before it was done.
+ */
+async function lockedInitializing(repo: string): Promise<string[]> {
+  const found: string[] = [];
+  let path = '';
+  for (const line of await gitList(repo, ['worktree', 'list', '--porcelain', '-z'])) {
+    if (line.startsWith('worktree ')) path = line.slice('worktree '.length);
+    else if (line === 'locked initializing') found.push(path);
+  }
+  return found;
+}
+
+/**
+ * When git was stopped while it made the checkout at `dir`, removes what there is of the folder and takes the lock off,
+ * so that it can be made again. git writes `.git` first and the files after it, so such a folder can look whole. Nothing
+ * is lost: the caller holds the repository's turn, so nobody else is making this folder now, and an engineer only starts
+ * after git has taken the lock off, so no work can be in it. The branch is not touched. The lock comes off last: a runner
+ * stopped during the removal leaves it on, and the next call starts over.
+ */
+async function removeHalfMade(repo: string, dir: string): Promise<void> {
+  const recorded = join(realpathSync(dirname(dir)), basename(dir));
+  if (!(await lockedInitializing(repo)).includes(recorded)) return;
+  const records = join(repo, '.git', 'worktrees');
+  openFolders(records);
+  if (existsSync(dir)) await removeCheckoutFolder(repo, dir);
+  await git(repo, ['worktree', 'unlock', '--', recorded]);
+  openFolders(records);
+}
+
+/**
+ * The attempt's worktree, made again from its branch when it is gone (a runner that restarted) or when making it was cut
+ * off (removeHalfMade).
+ */
 export function ensureWorktree(home: RunnerHome, p: ProjectRef, taskId: string, n: number, headSha: string): Promise<Worktree> {
   return ensureClone(home, p).then((repo) => serial(repo, async () => {
     const dir = home.worktreeDir(p, taskId, n), branch = branchFor(taskId, n);
     const baseSha = (await git(repo, ['rev-parse', `refs/remotes/origin/${p.main_branch}`])).out;
+    mkdirSync(join(dir, '..'), { recursive: true });
+    await removeHalfMade(repo, dir);
     if (existsSync(join(dir, '.git'))) return { dir, branch, baseSha };
     await git(repo, ['worktree', 'prune']);
     if ((await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { allowFail: true })).code !== 0) await git(repo, ['branch', branch, headSha]);
-    mkdirSync(join(dir, '..'), { recursive: true });
     await git(repo, ['worktree', 'add', dir, branch]);
     return { dir, branch, baseSha };
   }));
@@ -412,10 +447,8 @@ const THROWAWAY = new RegExp(`^(?:(?:read|batch)-${UUID}|vibmngr-bisect-[A-Za-z0
  * repository's turn.
  */
 async function unlockHalfMade(repo: string, own: string): Promise<void> {
-  let path = '';
-  for (const line of await gitList(repo, ['worktree', 'list', '--porcelain', '-z'])) {
-    if (line.startsWith('worktree ')) path = line.slice('worktree '.length);
-    else if (line === 'locked initializing' && path.startsWith(own + sep) && !existsSync(path)) await git(repo, ['worktree', 'unlock', '--', path]);
+  for (const path of await lockedInitializing(repo)) {
+    if (path.startsWith(own + sep) && !existsSync(path)) await git(repo, ['worktree', 'unlock', '--', path]);
   }
 }
 
