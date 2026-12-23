@@ -9,6 +9,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { heldBody } from './helpers/held-body.ts';
 import { setup } from './helpers/server.ts';
 import { all, joinMachine, one, seedProject } from './helpers/engine.ts';
+import { START_SCHEMA } from '../server/engine/roles/start.ts';
 
 type Server = ReturnType<typeof setup>;
 
@@ -95,7 +96,44 @@ function seedItems(s: Server): void {
 }
 const itemTexts = (s: Server) => texts(s, 'SELECT text AS v FROM plan_items ORDER BY rank');
 
+/** A draft project whose start talk has a summary, and a machine with an AI provider that works. */
+function seedSummary(s: Server): void {
+  const machine = joinMachine(s.db).machine_id;
+  s.db.prepare("UPDATE machines SET state='ready' WHERE id=?").run(machine);
+  s.db.prepare("INSERT INTO providers (id, kind, name, created_at) VALUES ('cli1','claude-code','Plan',0)").run();
+  s.db.prepare("INSERT INTO machine_providers (machine_id, provider_id, ok) VALUES (?,'cli1',1)").run(machine);
+  s.db.prepare("INSERT INTO projects (id, key, name, created_at) VALUES ('d1','D1','New project',0)").run();
+  const summary = { name: 'Recipe box', text: 'Your recipes.', first_steps: ['Add a recipe'], stage: 'prototype', assumptions: [] };
+  doneJob(s, 'talk', { role_name: 'start', talk: { idea: 'Recipes', answered: [] }, round: 1, schema: START_SCHEMA }, { questions: [], summary });
+}
+
+/** As `seedSummary`, with three example screens drawn from it. */
+function seedLooks(s: Server): void {
+  seedSummary(s);
+  const looks = ['One', 'Two', 'Three'].map((name) => ({ name, line: 'A look.', css: 'body{padding:8px}', html: '<main><h1>Recipes</h1></main>' }));
+  doneJob(s, 'drawn', { role_name: 'looks', talk_job: 'talk' }, { looks });
+}
+
+function doneJob(s: Server, id: string, payload: object, answer: object): void {
+  s.db.prepare("INSERT INTO jobs (id, kind, project_id, payload, state, created_at, result) VALUES (?,'role','d1',?,'done',1,?)")
+    .run(id, JSON.stringify(payload), JSON.stringify({ outcome: 'ok', answer }));
+}
+
 const routes = [
+  {
+    // Asking for example screens queues a job and writes no undo line.
+    name: 'POST /api/projects/:id/looks', method: 'POST', path: '/api/projects/d1/looks', body: {}, ok: 200,
+    seed: seedSummary,
+    state: (s: Server) => texts(s, "SELECT count(*) AS v FROM jobs WHERE json_extract(payload,'$.role_name')='looks'"),
+    unchanged: '0', changed: '1',
+    undoLinesPerChange: 0,
+  },
+  {
+    name: 'POST /api/projects/:id/looks/choose', method: 'POST', path: '/api/projects/d1/looks/choose', body: { look: 1 }, ok: 200,
+    seed: seedLooks,
+    state: (s: Server) => texts(s, "SELECT coalesce(json_extract(payload,'$.chosen'), 'none') AS v FROM jobs WHERE id='drawn'"),
+    unchanged: 'none', changed: '1',
+  },
   {
     name: 'POST /api/projects/:project/plan-items', method: 'POST', path: '/api/projects/p1/plan-items',
     body: { kind: 'promise', text: 'Third promise' }, ok: 201,
@@ -293,6 +331,6 @@ for (const r of routes) {
     const answer = await heldBody(s, r.method, r.path, { 'content-type': 'application/json', ...asToken(full) }).finish(JSON.stringify(r.body));
     assert.equal(answer.status, r.ok, JSON.stringify(answer.json));
     assert.equal(await r.state(s), r.changed);
-    assert.equal(undoLines(s), lines + 1);
+    assert.equal(undoLines(s), lines + ('undoLinesPerChange' in r ? Number(r.undoLinesPerChange) : 1));
   });
 }

@@ -12,6 +12,7 @@ import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { areasAreUntouched, giveAreasIfNone } from '../engine/areas-default.ts';
+import { LOOKS_JOBS } from '../engine/looks-job.ts';
 import { dropStaleRead, READ_JOBS } from '../engine/read-job.ts';
 import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
 import { START_JOBS, startTalk } from '../engine/start-job.ts';
@@ -113,11 +114,11 @@ function readProject(db: DatabaseSync, id: string): Row | null {
   return { ...stored, owner_only_paths: JSON.parse(p.owner_only_paths), loop: loop?.state ?? null };
 }
 
-/** What setting a project up asks a computer: the rounds of the start talk and the readings of its code. */
-const SETUP_JOBS = `((${START_JOBS}) OR (${READ_JOBS}))`;
+/** What setting a project up asks a computer: the rounds of the start talk, the readings of its code and its example screens. */
+const SETUP_JOBS = `((${START_JOBS}) OR (${READ_JOBS}) OR (${LOOKS_JOBS}))`;
 
 /**
- * Takes away the start talk and the readings of a draft project: the jobs go, and their model runs stay with no project and
+ * Takes away the start talk, the readings and the example screens of a draft project: the jobs go, and their model runs stay with no project and
  * no job, so the money spent still counts. One running on a machine is work, so it keeps the project. Call in a transaction.
  */
 function removeStartTalk(db: DatabaseSync, id: string): void {

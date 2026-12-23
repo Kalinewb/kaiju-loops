@@ -1,0 +1,18 @@
+// What "Choose a look" shows: the three example screens drawn from the summary of the start talk, and the one the owner
+// chose (GET and POST /api/projects/:id/looks).
+import type { WordCode } from './words.ts';
+
+export interface Looks {
+  /** The start talk has a summary and the project is still being set up, so screens can be asked for. */
+  can_draw: boolean;
+  state: 'none' | 'waiting' | 'drawing' | 'done' | 'failed';
+  /** Three screens while the state is 'done', else none. `css` and `html` are model output that the server has checked. */
+  looks: { name: string; line: string; css: string; html: string }[];
+  /** Which of `looks` the owner chose, or null. */
+  chosen: number | null;
+  /** Why the screens have not been picked up yet; present only while the state is 'waiting'. */
+  wait?: { code: WordCode; tech: string; plain: string };
+  failure: { code: WordCode; tech: string; plain: string } | null;
+  /** What every drawing for this project has cost together. */
+  cost_usd: number;
+}
