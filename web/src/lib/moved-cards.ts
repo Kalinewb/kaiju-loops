@@ -1,12 +1,13 @@
-// Which board cards changed stage between the last answer and this one, so the board can show the move. Nothing is
+// Which board cards changed column between the last answer and this one, so the board can show the move. Nothing is
 // stored: the "new" mark (seen-cards.ts) remembers across visits, this only lasts until the next answer. UX: show what changed.
 import { useCallback, useState } from 'react';
+import { boardColumnName } from '../../../shared/board.ts';
 import type { BoardCard } from '../../../shared/board.ts';
 
-/** The ids of the cards in both answers whose stage is another one. A card not known before has not moved. */
+/** The ids of the cards in both answers shown in another column. A card not known before has not moved. */
 export function movedCardIds(before: readonly BoardCard[], after: readonly BoardCard[]): Set<string> {
-  const stages = new Map(before.map((c) => [c.id, c.stage]));
-  return new Set(after.filter((c) => stages.has(c.id) && stages.get(c.id) !== c.stage).map((c) => c.id));
+  const columns = new Map(before.map((c) => [c.id, boardColumnName(c.stage)]));
+  return new Set(after.filter((c) => columns.has(c.id) && columns.get(c.id) !== boardColumnName(c.stage)).map((c) => c.id));
 }
 
 const NONE: ReadonlySet<string> = new Set();

@@ -85,14 +85,9 @@ function Cards({ column, onOpen, onShowAll }: { column: BoardColumn; onOpen: (id
   const label = all ? 'Show fewer' : `and ${column.cards.length - PER_COLUMN} more`;
   return (
     <>
-      {eink
-        ? (
-          <Paged items={listed} pageSize={PER_COLUMN} label={column.name}>
-            {(card) => <Card key={card.id} card={card} onOpen={onOpen} />}
-          </Paged>
-        )
-        // Keyed by card, not by place as Paged does: a card that leaves must not take the keyboard from the ones below it.
-        : <ul aria-label={column.name} className="space-y-2">{listed.map((card) => <li key={card.id}><Card card={card} onOpen={onOpen} /></li>)}</ul>}
+      <Paged items={listed} pageSize={PER_COLUMN} label={column.name} keyOf={(card) => card.id}>
+        {(card) => <Card card={card} onOpen={onOpen} />}
+      </Paged>
       {!eink && column.cards.length > PER_COLUMN && (
         <Button className="figures w-full" aria-expanded={all} aria-label={`${label} in ${column.name}`} onClick={() => { settle(); setAll(!all); if (!all) onShowAll?.(); }}>{label}</Button>
       )}
