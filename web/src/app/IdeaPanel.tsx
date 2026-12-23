@@ -8,6 +8,7 @@ import { Said } from '../components/Words.tsx';
 import type { FeedbackChoices } from '../../../shared/feedback.ts';
 import { words } from '../../../shared/words.ts';
 import { ApiError, api, bothWords } from '../lib/api.ts';
+import { ideaDraft, useDraft } from '../lib/drafts.ts';
 import { useResource } from '../lib/resource.ts';
 import { ALL_PROJECTS, useProjectChoices, useScope } from '../lib/scope.ts';
 import { offerUndo, undoChange } from '../lib/undo.ts';
@@ -27,7 +28,9 @@ export function IdeaPanel({ onClose }: { onClose: () => void }) {
   // What is sent is always what the select shows.
   const [scope] = useScope();
   const { projects: named } = useProjectChoices();
-  const [picked, setPicked] = useState<string | null>(null);
+  // What is typed and picked here is kept when the panel closes (lib/drafts.ts).
+  const [draft, change] = useDraft(ideaDraft, () => setSaved(''));
+  const { text, project: picked } = draft;
   const listed = choices?.projects ?? [];
   const offered = [...listed, ...named.filter((p) => (p.id === scope || p.id === picked) && !listed.some((l) => l.id === p.id))];
   const wanted = picked ?? scope;
@@ -39,18 +42,19 @@ export function IdeaPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => { if (!refreshing) setRetrying(false); }, [refreshing]);
   const loading = !choices && (!error || retrying);
   const retry = () => { select.current?.focus(); setRetrying(true); reload(); };
-  const [text, setText] = useState('');
   const [problem, setProblem] = useState<ReturnType<typeof bothWords> | null>(null); const [saved, setSaved] = useState(''); // the sentence after a send; empty while the form shows
   const [busy, once] = useOnce();
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => area.current?.focus(), []); // after the panel has taken the keyboard
   const send = () => once(async () => {
     setProblem(null);
+    const sent = draft;
     try {
       const { reply, changeId } = await api.sendIdea({ text: text.trim(), project: project === ALL_PROJECTS ? undefined : project });
+      ideaDraft.sent(sent);
       setSaved(reply.note?.plain ?? IDEA_SAVED);
       // Undo takes the idea back and puts the form back with what was written, to change or send again.
-      if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); setSaved(''); }, 'Idea taken back.');
+      if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); ideaDraft.restore(sent); }, 'Idea taken back.');
     }
     catch (x) { setProblem(x instanceof ApiError && x.status === 404 ? { plain: NOT_BUILT, tech: NOT_BUILT } : bothWords(x)); }
   });
@@ -64,12 +68,12 @@ export function IdeaPanel({ onClose }: { onClose: () => void }) {
       ) : (
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void send(); }}>
           <Field label="What should be built or fixed?" error={problem && <Said {...problem} />}>
-            {(c) => <textarea {...c} ref={area} value={text} onChange={(e) => setText(e.target.value)} />}
+            {(c) => <textarea {...c} ref={area} value={text} onChange={(e) => change({ text: e.target.value })} />}
           </Field>
           <Field label="Project">
             {(c) => (
               <>
-                <select {...c} ref={select} value={project} onChange={(e) => setPicked(e.target.value)}>
+                <select {...c} ref={select} value={project} onChange={(e) => change({ project: e.target.value })}>
                   <option value={ALL_PROJECTS}>All projects</option>
                   {offered.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>

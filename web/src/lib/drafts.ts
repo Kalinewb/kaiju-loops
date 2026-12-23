@@ -1,0 +1,91 @@
+// What was typed in the Idea and Feedback panels and not yet sent, kept per device in localStorage (like the chosen
+// project), so closing a panel loses nothing. UX: what a person has put in is never thrown away (Postel, Peak-End).
+// When storage is blocked, full or holds something unreadable, a panel still keeps what is typed while it is open.
+import { useLayoutEffect, useRef, useState } from 'react';
+
+export const IDEA_DRAFT_KEY = 'vibmngr-draft-idea';
+export const FEEDBACK_DRAFT_KEY = 'vibmngr-draft-feedback';
+
+/** `project` is null until the person picks one in the panel. */
+export interface IdeaDraft { text: string; project: string | null }
+/** `verdict` and `about` are null until the person picks one. */
+export interface FeedbackDraft { verdict: 'good' | 'bad' | null; about: 'last' | 'task' | 'screen' | null; picked: string; taskId: string; note: string }
+
+interface OpenPanel<T> { current: () => T; put: (draft: T, restored: boolean) => void }
+
+/** The words typed since follow the sent ones; nothing is repeated when they already start with them. */
+function joined(sent: string, now: string, between: string): string {
+  if (!now.trim()) return sent;
+  if (!sent.trim() || now === sent || (now.startsWith(sent) && /^\s/.test(now.slice(sent.length)))) return now;
+  return sent + between + now;
+}
+
+function draftBox<T extends object>(key: string, empty: T, read: (stored: Record<string, unknown>) => T, words: (draft: T) => string, merge: (sent: T, now: T) => T) {
+  const panels = new Set<OpenPanel<T>>();
+  const load = (): T => {
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+      return stored && typeof stored === 'object' ? read(stored as Record<string, unknown>) : empty;
+    } catch { return empty; }
+  };
+  const remove = () => { try { localStorage.removeItem(key); } catch { /* nothing can be kept, so nothing is left */ } };
+  const save = (draft: T) => {
+    if (Object.entries(empty).every(([k, v]) => draft[k as keyof T] === v)) { remove(); return; }
+    // A draft that cannot be written must not leave an older one behind to come back later.
+    try { localStorage.setItem(key, JSON.stringify(draft)); } catch { remove(); }
+  };
+  return {
+    empty, load, save,
+    open(panel: OpenPanel<T>) { panels.add(panel); return () => { panels.delete(panel); }; },
+    /** The server took this. The draft is emptied, unless other words were typed while it was being sent. */
+    sent(draft: T) {
+      const now = [...panels].at(-1)?.current() ?? load();
+      if (words(now) !== words(draft)) return;
+      remove();
+      panels.forEach((p) => p.put(empty, false));
+    },
+    /** Undo: what was sent is back, in the open panel or for the next one. Newer words and choices stay. */
+    restore(draft: T) {
+      if (!panels.size) save(merge(draft, load()));
+      panels.forEach((p) => p.put(merge(draft, p.current()), true));
+    },
+  };
+}
+
+const string = (x: unknown) => (typeof x === 'string' ? x : '');
+const oneOf = <T extends string>(x: unknown, all: readonly T[]) => all.find((a) => a === x) ?? null;
+
+export const ideaDraft = draftBox<IdeaDraft>(
+  IDEA_DRAFT_KEY,
+  { text: '', project: null },
+  (s) => ({ text: string(s.text), project: string(s.project) || null }),
+  (d) => d.text,
+  (sent, now) => ({ text: joined(sent.text, now.text, '\n'), project: now.project ?? sent.project }),
+);
+
+export const feedbackDraft = draftBox<FeedbackDraft>(
+  FEEDBACK_DRAFT_KEY,
+  { verdict: null, about: null, picked: '', taskId: '', note: '' },
+  (s) => ({ verdict: oneOf(s.verdict, ['good', 'bad']), about: oneOf(s.about, ['last', 'task', 'screen']), picked: string(s.picked), taskId: string(s.taskId), note: string(s.note) }),
+  (d) => d.note,
+  (sent, now) => ({
+    verdict: now.verdict ?? sent.verdict, about: now.about ?? sent.about,
+    picked: now.picked || sent.picked, taskId: now.taskId || sent.taskId,
+    note: joined(sent.note, now.note, ' '),
+  }),
+);
+
+/** An open panel's draft: it starts from what was kept and is written on every change. `onRestored` runs after Undo. */
+export function useDraft<T extends object>(box: ReturnType<typeof draftBox<T>>, onRestored: () => void): [T, (change: Partial<T>) => void] {
+  const [draft, setDraft] = useState(box.load);
+  // The newest draft, also between a change and the next drawing.
+  const latest = useRef(draft);
+  const restored = useRef(onRestored);
+  restored.current = onRestored;
+  const change = (part: Partial<T>) => { latest.current = { ...latest.current, ...part }; setDraft(latest.current); box.save(latest.current); };
+  useLayoutEffect(() => box.open({
+    current: () => latest.current,
+    put: (next, undone) => { latest.current = next; setDraft(next); box.save(next); if (undone) restored.current(); },
+  }), [box]);
+  return [draft, change];
+}

@@ -8,6 +8,7 @@ import { SidePanel } from '../components/SidePanel.tsx';
 import { Said } from '../components/Words.tsx';
 import type { ChoiceTask, FeedbackChoices } from '../../../shared/feedback.ts';
 import { ApiError, api, bothWords } from '../lib/api.ts';
+import { feedbackDraft, useDraft, type FeedbackDraft } from '../lib/drafts.ts';
 import { useMode } from '../lib/mode.ts';
 import { useNarrow } from '../lib/narrow.ts';
 import { useResource } from '../lib/resource.ts';
@@ -16,8 +17,7 @@ import { useOnce } from '../lib/ui.ts';
 import { words } from '../../../shared/words.ts';
 import { CHOICES_URL, NOT_BUILT } from './IdeaPanel.tsx';
 
-type Verdict = 'good' | 'bad';
-type About = 'last' | 'task' | 'screen';
+type Verdict = NonNullable<FeedbackDraft['verdict']>;
 const SAVED: Record<Verdict, string> = {
   good: words('feedback_saved_good').plain,
   bad: words('feedback_saved_bad').plain,
@@ -47,11 +47,11 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   const { data: choices, error, refreshing, reload } = useResource<FeedbackChoices>(CHOICES_URL, ['tasks', 'plan']);
   const advanced = useMode() === 'advanced';
   const verdictName = useId(); const aboutName = useId(); const reasonId = useId();
-  const [verdict, setVerdict] = useState<Verdict | null>(null);
-  const [about, setAbout] = useState<About>('last');
-  const [picked, setPicked] = useState(''); const [picking, setPicking] = useState(false);
-  const [taskId, setTaskId] = useState('');
-  const [note, setNote] = useState('');
+  // What is chosen and typed here is kept when the panel closes (lib/drafts.ts).
+  const [draft, change] = useDraft(feedbackDraft, () => setReply(''));
+  const { verdict, picked, taskId, note } = draft;
+  const about = draft.about ?? 'last';
+  const [picking, setPicking] = useState(false);
   const [problem, setProblem] = useState<ReturnType<typeof bothWords> | null>(null); const [reply, setReply] = useState('');
   const [busy, once] = useOnce();
   // On a phone the panel covers the whole page, so while picking it shrinks to a strip and the page can be tapped. The
@@ -87,7 +87,7 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
     if (!picking) return;
     const choose = (el: Element | null) => {
       const name = el?.closest?.('[data-pick]')?.getAttribute('data-pick');
-      setPicked(name ?? 'the page'); setPicking(false);
+      change({ picked: name ?? 'the page' }); setPicking(false);
       pickButton.current?.focus();
     };
     const h = (e: MouseEvent) => {
@@ -126,8 +126,9 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
 
   // Why Send is off, the first that holds; '' when it works (every wait has a cause). "A task I pick" always needs a
   // task from the list, so without the list it cannot be sent; the other subjects can.
+  const listedTask = choices?.tasks.some((task) => task.id === taskId) ? taskId : ''; // a kept task may be gone
   const noTask = !choices ? (loading ? 'Wait for the tasks to load, or choose something else above.' : 'There is no list to pick a task from. Try again, or choose something else above.')
-    : choices.tasks.some((task) => task.id === taskId) ? ''
+    : listedTask ? ''
       : choices.tasks.length ? 'Pick a task first.' : 'There is no task to pick yet. Choose something else above.';
   const reason = verdict === null ? 'Choose Good or Bad first.'
     : about === 'task' ? noTask
@@ -137,12 +138,14 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   const send = () => once(async () => {
     if (!verdict) return;
     setProblem(null);
+    const sent = draft;
     try {
       const subject = about === 'screen' ? { kind: about, name: picked } : about === 'task' ? { kind: about, id: taskId } : { kind: about };
       const { reply: r, changeId } = await api.sendFeedback({ verdict, about: subject, note: note.trim() || undefined });
+      feedbackDraft.sent(sent);
       setReply(outcome(r, verdict));
       // Undo takes the feedback back, and the form comes back with what was chosen, to change or send again.
-      if (changeId) offerUndo('Feedback sent.', async () => { await undoChange(changeId); setReply(''); }, 'Feedback taken back.');
+      if (changeId) offerUndo('Feedback sent.', async () => { await undoChange(changeId); feedbackDraft.restore(sent); }, 'Feedback taken back.');
     } catch (x) { setProblem(x instanceof ApiError && x.status === 404 ? { plain: NOT_BUILT, tech: NOT_BUILT } : bothWords(x)); }
   });
 
@@ -155,25 +158,25 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
           {!docked && (
             <fieldset className="m-0 grid min-w-0 grid-cols-2 gap-2 border-0 p-0">
               <legend className="sr-only">Is it good or bad?</legend>
-              <SelectCard name={verdictName} value="good" checked={verdict === 'good'} onSelect={() => setVerdict('good')} title="Good: keep doing this" />
-              <SelectCard name={verdictName} value="bad" checked={verdict === 'bad'} onSelect={() => setVerdict('bad')} title="Bad: change this" />
+              <SelectCard name={verdictName} value="good" checked={verdict === 'good'} onSelect={() => change({ verdict: 'good' })} title="Good: keep doing this" />
+              <SelectCard name={verdictName} value="bad" checked={verdict === 'bad'} onSelect={() => change({ verdict: 'bad' })} title="Bad: change this" />
             </fieldset>
           )}
           <fieldset className="m-0 min-w-0 space-y-1 border-0 p-0">
             {!docked && (
               <>
                 <legend className="mb-1 font-medium">About</legend>
-                <label className="flex min-h-target items-center gap-3"><input type="radio" ref={about === 'last' ? aboutRadio : undefined} name={aboutName} checked={about === 'last'} onChange={() => setAbout('last')} />The last change</label>
+                <label className="flex min-h-target items-center gap-3"><input type="radio" ref={about === 'last' ? aboutRadio : undefined} name={aboutName} checked={about === 'last'} onChange={() => change({ about: 'last' })} />The last change</label>
                 {about === 'last' && (choices ? <p className="pl-8 text-mut">{choices.last ? taskLabel(choices.last, advanced) : 'Nothing has merged yet.'}</p> : unread)}
-                <label className="flex min-h-target items-center gap-3"><input type="radio" ref={about === 'task' ? aboutRadio : undefined} name={aboutName} checked={about === 'task'} onChange={() => setAbout('task')} />A task I pick</label>
+                <label className="flex min-h-target items-center gap-3"><input type="radio" ref={about === 'task' ? aboutRadio : undefined} name={aboutName} checked={about === 'task'} onChange={() => change({ about: 'task' })} />A task I pick</label>
                 {about === 'task' && !choices && unread}
                 {about === 'task' && choices && (choices.tasks.length ? (
-                  <select aria-label="Task" value={taskId} onChange={(e) => setTaskId(e.target.value)} className="ml-8 w-auto max-w-full">
+                  <select aria-label="Task" value={listedTask} onChange={(e) => change({ taskId: e.target.value })} className="ml-8 w-auto max-w-full">
                     <option value="">Pick a task</option>
                     {choices.tasks.map((task) => <option key={task.id} value={task.id}>{taskLabel(task, advanced)}</option>)}
                   </select>
                 ) : <select aria-label="Task" disabled className="ml-8 w-auto"><option>No tasks yet</option></select>)}
-                <label className="flex min-h-target items-center gap-3"><input type="radio" ref={about === 'screen' ? aboutRadio : undefined} name={aboutName} checked={about === 'screen'} onChange={() => setAbout('screen')} />Something on the screen</label>
+                <label className="flex min-h-target items-center gap-3"><input type="radio" ref={about === 'screen' ? aboutRadio : undefined} name={aboutName} checked={about === 'screen'} onChange={() => change({ about: 'screen' })} />Something on the screen</label>
               </>
             )}
             {about === 'screen' && (
@@ -185,7 +188,7 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
           </fieldset>
           {!docked && (
             <>
-              <Field label="Say more (optional)">{(c) => <input {...c} type="text" value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
+              <Field label="Say more (optional)">{(c) => <input {...c} type="text" value={note} onChange={(e) => change({ note: e.target.value })} />}</Field>
               {problem && <p role="alert" className="text-bad"><Said {...problem} /></p>}
               <Button type="submit" variant="filled" disabled={busy || !ready} aria-describedby={shownReason ? reasonId : undefined}>{busy ? 'Sending…' : 'Send'}</Button>
               {shownReason && <p id={reasonId} className="text-sm text-mut">{shownReason}</p>}
