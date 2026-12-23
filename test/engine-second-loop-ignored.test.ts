@@ -254,6 +254,15 @@ test('removing a project\'s setup by Undo leaves no loop row behind', async (t) 
     assert.equal(made.status, 201);
     const id = made.json.id as string;
     addSecondLoop(w.db, state, id);
+    const loops = () => all(w.db, 'SELECT * FROM loops WHERE project_id=? ORDER BY id', id);
+    const kept = loops();
+    const refused = await w.call('POST', `/api/undo/${made.headers.get('x-change-id')}`);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.json.code, 'project_has_loop');
+    assert.equal(kept.length, 2);
+    assert.deepEqual(loops(), kept);
+    assert.ok(one(w.db, 'SELECT 1 FROM projects WHERE id=?', id));
+    w.db.prepare("DELETE FROM loops WHERE id='second'").run();
     const undone = await w.call('POST', `/api/undo/${made.headers.get('x-change-id')}`);
     assert.equal(undone.status, 200);
     assert.deepEqual(all(w.db, 'SELECT id FROM loops WHERE project_id=?', id), []);

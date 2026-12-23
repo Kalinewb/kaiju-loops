@@ -77,6 +77,22 @@ interface ChangeRow { id: string; actor: string; via: string; table_name: string
 const parse = (s: string | null): Row | null => (s === null ? null : JSON.parse(s) as Row);
 
 /**
+ * The lines of one row whose change still stands, newest first: not the ones an Undo has taken back, nor the Undo's own
+ * lines. A change that was undone and then redone stands again.
+ */
+export function standingLines(db: DatabaseSync, table: string, rowId: string): { before: string | null; after: string | null }[] {
+  const lines = db.prepare('SELECT id, before, after, undone_by FROM changes WHERE table_name=? AND row_id=? ORDER BY rowid DESC')
+    .all(table, rowId) as Pick<ChangeRow, 'id' | 'before' | 'after' | 'undone_by'>[];
+  const took = new Map(lines.filter((l) => l.undone_by !== null).map((l) => [l.undone_by!, l.id])); // Undo line -> what it took back
+  return lines.filter((l) => {
+    if (l.undone_by !== null) return false;
+    let undos = 0;
+    for (let id = took.get(l.id); id !== undefined; id = took.get(id)) undos++;
+    return undos % 2 === 0; // an odd number: this line only takes a change back
+  });
+}
+
+/**
  * Puts the row back as it was before the change. Refuses, in plain words, when the change was already undone or
  * the row has changed since (undoing it then would lose the newer change). Returns the id of the new log line.
  * `scope` is the level of whoever asks over the API (`owner` for a login): a change that needs a full token, as its

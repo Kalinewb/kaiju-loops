@@ -8,6 +8,7 @@
 // there; migration 14 did the same, once, for the people of older data.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { standingLines } from '../changes.ts';
 import type { LoopJob } from '../../shared/loop-work.ts';
 import type { LoopWakes } from '../../shared/loops.ts';
 import { BUILTIN_PRESETS, PERSON_TEMPLATES, personFromTemplate } from '../../shared/presets.ts';
@@ -75,6 +76,9 @@ export function insertLoop(db: DatabaseSync, id: string, projectId: string, valu
       values.goal, values.week_share, values.engineers_max, values.reserve_pct);
 }
 
+/** What "Look after" is made with. Its goal and share of the week come from the Build loop. */
+const LOOK_AFTER = { name: 'Look after', job: 'maintain', wakes: 'always', wakes_arg: null, engineers_max: 1, reserve_pct: 20 } as const;
+
 /** The one working person a new project's "Look after" loop has. The reviewer, the lead and the product manager are the project's own. */
 const MAINTAINER = { template: 'engineer', name: 'Maintainer' } as const;
 
@@ -91,8 +95,7 @@ export function addLookAfterLoop(db: DatabaseSync, projectId: string): void {
   if (!build) return;
   const id = randomUUID();
   insertLoop(db, id, projectId, {
-    name: 'Look after', job: 'maintain', wakes: 'always', wakes_arg: null,
-    goal: build.goal, week_share: build.week_share, engineers_max: 1, reserve_pct: 20,
+    ...LOOK_AFTER, goal: build.goal, week_share: build.week_share,
   }, words(build.stage === 'maintained' ? 'loop_stopped_ready' : 'loop_waits_release'));
   const person = addLoopPerson(db, projectId, id, MAINTAINER.template, 1);
   db.prepare('UPDATE people SET name=? WHERE id=?').run(MAINTAINER.name, person);
@@ -361,4 +364,22 @@ export function teamIsUntouched(db: DatabaseSync, projectId: string): boolean {
   // Its place among the people is not the owner's to change, so whatever it is counts as untouched.
   return others.length === 0 || (others.length === 1
     && same(others[0], { ...personValues(MAINTAINER.template, 1, others[0].sort), name: MAINTAINER.name }));
+}
+
+/** The undo tables whose lines are a change to one loop: its values and people, and its start and stop. */
+const LOOP_TABLES = ['project_loops', 'loops'] as const;
+
+/**
+ * True when the owner added no loop to the project and changed none beside Build, which is judged on its own. A loop with
+ * a change still standing in the undo log is the owner's, and every loop they added has one. So is a loop that is not a
+ * team's checking loop and is not as `addLookAfterLoop` makes it. Its person is `teamIsUntouched`'s to judge.
+ */
+export function loopsAreUntouched(db: DatabaseSync, projectId: string): boolean {
+  const loops = db.prepare('SELECT * FROM loops WHERE project_id=? AND id<>project_id').all(projectId) as Record<string, unknown>[];
+  return loops.every((loop) => {
+    const id = loop.id as string;
+    if (LOOP_TABLES.some((table) => standingLines(db, table, id).length > 0)) return false;
+    if (loop.of_team === 1) return true;
+    return Object.entries(LOOK_AFTER).every(([k, v]) => loop[k] === v);
+  });
 }

@@ -18,7 +18,7 @@ import { PROMISES_JOBS } from '../engine/promises-job.ts';
 import { dropStaleRead, READ_JOBS } from '../engine/read-job.ts';
 import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
 import { START_JOBS, startTalk } from '../engine/start-job.ts';
-import { addLookAfterLoop, giveTeamIfNone, teamIsUntouched } from '../engine/team.ts';
+import { addLookAfterLoop, giveTeamIfNone, loopsAreUntouched, teamIsUntouched } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
@@ -133,12 +133,16 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
   if (row === null) {
     // Removing it would lose what was planned or done for it.
     // The team its preset gave, with nothing changed, is not work: finishing the setup makes it again.
-    const used = ['tasks', 'goals', 'ideas', 'people', 'sensitive_areas', 'assign_rules', 'lessons', 'plan_items']
-      .some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id) && !(t === 'people' && teamIsUntouched(db, id)) && !(t === 'sensitive_areas' && areasAreUntouched(db, id)) && !(t === 'assign_rules' && rulesAreUntouched(db, id)));
+    const has = (t: string) => !!db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id);
+    const used = ['tasks', 'goals', 'ideas', 'sensitive_areas', 'assign_rules', 'lessons', 'plan_items']
+      .some((t) => has(t) && !(t === 'sensitive_areas' && areasAreUntouched(db, id)) && !(t === 'assign_rules' && rulesAreUntouched(db, id)));
     if (used) throw refusal(409, 'project_has_work');
+    // Asked before the people: somebody in an added loop is that loop's, not a goal, idea or task.
+    if (!loopsAreUntouched(db, id)) throw refusal(409, 'project_has_loop');
+    if (has('people') && !teamIsUntouched(db, id)) throw refusal(409, 'project_has_work');
     removeStartTalk(db, id); // a later refusal rolls this back with the rest of the Undo
     try {
-      // By project_id on purpose: removing a project removes every loop it has, not only its Build loop.
+      // By project_id on purpose: removing a project removes every loop it has, not only its Build loop. None is the owner's.
       db.prepare('DELETE FROM loops WHERE project_id=?').run(id);
       db.prepare('DELETE FROM projects WHERE id=?').run(id);
     } catch { throw refusal(409, 'project_has_work'); }

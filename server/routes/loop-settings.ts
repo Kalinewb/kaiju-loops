@@ -9,7 +9,7 @@ import type { Context, Hono } from 'hono';
 import { SETUP, isShown, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, SettingsChange } from '../../shared/setup-schema.ts';
 import { BUILTIN_PRESETS, presetPeopleLine } from '../../shared/presets.ts';
-import { record, registerUndoable } from '../changes.ts';
+import { record, registerUndoable, standingLines } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
@@ -76,30 +76,14 @@ function readRecorded(db: DatabaseSync, project: string, recorded?: Row | null):
 }
 
 /**
- * The project's lines whose change still stands, newest first. An undone change and the Undo line that cancelled it
- * (`changes.undone_by` links them) are both left out. An Undo of an Undo makes the change again, so that last line counts.
- */
-function standingLines(db: DatabaseSync, project: string): { before: string; after: string }[] {
-  const lines = db.prepare('SELECT id, before, after, undone_by FROM changes WHERE table_name=? AND row_id=? ORDER BY rowid DESC')
-    .all(UNDO_TABLE, project) as { id: string; before: string; after: string; undone_by: string | null }[];
-  const took = new Map(lines.filter((l) => l.undone_by !== null).map((l) => [l.undone_by!, l.id])); // Undo line -> what it took back
-  return lines.filter((l) => {
-    if (l.undone_by !== null) return false;
-    let undos = 0;
-    for (let id = took.get(l.id); id !== undefined; id = took.get(id)) undos++;
-    return undos % 2 === 0; // an odd number: this line only takes a change back
-  });
-}
-
-/**
  * The people whom the newest standing change of preset naming them put to rest (working before it, resting after it),
  * from the project's undo lines.
  */
 function restedPeople(db: DatabaseSync, project: string): Map<string, Rested> {
   const seen = new Set<string>();
   const rested = new Map<string, Rested>();
-  for (const line of standingLines(db, project)) {
-    const before = JSON.parse(line.before) as Row, after = JSON.parse(line.after) as Row;
+  for (const line of standingLines(db, UNDO_TABLE, project)) {
+    const before = JSON.parse(line.before!) as Row, after = JSON.parse(line.after!) as Row;
     for (const [id, person] of Object.entries((after.team ?? {}) as Team)) {
       if (seen.has(id)) continue;
       seen.add(id);
