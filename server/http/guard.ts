@@ -7,7 +7,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { Auth, ApiTokens, LoginLimiter, isPrivateIp, MIN_PASSWORD, PERSON_SCOPES, tokenMay, scopeNeeded } from '../auth.ts';
+import { Auth, ApiTokens, LoginLimiter, PasswordChangedError, isPrivateIp, MIN_PASSWORD, PERSON_SCOPES, tokenMay, scopeNeeded } from '../auth.ts';
 import { BUSY_WORDS, isBusy } from '../db.ts';
 import { HttpError, jsonObject, minutesLeft } from './errors.ts';
 import { refusal as wordRefusal } from './refusal.ts';
@@ -179,12 +179,15 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
     const wait = limiter.retryAfter(ip);
     if (wait) return c.json({ error: `Too many wrong passwords. Try again in ${minutesLeft(wait)}.` }, 429);
     const body = await jsonObject(c);
-    if (typeof body.password !== 'string' || !auth.check(body.password)) {
-      limiter.fail(ip);
-      return c.json({ error: 'Wrong password.' }, 401);
-    }
+    const wrong = () => { limiter.fail(ip); return c.json({ error: 'Wrong password.' }, 401); };
+    const matched = typeof body.password === 'string' ? auth.match(body.password) : null;
+    if (matched === null) return wrong();
+    let session: ReturnType<Auth['createSession']>;
+    // The login is made only while that password is still the stored one: the set-password command may have saved another.
+    try { session = auth.whileStored(matched, () => auth.createSession()); }
+    catch (e) { if (e instanceof PasswordChangedError) return wrong(); throw e; }
     limiter.ok(ip);
-    const { token, maxAge } = auth.createSession();
+    const { token, maxAge } = session;
     setCookie(c, COOKIE, token, { httpOnly: true, sameSite: 'Strict', secure: isHttps(c), path: '/', maxAge });
     return c.json({ ok: true });
   });
@@ -268,20 +271,31 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
       const wait = limiter.retryAfter(sessionKey);
       if (wait) return c.json({ error: `Too many wrong passwords. Try again in ${minutesLeft(wait)}.` }, 429);
     }
-    if (typeof b.current !== 'string' || !auth.check(b.current)) {
+    const wrong = () => {
       if (agent) { limiter.fail(tokenKey, TOKEN_PW_FREE); limiter.fail(addressKey, ADDRESS_PW_FREE, c.get('tokenId')); }
       if (sessionKey) limiter.fail(sessionKey, SESSION_PW_FREE);
       return c.json({ error: 'Your current password is wrong.' }, 401);
-    }
+    };
+    const matched = typeof b.current === 'string' ? auth.match(b.current) : null;
+    if (matched === null) return wrong();
     // The right current password proves whoever sent it knows it: start this token and this address afresh, as a
     // right login does, and the sign-in that made this token. Other tokens keep their own counts. In a browser, only
     // this login's count is cleared.
-    if (agent) { limiter.ok(tokenKey); limiter.ok(addressKey); }
-    if (sessionKey) limiter.ok(sessionKey);
-    if (typeof b.next !== 'string' || b.next.length < MIN_PASSWORD) return c.json({ error: `The new password must be at least ${MIN_PASSWORD} characters.` }, 400);
+    const startAfresh = () => {
+      if (agent) { limiter.ok(tokenKey); limiter.ok(addressKey); }
+      if (sessionKey) limiter.ok(sessionKey);
+    };
+    if (typeof b.next !== 'string' || b.next.length < MIN_PASSWORD) {
+      startAfresh();
+      return c.json({ error: `The new password must be at least ${MIN_PASSWORD} characters.` }, 400);
+    }
     // A token gets no login and no cookie; you log in again with the new password. A browser's new login is saved
-    // together with the password, and its cookie is set only once both are.
-    const session = auth.setPassword(b.next, agent ? undefined : () => auth.createSession());
+    // together with the password, and its cookie is set only once both are. Nothing is saved if the password that was
+    // checked has been replaced meanwhile (the set-password command): that counts as a wrong current password.
+    let session: ReturnType<Auth['createSession']> | undefined;
+    try { session = auth.setPassword(b.next, agent ? undefined : () => auth.createSession(), matched); }
+    catch (e) { if (e instanceof PasswordChangedError) return wrong(); throw e; }
+    startAfresh();
     if (session) setCookie(c, COOKIE, session.token, { httpOnly: true, sameSite: 'Strict', secure: isHttps(c), path: '/', maxAge: session.maxAge });
     return c.json({ ok: true });
   });

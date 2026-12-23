@@ -3,7 +3,7 @@
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
-import { openDataOrStop, isBusy, details, transaction, BUSY_WORDS } from './db.ts';
+import { openDataOrStop, isBusy, details, BUSY_WORDS } from './db.ts';
 import { Auth, MIN_PASSWORD, PasswordTooShortError } from './auth.ts';
 import { fillSampleData, recordSampleChoice, removeSampleData, sampleCounts, sampleIsPresent } from './engine/sample.ts';
 import { readSampleMarker } from './engine/sample-projects.ts';
@@ -109,12 +109,8 @@ if (action) {
 } else if (command === 'set-password') {
   const pw = process.env.VIBMNGR_NEW_PASSWORD || await askPassword();
   try {
-    transaction(db, () => {
-      // A first password means a new installation, which the next start must leave empty.
-      const first = !auth.hasPassword();
-      auth.setPassword(pw);
-      if (first) recordSampleChoice(db);
-    });
+    // A first password means a new installation, which the next start must leave empty. Saved together with it.
+    auth.setPassword(pw, (first) => { if (first) recordSampleChoice(db); });
     console.log('Password saved. All existing logins were signed out.');
   }
   catch (e) {

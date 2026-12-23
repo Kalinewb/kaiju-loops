@@ -22,6 +22,11 @@ export class PasswordTooShortError extends Error {
   constructor() { super(`Password must be at least ${MIN_PASSWORD} characters.`); }
 }
 
+/** The password was saved again after it was checked (by the set-password command, say), so nothing was written. */
+export class PasswordChangedError extends Error {
+  constructor() { super('The password was changed after it was checked.'); }
+}
+
 /** The one user of an installation. Its row is made by the first migration. */
 export const OWNER_ID = 'owner';
 
@@ -57,23 +62,43 @@ export class Auth {
 
   hasPassword(): boolean { return !!this.db.prepare('SELECT 1 FROM users WHERE id=? AND password_hash IS NOT NULL').get(OWNER_ID); }
   /**
-   * Stores the new password and ends every login, all or nothing. `andThen` is written in the same change (the new
-   * login of the person who asked); when anything fails, the old password and every login stay as they were.
+   * Runs `write` as one change, only while `matched` (from `match`) is still the stored hash. Otherwise it throws
+   * PasswordChangedError and writes nothing. Another program can save a password at any moment, so whatever a checked
+   * password allows is written through here.
    */
-  setPassword<T = void>(pw: string, andThen?: () => T): T | undefined {
-    if (pw.length < MIN_PASSWORD) throw new PasswordTooShortError();
-    const hash = hashPassword(pw); // slow, so it is made before the data is held
+  whileStored<T>(matched: string, write: () => T): T {
     return transaction(this.db, () => {
-      this.db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hash, OWNER_ID);
-      this.db.prepare('DELETE FROM sessions').run(); // changing the password logs everyone out
-      return andThen?.();
+      if (this.storedHash() !== matched) throw new PasswordChangedError();
+      return write();
     });
   }
-  check(pw: string): boolean {
-    const r = this.db.prepare('SELECT password_hash FROM users WHERE id=?').get(OWNER_ID) as { password_hash: string | null } | undefined;
-    if (!r?.password_hash) return false;
-    return verifyPassword(pw, r.password_hash);
+  /**
+   * Stores the new password and ends every login, all or nothing. `andThen` is written in the same change (the new
+   * login of the person who asked) and is told whether this is the first password; when anything fails, the old
+   * password and every login stay as they were. With `matched`, the current password the caller checked, nothing is
+   * written once another one has been saved (PasswordChangedError).
+   */
+  setPassword<T = void>(pw: string, andThen?: (first: boolean) => T, matched?: string): T | undefined {
+    if (pw.length < MIN_PASSWORD) throw new PasswordTooShortError();
+    const hash = hashPassword(pw); // slow, so it is made before the data is held
+    const write = () => {
+      const first = !this.hasPassword();
+      this.db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hash, OWNER_ID);
+      this.db.prepare('DELETE FROM sessions').run(); // changing the password logs everyone out
+      return andThen?.(first);
+    };
+    return matched === undefined ? transaction(this.db, write) : this.whileStored(matched, write);
   }
+  private storedHash(): string | null {
+    const r = this.db.prepare('SELECT password_hash FROM users WHERE id=?').get(OWNER_ID) as { password_hash: string | null } | undefined;
+    return r?.password_hash ?? null;
+  }
+  /** The stored hash that this password matches, or null when it is wrong. Slow: never call it while the data is held. */
+  match(pw: string): string | null {
+    const stored = this.storedHash();
+    return stored && verifyPassword(pw, stored) ? stored : null;
+  }
+  check(pw: string): boolean { return this.match(pw) !== null; }
   private h(token: string) { return createHash('sha256').update(token).digest('hex'); }
   createSession(): { token: string; maxAge: number } {
     const token = randomBytes(32).toString('base64url');
