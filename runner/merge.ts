@@ -95,9 +95,18 @@ export async function mergeAttempt(
   // Set once the files were seen at the built commit, before the merge moves them itself, and kept until it is merged:
   // a merge that was interrupted finds them elsewhere (rebased) and may carry on.
   const mark = mergeMarkRef(p.task.id, p.attempt.n);
-  const drop = async () => {
-    await removeAttempt(home, p.project, p.task.id, p.attempt.n);
-    await serial(repo, () => git(repo, ['update-ref', '-d', mark]));
+  const drop = [
+    () => removeAttempt(home, p.project, p.task.id, p.attempt.n),
+    () => serial(repo, () => git(repo, ['update-ref', '-d', mark])),
+  ];
+  // For what is done once the change is on the main line: nothing that fails then may change the answer, so this never
+  // throws. Every step is tried, and one line in all says why the first one that failed did.
+  const tidy = async (steps: (() => Promise<unknown>)[]) => {
+    let why: string | undefined;
+    for (const step of steps) {
+      try { await step(); } catch (e) { why ??= (e as Error).message; }
+    }
+    if (why !== undefined) log(`The change is on ${main}, but what this attempt left on this computer could not be cleared away: ${why.replace(/\s*[\r\n]+\s*/g, ' ')}\n`);
   };
 
   // Merges take their own turn. The repository's turn is held only around git work on the clone, so that a long run of
@@ -115,7 +124,7 @@ export async function mergeAttempt(
         // Already there (a merge that was interrupted after its push): nothing to do, and the answer is the same.
         if ((await git(repo, ['merge-base', '--is-ancestor', p.head_sha, tip], { allowFail: true })).code === 0) {
           log(`already on ${main}\n`);
-          await drop();
+          await tidy(drop);
           return { outcome: 'merged', sha: p.head_sha };
         }
         // Anything added to the files after the build has been through neither the change rules, the tests nor the review.
@@ -173,8 +182,7 @@ export async function mergeAttempt(
         // clone rewrites too: the push takes the repository's turn, so the two never collide on that ref's lock.
         const pushed = await serial(repo, () => git(wt.dir, ['push', 'origin', `${sha}:refs/heads/${main}`], { allowFail: true }));
         if (pushed.code === 0) {
-          await serial(repo, () => git(repo, ['update-ref', remoteMain, sha]));
-          await drop();
+          await tidy([() => serial(repo, () => git(repo, ['update-ref', remoteMain, sha])), ...drop]);
           log(`pushed ${sha.slice(0, 12)} to ${main}\n`);
           return { outcome: 'merged', sha };
         }
