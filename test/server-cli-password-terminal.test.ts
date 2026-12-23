@@ -62,7 +62,7 @@ test('Ctrl+C after some typing shows none of it', (t) => {
 test('a too short typed password gets the length sentence and is not shown', (t) => {
   const r = type(t, 'tiny-pw\r');
   assert.equal(r.code, 1, r.out + r.err);
-  assert.equal(r.err, `${SHORT}\n`);
+  assert.equal(r.err, `${SHORT} ${STOPPED}\n`);
   assert.equal(r.out, `${PROMPT}\n`);
   assert.equal(r.set, false);
 });

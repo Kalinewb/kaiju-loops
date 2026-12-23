@@ -61,8 +61,8 @@ test('an unexpected failure is said in plain words with a Details line, and noth
   }
 });
 
-test('a password that is too short gives only its own sentence', (t) => {
+test('a password that is too short says so and what to do', (t) => {
   const r = cli(dataThatRefuses(t).dir, 'short');
   assert.equal(r.code, 1, r.out + r.err);
-  assert.equal(r.err, 'Password must be at least 12 characters.\n');
+  assert.equal(r.err, 'Password must be at least 12 characters. No password was saved. To choose one, run this command again.\n');
 });

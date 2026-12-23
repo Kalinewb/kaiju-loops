@@ -1,5 +1,7 @@
 // Usage: node server/cli.ts set-password   (prompts; in a terminal, typing is not shown)   |   VIBMNGR_NEW_PASSWORD=... node server/cli.ts set-password
 //        node server/cli.ts sample   (fills the sample data)   |   sample --remove   |   sample --status
+//        node server/cli.ts help   (or --help, -h, or nothing: lists the commands)
+// Any other command is refused with exit code 1, before the data is opened.
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
@@ -11,6 +13,16 @@ import { readSampleMarker } from './engine/sample-projects.ts';
 const COMMANDS = 'Commands: set-password, sample, sample --remove, sample --status';
 
 const [command, ...options] = process.argv.slice(2);
+// Both of these end before the data is opened, which would create it or upgrade it.
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  console.log(COMMANDS);
+  process.exit(0);
+}
+if (command !== 'set-password' && command !== 'sample') {
+  // What was typed is not repeated: it could be a password.
+  console.error(`That is not a command, so nothing was changed.\n${COMMANDS}`);
+  process.exit(1);
+}
 /** What `sample` is asked to do. Anything it does not know is refused, so that a mistyped --remove never fills. */
 const action = command !== 'sample' ? undefined
   : options.length === 0 ? 'fill'
@@ -24,6 +36,8 @@ if (action === 'unknown') {
 /** How to say that the command did nothing. */
 const STOPPED = action === 'fill' ? 'No sample data was added' : action === 'remove' ? 'No sample data was removed'
   : action === 'status' ? 'Could not look for sample data' : 'No password was saved';
+/** For set-password, when it saved nothing and can simply be run again. */
+const NOT_SAVED = `${STOPPED}. To choose one, run this command again.`;
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // Keeps a copy in data/pre-update-copies/ first when this code has not opened the data before.
@@ -50,7 +64,7 @@ async function askPassword(): Promise<string> {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ABORT_ERR') throw e; // anything but Ctrl+C or Ctrl+D
     rl.close();
-    console.error('\nNo password was saved. To choose one, run this command again.');
+    console.error(`\n${NOT_SAVED}`);
     process.exit(130);
   } finally {
     rl.close(); // puts the terminal back to normal
@@ -106,7 +120,7 @@ if (action) {
     console.error(failure(e));
     process.exitCode = 1;
   }
-} else if (command === 'set-password') {
+} else {
   const pw = process.env.VIBMNGR_NEW_PASSWORD || await askPassword();
   try {
     // A first password means a new installation, which the next start must leave empty. Saved together with it.
@@ -114,9 +128,7 @@ if (action) {
     console.log('Password saved. All existing logins were signed out.');
   }
   catch (e) {
-    console.error(e instanceof PasswordTooShortError ? e.message : failure(e));
+    console.error(e instanceof PasswordTooShortError ? `${e.message} ${NOT_SAVED}` : failure(e));
     process.exit(1);
   }
-} else {
-  console.log(COMMANDS);
 }
