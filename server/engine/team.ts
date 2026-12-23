@@ -83,8 +83,14 @@ function countsOf(members: TeamMember[]): Map<string, number> {
   return counts;
 }
 
+/**
+ * The SQL condition for the people of a project's Build loop (`?1` is the project's id): those with no loop or with its
+ * id. A preset is the Build loop's team, so the people of the project's other loops are never read or changed here.
+ */
+const OF_BUILD = 'project_id=?1 AND coalesce(loop_id, project_id)=?1';
+
 const engineersWorking = (db: DatabaseSync, projectId: string): number =>
-  (db.prepare("SELECT coalesce(sum(count), 0) AS n FROM people WHERE project_id=? AND template='engineer' AND working=1").get(projectId) as { n: number }).n;
+  (db.prepare(`SELECT coalesce(sum(count), 0) AS n FROM people WHERE ${OF_BUILD} AND template='engineer' AND working=1`).get(projectId) as { n: number }).n;
 
 /** A person an earlier change of preset put to rest: the count they rested with, and the preset that was left then. */
 export interface Rested { count: number; presetId: string | null }
@@ -109,7 +115,7 @@ export function swapTeam(db: DatabaseSync, projectId: string, fromPresetId: stri
   const was = countsOf(membersOf(db, fromPresetId));
   const will = countsOf(members);
   const engineersBefore = engineersWorking(db, projectId);
-  const people = db.prepare('SELECT id, template, working, count FROM people WHERE project_id=? ORDER BY sort, rowid')
+  const people = db.prepare(`SELECT id, template, working, count FROM people WHERE ${OF_BUILD} ORDER BY sort, rowid`)
     .all(projectId) as { id: string; template: string; working: number; count: number }[];
   const countUntouched = (p: (typeof people)[number]): boolean => {
     if (was.has(p.template)) return p.count === was.get(p.template);
@@ -146,12 +152,12 @@ export function addPeopleOfPreset(db: DatabaseSync, projectId: string, presetId:
 }
 
 /**
- * Gives a project its team when it has none: the loop's preset, or the built-in "Product team" (whose id is then stored
- * on the loop). The loop then lets all of the team's engineers work. A project that already has people gets nobody added
- * and keeps its number.
+ * Gives a project's Build loop its team when it has none: the loop's preset, or the built-in "Product team" (whose id is then stored
+ * on the loop). The loop then lets all of the team's engineers work. A Build loop that already has people gets nobody
+ * added and keeps its number.
  */
 export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
-  if (db.prepare('SELECT 1 FROM people WHERE project_id=?').get(projectId)) return;
+  if (db.prepare(`SELECT 1 FROM people WHERE ${OF_BUILD}`).get(projectId)) return;
   const loop = db.prepare('SELECT preset_id FROM loops WHERE id=?').get(projectId) as { preset_id: string | null } | undefined;
   let presetId = loop?.preset_id ?? null;
   if (presetId === null) {
@@ -171,7 +177,7 @@ export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
  * is kept; so is the number for a team without engineers, because triage and lead work use the same limit.
  */
 function letEveryEngineerWork(db: DatabaseSync, projectId: string): void {
-  const { n } = db.prepare("SELECT coalesce(sum(count), 0) AS n FROM people WHERE project_id=? AND template='engineer'").get(projectId) as { n: number };
+  const { n } = db.prepare(`SELECT coalesce(sum(count), 0) AS n FROM people WHERE ${OF_BUILD} AND template='engineer'`).get(projectId) as { n: number };
   if (n === 0) return;
   db.prepare('UPDATE loops SET engineers_max=? WHERE id=? AND engineers_max=?')
     .run(Math.min(n, TEAM_MAX), projectId, defaultsOf('loop').engineers_max as number);

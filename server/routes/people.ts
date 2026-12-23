@@ -31,38 +31,62 @@ const COLUMN_OF: Record<string, string> = {
   runs_arg: 'runs_arg', working: 'working', model_tier: 'model_tier', provider_id: 'provider_id', model_id: 'model_id',
   effort: 'effort', spend_share: 'spend_share',
 };
-const COLUMNS = ['project_id', 'sort', ...Object.values(COLUMN_OF)];
+const COLUMNS = ['project_id', 'loop_id', 'sort', ...Object.values(COLUMN_OF)];
 
-const readPerson = (db: DatabaseSync, id: string): Row | null => {
-  const row = db.prepare(`SELECT ${COLUMNS.join(', ')} FROM people WHERE id=?`).get(id) as Row | undefined;
+/** The person's stored row. An undo line recorded before `loop_id` was part of it is read in that same shape, so it still undoes. */
+const readPerson = (db: DatabaseSync, id: string, recorded?: Row | null): Row | null => {
+  const cols = recorded && !('loop_id' in recorded) ? COLUMNS.filter((c) => c !== 'loop_id') : COLUMNS;
+  const row = db.prepare(`SELECT ${cols.join(', ')} FROM people WHERE id=?`).get(id) as Row | undefined;
   return row ? { ...row } : null;
 };
 
-const inUse = (db: DatabaseSync, id: string): boolean =>
+/** Does a task, a rule or past work name the person? Such a person is never deleted. */
+export const inUse = (db: DatabaseSync, id: string): boolean =>
   !!db.prepare('SELECT 1 FROM tasks WHERE assignee_person_id=?').get(id)
   || !!db.prepare('SELECT 1 FROM assign_rules WHERE person_id=? OR then_person_id=?').get(id, id)
   // attempts and model runs keep who did them only while the person exists (ON DELETE SET NULL would blank it)
   || !!db.prepare('SELECT 1 FROM attempts WHERE person_id=?').get(id)
   || !!db.prepare('SELECT 1 FROM model_runs WHERE person_id=?').get(id);
 
-/** How Undo reads and writes one person. A preset change (server/routes/loop-settings.ts) takes its people back with it too. */
+/** Puts a person's row back, or takes the person away. `moves` also puts somebody who is still there back in the row's loop. */
+function writePerson(db: DatabaseSync, id: string, row: Row | null, moves: boolean): void {
+  if (row === null) {
+    if (inUse(db, id)) throw refusal(409, 'refusal_person_in_use');
+    db.prepare('DELETE FROM people WHERE id=?').run(id);
+    return;
+  }
+  if (row.loop_id != null && !db.prepare('SELECT 1 FROM loops WHERE id=?').get(row.loop_id as string)) throw refusal(409, 'restore_need_gone');
+  const there = readPerson(db, id) !== null;
+  // A line recorded before `loop_id` was stored has no such key: it is left as it is, or empty for a new row.
+  const cols = COLUMNS.filter((c) => c in row && (c !== 'loop_id' || moves || !there));
+  const values = cols.map((c) => row[c] as SQLInputValue);
+  try {
+    if (there) db.prepare(`UPDATE people SET ${cols.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
+    else db.prepare(`INSERT INTO people (id, ${cols.join(', ')}) VALUES (?,${cols.map(() => '?').join(',')})`).run(id, ...values);
+  } catch { throw refusal(409, 'restore_need_gone'); }
+}
+
+/**
+ * How Undo reads and writes one person; a preset change takes its people back with it too. Adding and changing a person
+ * never moves them to another loop, so which loop they are in now is no reason to refuse, and they stay in it. A person who
+ * is brought back returns to the loop they were in.
+ */
 export const personUndo: Undoable = {
   topic: 'loops',
-  read: readPerson,
-  write(db, id, row) {
-    if (row === null) {
-      if (inUse(db, id)) throw refusal(409, 'refusal_person_in_use');
-      db.prepare('DELETE FROM people WHERE id=?').run(id);
-      return;
-    }
-    const values = COLUMNS.map((c) => row[c] as SQLInputValue);
-    try {
-      if (readPerson(db, id)) db.prepare(`UPDATE people SET ${COLUMNS.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
-      else db.prepare(`INSERT INTO people (id, ${COLUMNS.join(', ')}) VALUES (?,${COLUMNS.map(() => '?').join(',')})`).run(id, ...values);
-    } catch { throw refusal(409, 'restore_need_gone'); }
+  read(db, id, recorded) {
+    const row = readPerson(db, id, recorded);
+    if (row && recorded && 'loop_id' in recorded) row.loop_id = recorded.loop_id;
+    return row;
   },
+  write: (db, id, row) => writePerson(db, id, row, false),
 };
 registerUndoable('people', personUndo);
+
+/** The same for a change of a loop, which does move people: the loop they are in is compared and put back with the rest. */
+export const personInLoopUndo: Pick<Undoable, 'read' | 'write'> = {
+  read: readPerson,
+  write: (db, id, row) => writePerson(db, id, row, true),
+};
 
 /** Whether the provider's stored model list names exactly this model. No provider, and a list that cannot be read, name nothing. */
 function namesModel(db: DatabaseSync, providerId: unknown, model: unknown): boolean {

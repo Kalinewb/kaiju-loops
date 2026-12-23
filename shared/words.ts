@@ -950,6 +950,25 @@ const T = {
   loops_not_set_up: { tech: () => 'loop start refused: the project setup_state is not ready', plain: () => 'Finish setting up this project before you start its loop. Nothing was changed.' },
   loops_no_machine: { tech: () => 'loop start refused: the project has no machine_id', plain: () => 'Choose the machine this project runs on before you start its loop. Nothing was changed.' },
   loops_no_loop_row: { tech: () => 'loops undo refused: there is no loops row to restore, and a loops row cannot be deleted by undo', plain: () => 'A loop cannot be removed on its own, so nothing was changed.' },
+  // ---------- the routes for a project's loops (server/routes/project-loops.ts) ----------
+  loop_gone: { tech: () => 'loop refused: no loop has this id', plain: () => 'This loop is not there any more. Nothing was changed.' },
+  loop_unknown_field: { tech: () => 'loop refused: the body has a field a loop does not take', plain: () => 'This setting does not exist for a loop, so nothing was saved.' },
+  loop_body_too_big: { tech: () => 'loop refused: the body is larger than 16 kB', plain: () => 'That is more than VibMngr takes at once. Use a shorter name or fewer people. Nothing was saved.' },
+  loop_no_name: { tech: () => 'loop refused: name is missing, empty or not text', plain: () => 'Give the loop a name. Nothing was changed.' },
+  loop_name_long: { tech: () => 'loop refused: name is longer than 60 characters', plain: () => 'Keep the name of the loop to 60 characters or fewer. Nothing was changed.' },
+  loop_bad_job: { tech: () => 'loop refused: job is missing or not maintain or check', plain: () => 'Choose what this loop does. Nothing was changed.' },
+  loop_second_build: { tech: () => 'loop refused: the project already has its build loop', plain: () => 'A project has only one loop that builds. Choose another job for this loop. Nothing was changed.' },
+  loop_build_job_fixed: { tech: () => "loop refused: the build loop's job cannot be changed", plain: () => 'The Build loop always builds. Add another loop for other work. Nothing was changed.' },
+  loop_job_running: { tech: () => 'loop refused: job cannot change while the loop is running or stopping', plain: () => 'Pause this loop before you change what it does. Nothing was changed.' },
+  loop_bad_wakes: { tech: () => 'loop refused: wakes is not a known rule', plain: () => 'Choose when this loop wakes. Nothing was changed.' },
+  loop_check_needs_moment: { tech: () => "loop refused: a check loop cannot have wakes 'always'", plain: () => 'A loop that checks cannot be awake all the time. Choose when it wakes. Nothing was changed.' },
+  loop_only_always: { tech: () => "loop refused: a build or maintain loop takes only wakes 'always'", plain: () => 'This loop is always awake while it runs, so no other moment can be chosen for it. Nothing was changed.' },
+  loop_bad_wakes_arg: { tech: () => 'loop refused: wakes_arg is not a whole number from 1 to 10000', plain: () => 'Enter how many merges or minutes pass between wakes, from 1 to 10000. Nothing was changed.' },
+  loop_wakes_arg_unused: { tech: () => 'loop refused: wakes_arg sent for a wakes rule that takes no number', plain: () => 'A number only applies when the loop wakes after some merges or minutes. Nothing was changed.' },
+  loop_bad_reserve: { tech: () => 'loop refused: reserve_pct is not a whole number from 0 to 50', plain: () => 'Keep from 0 to 50 percent of the usage for this loop. Nothing was changed.' },
+  loop_build_reserve: { tech: () => 'loop refused: reserve_pct cannot be set on the build loop', plain: () => 'Usage is kept for the other loops, not for Build. Set it on another loop. Nothing was changed.' },
+  loop_remove_build: { tech: () => 'loop removal refused: it is the build loop', plain: () => 'Every project keeps its Build loop. Pause it instead. Nothing was removed.' },
+  loop_remove_running: { tech: () => 'loop removal refused: the loop is running or stopping', plain: () => 'Pause this loop first, and remove it once it has stopped. Nothing was removed.' },
   insights_bad_since: { tech: () => 'insights refused: since is not a whole number of milliseconds, or is later than now', plain: () => 'VibMngr could not tell where to start counting. Choose a start again. If a program asked, it must send the start as a whole number of milliseconds, not later than now.' },
   insights_project_gone: { tech: () => 'insights refused: the project query matches no project id or key', plain: () => 'This project is not in VibMngr any more. Choose another one.' },
   insights_bad_zone: { tech: () => 'insights refused: tz is not a time zone name that Intl.DateTimeFormat accepts', plain: () => 'VibMngr does not know that time zone, so it cannot tell where each day starts. Choose a time zone from the list.' },
@@ -1288,6 +1307,9 @@ export const HINT_REFUSAL_CODES = ['hint_no_text', 'hint_too_long', 'refusal_tas
 
 /** The three reasons the loops routes refuse a start or an Undo. */
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly WordCode[];
+
+/** The reasons the routes for a project's loops refuse (a refused limit or team carries the schema's own code, not one of these). */
+export const PROJECT_LOOP_REFUSAL_CODES = ['loop_gone', 'loop_unknown_field', 'loop_body_too_big', 'loop_no_name', 'loop_name_long', 'loop_bad_job', 'loop_second_build', 'loop_build_job_fixed', 'loop_job_running', 'loop_bad_wakes', 'loop_check_needs_moment', 'loop_only_always', 'loop_bad_wakes_arg', 'loop_wakes_arg_unused', 'loop_bad_reserve', 'loop_build_reserve', 'loop_remove_build', 'loop_remove_running'] as const satisfies readonly WordCode[];
 
 /** The four reasons the Insights and Now routes refuse what was asked. */
 export const INSIGHTS_NOW_REFUSAL_CODES = ['insights_bad_since', 'insights_project_gone', 'insights_bad_zone', 'now_bad_since'] as const satisfies readonly WordCode[];

@@ -7,8 +7,9 @@
 // A running loop whose machine is asleep answers that its computer is away; the stored reason is not changed.
 // A running loop of a sample project that stands still (server/engine/sample-projects.ts) answers that no team works on
 // it, with no gradual start, since its tasks never move; the stored reason is not changed either.
-// The loop shown and changed here is the project's Build loop, the row whose id is the project's id (migration 10). A
-// project's other loops are neither listed nor touched; the same holds wherever "the loop" of a project is read.
+// The loop these addresses show and change is the project's Build loop, the row whose id is the project's id (migration 10).
+// All of a project's loops are listed and changed in server/routes/project-loops.ts, which shares the start and stop
+// (moveLoop) and the reason (currentReason) below.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import type { Words } from '../../shared/api.ts';
@@ -17,7 +18,7 @@ import { SETUP } from '../../shared/setup-schema.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
 import { words } from '../../shared/words.ts';
 import { record, registerUndoable } from '../changes.ts';
-import type { Row } from '../changes.ts';
+import type { ChangeInput, Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import { localTime, loopRamp } from '../engine/claim.ts';
 import { hasStartedTask, settleStoppingLoop } from '../engine/apply.ts';
@@ -55,6 +56,8 @@ function capacity(r: Capacity): { max: number | undefined; slots: number | undef
 export function reasonOf(r: Capacity & Pick<LoopRow, 'setup_state' | 'code' | 'tech' | 'plain'>, state: LoopState) {
   // Setup finished, loop never started: it is ready, whatever the stored reason says.
   if (state === 'setting_up' && r.setup_state === 'ready') return words('loop_stopped_ready');
+  // A loop added to a project that is still being set up is stored as ready, but cannot be started yet.
+  if (r.setup_state !== 'ready' && r.code === 'loop_stopped_ready') return words('loop_setting_up');
   // Always worded afresh: the machine's slots may have changed since Start, and older stored texts counted them as at work.
   if (state === 'running') return words('loop_running', capacity(r));
   if (r.code && r.tech && r.plain) return { code: r.code, tech: r.tech, plain: r.plain };
@@ -64,22 +67,36 @@ export function reasonOf(r: Capacity & Pick<LoopRow, 'setup_state' | 'code' | 't
   return words('loop_setting_up');
 }
 
+/**
+ * The reason a loop gives now: reasonOf, or what no stored reason can say (a sample project stands still, the computer is
+ * away). `atWork` is true when the loop runs and neither of those holds, so its gradual start applies.
+ */
+export function currentReason(
+  ctx: Pick<EngineContext, 'db' | 'now'>,
+  r: Capacity & Pick<LoopRow, 'setup_state' | 'code' | 'tech' | 'plain' | 'machine' | 'machine_state' | 'machine_seen_at'>,
+  projectId: string,
+  state: LoopState,
+) {
+  const still = state === 'running' && standsStill(ctx.db, projectId);
+  const away = state === 'running' && !still && r.machine_state === 'asleep';
+  const reason = still ? words('loop_sample_still') : away
+    ? words('loop_machine_away', { machineName: r.machine ?? undefined, since: r.machine_seen_at == null ? undefined : localTime(r.machine_seen_at, ctx.now()) })
+    : reasonOf(r, state);
+  return { reason, atWork: state === 'running' && !still && !away };
+}
+
 const GOALS = SETUP.loop.fields.find((f) => f.key === 'goal')?.options ?? [];
 
 function entry(r: LoopRow, ctx: Pick<EngineContext, 'db' | 'now'>): LoopEntry {
   const state = r.state ?? 'setting_up';
   const goal = r.goal ? GOALS.find((o) => o.value === r.goal)?.label : undefined;
   const max = capacity(r).max ?? 0;
-  const still = state === 'running' && standsStill(ctx.db, r.id);
-  const away = state === 'running' && !still && r.machine_state === 'asleep';
-  const decision = state === 'running' && !still && !away ? loopRamp(ctx, { engineers_max: max, goal: r.goal ?? '', started_at: r.started_at ?? null }) : null;
+  const { reason, atWork } = currentReason(ctx, r, r.id, state);
+  const decision = atWork ? loopRamp(ctx, { engineers_max: max, goal: r.goal ?? '', started_at: r.started_at ?? null }) : null;
   const p = decision?.reason.params;
   const ramp = decision && decision.reason.code === 'ramp_growing' && decision.nextAt !== undefined && p
     ? words('ramp_growing', { allowed: p.allowed, max: p.max, step: p.step, next: timeOfDay(decision.nextAt) }) as Words & { code: 'ramp_growing' }
     : undefined;
-  const reason = still ? words('loop_sample_still') : away
-    ? words('loop_machine_away', { machineName: r.machine ?? undefined, since: r.machine_seen_at == null ? undefined : localTime(r.machine_seen_at, ctx.now()) })
-    : reasonOf(r, state);
   return {
     preset: r.preset ?? null, ...(goal ? { goal } : {}),
     project_id: r.id, name: r.name, stage: r.stage, setup_state: r.setup_state, state,
@@ -102,14 +119,42 @@ function readLoop(db: DatabaseSync, id: string, recorded?: Row | null): Row | nu
 }
 /** Puts the row back; the start time only when the row carries it, so an older line leaves it as it is. */
 function writeLoop(db: DatabaseSync, id: string, row: Row | null): void {
-  if (row === null) throw refusal(409, 'loops_no_loop_row');
+  const loop = db.prepare('SELECT project_id FROM loops WHERE id=?').get(id) as { project_id: string } | undefined;
+  if (row === null || !loop) throw refusal(409, 'loops_no_loop_row');
   const cols: string[] = [...REASON, ...('started_at' in row ? ['started_at'] : [])];
   db.prepare(`UPDATE loops SET ${cols.map((c) => `${c}=?`).join(', ')} WHERE id=?`)
     .run(...cols.map((c) => (row[c] ?? null) as string | number | null), id);
   // Put back to 'stopping' after its last started task ended: no task is left to move it on, so it is stopped now.
-  settleStoppingLoop(db, id);
+  settleStoppingLoop(db, loop.project_id);
 }
 registerUndoable('loops', { topic: 'loops', read: readLoop, write: writeLoop });
+
+/**
+ * Moves one loop to where the owner asks, with its reason, unless it is there already (then null, and no undo line). The
+ * project is read from the loop's stored row. A start needs a finished setup and a chosen computer; a stop while the loop's
+ * own tasks run writes 'stopping'. Returns the id of the undo line. Call inside a transaction.
+ */
+export function moveLoop(db: DatabaseSync, now: number, loopId: string, ask: 'running' | 'stopped', by: Pick<ChangeInput, 'actor' | 'via'>): string | null {
+  const loop = db.prepare(`SELECT l.project_id, l.engineers_max, p.setup_state, p.machine_id, m.engineer_slots FROM loops l
+    JOIN projects p ON p.id=l.project_id LEFT JOIN machines m ON m.id=p.machine_id WHERE l.id=?`).get(loopId) as
+    Capacity & { project_id: string; setup_state: string; machine_id: string | null } | undefined;
+  if (!loop) throw refusal(404, 'loop_gone');
+  if (ask === 'running') {
+    if (loop.setup_state !== 'ready') throw refusal(400, 'loops_not_set_up');
+    if (!loop.machine_id) throw refusal(400, 'loops_no_machine');
+  }
+  const before = readLoop(db, loopId)!;
+  // A loop still being set up is not running, so there is nothing to stop.
+  if (before.state === ask || (ask === 'stopped' && before.state === 'setting_up')) return null;
+  // Stopping a running loop that still has started tasks only stops it taking more; stopping a stopping one ends it now.
+  const to = ask === 'stopped' && before.state === 'running' && hasStartedTask(db, loop.project_id, loopId) ? 'stopping' : ask;
+  const w = to === 'running' ? words('loop_running', capacity(loop))
+    : to === 'stopping' ? words('loop_stopping') : words('loop_stopped_owner');
+  // Only a real move to 'running' (a Start that changed something) writes the start time; Stop leaves it as it was.
+  db.prepare(`UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template'${to === 'running' ? ', started_at=?' : ''} WHERE id=?`)
+    .run(to, w.code, w.tech, w.plain, ...(to === 'running' ? [now] : []), loopId);
+  return record(db, { ...by, table: 'loops', rowId: loopId, before, after: readLoop(db, loopId) });
+}
 
 export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publish' | 'now'>): void {
   const { db } = ctx;
@@ -124,28 +169,14 @@ export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
     return c.json({ loops: rows.map((r) => entry(r, ctx)) } satisfies LoopsAnswer);
   });
 
-  /** Moves the loop to where the owner asks, with its reason, unless it is there already. */
+  /** Moves the project's Build loop, making its row first when the project has none yet. */
   function move(c: Context<Env>, ask: 'running' | 'stopped') {
     const id = c.req.param('project')!;
     const done = transaction(db, () => {
-      const p = find(id);
-      if (ask === 'running') {
-        if (p.setup_state !== 'ready') throw refusal(400, 'loops_not_set_up');
-        if (!p.machine_id) throw refusal(400, 'loops_no_machine');
-      }
+      find(id);
+      // Taken back with the rest of the transaction when the move is refused.
       db.prepare('INSERT OR IGNORE INTO loops (project_id) VALUES (?)').run(id);
-      const before = readLoop(db, id)!;
-      // A loop still being set up is not running, so there is nothing to stop.
-      if (before.state === ask || (ask === 'stopped' && before.state === 'setting_up')) return null;
-      // Stopping a running loop that still has started tasks only stops it taking more; stopping a stopping one ends it now.
-      const to = ask === 'stopped' && before.state === 'running' && hasStartedTask(db, id, id) ? 'stopping' : ask;
-      // Read again: the row inserted above may be the first to say how many engineers the loop has.
-      const w = to === 'running' ? words('loop_running', capacity(find(id)))
-        : to === 'stopping' ? words('loop_stopping') : words('loop_stopped_owner');
-      // Only a real move to 'running' (a Start that changed something) writes the start time; Stop leaves it as it was.
-      db.prepare(`UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template'${to === 'running' ? ', started_at=?' : ''} WHERE id=?`)
-        .run(to, w.code, w.tech, w.plain, ...(to === 'running' ? [ctx.now()] : []), id);
-      return record(db, { actor: c.get('actor'), via: c.get('via'), table: 'loops', rowId: id, before, after: readLoop(db, id) });
+      return moveLoop(db, ctx.now(), id, ask, { actor: c.get('actor'), via: c.get('via') });
     });
     if (done) { ctx.publish({ topic: 'loops' }); c.header('X-Change-Id', done); }
     return c.json(entry(find(id), ctx));

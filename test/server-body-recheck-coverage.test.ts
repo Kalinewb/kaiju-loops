@@ -103,6 +103,19 @@ const routes = [
     unchanged: 'First promise, Second promise', changed: 'First promise, Second promise, Third promise',
   },
   {
+    name: 'POST /api/projects/:project/loops', method: 'POST', path: '/api/projects/p1/loops',
+    body: { name: 'Look after', job: 'maintain' }, ok: 201,
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM loops ORDER BY sort'),
+    unchanged: 'Build', changed: 'Build, Look after',
+  },
+  {
+    name: 'PATCH /api/project-loops/:id', method: 'PATCH', path: '/api/project-loops/p1', body: { name: 'Renamed' }, ok: 200,
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM loops'),
+    unchanged: 'Build', changed: 'Renamed',
+  },
+  {
     name: 'PATCH /api/plan-items/:id', method: 'PATCH', path: '/api/plan-items/x1', body: { text: 'Renamed promise' }, ok: 200,
     seed: seedItems, state: itemTexts,
     unchanged: 'First promise, Second promise', changed: 'Renamed promise, Second promise',

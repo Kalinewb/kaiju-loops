@@ -33,6 +33,7 @@ import { approvalRoutes } from './routes/approvals.ts';
 import { projectCheckRoutes } from './routes/project-checks.ts';
 import { ruleRoutes } from './routes/rules.ts';
 import { loopRoutes } from './routes/loops.ts';
+import { projectLoopRoutes } from './routes/project-loops.ts';
 import { loopSettingsRoutes } from './routes/loop-settings.ts';
 import { presetRoutes } from './routes/presets.ts';
 import { taskRoutes } from './routes/tasks.ts';
@@ -138,6 +139,7 @@ export function createApp(o: AppOptions) {
   projectStartRoutes(app, engine); // the start talk: "What do you want to build?"
   projectReadRoutes(app, engine); // "Reading the project"
   loopRoutes(app, engine);
+  projectLoopRoutes(app, engine); // every loop of a project: add, change, start, stop, remove
   loopSettingsRoutes(app, engine); // a loop's preset, goal and pace
   presetRoutes(app, engine); // the owner's own presets
   machineRoutes(app, engine); // "Where the loops run": the machines, and the one-time line that adds one

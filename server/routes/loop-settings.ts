@@ -44,16 +44,17 @@ const presets = (db: DatabaseSync): Option[] =>
     return help ? { value: p.id, label: p.name, help } : { value: p.id, label: p.name };
   });
 
-/** The ten stored values of a project's loop, or null when it has no loop. */
+/** The ten stored values of a project's Build loop, or null when it has no loop. Another loop's id names none. */
 function readSettings(db: DatabaseSync, project: string): Row | null {
-  const row = db.prepare(`SELECT ${FIELDS.join(', ')} FROM loops WHERE id=?`).get(project) as Row | undefined;
+  const row = db.prepare(`SELECT ${FIELDS.join(', ')} FROM loops WHERE id=? AND id=project_id`).get(project) as Row | undefined;
   return row ? { ...row } : null;
 }
 
 /** People by id, each as their whole stored row, or null when the person is not there. */
 type Team = Record<string, Row | null>;
 
-const readTeam = (db: DatabaseSync, ids: string[]): Team => Object.fromEntries(ids.map((id) => [id, personUndo.read(db, id)]));
+/** `recorded` is the undo line's team, so each person is read in the shape the line holds. */
+const readTeam = (db: DatabaseSync, ids: string[], recorded?: Team): Team => Object.fromEntries(ids.map((id) => [id, personUndo.read(db, id, recorded?.[id])]));
 
 const wholeTeam = (db: DatabaseSync, project: string): Team =>
   readTeam(db, (db.prepare('SELECT id FROM people WHERE project_id=? ORDER BY sort, rowid').all(project) as { id: string }[]).map((p) => p.id));
@@ -62,7 +63,7 @@ const wholeTeam = (db: DatabaseSync, project: string): Team =>
 function readRecorded(db: DatabaseSync, project: string, recorded?: Row | null): Row | null {
   const row = readSettings(db, project);
   if (!row || !recorded?.team) return row;
-  return { ...row, team: readTeam(db, Object.keys(recorded.team as Team)) };
+  return { ...row, team: readTeam(db, Object.keys(recorded.team as Team), recorded.team as Team) };
 }
 
 /**

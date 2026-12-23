@@ -1,0 +1,354 @@
+// A project's loops (docs/PRODUCT.md, "Projects and loops"): list them in order with the Build loop first, add, change,
+// start, stop and remove one. A project has one Build loop, the row whose id is the project's id. A 'maintain' loop is
+// awake all the time it runs; a 'check' loop wakes at a moment. A loop's project is always read from its stored row.
+// Start and stop are those of server/routes/loops.ts. Every change writes one undo line and tells the open screens.
+//
+// The team of a loop is given as jobs with a count. Nobody is deleted by a change: a job the list does not name rests.
+// Removing a loop takes its people with it, except those a task, a rule or past work names: they move to the Build loop
+// and rest. Its tasks, attempts and history stay. Undo brings back the loop and its people with the same ids.
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { Context, Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import type { LoopJob } from '../../shared/loop-work.ts';
+import type { LoopPerson, LoopState, LoopWakes, ProjectLoopEntry, ProjectLoopsAnswer } from '../../shared/loops.ts';
+import { PERSON_TEMPLATES } from '../../shared/presets.ts';
+import { SETUP, defaultsOf, isShown, validateChange } from '../../shared/setup-schema.ts';
+import type { Problem, TeamMember } from '../../shared/setup-schema.ts';
+import { words } from '../../shared/words.ts';
+import type { PROJECT_LOOP_REFUSAL_CODES } from '../../shared/words.ts';
+import { record, registerUndoable } from '../changes.ts';
+import type { Row } from '../changes.ts';
+import { transaction } from '../db.ts';
+import type { EngineContext } from '../engine/context.ts';
+import { addPersonFromTemplate } from '../engine/team.ts';
+import type { Env } from '../http/guard.ts';
+import { HttpError, jsonObject } from '../http/errors.ts';
+import { refusal } from '../http/refusal.ts';
+import { currentReason, moveLoop } from './loops.ts';
+import { inUse, personInLoopUndo } from './people.ts';
+import { projectOf } from './project-of.ts';
+
+/** The values of a loop this file changes; each is a column of `loops`. */
+interface Values {
+  name: string; job: LoopJob; wakes: LoopWakes; wakes_arg: number | null;
+  goal: string; week_share: number; engineers_max: number; reserve_pct: number;
+}
+const EDITABLE = ['name', 'job', 'wakes', 'wakes_arg', 'goal', 'week_share', 'engineers_max', 'reserve_pct'] as const;
+
+const JOBS: readonly string[] = ['build', 'maintain', 'check'] satisfies LoopJob[];
+const WAKES: readonly string[] = ['always', 'every_change', 'every_n_merges', 'daily', 'on_ask', 'queue_low', 'ideas_low', 'every_minutes'] satisfies LoopWakes[];
+/** The moments that take a number, each with the one used when none is sent (as a person's schedule does). */
+const WAKES_NUMBER: Partial<Record<LoopWakes, number>> = { every_n_merges: 5, every_minutes: 10 };
+const NAME_MAX = 60;
+const BODY_MAX = 16 * 1024;
+const RESERVE_DEFAULT = 20;
+
+const busy = (state: unknown): boolean => state === 'running' || state === 'stopping';
+
+// ---------- what is sent ----------
+
+const no = (code: (typeof PROJECT_LOOP_REFUSAL_CODES)[number] | 'loop_share_hidden') => refusal(400, code);
+
+/** A refusal in the schema's own code and wordings. */
+function refused(errors: Record<string, Problem>): never {
+  const [field, problem] = Object.entries(errors)[0];
+  throw new HttpError(400, problem.plain, { field, code: problem.code, tech: problem.tech });
+}
+
+/**
+ * The loop's values after the sent change, or a refusal. `current` is what is stored, or for a new loop what it starts
+ * with (name '' and no job); `build` says that this is the project's Build loop. `people` is left out when not sent.
+ */
+function checked(body: Record<string, unknown>, current: Omit<Values, 'job'> & { job: LoopJob | null }, build: boolean): { values: Values; people?: TeamMember[] } {
+  const has = (key: string) => Object.hasOwn(body, key);
+  if (Object.keys(body).some((k) => k !== 'people' && !(EDITABLE as readonly string[]).includes(k))) throw no('loop_unknown_field');
+
+  const name = has('name') ? (typeof body.name === 'string' ? body.name.trim() : '') : current.name;
+  if (!name) throw no('loop_no_name');
+  if (name.length > NAME_MAX) throw no('loop_name_long');
+
+  const job = (has('job') ? body.job : current.job) as LoopJob;
+  if (!JOBS.includes(job)) throw no('loop_bad_job');
+  if (build && job !== 'build') throw no('loop_build_job_fixed');
+  if (!build && job === 'build') throw no('loop_second_build');
+
+  if (has('wakes') && !WAKES.includes(body.wakes as string)) throw no('loop_bad_wakes');
+  // Only a loop that checks has a moment to choose, so the others are 'always' unless another is asked for (and refused).
+  const wakes = (has('wakes') ? body.wakes : job === 'check' ? current.wakes : 'always') as LoopWakes;
+  if (job === 'check' && wakes === 'always') throw no('loop_check_needs_moment');
+  if (job !== 'check' && wakes !== 'always') throw no('loop_only_always');
+
+  const usual = WAKES_NUMBER[wakes];
+  let wakesArg = usual === undefined ? null : wakes === current.wakes ? current.wakes_arg : usual;
+  if (has('wakes_arg') && !(usual === undefined && body.wakes_arg === null)) {
+    if (usual === undefined) throw no('loop_wakes_arg_unused');
+    const n = body.wakes_arg;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 10_000) throw no('loop_bad_wakes_arg');
+    wakesArg = n;
+  }
+
+  const limits = validateChange('loop', Object.fromEntries(['goal', 'week_share', 'engineers_max'].filter(has).map((k) => [k, body[k]])));
+  if (!limits.ok) refused(limits.errors);
+  const merged = { goal: current.goal, week_share: current.week_share, engineers_max: current.engineers_max, ...limits.change } as Pick<Values, 'goal' | 'week_share' | 'engineers_max'>;
+  // As on the loop's settings: a value the chosen goal hides would be stored and never shown.
+  const share = SETUP.loop.fields.find((f) => f.key === 'week_share')!;
+  if (merged.week_share !== current.week_share && !isShown('loop', share, merged)) throw no('loop_share_hidden');
+
+  let reserve = current.reserve_pct;
+  if (has('reserve_pct')) {
+    const n = body.reserve_pct;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > 50) throw no('loop_bad_reserve');
+    if (build && n !== current.reserve_pct) throw no('loop_build_reserve');
+    reserve = n;
+  }
+
+  let people: TeamMember[] | undefined;
+  if (has('people')) {
+    // The same list a preset holds, except that a loop may have nobody.
+    if (Array.isArray(body.people) && body.people.length === 0) people = [];
+    else {
+      const team = validateChange('preset', { people: body.people });
+      if (!team.ok) refused(team.errors);
+      people = team.change.people as TeamMember[];
+    }
+  }
+  return { values: { name, job, wakes, wakes_arg: wakesArg, ...merged, reserve_pct: reserve }, ...(people && { people }) };
+}
+
+// ---------- the rows ----------
+
+type StoredLoop = Values & { id: string; project_id: string; state: LoopState };
+
+function find(db: DatabaseSync, id: string): StoredLoop {
+  const row = db.prepare('SELECT * FROM loops WHERE id=?').get(id) as StoredLoop | undefined;
+  if (!row) throw refusal(404, 'loop_gone');
+  return { ...row };
+}
+
+/** The loop's people, in order. One with no loop belongs to the Build loop. */
+const peopleOf = (db: DatabaseSync, projectId: string, loopId: string) =>
+  db.prepare('SELECT id, name, template, count, working FROM people WHERE project_id=?1 AND coalesce(loop_id, project_id)=?2 ORDER BY sort, rowid')
+    .all(projectId, loopId) as unknown as (Omit<LoopPerson, 'working'> & { working: number })[];
+
+/** People by id, each as their whole stored row, or null when the person is not there. */
+type Team = Record<string, Row | null>;
+const readTeam = (db: DatabaseSync, ids: Iterable<string>, recorded?: Team): Team =>
+  Object.fromEntries([...ids].map((id) => [id, personInLoopUndo.read(db, id, recorded?.[id])]));
+
+/** Adds a job's people to the loop. */
+function addPerson(db: DatabaseSync, projectId: string, loopId: string, m: TeamMember): string {
+  const id = addPersonFromTemplate(db, projectId, m.template, m.count)!;
+  db.prepare('UPDATE people SET loop_id=? WHERE id=?').run(loopId, id);
+  return id;
+}
+
+/**
+ * Makes the loop's team the listed jobs. A job nobody in the loop has is added. When the working count of a job differs,
+ * its first person gets the count and works, and others with that job rest. A ready-made job the list leaves out rests;
+ * a person with a job of the owner's own, which the list cannot name, is left alone. Returns each touched person before
+ * and after.
+ */
+function setTeam(db: DatabaseSync, projectId: string, loopId: string, team: TeamMember[]): { before: Team; after: Team } {
+  const have = peopleOf(db, projectId, loopId);
+  const was = readTeam(db, have.map((p) => p.id));
+  const added: string[] = [];
+  const rest = db.prepare('UPDATE people SET working=0 WHERE id=?');
+  for (const m of team) {
+    const same = have.filter((p) => p.template === m.template);
+    if (!same.length) added.push(addPerson(db, projectId, loopId, m));
+    else if (same.reduce((n, p) => n + (p.working ? p.count : 0), 0) !== m.count) {
+      db.prepare('UPDATE people SET working=1, count=? WHERE id=?').run(m.count, same[0].id);
+      for (const p of same.slice(1)) rest.run(p.id);
+    }
+  }
+  for (const p of have) if (Object.hasOwn(PERSON_TEMPLATES, p.template) && !team.some((m) => m.template === p.template)) rest.run(p.id);
+
+  const before: Team = {};
+  const after: Team = {};
+  for (const [id, person] of Object.entries(readTeam(db, [...Object.keys(was), ...added]))) {
+    if (JSON.stringify(person) === JSON.stringify(was[id] ?? null)) continue;
+    before[id] = was[id] ?? null;
+    after[id] = person;
+  }
+  return { before, after };
+}
+
+// ---------- Undo ----------
+
+/** Its own undo table name: a start or a stop of any loop is a line of the 'loops' table (server/routes/loops.ts). */
+const UNDO_TABLE = 'project_loops';
+
+/**
+ * One side of an undo line. A change holds the loop's editable values and the people it touched. Adding and removing a
+ * loop are `whole`: the loop's entire row (null when it is not there) and everyone in it; a removal also names the
+ * attempts that were the loop's, which lose that name while it is gone.
+ */
+interface Snapshot extends Row { whole?: true; loop: Row | null; team: Team; attempts?: string[] }
+
+const rowOf = (db: DatabaseSync, id: string): Row | null => {
+  const row = db.prepare('SELECT * FROM loops WHERE id=?').get(id) as Row | undefined;
+  return row ? { ...row } : null;
+};
+const pick = (row: Row, keys: readonly string[]): Row => Object.fromEntries(keys.map((k) => [k, row[k]]));
+const idsIn = (db: DatabaseSync, loopId: string): string[] =>
+  (db.prepare('SELECT id FROM people WHERE loop_id=? ORDER BY sort, rowid').all(loopId) as { id: string }[]).map((p) => p.id);
+
+/** The loop as it is now, in the shape of the recorded side. */
+function readSnapshot(db: DatabaseSync, id: string, recorded?: Row | null): Snapshot | null {
+  if (!recorded) return null;
+  const want = recorded as Snapshot;
+  const row = rowOf(db, id);
+  // Someone who joined the loop since counts as a change: removing it would take them out of it.
+  const ids = new Set([...Object.keys(want.team), ...(want.whole ? idsIn(db, id) : [])]);
+  return {
+    ...(want.whole && { whole: true as const }),
+    loop: row && want.loop ? pick(row, Object.keys(want.loop)) : row,
+    team: readTeam(db, ids, want.team),
+    ...(want.attempts && { attempts: want.attempts }),
+  };
+}
+
+function writeSnapshot(db: DatabaseSync, id: string, row: Row | null): void {
+  const { loop, team, attempts } = row as Snapshot;
+  const writeTeam = () => { for (const [person, to] of Object.entries(team)) personInLoopUndo.write(db, person, to); };
+  if (loop === null) {
+    writeTeam(); // first, so that removing the loop does not blank the loop of those who stay
+    db.prepare('DELETE FROM loops WHERE id=?').run(id);
+    return;
+  }
+  const now = rowOf(db, id);
+  if (now && now.job !== loop.job && busy(now.state)) throw refusal(409, 'loop_job_running');
+  const cols = Object.keys(loop);
+  const values = cols.map((c) => loop[c] as SQLInputValue);
+  try {
+    if (now) db.prepare(`UPDATE loops SET ${cols.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
+    else db.prepare(`INSERT INTO loops (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(',')})`).run(...values);
+  } catch { throw refusal(409, 'restore_need_gone'); }
+  writeTeam();
+  const back = db.prepare('UPDATE attempts SET loop_id=? WHERE id=? AND loop_id IS NULL');
+  for (const attempt of attempts ?? []) back.run(id, attempt);
+}
+registerUndoable(UNDO_TABLE, { topic: 'loops', read: readSnapshot, write: writeSnapshot });
+
+/** Removes a stopped loop that is not the Build loop; answers the two sides of its undo line. */
+function remove(db: DatabaseSync, loop: StoredLoop): { before: Snapshot; after: Snapshot } {
+  const members = idsIn(db, loop.id);
+  const attempts = (db.prepare('SELECT id FROM attempts WHERE loop_id=? ORDER BY rowid').all(loop.id) as { id: string }[]).map((a) => a.id);
+  const before: Snapshot = { whole: true, loop: rowOf(db, loop.id), team: readTeam(db, members), attempts };
+  // Who is named by a task, a rule or past work stays: they move to the Build loop and rest.
+  const move = db.prepare('UPDATE people SET loop_id=(SELECT id FROM loops WHERE id=?), working=0 WHERE id=?');
+  for (const id of members) {
+    if (inUse(db, id)) move.run(loop.project_id, id);
+    else db.prepare('DELETE FROM people WHERE id=?').run(id);
+  }
+  db.prepare('DELETE FROM loops WHERE id=?').run(loop.id);
+  return { before, after: { whole: true, loop: null, team: readTeam(db, members) } };
+}
+
+// ---------- the routes ----------
+
+type ViewRow = StoredLoop & Parameters<typeof currentReason>[1];
+
+const SELECT = `SELECT l.*, p.setup_state, m.name AS machine, m.engineer_slots, m.state AS machine_state, m.last_seen_at AS machine_seen_at,
+  l.state_reason_code AS code, l.state_reason_tech AS tech, l.state_reason_plain AS plain
+  FROM loops l JOIN projects p ON p.id=l.project_id LEFT JOIN machines m ON m.id=p.machine_id`;
+
+function entry(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow): ProjectLoopEntry {
+  return {
+    id: r.id, project_id: r.project_id, name: r.name, job: r.job, wakes: r.wakes, wakes_arg: r.wakes_arg, state: r.state,
+    limits: { goal: r.goal, week_share: r.week_share, engineers_max: r.engineers_max, reserve_pct: r.reserve_pct },
+    people: peopleOf(ctx.db, r.project_id, r.id).map((p) => ({ id: p.id, name: p.name, template: p.template, count: p.count, working: p.working === 1 })),
+    reason: currentReason(ctx, r, r.project_id, r.state).reason,
+  };
+}
+
+const limit = bodyLimit({ maxSize: BODY_MAX, onError: () => { throw refusal(413, 'loop_body_too_big'); } });
+
+export function projectLoopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publish' | 'now'>): void {
+  const { db } = ctx;
+  const by = (c: Context<Env>) => ({ actor: c.get('actor'), via: c.get('via') });
+  const view = (id: string) => entry(ctx, db.prepare(`${SELECT} WHERE l.id=?`).get(id) as unknown as ViewRow);
+  /** Tells the screens and names the undo line, when something changed. */
+  const told = (c: Context<Env>, changeId: string | null) => {
+    if (!changeId) return;
+    ctx.publish({ topic: 'loops' });
+    c.header('X-Change-Id', changeId);
+  };
+
+  app.get('/api/projects/:project/loops', (c) => {
+    const project = projectOf(db, c.req.param('project'));
+    const rows = db.prepare(`${SELECT} WHERE l.project_id=? ORDER BY l.id=l.project_id DESC, l.sort, l.rowid`).all(project) as unknown as ViewRow[];
+    return c.json({ loops: rows.map((r) => entry(ctx, r)) } satisfies ProjectLoopsAnswer);
+  });
+
+  app.post('/api/projects/:project/loops', limit, async (c) => {
+    const body = await jsonObject(c);
+    const id = randomUUID();
+    const changeId = transaction(db, () => {
+      const project = projectOf(db, c.req.param('project')!);
+      const start = defaultsOf('loop') as unknown as Values;
+      const { values, people } = checked(body, {
+        name: '', job: null, wakes: 'always', wakes_arg: null,
+        goal: start.goal, week_share: start.week_share, engineers_max: start.engineers_max, reserve_pct: RESERVE_DEFAULT,
+      }, false);
+      const w = words('loop_stopped_ready');
+      const { sort } = db.prepare('SELECT coalesce(max(sort), 0) + 1 AS sort FROM loops WHERE project_id=?').get(project) as { sort: number };
+      db.prepare(`INSERT INTO loops (id, project_id, sort, state, state_reason_code, state_reason_tech, state_reason_plain, state_reason_plain_by, ${EDITABLE.join(', ')})
+        VALUES (?,?,?,'stopped',?,?,?,'template',${EDITABLE.map(() => '?').join(',')})`)
+        .run(id, project, sort, w.code, w.tech, w.plain, ...EDITABLE.map((k) => values[k]));
+      const members = (people ?? []).map((m) => addPerson(db, project, id, m));
+      const none: Team = Object.fromEntries(members.map((m) => [m, null]));
+      return record(db, {
+        ...by(c), table: UNDO_TABLE, rowId: id,
+        before: { whole: true, loop: null, team: none } satisfies Snapshot,
+        after: { whole: true, loop: rowOf(db, id), team: readTeam(db, members) } satisfies Snapshot,
+      });
+    });
+    told(c, changeId);
+    return c.json(view(id), 201);
+  });
+
+  app.patch('/api/project-loops/:id', limit, async (c) => {
+    const id = c.req.param('id')!;
+    const body = await jsonObject(c);
+    const changeId = transaction(db, () => {
+      const loop = find(db, id);
+      const { values, people } = checked(body, loop, loop.id === loop.project_id);
+      if (values.job !== loop.job && busy(loop.state)) throw refusal(409, 'loop_job_running');
+      const before = pick({ ...loop }, EDITABLE);
+      db.prepare(`UPDATE loops SET ${EDITABLE.map((k) => `${k}=?`).join(', ')} WHERE id=?`).run(...EDITABLE.map((k) => values[k]), id);
+      const after = pick(rowOf(db, id)!, EDITABLE);
+      const team = people ? setTeam(db, loop.project_id, id, people) : { before: {}, after: {} };
+      // Sending what is already stored changes nothing, so it leaves no line to undo.
+      if (JSON.stringify(before) === JSON.stringify(after) && !Object.keys(team.after).length) return null;
+      return record(db, {
+        ...by(c), table: UNDO_TABLE, rowId: id,
+        before: { loop: before, team: team.before } satisfies Snapshot,
+        after: { loop: after, team: team.after } satisfies Snapshot,
+      });
+    });
+    told(c, changeId);
+    return c.json(view(id));
+  });
+
+  function move(c: Context<Env>, ask: 'running' | 'stopped') {
+    const id = c.req.param('id')!;
+    told(c, transaction(db, () => moveLoop(db, ctx.now(), id, ask, by(c))));
+    return c.json(view(id));
+  }
+  app.post('/api/project-loops/:id/start', (c) => move(c, 'running'));
+  app.post('/api/project-loops/:id/stop', (c) => move(c, 'stopped'));
+
+  app.delete('/api/project-loops/:id', (c) => {
+    const id = c.req.param('id');
+    const changeId = transaction(db, () => {
+      const loop = find(db, id);
+      if (loop.id === loop.project_id) throw refusal(409, 'loop_remove_build');
+      if (busy(loop.state)) throw refusal(409, 'loop_remove_running');
+      return record(db, { ...by(c), table: UNDO_TABLE, rowId: id, ...remove(db, loop) });
+    });
+    told(c, changeId);
+    return c.json({ ok: true });
+  });
+}
