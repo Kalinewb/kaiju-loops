@@ -10,8 +10,6 @@ import type { StreamMessage, Words } from '../shared/api.ts';
 import { words } from '../shared/words.ts';
 import { safetyCopy } from './backup.ts';
 import { NewerDataError, openDb, transaction, userVersion } from './db.ts';
-import { setPhase } from './engine/apply.ts';
-import type { TaskRow } from './engine/apply.ts';
 import type { EngineContext } from './engine/context.ts';
 import { expireLeases } from './engine/leases.ts';
 import { LIVE_FOLDER, stopLiveSample } from './engine/sample-live.ts';
@@ -138,19 +136,9 @@ function stopWork(db: DatabaseSync): number {
   return Number(stopped.changes);
 }
 
-/** Ends the jobs stopWork marked, the usual way. Nobody stopped answering, so no machine or task is left saying so. */
+/** Ends the jobs stopWork marked, the usual way: the sweep knows them by their lease_until 0 and says a copy was put back. */
 function endJobs(ctx: EngineContext): void {
-  const { db } = ctx;
-  transaction(db, () => {
-    const machines = db.prepare('SELECT id, state FROM machines').all() as { id: string; state: string }[];
-    const lost = expireLeases({ ...ctx, publish: () => {} });
-    for (const m of machines) db.prepare('UPDATE machines SET state=? WHERE id=?').run(m.state, m.id);
-    for (const job of lost.filter((j) => j.lease_until === 0)) {
-      const task = db.prepare("SELECT t.* FROM tasks t JOIN phases p ON p.task_id = t.id WHERE t.id=? AND t.stage='ready' AND p.ended_at IS NULL AND p.phase='asleep'")
-        .get(job.task_id) as TaskRow | undefined;
-      if (task) setPhase(db, task, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, ctx.now());
-    }
-  });
+  expireLeases({ ...ctx, publish: () => {} });
 }
 
 /**

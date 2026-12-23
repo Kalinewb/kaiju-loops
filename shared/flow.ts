@@ -96,8 +96,11 @@ export type FlowEvent =
   | { type: 'owner_start' }
   /** The owner chose "Merge it" on the question of a task held for an OK: the merge starts. Fits no other task. */
   | { type: 'owner_approve' }
-  /** The lease ran out: the machine stopped answering. `since` and `machineName` are for the words. */
-  | { type: 'lease_lost'; machine?: string; machineName?: string; since?: string; lease?: string };
+  /**
+   * The lease ran out: the machine stopped answering. `since` and `machineName` are for the words. `restored`: no computer
+   * stopped answering, a safety copy was put back and ended the job.
+   */
+  | { type: 'lease_lost'; machine?: string; machineName?: string; since?: string; lease?: string; restored?: boolean };
 
 export interface PhaseSpec { phase: PhaseName; cause?: Cause }
 export interface EventSpec { kind: 'assigned' | 'moved' | 'merged' | 'escalated' | 'question'; text: Cause; data: Record<string, unknown> }
@@ -385,6 +388,13 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
 
     case 'lease_lost': {
       if (!RUNNING.includes(task.stage)) return null;
+      if (event.restored) {
+        // Not a run that failed: it never counts towards the review's retries, which would end it blaming the computer.
+        if (task.stage === 'review') {
+          return reviewAgain(attempt, { phase: 'waiting_review', cause: { code: 'waiting_review', params: {} } }, { code: 'review_retry', params: { n: attempt.n, detail: 'a safety copy was put back' } }, 'lost');
+        }
+        return ended(task, attempt, policy, { outcome: 'lost', code: 'lost', params: { lease: event.lease, restored: true }, counted: false });
+      }
       const params = { machine: event.machine, machineName: event.machineName, since: event.since, lease: event.lease };
       const asleep: PhaseSpec = { phase: 'asleep', cause: { code: 'asleep', params } };
       if (task.stage === 'review') return reviewFailed(task, attempt, policy, 'the computer stopped answering', asleep);

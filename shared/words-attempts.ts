@@ -34,10 +34,18 @@ export const ATTEMPTS_WORDS = {
     tech: (p) => `${attempt(p.n)} stopped by ${text(p.by, 'the owner')}`,
     plain: (p) => `${attempt(p.n)} was stopped by you. It does not count against the task.`,
   },
-  // tech: machine, lease.  plain: machineName.
+  // `restored`: a safety copy was put back and ended the job; no computer stopped answering.
+  // tech: machine, lease, restored.  plain: machineName, restored.
   lost: {
-    tech: (p) => `lease expired${p.machine ? ` on ${text(p.machine, '')}` : ''}${p.lease ? ` (${text(p.lease, '')})` : ''}: attempt not counted`,
-    plain: (p) => `${text(p.machineName, 'The computer')} stopped answering while this was being built, so the work was lost. It does not count against the task, and it starts again.`,
+    tech: (p) => {
+      const lease = p.lease ? ` (${text(p.lease, '')})` : '';
+      return p.restored
+        ? `ended by a restore: the safety copy held an unfinished job${lease}: attempt not counted`
+        : `lease expired${p.machine ? ` on ${text(p.machine, '')}` : ''}${lease}: attempt not counted`;
+    },
+    plain: (p) => p.restored
+      ? 'A safety copy was put back while this was unfinished, so this try ended. It does not count against the task, which starts again when its loop runs.'
+      : `${text(p.machineName, 'The computer')} stopped answering while this was being built, so the work was lost. It does not count against the task, and it starts again.`,
   },
   // tech: window, until, provider.  plain: until.
   limit: {

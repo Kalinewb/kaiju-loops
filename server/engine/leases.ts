@@ -2,6 +2,8 @@
 // `lost`, which does not count against the task, and the task waits as "asleep" with the cause in both wordings.
 // A machine with no job holds no lease, so the sweep also shows as asleep any ready or running machine that has sent no
 // heartbeat for a whole lease. Its next heartbeat makes it ready again. Sample machines have no one to send one.
+// A job whose lease_until is 0 was ended by putting a safety copy back (server/copy-back.ts; nothing else writes 0): it
+// ends as lost too, but no computer stopped answering, so none is shown as asleep for it and the history says what happened.
 // A lost start talk, read, looks, mock or promises job also tells the open screens to read it again ('loops'), so they show that it failed. A
 // lost plain-words job leaves its text as it was, marked 'fallback' (plain-job.ts).
 // The sweep also ends a fast loop whose Finish-by date has come (finish-by.ts), so the date holds when no computer asks for
@@ -29,14 +31,15 @@ export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow
       const role = job.kind === 'role' ? (JSON.parse(job.payload) as { role_name?: string }).role_name : undefined;
       if (role === 'start' || role === 'read' || role === 'looks' || role === 'mock' || role === 'promises') ob.add('loops');
       else if (role === 'plain') finishPlainJob(ctx, ob, job, { error: 'lease lost' });
-      const machine = job.machine_id ? db.prepare('SELECT id, name, last_seen_at FROM machines WHERE id=?').get(job.machine_id) as { id: string; name: string; last_seen_at: number | null } | undefined : undefined;
+      const restored = job.lease_until === 0;
+      const machine = !restored && job.machine_id ? db.prepare('SELECT id, name, last_seen_at FROM machines WHERE id=?').get(job.machine_id) as { id: string; name: string; last_seen_at: number | null } | undefined : undefined;
       if (machine) {
         db.prepare("UPDATE machines SET state='asleep' WHERE id=? AND state <> 'offline'").run(machine.id);
         ob.add('machines');
       }
       if (job.task_id && job.attempt_id) {
         const lastHeard = machine?.last_seen_at ?? job.lease_until;
-        applyEvent(ctx, ob, job.task_id, {
+        applyEvent(ctx, ob, job.task_id, restored ? { type: 'lease_lost', lease: job.id, restored } : {
           type: 'lease_lost', machine: machine?.id, machineName: machine?.name, since: lastHeard === null ? undefined : timeOfDay(lastHeard), lease: job.id,
         }, job.attempt_id);
       }
