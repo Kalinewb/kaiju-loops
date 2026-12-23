@@ -21,9 +21,9 @@ const SSH_SHORT = /(?<![\w.+/:@-])git@([\w.-]+):/gi;
 /**
  * The same form with another sign-in name. It is told apart from a package and its version (`left-pad@npm:1.3.0`) by a
  * host with a dot whose last part begins with a letter, and by a path with a "/". The path is looked at only so far, so
- * that a very long line stays fast.
+ * that a very long line stays fast. The name may hold an apostrophe or a backtick.
  */
-const SIGNED_SHORT = /(?<![\w.+%/:@-])([\w.+%-]+)@((?:[\w-]+\.)+[a-z][\w-]*):(?=[^\s"'`<>\\/]{0,255}\/)/gi;
+const SIGNED_SHORT = /(?<![\w.+%'`-])([\w.+%'`-]+)@((?:[\w-]+\.)+[a-z][\w-]*):(?=[^\s"'`<>\\/]{0,255}\/)/gi;
 /** "://" written with percent signs, as yarn writes the address of a private registry. */
 const ENCODED = /%3a%2f%2f/gi;
 /**
@@ -33,6 +33,65 @@ const ENCODED = /%3a%2f%2f/gi;
 const GO_SUM = /^([^\s/:@]+)(?:\/\S*)? v\S* h1:\S+\r?$/;
 /** A part of a query or fragment whose name says that its value opens something. */
 const SECRET_NAME = /token|auth|key|secret|pass|pwd|sig|cred/i;
+/** What may stand after a value without being part of it, such as the quote and comma that close an address. */
+const CLOSING = `'\`,;:)}]|>`;
+/** A quote that closes a text: punctuation or nothing follows it. One inside a name has more of the name after it. */
+const CLOSING_QUOTE = /['`](?![\w%@/'`-])/;
+/**
+ * One "/", then an "@" with no dot between them, and what follows the "@". After a "/" an "@" may belong to a path, so
+ * only this shape is taken for the end of a sign-in part.
+ */
+const SLASHED = /\/[^\s"<>\\?#./@]+@([^\s"'`<>\\/?#]{0,256})/y;
+const HOST = /^(?:\[.*|\d{1,3}(?:\.\d{1,3}){3}|(?:[\w-]+\.)*[a-z][\w-]*)$/i;
+/** After an "@" in a path: a version, a branch or a file name. */
+const NOT_HOST = /^(?:v\d+|latest|next|main|master|head|beta|alpha|canary|nightly|stable|dev|develop|edge|release|trunk)$|\.(?:tgz|tar|gz|bz2|xz|zip|whl|jar|pom|gem|crate|egg|nupkg|deb|rpm|png|jpe?g|gif|svg|webp|[mc]?js|ts|css|json|txt|git)$/i;
+/** A host of numbers only, which may be anywhere on the internet. */
+const NUMBER_HOST = /^(?:0x[\da-f]*|\d+)$/i;
+
+/**
+ * Where the "@" stands that ends a sign-in name or token with one "/" in it, counted from the start of the address, or
+ * -1. `first` is what stands before the "/". Naming the right host comes first: a token that cannot be told from a path
+ * by its form, such as one with a dot before the "/" or with more than one "/", is left as it is. A path with one "/"
+ * whose "@" is followed by a bare word or a domain looks like a token, and is hidden.
+ */
+function slashedSign(line: string, start: number, first: string, scheme: string): number {
+  // Quotes at the end are not part of a host. Counted from the end, as in `hideValues`.
+  let end = first.length;
+  while (end > 0 && `'\``.includes(first[end - 1]!)) end -= 1;
+  const name = first.slice(0, end);
+  // With a dot, a ":" or only numbers it is a host, and so is "localhost". An address of a file may have no host at all.
+  if (/[.:]/.test(name) || NUMBER_HOST.test(name) || name.toLowerCase() === 'localhost' || (!name && /file$/i.test(scheme))) return -1;
+  SLASHED.lastIndex = start + first.length;
+  const found = SLASHED.exec(line);
+  if (!found) return -1;
+  const host = found[1]!.split(/[,;)}|]/)[0]!.replace(/:\d*$/, '');
+  return HOST.test(host) && !NOT_HOST.test(host) ? first.length + found[0].indexOf('@') : -1;
+}
+
+/**
+ * The line with every secret value of a query or fragment replaced. A value may hold an apostrophe. A quote with only
+ * punctuation after it closes the address, and stays visible.
+ */
+function hideValues(line: string): string {
+  const value = /[^&#\s"]*/y;
+  let out = '';
+  let copied = 0;
+  // Only the name is matched here, so that the value of another name hides no secret name from the search.
+  for (const m of line.matchAll(/[?&#]([^=&#?\s"']+)=/g)) {
+    if (m.index < copied || !SECRET_NAME.test(m[1]!)) continue;
+    const from = m.index + m[0].length;
+    value.lastIndex = from;
+    const found = value.exec(line)![0];
+    // Counted from the end: a pattern for this is slow on a very long run of quotes.
+    let end = found.length;
+    while (end > 0 && CLOSING.includes(found[end - 1]!)) end -= 1;
+    if (!end) continue;
+    const quote = found.slice(end).search(/['`]/);
+    out += line.slice(copied, from) + HIDDEN;
+    copied = from + (quote < 0 ? found.length : end + quote);
+  }
+  return out + line.slice(copied);
+}
 
 /** JSON may write any character as an escape; an address written that way is still the same address. */
 const unescaped = (line: string) => line.replace(/\\u00([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))).replace(/\\\//g, '/');
@@ -81,6 +140,8 @@ function addresses(line: string): { places: string[]; shown: string } {
   const authority = /[^\s"'`<>\\/?#]*/y;
   // Goes past an apostrophe and a backtick, which a password may hold.
   const word = /[^\s"<>\\]*/y;
+  // Goes past a quote too, and ends where a path, query or fragment begins.
+  const beforePath = /[^\s"<>\\/?#]*/y;
   // The last word looked at, and its last "@": many addresses in one long word are not each read to its end.
   let wordEnd = -1;
   let lastAt = -1;
@@ -92,8 +153,10 @@ function addresses(line: string): { places: string[]; shown: string } {
     const scheme = /[a-z][a-z0-9+.-]*$/i.exec(line.slice(Math.max(0, i - 40), i))?.[0];
     if (!scheme) continue;
     const start = i + 3;
-    let auth = at(authority, start);
+    const auth = at(authority, start);
     let sign = auth.lastIndexOf('@');
+    // Where the "@" stands that ends a sign-in part which goes on past the host part.
+    let past = -1;
     // A password with a "/", "#", apostrophe or backtick in it ends the host part too early: what looks like a port is not
     // a number. Not covered, on purpose: a password that begins with digits followed by "/", "?" or "#". It cannot be told
     // from a port with a path, and `http://localhost:4873/@scope/x.tgz` is the common address of a private registry.
@@ -104,11 +167,22 @@ function addresses(line: string): { places: string[]; shown: string } {
         wordEnd = start + whole.length;
         lastAt = start + whole.lastIndexOf('@');
       }
-      if (lastAt >= start) { sign = lastAt - start; auth = line.slice(start, lastAt + 1) + at(authority, lastAt + 1); }
+      past = lastAt - start;
+    } else {
+      // A name or token without such a ":" may hold an apostrophe, a backtick or a "/". This needs no memory of the last
+      // stretch: it ends at the next "/", and each "://" holds one.
+      let name = at(beforePath, start);
+      // Looked for with the character that follows, so that the quote in `made'/up` closes nothing.
+      const closed = line.slice(start, start + name.length + 1).search(CLOSING_QUOTE);
+      if (closed >= 0) name = name.slice(0, closed);
+      past = name.lastIndexOf('@');
+      if (past < 0) past = slashedSign(line, start, name, scheme);
     }
-    const user = sign < 0 ? '' : auth.slice(0, sign);
+    const further = past > sign;
+    if (further) sign = past;
+    const user = sign < 0 ? '' : line.slice(start, start + sign);
     const safe = sign < 0 ? '' : `${user === 'git' ? user : HIDDEN}@`;
-    const host = auth.slice(sign + 1).split(/[,;)}|]/)[0]!.replace(/:+$/, '');
+    const host = (further ? at(authority, start + sign + 1) : auth.slice(sign + 1)).split(/[,;)}|]/)[0]!.replace(/:+$/, '');
     places.push(`${scheme.toLowerCase()}://${safe}${host.toLowerCase()}`);
     if (sign >= 0 && start >= copied) {
       shown += line.slice(copied, start) + safe;
@@ -117,12 +191,16 @@ function addresses(line: string): { places: string[]; shown: string } {
   }
   shown += line.slice(copied);
   // Read after the sign-in parts of the addresses are hidden, so that no piece of a password is taken for a name.
-  shown = shown.replace(SIGNED_SHORT, (all, name: string, host: string) => {
-    if (name.toLowerCase() === 'git') return all;
+  shown = shown.replace(SIGNED_SHORT, (all, run: string, host: string, from: number, whole: string) => {
+    // Quotes in front of the name open a text, and stay.
+    const quotes = /^['`]*/.exec(run)![0];
+    const name = run.slice(quotes.length);
+    // After "/", ":" or "@" it is part of something else, unless a quote stands between.
+    if (!name || name.toLowerCase() === 'git' || (!/['`]/.test(run) && /[/:@]/.test(whole[from - 1] ?? ''))) return all;
     places.push(`${HIDDEN}@${host.toLowerCase()}:`);
-    return `${HIDDEN}@${host}:`;
+    return `${quotes}${HIDDEN}@${host}:`;
   });
-  shown = shown.replace(/([?&#])([^=&#?\s"']+)=([^&#\s"']+)/g, (all, mark: string, name: string) => (SECRET_NAME.test(name) ? `${mark}${name}=${HIDDEN}` : all));
+  shown = hideValues(shown);
   for (const m of line.matchAll(SHORT)) places.push(`${m[1]!.toLowerCase()}:`);
   for (const m of line.matchAll(SSH_SHORT)) places.push(`git@${m[1]!.toLowerCase()}:`);
   const go = GO_SUM.exec(line)?.[1];
