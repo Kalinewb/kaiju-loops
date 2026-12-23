@@ -1,7 +1,8 @@
-// Account, "Safety copies": the daily ones and those made on request, and "Make a copy now". A daily copy that failed
-// is said here, where the owner can see it (visible status). Nothing offers to put a copy back, because no route does
-// that yet, and none offers a download, because a copy holds the login.
-import { useEffect, useState } from 'react';
+// Account, "Safety copies": the daily ones and those made on request, "Put this copy back" on each, and "Make a copy
+// now". A daily copy that failed is said here, where the owner can see it (visible status). Putting a copy back asks
+// nothing first: the server keeps how things are now, and the message offers Undo, which puts that copy back. Nothing
+// offers a download, because a copy holds the login.
+import { useEffect, useRef, useState } from 'react';
 import { dayMonth } from '../../../../shared/day-month.ts';
 import { timeOfDay } from '../../../../shared/time-of-day.ts';
 import { Button } from '../../components/Button.tsx';
@@ -12,12 +13,21 @@ import { bothWords, req } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
 import { useOnce } from '../../lib/ui.ts';
+import { offerUndo } from '../../lib/undo.ts';
 
 interface Copy { name: string; bytes: number; made: string | number }
 /** What GET /api/backups answers. `last_failure` is there only while the daily copy fails. */
 export interface Backups { daily: Copy[]; manual: Copy[]; last_error: string | null; last_failure?: { tech: string; plain: string } }
 
 const TOPICS = ['loops'] as const;
+
+type Kind = 'daily' | 'manual';
+/** What POST /api/backups/:kind/:name/restore answers. `kept` names the copy of how things were just before. */
+interface PutBack { kept: string; note: { tech: string; plain: string } }
+const putBack = (kind: Kind, name: string) => req<PutBack>('POST', `/backups/${kind}/${encodeURIComponent(name)}/restore`);
+const PUT_BACK = 'Put this copy back';
+// Putting the kept copy back stops the loops again, as any copy does.
+const UNDONE = 'Undone. If a loop was running, press Start on Loops to run it again.';
 
 /** Why there is no copy of today: both wordings, or the one sentence from a server that sends no more. */
 export function CopyFailure({ backups }: { backups: Backups }) {
@@ -29,7 +39,9 @@ const size = (bytes: number) => {
   return kb < 1000 ? `${kb} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
 };
 
-function Copies({ title, copies }: { title: string; copies: Copy[] }) {
+interface CopiesProps { title: string; kind: Kind; copies: Copy[]; busy: boolean; onPutBack: (kind: Kind, name: string) => void }
+
+function Copies({ title, kind, copies, busy, onPutBack }: CopiesProps) {
   const advanced = useMode() === 'advanced';
   return (
     <div className="space-y-2">
@@ -38,10 +50,14 @@ function Copies({ title, copies }: { title: string; copies: Copy[] }) {
         <Paged items={copies} label={title}>
           {(c) => {
             const made = new Date(c.made).getTime();
+            const when = `${dayMonth(made)} ${timeOfDay(made)}`;
             return (
-              <div className="figures">
-                {dayMonth(made)} {timeOfDay(made)} · {size(c.bytes)}
-                {advanced && <span className="block break-all text-sm text-mut">{c.name}</span>}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <div className="figures min-w-0">
+                  {when} · {size(c.bytes)}
+                  {advanced && <span className="block break-all text-sm text-mut">{c.name}</span>}
+                </div>
+                <Button data-copy={`${kind}/${c.name}`} aria-label={`${PUT_BACK}: ${when}`} disabled={busy} onClick={() => onPutBack(kind, c.name)}>{PUT_BACK}</Button>
               </div>
             );
           }}
@@ -59,22 +75,47 @@ export function SafetyCopies() {
   // A message may have been missed since an earlier visit, so a list kept from then is read again.
   useEffect(() => { if (data) reload(); }, []);
 
+  const heading = useRef<HTMLHeadingElement>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  const section = useRef<HTMLElement>(null);
+  /** The row whose copy was just put back; the keyboard goes back to it once the buttons are on again. */
+  const [pressed, setPressed] = useState<string | null>(null);
+  useEffect(() => { if (refused && !busy) alert.current?.focus(); }, [refused, busy]);
+  useEffect(() => {
+    if (!pressed || busy) return;
+    // Found by the copy's name: the new copy moves the rows, and on E-ink the row can be on another page.
+    const row = [...section.current!.querySelectorAll<HTMLElement>('button[data-copy]')].find((b) => b.getAttribute('data-copy') === pressed);
+    (row ?? heading.current)?.focus();
+    setPressed(null);
+  }, [pressed, busy]);
+
   // The list reads again by itself after a change that worked (lib/api.ts).
   const make = () => once(async () => {
     setMade(false); setRefused(null);
     try { await req('POST', '/backups'); setMade(true); } catch (x) { setRefused(bothWords(x)); }
   });
 
+  const restore = (kind: Kind, name: string) => void once(async () => {
+    setMade(false); setRefused(null);
+    let done: PutBack;
+    try { done = await putBack(kind, name); } catch (x) { setRefused(bothWords(x)); return; }
+    offerUndo(done.note.plain, () => putBack('manual', done.kept), UNDONE);
+    // The new list first, so that the keyboard goes to where the row is now.
+    await reload();
+    setPressed(`${kind}/${name}`);
+  });
+
   return (
-    <section aria-labelledby="account-copies" className="space-y-3">
-      <h2 id="account-copies" className="text-xl">Safety copies</h2>
+    <section ref={section} aria-labelledby="account-copies" className="space-y-3">
+      <h2 ref={heading} id="account-copies" tabIndex={-1} className="text-xl">Safety copies</h2>
       <p>VibMngr copies its data every day and keeps the last seven. The copies stay on the computer that runs VibMngr. They hold your login, so they cannot be downloaded here.</p>
       {!data ? <LoadState error={error} problem={problem} onRetry={reload} /> : (
         <>
           {data.last_error && <p className="rounded-ui border border-warn bg-warns px-3 py-2 text-warn [overflow-wrap:anywhere]">Warning: <CopyFailure backups={data} /></p>}
-          <Copies title="Made every day" copies={data.daily} />
-          <Copies title="Made when you asked" copies={data.manual} />
-          {refused && <p role="alert" className="text-bad"><Said {...refused} /></p>}
+          {data.daily.length + data.manual.length > 0 && <p>Putting a copy back replaces your projects, tasks and settings with the ones in it. VibMngr first makes a copy of how things are now, so you can undo it. Your password, logins and access tokens stay.</p>}
+          <Copies title="Made every day" kind="daily" copies={data.daily} busy={busy} onPutBack={restore} />
+          <Copies title="Made when you asked" kind="manual" copies={data.manual} busy={busy} onPutBack={restore} />
+          {refused && <p ref={alert} role="alert" tabIndex={-1} className="text-bad [overflow-wrap:anywhere]"><Said {...refused} /></p>}
           <Button disabled={busy} onClick={() => void make()}>Make a copy now</Button>
           <p role="status">{made && 'A safety copy was made.'}</p>
         </>

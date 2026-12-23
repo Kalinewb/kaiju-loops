@@ -33,7 +33,7 @@ async function screen(t: TestContext, answer: () => Response | object, mode: 'si
   return m;
 }
 
-const rows = (m: Mounted, label: string) => (m.box.all() as Node_[]).find((n) => n.nodeName === 'UL' && n.attributes['aria-label'] === label)?.childNodes.map((n) => n.textContent);
+const rows = (m: Mounted, label: string) => (m.box.all() as Node_[]).find((n) => n.nodeName === 'UL' && n.attributes['aria-label'] === label)?.childNodes.map((n) => n.textContent.replace('Put this copy back', ''));
 const role = (m: Mounted, name: string) => (m.box.all() as Node_[]).filter((n) => n.attributes.role === name).map((n) => n.textContent).filter(Boolean);
 const posts = (m: Mounted) => m.net.sent.filter((s) => s.method === 'POST' && s.path === '/api/backups');
 const reads = (m: Mounted) => m.net.sent.filter((s) => s.method === 'GET' && s.path === '/api/backups').length;
@@ -102,8 +102,8 @@ test('a failed read offers Try again, which reads again', async (t) => {
   assert.ok(byText(m.box, 'h2', HEAD));
 });
 
-test('nothing offers a download or putting a copy back', async (t) => {
+test('nothing offers a download', async (t) => {
   const m = await screen(t, () => FULL, 'advanced');
   const controls = (m.box.all() as Node_[]).filter((n) => n.nodeName === 'A' || n.nodeName === 'BUTTON');
-  assert.deepEqual(controls.map((n) => n.textContent), ['Make a copy now']);
+  assert.deepEqual(controls.map((n) => n.textContent), ['Put this copy back', 'Put this copy back', 'Put this copy back', 'Make a copy now']);
 });

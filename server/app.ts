@@ -13,7 +13,9 @@ import { undo, undoableAlso, undoableTopic } from './changes.ts';
 import { getMe, patchPrefs } from './prefs.ts';
 import { Hub, streamHandler } from './stream.ts';
 import type { DailyCopies } from './daily-copies.ts';
+import { COPY_FOLDER } from './backup.ts';
 import type { ManualCopy } from './backup.ts';
+import { putCopyBack } from './copy-back.ts';
 import { engineContext } from './engine/context.ts';
 import type { EngineContext } from './engine/context.ts';
 import { feedbackRoutes } from './routes/feedback.ts';
@@ -113,6 +115,17 @@ export function createApp(o: AppOptions) {
   app.post('/api/backups', (c) => {
     if (!o.copyNow) throw refusal(503, 'backup_no_place');
     return c.json({ ok: true, name: basename(o.copyNow()) }, 201);
+  });
+  // Puts a copy back (copy-back.ts). No path is built from the request: the name has to be one the list of its kind gives.
+  app.post('/api/backups/:kind/:name/restore', (c) => {
+    if (!o.copyNow || !o.dataDir) throw refusal(503, 'backup_no_place');
+    const { kind, name } = c.req.param();
+    const folder = kind === 'daily' ? o.dailyCopies?.dir : kind === 'manual' ? join(o.dataDir, COPY_FOLDER) : undefined;
+    const listed = kind === 'daily' ? o.dailyCopies?.list() : kind === 'manual' ? o.manualCopies?.() : undefined;
+    const copy = listed?.find((x) => x.name === name);
+    if (!folder || !copy) throw refusal(404, 'copy_back_gone');
+    const { kept, note } = putCopyBack(engine, join(folder, copy.name));
+    return c.json({ ok: true, kept, note });
   });
 
   // ---------- what the owner sends: ideas and feedback ----------

@@ -113,6 +113,7 @@ const LEVELS: Record<string, TokenScope> = {
   // the keys to the house (full)
   'GET /api/backups': 'full',
   'POST /api/backups': 'full',
+  'POST /api/backups/:kind/:name/restore': 'full',
   'POST /api/machines/join-code': 'full',
   'POST /api/auth/change-password': 'full',
   'GET /api/tokens': 'full',
