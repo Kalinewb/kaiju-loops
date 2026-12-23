@@ -10,7 +10,7 @@ import type { Row, Undoable } from '../changes.ts';
 import { transaction } from '../db.ts';
 import { readSampleMarker } from '../engine/sample-projects.ts';
 import { insertPerson, placePerson } from '../engine/team.ts';
-import type { PersonRow } from '../engine/team.ts';
+import type { PersonRow, StoredRule } from '../engine/team.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
@@ -83,8 +83,8 @@ function writePerson(db: DatabaseSync, id: string, row: Row | null, moves: boole
 /**
  * How Undo reads and writes one person; a preset change takes its people back with it too. Which loop they are in now is no
  * reason to refuse, and they stay in it, unless what is put back belongs elsewhere: a line from before people without a
- * schedule moved can make somebody look around again, and then they join a checking loop (placePerson). A person who is
- * brought back returns to the loop they were in.
+ * schedule moved can make somebody look around again, or give back another schedule, and then they join the checking loop
+ * for it (placePerson). A person who is brought back returns to the loop they were in.
  */
 export const personUndo: Undoable = {
   topic: 'loops',
@@ -94,8 +94,9 @@ export const personUndo: Undoable = {
     return row;
   },
   write(db, id, row) {
+    const was = readPerson(db, id) as StoredRule | null;
     writePerson(db, id, row, false);
-    if (row) placePerson(db, id);
+    if (row) placePerson(db, id, was);
   },
 };
 registerUndoable('people', personUndo);
@@ -202,7 +203,7 @@ export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
       // Sending what is already stored changes nothing, so it leaves no line to undo.
       if (COLUMNS.every((k) => next[k] === before[k])) return { person: viewOf(db, id), changeId: null };
       db.prepare(`UPDATE people SET ${COLUMNS.map((k) => `${k}=?`).join(', ')} WHERE id=?`).run(...COLUMNS.map((k) => next[k] as SQLInputValue), id);
-      const moved = PLACING.some((k) => k in given) && placePerson(db, id);
+      const moved = PLACING.some((k) => k in given) && placePerson(db, id, before as unknown as StoredRule);
       const changeId = record(db, { ...by(c), table: moved ? 'people_moved' : 'people', rowId: id, before, after: readPerson(db, id) });
       return { person: viewOf(db, id), changeId };
     });

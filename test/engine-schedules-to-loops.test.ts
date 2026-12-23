@@ -335,6 +335,54 @@ test('an Undo line of a person from before the upgrade still works', (t) => {
   assert.deepEqual(checkLoops(db).map((l) => l.people), [['renamed', 'promoted']], 'who looks around again joins a checking loop');
 });
 
+test('an Undo line from before the upgrade that changed a schedule moves the person back to it, and so does its Undo', (t) => {
+  const { db, upgrade } = old(t);
+  addProject(db, 'p1', 'N');
+  addPerson(db, 'often', { runs: 'on_ask' });
+  addPerson(db, 'counted', { runs: 'every_n_merges', arg: 20 });
+  const read = (id: string) => ({ ...one<Record<string, unknown>>(db, `SELECT ${PERSON} FROM people WHERE id=?`, id) }) as Record<string, string | number | null>;
+  const line = (id: string, sql: string) => {
+    const before = read(id);
+    db.prepare(sql).run(id);
+    return record(db, { actor: 'owner', via: 'login', table: 'people', rowId: id, before, after: read(id) });
+  };
+  const daily = line('often', "UPDATE people SET runs='daily' WHERE id=?");
+  const sooner = line('counted', "UPDATE people SET runs_arg=5 WHERE id=?");
+  upgrade();
+  const where = () => checkLoops(db).filter((l) => l.people.length).map((l) => [l.name, l.people]).sort();
+  const upgraded = [['Checks every 5 merges', ['counted']], ['Daily checks', ['often']]];
+  assert.deepEqual(where(), upgraded);
+
+  const back = undo(db, daily);
+  assert.deepEqual([read('often').runs, checkLoops(db).find((l) => l.people.includes('often'))!.wakes], ['on_ask', 'on_ask']);
+  undo(db, sooner);
+  assert.deepEqual(where(), [['Checks every 20 merges', ['counted']], ['Checks when you ask', ['often']]]);
+
+  undo(db, back.changeId);
+  assert.deepEqual(where(), [['Checks every 20 merges', ['counted']], ['Daily checks', ['often']]]);
+});
+
+test('another ready-made job moves a person to the loop for its schedule; a loop the owner retimed keeps them otherwise', async (t) => {
+  const s = await app(t);
+  const p = await s.project();
+  const added = await s.call('POST', `/api/projects/${p}/people`, { template: 'custom', name: 'Kim', job_line: 'Looks', may: 'tasks' });
+  const id = added.json.id as string;
+  assert.equal(s.loopOf(id).wakes, 'daily');
+
+  const other = await s.call('PATCH', `/api/people/${id}`, { template: 'translator' });
+  assert.equal(other.status, 200, JSON.stringify(other.json));
+  assert.deepEqual([s.loopOf(id).wakes, s.loopOf(id).of_team], ['every_n_merges', 1]);
+  await s.undoLine(other);
+  assert.equal(s.loopOf(id).wakes, 'daily');
+
+  // The owner decides when a loop wakes: a change that leaves the person's job alone moves nobody out of it.
+  s.db.prepare("UPDATE loops SET wakes='on_ask' WHERE id=(SELECT loop_id FROM people WHERE id=?)").run(id);
+  const renamed = await s.call('PATCH', `/api/people/${id}`, { name: 'Robin', may: 'read' });
+  assert.equal(s.loopOf(id).wakes, 'on_ask');
+  await s.undoLine(renamed);
+  assert.equal(s.loopOf(id).wakes, 'on_ask');
+});
+
 test('sample projects load with their checking loops and are removed whole', () => {
   const db = openDb(':memory:');
   seedPresets(db);

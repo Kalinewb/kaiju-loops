@@ -522,7 +522,10 @@ test('a loop of another project is not reached through the wrong project’s add
   const b = await s.project('Beta', { machine: null, ready: false });
   s.db.prepare("UPDATE projects SET setup_state='ready' WHERE id=?").run(b);
   const theirs = await s.made(b);
-  assert.deepEqual((await s.list(a)).filter((l) => l.job !== 'check' || l.project_id !== a).map((l) => l.id), [a]);
+  // Alpha's list holds its own loops only: Build, and the checking loops its team came with.
+  const listed = await s.list(a);
+  assert.deepEqual(listed.filter((l) => l.project_id !== a), []);
+  assert.deepEqual(listed.filter((l) => l.job !== 'check').map((l) => l.id), [a]);
   // The project is the stored row's: Alpha's computer does not let Beta's loop start, and nothing in a request names one.
   await s.refused(() => s.start(theirs.id), 400, 'loops_no_machine');
   await s.refused(() => s.patch(theirs.id, { project_id: a }), 400, 'loop_unknown_field');

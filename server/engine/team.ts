@@ -146,15 +146,26 @@ function teamLoop(db: DatabaseSync, projectId: string, build: BuildLoop, rule: R
   return id;
 }
 
+/** How a person gets work, as stored with them. */
+export type StoredRule = Pick<PersonRow, 'runs' | 'runs_arg'>;
+
+/** Do both ask for the same checking loop? */
+const sameRule = (a: StoredRule, b: StoredRule): boolean => {
+  const x = checkRuleOf(a.runs, a.runs_arg), y = checkRuleOf(b.runs, b.runs_arg);
+  return x.wakes === y.wakes && x.wakes_arg === y.wakes_arg;
+};
+
 /**
  * Puts one person in the loop their work belongs to. Somebody who only looks around and is in no checking loop joins the
- * team's checking loop for their stored rule. Somebody in a team's checking loop who no longer only looks around goes back
- * to the Build loop. Everyone else stays, and so does everyone in a project without a Build loop. True when they moved.
+ * team's checking loop for their stored rule. Somebody in a team's checking loop goes back to the Build loop when they no
+ * longer only look around, and to the team's loop for the new rule when the change being made gave them another one:
+ * `before` is what was stored ahead of that change. Everyone else stays, so a loop whose rule the owner changed keeps its
+ * people, and so does everyone in a project without a Build loop. True when they moved.
  */
-export function placePerson(db: DatabaseSync, personId: string): boolean {
-  const p = db.prepare(`SELECT p.project_id, p.template, p.may, p.runs, p.runs_arg, l.job, l.of_team FROM people p
-    LEFT JOIN loops l ON l.id = coalesce(p.loop_id, p.project_id) WHERE p.id=?`).get(personId) as
-    { project_id: string; template: string; may: string; runs: string; runs_arg: number | null; job: string | null; of_team: number | null } | undefined;
+export function placePerson(db: DatabaseSync, personId: string, before?: StoredRule | null): boolean {
+  const p = db.prepare(`SELECT p.project_id, p.template, p.may, p.runs, p.runs_arg, coalesce(p.loop_id, p.project_id) AS loop, l.job, l.of_team
+    FROM people p LEFT JOIN loops l ON l.id = coalesce(p.loop_id, p.project_id) WHERE p.id=?`).get(personId) as
+    (StoredRule & { project_id: string; template: string; may: string; loop: string; job: string | null; of_team: number | null }) | undefined;
   if (!p) return false;
   const build = db.prepare(`SELECT ${TAKEN.join(', ')} FROM loops WHERE id=?`).get(p.project_id) as BuildLoop | undefined;
   if (!build) return false;
@@ -163,8 +174,9 @@ export function placePerson(db: DatabaseSync, personId: string): boolean {
     if (p.of_team !== 1) return false;
     loopId = p.project_id;
   } else {
-    if (p.job === 'check') return false;
+    if (p.job === 'check' && !(p.of_team === 1 && before && !sameRule(before, p))) return false;
     loopId = teamLoop(db, p.project_id, build, checkRuleOf(p.runs, p.runs_arg));
+    if (loopId === p.loop) return false;
   }
   db.prepare('UPDATE people SET loop_id=? WHERE id=?').run(loopId, personId);
   return true;
