@@ -2,6 +2,7 @@
 // the shape of the structured answer, the prompt for a task in triage, and what an answer may change. The answer is
 // model output: it is checked in full before anything is written, only the fields in the schema are read, and a task
 // without checks never becomes ready. Making and claiming the job is a later task.
+// A task made from the owner's bad feedback may become a rule instead: a lesson the team is told, and no task.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Words } from '../../../shared/api.ts';
@@ -39,6 +40,8 @@ export interface TriageAnswer {
   goal: string;
   /** 'fix' or 'feature', only for a task from an idea of the owner; absent leaves the kind as it is. */
   kind?: 'fix' | 'feature';
+  /** Only for a task from bad feedback: the rule the team keeps in place of the task; '' when there is none. */
+  rule: string;
 }
 
 /** Every property is required and nothing else is allowed, as providers with strict structured output ask. */
@@ -63,12 +66,14 @@ export const PM_SCHEMA = object({
 
 /** What an idea of the owner may also be called, so that a bug they report does not wait as a new feature. */
 const KINDS = ['fix', 'feature'] as const;
+const KIND = { type: 'string', enum: KINDS, description: 'fix: something that exists does not work as it should. feature: anything else.' };
 
 /** The schema for an owner's idea in a project with a maintenance loop: PM_SCHEMA and the kind. */
-export const PM_KIND_SCHEMA = object({
-  ...PM_SCHEMA.properties,
-  kind: { type: 'string', enum: KINDS, description: 'fix: something that exists does not work as it should. feature: anything else.' },
-});
+export const PM_KIND_SCHEMA = object({ ...PM_SCHEMA.properties, kind: KIND });
+
+/** The longest rule: what a build or review is sent of a lesson (payload.ts), so that none is cut. */
+const RULE_MAX = 300;
+const RULE = { type: 'string', description: `One sentence for the team, on one line of at most ${RULE_MAX} characters, when the owner's note is about how to always work; the decision is then never. An empty text otherwise.` };
 
 const ANSWER_FIELDS = Object.keys(PM_SCHEMA.properties);
 const CHECK_FIELDS = ['cmd', 'expect'];
@@ -85,6 +90,51 @@ function ownerIdea(db: DatabaseSync, task: Record<string, unknown>): boolean {
 /** Is the product manager asked for the kind of this task? Only where it decides something: with a maintenance loop beside Build. */
 export function asksKind(db: DatabaseSync, task: TaskRow): boolean {
   return ownerIdea(db, task) && db.prepare("SELECT 1 FROM loops WHERE project_id=? AND job='maintain'").get(task.project_id) !== undefined;
+}
+
+// ---------- bad feedback behind a task ----------
+
+/**
+ * The id of the bad feedback a task in triage came from: feedback that became this task, or feedback that named no project
+ * and whose idea was shaped into it later on Plan. Any other task has none.
+ */
+export function feedbackBehind(db: DatabaseSync, task: TaskRow): string | undefined {
+  const row = db.prepare("SELECT id FROM feedback WHERE polarity='bad' AND (outcome='task' AND outcome_ref=? OR outcome IS NULL AND outcome_ref=?)")
+    .get(task.id, (task.source_ref as string | null) ?? null) as { id: string } | undefined;
+  return row?.id;
+}
+
+/** What a rule changes beside its task, as Undo records it: what the feedback became, and its lesson. `used` is left out. */
+export function ruleState(db: DatabaseSync, feedbackId: string) {
+  const one = (sql: string) => {
+    const row = db.prepare(sql).get(feedbackId);
+    return row ? { ...row } : null;
+  };
+  return {
+    feedback: one('SELECT id, outcome, outcome_ref FROM feedback WHERE id=?'),
+    lesson: one("SELECT id, project_id, text, source, source_ref, active FROM lessons WHERE source='feedback' AND source_ref=?"),
+  };
+}
+
+/** Puts back what ruleState read. */
+export function putRuleState(db: DatabaseSync, { feedback, lesson }: ReturnType<typeof ruleState>): void {
+  const { id, outcome, outcome_ref } = feedback as Record<string, string | null>;
+  db.prepare("DELETE FROM lessons WHERE source='feedback' AND source_ref=?").run(id);
+  if (lesson) {
+    const l = lesson as Record<string, string | number | null>;
+    db.prepare('INSERT INTO lessons (id, project_id, text, source, source_ref, active) VALUES (?,?,?,?,?,?)')
+      .run(l.id, l.project_id, l.text, l.source, l.source_ref, l.active);
+  }
+  db.prepare('UPDATE feedback SET outcome=?, outcome_ref=? WHERE id=?').run(outcome, outcome_ref, id);
+}
+
+/** What the answer for this task must hold: PM_SCHEMA, with the kind and the rule where they decide something. */
+export function triageSchema(db: DatabaseSync, task: TaskRow) {
+  return object({
+    ...PM_SCHEMA.properties,
+    ...(asksKind(db, task) ? { kind: KIND } : {}),
+    ...(feedbackBehind(db, task) ? { rule: RULE } : {}),
+  });
 }
 
 // ---------- the prompt ----------
@@ -124,6 +174,7 @@ export function buildTriagePrompt(db: DatabaseSync, taskId: string): string | nu
     '- Files are the paths or globs the change will touch. Two tasks that touch the same files are not built at once. Name at least one for "now".',
     '- Goal is the id of the goal the task serves, copied from the list of goals, or an empty text when it serves none. Never make an id up.',
     ...(asksKind(db, task) ? ['- Kind is "fix" when something that exists does not work as it should, and "feature" for anything else. The owner sent this one.'] : []),
+    ...(feedbackBehind(db, task) ? [`- The owner sent this as bad feedback. When their note is about how the team should always work, and not about one change, decide "never" and put one sentence for the team in rule, on one line of at most ${RULE_MAX} characters: the team is told it before every task, and no task is made of the note. Otherwise rule is an empty text.`] : []),
     '',
     `Project: ${JSON.stringify(project.name)}`,
     `How the project is checked: ${project.check_config}`,
@@ -149,7 +200,7 @@ const PRIORITY_ORDER: Record<Priority, string> = {
   low: 'so among tasks for the same goal it is taken after the others',
 };
 
-interface Params { detail?: string; priority?: Priority; decision?: Decision; size?: Size; limit?: string }
+interface Params { detail?: string; priority?: Priority; decision?: Decision; size?: Size; limit?: string; rule?: string }
 const priorityName = (p: Params) => PRIORITY_NAME[p.priority ?? 'medium'];
 
 const WORDS = {
@@ -164,6 +215,10 @@ const WORDS = {
   triage_never: {
     tech: (p: Params) => `triage: never, task is dropped · ${p.detail}`,
     plain: () => 'The product manager decided that this task will not be done.',
+  },
+  triage_rule: {
+    tech: (p: Params) => `triage: never, task is dropped and the feedback became the rule ${JSON.stringify(p.rule)} · ${p.detail}`,
+    plain: () => 'Your feedback became a rule: the team is told it before every task from now on. No task was made of it.',
   },
   triage_priority: {
     tech: (p: Params) => `${p.priority} (product manager): ${p.detail}`,
@@ -213,6 +268,9 @@ export function triageWords(code: TriageCode, params: Params = {}): TriageText {
   return { code, tech: WORDS[code].tech(params), plain: WORDS[code].plain(params) };
 }
 
+/** The history line of a task from bad feedback that stayed a task: it says where the task comes from. */
+const fromFeedback = (text: TriageText): TriageText => ({ ...text, plain: `This comes from your feedback. ${text.plain}` });
+
 // ---------- reading the answer ----------
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -237,12 +295,13 @@ function repoPath(v: unknown): string | null {
 
 /**
  * The allowed fields of an answer, what is wrong with them, and the names of everything else it held. `withKind` says that
- * the task's kind may be set (ownerIdea); for any other task it is one of the things that are left out.
+ * the task's kind may be set (ownerIdea), `withRule` that it came from bad feedback (feedbackBehind); for any other task
+ * each is one of the things that are left out.
  */
-function readAnswer(raw: unknown, withKind: boolean): { answer: TriageAnswer | null; problems: string[]; ignored: string[] } {
+function readAnswer(raw: unknown, withKind: boolean, withRule: boolean): { answer: TriageAnswer | null; problems: string[]; ignored: string[] } {
   if (!isObject(raw)) return { answer: null, problems: ['the answer is not a JSON object'], ignored: [] };
   const problems: string[] = [];
-  const ignored = Object.keys(raw).filter((k) => !ANSWER_FIELDS.includes(k) && !(withKind && k === 'kind'));
+  const ignored = Object.keys(raw).filter((k) => !ANSWER_FIELDS.includes(k) && !(withKind && k === 'kind') && !(withRule && k === 'rule'));
   const pick = <T extends string>(field: string, list: readonly T[]): T => {
     const v = raw[field];
     if (!oneOf(list, v)) problems.push(`${field} must be one of ${list.join(', ')}`);
@@ -281,7 +340,16 @@ function readAnswer(raw: unknown, withKind: boolean): { answer: TriageAnswer | n
   // Without a kind the task keeps the one it has.
   const kind = withKind && raw.kind !== undefined && raw.kind !== '' ? pick('kind', KINDS) : undefined;
 
-  const answer = problems.length ? null : { decision, size, risk, priority, priority_reason: reason, checks, files, goal, kind };
+  // Without a rule, or with an empty one, the task stays a task.
+  let rule = '';
+  if (withRule && raw.rule !== undefined) {
+    if (typeof raw.rule !== 'string') problems.push('rule must be a text');
+    else rule = raw.rule.trim();
+    if (/[\n\r\v\f\0\u0085\u2028\u2029]/.test(rule) || rule.length > RULE_MAX) problems.push(`rule must be one line of at most ${RULE_MAX} characters`);
+    if (rule && decision !== 'never') problems.push('a rule comes only with the decision never');
+  }
+
+  const answer = problems.length ? null : { decision, size, risk, priority, priority_reason: reason, checks, files, goal, kind, rule };
   return { answer, problems, ignored };
 }
 
@@ -302,7 +370,8 @@ export function applyTriage(ctx: EngineContext, taskId: string, raw: unknown, by
   return inTransaction(ctx, (ob): TriageResult => {
     const { db } = ctx;
     const before = getTask(db, taskId);
-    const read = readAnswer(raw, before !== undefined && ownerIdea(db, before));
+    const feedbackId = before && feedbackBehind(db, before);
+    const read = readAnswer(raw, before !== undefined && ownerIdea(db, before), feedbackId !== undefined);
     const ignoredNames = [...read.ignored];
     const refused = (code: TriageCode, detail?: string): TriageResult => ({ ok: false, ignored: listed(ignoredNames), ...triageWords(code, { detail }) });
 
@@ -344,7 +413,20 @@ export function applyTriage(ctx: EngineContext, taskId: string, raw: unknown, by
       .run(stage, now, now, a.size, a.risk, a.priority, why.code, why.tech, why.plain, JSON.stringify(checks), JSON.stringify(files), goalId, a.kind ?? null, taskId);
 
     const detail = `${a.kind ? `kind ${a.kind}, ` : ''}size ${a.size}, risk ${a.risk}, priority ${a.priority}, ${checks.length} check(s), ${files.length} planned file(s): ${a.priority_reason}`;
-    const text = limit ? triageWords('triage_too_big', { size: a.size, limit, detail }) : triageWords(`triage_${a.decision as 'now'}`, { detail });
+    const text = limit ? triageWords('triage_too_big', { size: a.size, limit, detail })
+      : a.rule ? triageWords('triage_rule', { rule: a.rule, detail })
+        : triageWords(`triage_${a.decision as 'now'}`, { detail });
+    // A rule is kept as a lesson, which every build and review of the project is sent, and the feedback says it became one.
+    let rule: { was: ReturnType<typeof ruleState>; is: ReturnType<typeof ruleState> } | null = null;
+    if (a.rule && feedbackId) {
+      const was = ruleState(db, feedbackId);
+      const lessonId = randomUUID();
+      db.prepare("INSERT INTO lessons (id, project_id, text, source, source_ref) VALUES (?,?,?,'feedback',?)").run(lessonId, before.project_id, a.rule, feedbackId);
+      db.prepare("UPDATE feedback SET outcome='rule', outcome_ref=? WHERE id=?").run(lessonId, feedbackId);
+      rule = { was, is: ruleState(db, feedbackId) };
+    }
+    // The wait and the question keep their own words; only the history says where the task comes from.
+    const line = feedbackId && !rule ? fromFeedback(text) : text;
     // Every wait has a cause: a queued task waits for its turn, and one set aside says so.
     setPhase(db, before, stage === 'ready' ? { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } } : null, now);
     if (stage === 'held') {
@@ -363,14 +445,16 @@ export function applyTriage(ctx: EngineContext, taskId: string, raw: unknown, by
     }
     const report = ignored.length ? triageWords('triage_ignored', { detail: ignored.join(', ') }) : null;
     insertEvent(db, {
-      at: now, projectId: before.project_id, taskId, actorKind: by.personId ? 'person' : 'system', actorId: by.personId ?? null, kind: 'moved', text, plainBy: 'template',
+      at: now, projectId: before.project_id, taskId, actorKind: by.personId ? 'person' : 'system', actorId: by.personId ?? null, kind: 'moved', text: line, plainBy: 'template',
       data: { decision: a.decision, ...(limit ? { too_big: { size: a.size, limit } } : {}), ignored, ...(report ? { report } : {}) },
     });
 
-    const changeId = record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before, after: getTask(db, taskId)! });
+    // With a rule the line of the undo log also holds the lesson and the feedback's outcome, so that Undo takes them along.
+    const after = getTask(db, taskId)!;
+    const changeId = record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: taskId, before: { ...before, ...rule?.was }, after: { ...after, ...rule?.is } });
     const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(before.project_id) as { key: string };
     ob.add('tasks', key);
     ob.add('events', key);
-    return { ok: true, stage, changeId, text, ignored, report };
+    return { ok: true, stage, changeId, text: line, ignored, report };
   });
 }

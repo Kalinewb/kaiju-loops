@@ -1,7 +1,9 @@
 // The one Undo for the tasks table. Three kinds of line are recorded with table 'tasks':
 //   - "Move to the top" records only the pin ({ queue_pin }), so a newer change to anything else does not stop its Undo;
 //   - the product manager's and the lead's changes record the whole task row, and the lead's also record what the task
-//     waits for (`deps`, the task ids of task_deps). Undo puts every recorded column back, and those deps with them;
+//     waits for (`deps`, the task ids of task_deps). Undo puts every recorded column back, and those deps with them.
+//     When the product manager made a rule of the owner's feedback, the line also holds the lesson and the feedback's
+//     outcome (`feedback`, `lesson`: ruleState in roles/pm.ts), and those go back too;
 //   - a task that was made records no "before". Taking that back would remove the task, so it is refused.
 // After a whole-row Undo the task's stage and its one open phase must agree: every wait has a cause. A task put back on
 // hold also has its question back: the owner is asked again, so it is never held with nobody to choose.
@@ -18,7 +20,7 @@ import { WAITING_PM } from './waiting.ts';
 import { readPin, writePin } from './pin.ts';
 import { setPhase } from './apply.ts';
 import { words } from '../../shared/words.ts';
-import { triageWords } from './roles/pm.ts';
+import { putRuleState, ruleState, triageWords } from './roles/pm.ts';
 
 /** A queued task waits for its turn; the same wait the engine opens when a task becomes ready. */
 const WAITING_START: PhaseSpec = { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } };
@@ -29,11 +31,15 @@ const isPin = (row: Row | null | undefined): row is Row => !!row && Object.keys(
 const depsOf = (db: DatabaseSync, id: string): string[] =>
   (db.prepare('SELECT dep_id FROM task_deps WHERE task_id=? ORDER BY dep_id').all(id) as { dep_id: string }[]).map((r) => r.dep_id);
 
-/** The whole task row, with what it waits for when the recorded row has that too. */
-function readFull(db: DatabaseSync, id: string, withDeps: boolean): Row | null {
+/** The feedback a recorded row made a rule of, or undid that of; undefined for every other line. */
+const ruledFeedback = (row: Row): string | undefined => (row.feedback as { id?: string } | undefined)?.id;
+
+/** The whole task row, with what it waits for and with its rule, each when the recorded row has that too. */
+function readFull(db: DatabaseSync, id: string, recorded: Row): Row | null {
   const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(id) as Row | undefined;
   if (!task) return null;
-  return withDeps ? { ...task, deps: depsOf(db, id) } : { ...task };
+  const feedbackId = ruledFeedback(recorded);
+  return { ...task, ...('deps' in recorded ? { deps: depsOf(db, id) } : {}), ...(feedbackId ? ruleState(db, feedbackId) : {}) };
 }
 
 /** Does `from` wait, directly or through other tasks, for `target`? */
@@ -97,7 +103,7 @@ function changeBeingUndone(db: DatabaseSync, id: string): string {
   for (const l of lines) {
     const after = JSON.parse(l.after) as Row;
     if (isPin(after)) continue;
-    const now = readFull(db, id, 'deps' in after);
+    const now = readFull(db, id, after);
     if (now && canonical(now) === canonical(after)) return l.id;
   }
   return 'unknown';
@@ -121,6 +127,7 @@ function writeFull(db: DatabaseSync, id: string, row: Row): void {
       db.prepare('DELETE FROM task_deps WHERE task_id=?').run(id);
       for (const d of deps) db.prepare('INSERT INTO task_deps (task_id, dep_id) VALUES (?,?)').run(id, d);
     }
+    if (ruledFeedback(row)) putRuleState(db, row as unknown as ReturnType<typeof ruleState>);
   } catch { throw refusal(409, 'restore_newer_work'); }
 
   // When the stage did not change, its phase is already the right one (a held or running task keeps its own).
@@ -142,7 +149,7 @@ function writeFull(db: DatabaseSync, id: string, row: Row): void {
 
 registerUndoable('tasks', {
   topic: 'tasks',
-  read: (db, id, recorded) => (recorded && !isPin(recorded) ? readFull(db, id, 'deps' in recorded) : readPin(db, id)),
+  read: (db, id, recorded) => (recorded && !isPin(recorded) ? readFull(db, id, recorded) : readPin(db, id)),
   write(db, id, row) {
     if (row === null) throw refusal(409, 'undo_task_was_made');
     if (isPin(row)) writePin(db, id, row);

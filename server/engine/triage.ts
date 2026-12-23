@@ -27,7 +27,7 @@ import { latestEndedJob, machineFailedInRow as sharedMachineFailedInRow, openJob
 import type { JobRow } from './jobs.ts';
 import { jobPriority, modelFor } from './payload.ts';
 import { hasWorkLoop } from './project-loops.ts';
-import { PM_KIND_SCHEMA, PM_SCHEMA, asksKind, buildTriagePrompt, applyTriage, triageWords } from './roles/pm.ts';
+import { buildTriagePrompt, applyTriage, triageSchema, triageWords } from './roles/pm.ts';
 import type { TriageText } from './roles/pm.ts';
 import { PM_TEMPLATES } from './roles/split.ts';
 import { readSampleMarker } from './sample-projects.ts';
@@ -184,7 +184,7 @@ export function startTriageJob(ctx: EngineContext, ob: Outbox, task: TaskRow, ma
   const instructions = personInstructions(db, pm.id);
   const payload: RolePayload = {
     kind: 'role', role_name: 'pm', person_id: pm.id, project, task: { id: task.id, title: task.title },
-    prompt, schema: asksKind(db, task) ? PM_KIND_SCHEMA : PM_SCHEMA, role: pm.role, max_seconds: PM_MAX_SECONDS, max_usd: PM_MAX_USD,
+    prompt, schema: triageSchema(db, task), role: pm.role, max_seconds: PM_MAX_SECONDS, max_usd: PM_MAX_USD,
     ...(instructions ? { instructions } : {}),
     ...(whilePaused ? { while_paused: true } : {}),
   };
