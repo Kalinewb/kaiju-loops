@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { Fragment, act } from 'react';
 import type { TestContext } from 'node:test';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
+import { until } from './helpers/settle.ts';
 import { byText, createElement, json, mount, press } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';
 
@@ -11,6 +12,10 @@ const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx')
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const RUN_OUT = /This code has run out\. Press Add a machine for a fresh one\./;
+// The tests below write 150 for "the code that runs out soon". 150 ms can be gone before a slow or busy computer has
+// drawn the page, so that code really lasts this long.
+const SHORT_MS = 4000;
+let askedAt: number[] = []; // when each code was asked for, by its number
 
 async function screen(t: TestContext, ahead: (n: number) => number) {
   const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
@@ -18,6 +23,9 @@ async function screen(t: TestContext, ahead: (n: number) => number) {
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)), { me });
   (await import('../web/src/lib/me.ts')).setMe(me);
   let n = 0;
+  const written = ahead;
+  askedAt = [];
+  ahead = (k) => { askedAt[k] = Date.now(); return written(k) === 150 ? SHORT_MS : written(k); };
   m.net.on('GET /api/loops', () => ({ loops: [] }));
   m.net.on('GET /api/projects', () => ({ projects: [], choices: { machines: [] } }));
   m.net.on('GET /api/machines', () => ({ machines: [] }));
@@ -34,6 +42,7 @@ test('a code that runs out while the screen is open says so and loses Copy; a fr
   assert.ok(byText(m.box as Node_, 'button', 'Copy'));
   assert.doesNotMatch(m.view(), RUN_OUT);
   await wait(300); await m.settle();
+  await until(() => RUN_OUT.test(m.view()), 'the run-out sentence', { screen: m.box as Node_ });
   assert.match(m.view(), RUN_OUT);
   assert.equal(byText(m.box as Node_, 'button', 'Copy'), undefined);
   await press(byText(m.box as Node_, 'button', 'Add a machine')); await m.settle();
@@ -53,6 +62,8 @@ test('an old timer does not mark a fresh code as run out', async (t) => {
   const m = await screen(t, (n) => (n === 1 ? 150 : 600_000));
   await press(byText(m.box as Node_, 'button', 'Add a machine')); await m.settle();
   await press(byText(m.box as Node_, 'button', 'Add a machine')); await m.settle();
+  assert.ok(askedAt[2] < askedAt[1] + SHORT_MS, 'the fresh code must be asked for before the old one runs out');
+  await wait(Math.max(0, askedAt[1] + SHORT_MS - Date.now())); // to the old expiry; the next line goes past it
   await wait(300); await m.settle();
   assert.doesNotMatch(m.view(), RUN_OUT);
   assert.ok(byText(m.box as Node_, 'button', 'Copy'));
