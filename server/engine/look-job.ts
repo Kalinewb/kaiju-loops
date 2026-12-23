@@ -6,6 +6,8 @@
 // They are the people of a checking loop (job 'check'), and nobody there has a schedule of their own: the loop's `wakes` and
 // `wakes_arg` say when each of them looks, judged from that person's own last look. A daily checking loop looks once a day
 // whether or not anything was merged, and a rule that counts merges stays that rule also when nobody may change code.
+// A rule that waits for little left to build looks at most once a day with a person whose finds become ideas, since no
+// idea is something ready to build.
 //
 // A team's own checking loops (`of_team`, see team.ts) look as the team always did. While the Build loop runs, a daily one
 // waits for something merged since the last look. When nobody may change code nothing is merged, so a rule that runs on
@@ -28,7 +30,7 @@ import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { openJobs } from './machine-failed.ts';
 import { modelFor } from './payload.ts';
-import { FINDINGS_SCHEMA, applyFindings, buildFindingsPrompt } from './roles/findings.ts';
+import { FINDINGS_SCHEMA, applyFindings, buildFindingsPrompt, findingsGoTo } from './roles/findings.ts';
 import { readSampleMarker } from './sample-projects.ts';
 import { scheduleFacts } from './schedule-facts.ts';
 import { storedList } from './stored-list.ts';
@@ -39,6 +41,8 @@ export const LOOK_MAX_SECONDS = 10 * 60;
 export const LOOK_MAX_USD = 2;
 /** How long an answer that made nothing stands, when nothing is merged. */
 const ASK_AGAIN_MS = 24 * 60 * 60_000;
+/** The least time between two looks for a low supply that the person's finds cannot fill. */
+const UNFILLABLE_GAP_MS = 24 * 60 * 60_000;
 /** How long after a run that brought no answer the person is asked again, when nothing new is merged. */
 const RETRY_MS = 30 * 60_000;
 /** The same wait after ENV_FAILED_CAP such runs in a row. */
@@ -68,7 +72,7 @@ export function openCheckLooks(db: DatabaseSync, projectId: string): number {
 export interface Looker { id: string; role: RoleInfo; check: { loop: string; overdue: boolean } }
 
 interface PersonRow {
-  id: string; model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null;
+  id: string; may: string; model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null;
   loop: string; wakes: Runs; wakes_arg: number | null; started_at: number | null; of_team: number; building: number;
 }
 
@@ -79,6 +83,8 @@ interface Rule {
   codes: boolean;
   /** Does a daily look wait for something merged since the last one? */
   waitsForMerge: boolean;
+  /** Does the rule wait for a supply that what this person finds cannot add to? */
+  unfillable: boolean;
 }
 
 /**
@@ -134,6 +140,7 @@ const mergedSince = (db: DatabaseSync, projectId: string, after: number, now: nu
  */
 function isDue(db: DatabaseSync, projectId: string, p: Rule, now: number): boolean {
   const last = lastLook(db, projectId, p.id);
+  if (p.unfillable && last && now - last.created_at < UNFILLABLE_GAP_MS) return false;
   const onMerges = p.runs === 'every_change' || p.runs === 'every_n_merges';
   const runs: Runs = !p.codes && onMerges ? 'daily' : p.runs;
   if (!scheduleDue({ runs, runs_arg: p.runs_arg }, factsAt(db, projectId, now, last?.created_at ?? null))) {
@@ -167,7 +174,7 @@ function overdue(db: DatabaseSync, projectId: string, p: Rule, startedAt: number
  */
 export function dueLookers(db: DatabaseSync, projectId: string, now: number): Looker[] {
   if (readSampleMarker(db)?.projects.includes(projectId)) return [];
-  const people = db.prepare(`SELECT p.id, p.model_id, p.model_tier, p.effort, v.kind, v.models, l.id AS loop, l.wakes, l.wakes_arg, l.started_at, l.of_team,
+  const people = db.prepare(`SELECT p.id, p.may, p.model_id, p.model_tier, p.effort, v.kind, v.models, l.id AS loop, l.wakes, l.wakes_arg, l.started_at, l.of_team,
       EXISTS (SELECT 1 FROM loops b WHERE b.id = p.project_id AND b.state='running') AS building
     FROM people p JOIN loops l ON l.id = p.loop_id AND l.job='check' AND l.state='running' LEFT JOIN providers v ON v.id = p.provider_id
     WHERE p.project_id=? AND p.working=1 AND p.may IN ('read','tasks') AND p.template NOT IN (${OWN_WAY.map(() => '?').join(',')})
@@ -177,7 +184,10 @@ export function dueLookers(db: DatabaseSync, projectId: string, now: number): Lo
   const someoneCodes = db.prepare("SELECT 1 FROM people WHERE project_id=? AND working=1 AND may='code' LIMIT 1").get(projectId) !== undefined;
   return people.flatMap((p): Looker[] => {
     const codes = p.of_team !== 1 || someoneCodes;
-    const rule: Rule = { id: p.id, runs: p.wakes, runs_arg: p.wakes_arg, codes, waitsForMerge: p.of_team === 1 && p.building === 1 && codes };
+    const rule: Rule = {
+      id: p.id, runs: p.wakes, runs_arg: p.wakes_arg, codes, waitsForMerge: p.of_team === 1 && p.building === 1 && codes,
+      unfillable: p.wakes === 'queue_low' && findingsGoTo(p) === 'ideas',
+    };
     if (!isDue(db, projectId, rule, now)) return [];
     const role: RoleInfo = { provider_kind: p.kind, model: p.model_id ?? modelFor(p.kind, p.models, p.model_tier) ?? null, tier: p.model_tier, effort: p.effort };
     return [{ id: p.id, role, check: { loop: p.loop, overdue: overdue(db, projectId, rule, p.started_at, now) } }];
