@@ -117,7 +117,12 @@ test('typing the same words is a typed answer, not the choice', async (t) => {
 test('a message taken back brings the choice back as the choice, and the same typed words as text', async (t) => {
   const answered = [{ question: QUESTIONS[0], answer: 'Decide for me', decide: true }, { question: QUESTIONS[1], answer: 'Decide for me' }];
   const m = await page(t, { state: 'waiting', answered });
-  m.net.on('POST /api/projects/p2/start-talk', () => talkOf({ state: 'questions', questions: QUESTIONS }));
+  m.net.on('POST /api/projects/p2/start-talk', () => {
+    // As the real server does: once the message is taken back, reading the talk gives the questions too.
+    const taken = talkOf({ state: 'questions', questions: QUESTIONS });
+    m.net.on('GET /api/projects/p2/start-talk', () => taken);
+    return taken;
+  });
   await press(find(m.box, (n) => n.nodeName === 'BUTTON' && n.textContent === 'Take it back')!);
   await m.settle();
   assert.deepEqual(QUESTIONS.map((q) => pressed(m, q)), ['true', 'false']);

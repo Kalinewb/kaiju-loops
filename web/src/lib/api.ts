@@ -35,7 +35,9 @@ export const setLoggedOutHandler = (f: () => void) => { onLoggedOut = f; };
 /** Every successful change bumps this, so every list on screen reads again and nothing goes stale. */
 export const mutations = { n: 0, subs: new Set<() => void>() };
 let bumpTimer: ReturnType<typeof setTimeout> | undefined;
-const bump = () => { mutations.n++; clearTimeout(bumpTimer); bumpTimer = setTimeout(() => mutations.subs.forEach((f) => f()), 60); };
+const bump = () => { mutations.n++; clearTimeout(bumpTimer); bumpTimer = setTimeout(() => { bumpTimer = undefined; mutations.subs.forEach((f) => f()); }, 60); };
+/** True from a change until the lists on screen have been told to read again. Screen tests wait for it. */
+export const rereadDue = () => bumpTimer !== undefined;
 /** After logging in again: every list on screen reads again, as what failed while logged out can be read now. */
 export const readAgain = () => bump();
 

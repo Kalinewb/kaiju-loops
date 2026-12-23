@@ -1,8 +1,11 @@
-// settle() waits for a load that only starts once an earlier one is on screen.
+// settle() waits for a load that only starts once an earlier one is on screen, and for the re-read after a save.
 import { useEffect, useState } from 'react';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { byText, createElement, mount, press } from './helpers/web-harness.ts';
+
+const { req } = await import('../web/src/lib/api.ts');
+const { useResource } = await import('../web/src/lib/resource.ts');
 
 /** Loads the first text when told to, and the second only because the first has arrived. */
 function TwoLoads() {
@@ -24,4 +27,20 @@ test('one settle() waits for a load that follows another load', async (t) => {
   await m.settle();
   assert.ok(m.view().includes('First answer.'), m.view());
   assert.ok(m.view().includes('Second answer.'), m.view());
+});
+
+/** Shows a list from the server and saves to it. It only shows the new list because the app reads again after a save. */
+function Saves() {
+  const list = useResource<{ text: string }>('/api/list');
+  return createElement('div', null, createElement('button', { onClick: () => void req('POST', '/list', {}) }, 'Save'), createElement('p', null, list.data?.text));
+}
+
+test('one settle() includes the re-read that follows after a save', async (t) => {
+  const m = await mount(t, () => createElement(Saves));
+  let text = 'Old list.';
+  m.net.on('GET /api/list', () => ({ text }));
+  m.net.on('POST /api/list', () => { text = 'New list.'; return {}; });
+  await press(byText(m.box, 'button', 'Save'));
+  await m.settle();
+  assert.ok(m.view().includes('New list.'), m.view());
 });

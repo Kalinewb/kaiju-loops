@@ -1,13 +1,14 @@
 // A helper for screen tests, not a test: waits for the screen to finish loading instead of sleeping a fixed time.
 import { act } from 'react';
+import { rereadDue } from '../../web/src/lib/api.ts';
 
 /** Anything with the text the screen shows (a FakeNode, for example). */
 type Screen = { textContent: string };
 
 /**
  * Returns a `settle()` for a screen test. Call it after the test has put its fake `fetch` in place.
- * `settle()` resolves once no request is waiting for its answer and the screen's text has stopped
- * changing for `quietMs` (long enough for a reload that a screen starts a moment after a change).
+ * `settle()` resolves once no request is waiting for its answer, the app has no re-read of its lists due
+ * after a save, and the screen's text has stopped changing for `quietMs`.
  * A test that keeps a request waiting on purpose says how many with `held`; those are not waited for.
  * If that has not happened after `limitMs` it fails and says what was still pending and what was shown.
  */
@@ -30,7 +31,7 @@ export function screenSettler(screen: Screen, { quietMs = 100, limitMs = 15000, 
       await act(async () => { await new Promise<void>((done) => setTimeout(done, pollMs)); });
       const now = Date.now();
       const text = screen.textContent;
-      if (waiting > held() || started !== lastStarted || text !== lastText) {
+      if (waiting > held() || rereadDue() || started !== lastStarted || text !== lastText) {
         lastText = text; lastStarted = started; quietSince = now;
       } else if (now - quietSince >= quietMs) return;
       if (now - begin > limitMs) {
