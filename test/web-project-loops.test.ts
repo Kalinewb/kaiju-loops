@@ -36,6 +36,8 @@ const changed = (body: object, id: string) => () => new Response(JSON.stringify(
 const row = (m: M, name: string) => find(m.box, (n) => n.nodeName === 'LI' && (n.all() as Node_[]).some((x) => x.nodeName === 'H3' && x.textContent === name))!;
 const form = (m: M) => find(m.box, (n) => n.nodeName === 'FORM' && n.attributes['aria-label'] === 'Add a loop');
 const radio = (m: M, value: string) => find(form(m)!, (n) => n.nodeName === 'INPUT' && props(n).value === value)!;
+/** The state label beside a row's name. */
+const chip = (m: M, name: string) => (find(row(m, name), (n) => n.nodeName === 'H3')!.parentNode!.childNodes[1] as Node_).textContent;
 const boxes = (m: M) => (form(m)!.all() as Node_[]).filter((n) => n.nodeName === 'INPUT' && props(n).type === 'checkbox');
 const ALL_PAUSED = 'All loops are paused. New ideas are still turned into tasks, which uses a little.';
 
@@ -51,6 +53,15 @@ test('one row per loop with what it does, when it wakes, its reason and one name
   assert.equal(button(m, 'Remove: Look around'), undefined, 'a running loop cannot be removed');
   assert.ok(button(m, 'Remove: Look after'));
   assert.equal(view.includes('loop-abc'), false);
+});
+
+test('each row says its state: running, paused, stopping, or not started before the setup is finished', async (t) => {
+  const m = await page(t, [BUILD, CARE, entry('loop-abc-3', 'Look back', { state: 'stopping' })]);
+  assert.equal(chip(m, 'Build'), 'Running');
+  assert.equal(chip(m, 'Look after'), 'Paused');
+  assert.equal(chip(m, 'Look back'), 'Stopping');
+  const unfinished = await page(t, [entry('p1', 'Build', { state: 'setting_up' })], 'setting_up');
+  assert.equal(chip(unfinished, 'Build'), 'Not started');
 });
 
 test('a paused Build loop has no Remove', async (t) => {
@@ -159,10 +170,11 @@ test('a failed read says so and can be read again', async (t) => {
   assert.equal(m.view().includes('The loops cannot be read.'), false);
 });
 
-async function tab(t: TestContext, list: ProjectLoopEntry[]) {
+async function tab(t: TestContext, list: ProjectLoopEntry[], cards = 1) {
   const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router })));
-  m.net.on('GET /api/loops', () => ({ loops: [{ project_id: 'p1', name: 'Notch', stage: 'development', setup_state: 'ready', state: 'running', engineers_max: 2, machine: 'Laptop', reason: why }] }));
+  const card = { project_id: 'p1', name: 'Notch', stage: 'development', setup_state: 'ready', state: 'running', engineers_max: 2, machine: 'Laptop', reason: why };
+  m.net.on('GET /api/loops', () => ({ loops: cards ? [card] : [] }));
   m.net.on('GET /api/projects', () => ({ projects: [], choices: { machines: [] } }));
   m.net.on(`GET ${URL}`, () => ({ loops: list }));
   await act(async () => { await router.navigate('/loops'); });
@@ -174,4 +186,9 @@ test('the Loops tab keeps one card and counts the other loops', async (t) => {
   assert.ok((await tab(t, [BUILD, CARE, LOOK])).view().includes('2 more loops: 1 running, 1 paused'));
   assert.ok((await tab(t, [BUILD, CARE])).view().includes('1 more loop: 1 paused'));
   assert.equal((await tab(t, [BUILD])).view().includes('more loop'), false);
+});
+
+test('the Loops tab with no projects says each project starts with one loop', async (t) => {
+  const view = (await tab(t, [], 0)).view();
+  assert.ok(view.includes('A loop is a team working on one project. Each project starts with one, and you can add more.'), view);
 });
