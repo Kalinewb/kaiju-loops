@@ -1287,6 +1287,7 @@ const T = {
   // ---------- confirming the plan (server/routes/project-confirm.ts) ----------
   // tech: n.  plain: n. No text of an item is put in.
   confirm_usage_unknown: { tech: () => 'no usage estimate: nothing has been built for this project', plain: () => 'Usage: not known yet.' },
+  confirm_project_ready: { tech: () => 'confirm refused: the project setup is already finished', plain: () => 'This project is already set up. Change what it has on Plan. Nothing was changed.' },
   confirm_no_promises: { tech: () => 'confirm refused: there is no finished list of promises', plain: () => 'Check the promises first. The plan is made from them and from the mock. Nothing was changed.' },
   confirm_outdated: { tech: () => 'confirm refused: the mock or a choice on it changed after the promises were written', plain: () => 'You changed the mock after the promises were written. Write them again first. Nothing was changed.' },
   confirm_bad_request: { tech: () => 'confirm refused: the body is not {}', plain: () => 'That could not be read. Try again. Nothing was changed.' },

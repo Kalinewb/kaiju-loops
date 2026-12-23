@@ -172,7 +172,7 @@ test('a body with something in it, an unknown project and a project that is set 
   await w.post('finish', undefined);
   const v = await w.view();
   assert.equal(v.can_confirm, false);
-  await refusedAndUnchanged(w, () => w.confirm(), 409, 'mock_project_ready');
+  await refusedAndUnchanged(w, () => w.confirm(), 409, 'confirm_project_ready');
   assert.deepEqual(w.items(), []);
 });
 

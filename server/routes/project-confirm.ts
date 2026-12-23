@@ -25,7 +25,7 @@ import { refusal } from '../http/refusal.ts';
  * there (`refusal_project_gone`).
  */
 export const PROJECT_CONFIRM_REFUSAL_CODES = [
-  'mock_project_ready', 'confirm_no_promises', 'confirm_outdated', 'confirm_bad_request',
+  'confirm_project_ready', 'confirm_no_promises', 'confirm_outdated', 'confirm_bad_request',
 ] as const satisfies readonly WordCode[];
 
 /** One thing the plan should hold. */
@@ -87,7 +87,7 @@ function setupState(db: DatabaseSync, id: string): string {
 
 /** The plan is confirmed only while the project is being set up. */
 function stillSettingUp(db: DatabaseSync, id: string): void {
-  if (setupState(db, id) !== 'setting_up') throw refusal(409, 'mock_project_ready');
+  if (setupState(db, id) !== 'setting_up') throw refusal(409, 'confirm_project_ready');
 }
 
 function confirmState(db: DatabaseSync, id: string): ConfirmState {

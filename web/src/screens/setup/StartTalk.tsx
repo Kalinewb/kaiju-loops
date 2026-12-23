@@ -15,6 +15,7 @@ import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { ChooseLook, costLine } from './ChooseLook.tsx';
+import { Confirm } from './Confirm.tsx';
 import { Promises } from './Promises.tsx';
 import { BOX, Reasoned, ReplyField, StartAnswers, toSend } from './StartAnswers.tsx';
 import type { Reply } from './StartAnswers.tsx';
@@ -255,6 +256,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
     {state === 'summary' && talk?.summary && draftId && <ChooseLook key={draftId} draftId={draftId} />}
     {state === 'summary' && talk?.summary && draftId && <TryMock key={`mock:${draftId}`} draftId={draftId} />}
     {state === 'summary' && talk?.summary && draftId && <Promises key={`promises:${draftId}`} draftId={draftId} />}
+    {state === 'summary' && talk?.summary && draftId && <Confirm key={`confirm:${draftId}`} draftId={draftId} />}
     </>
   );
 }
