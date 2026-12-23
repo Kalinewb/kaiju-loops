@@ -11,6 +11,7 @@ import { createApp } from './app.ts';
 import { seedPresets } from './presets-seed.ts';
 import { safetyCopy as copyNow, listSafetyCopies } from './backup.ts';
 import { dailyCopies } from './daily-copies.ts';
+import { removeLeftoverCopies } from './leftover-copies.ts';
 import { Hub } from './stream.ts';
 import { startLeaseSweeper } from './engine/leases.ts';
 import { removeOldLogs } from './engine/old-logs.ts';
@@ -73,8 +74,13 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, () => {
   if (!auth.hasPassword()) console.warn(`No password is set yet. To choose one:\n${PASSWORD_HELP_TEXT}`);
   // One copy a day, always. unref: the timer never keeps VibMngr running.
   startLeaseSweeper(app.engine); // jobs left leased by an earlier run are marked lost now, then every 15 s
-  void copies.run();
-  setInterval(() => void copies.run(), 60 * 60_000).unref();
+  // First, what a stop in the middle of a copy left behind is removed. It never throws.
+  const keepCopies = () => {
+    removeLeftoverCopies(dataDir, Date.now());
+    void copies.run();
+  };
+  keepCopies();
+  setInterval(keepCopies, 60 * 60_000).unref();
   // Job logs of long finished work go, now and every hour. It never throws.
   const removeLogs = () => removeOldLogs(db, dataDir, Date.now());
   removeLogs();
