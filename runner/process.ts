@@ -277,6 +277,10 @@ const spellings = (written: string): string[] => {
  * the path are, also when the part is hidden whole, so that a key in it is hidden on its own too. A part without '=' is
  * split at '/' as a whole as well, a '?' and what follows it included.
  *
+ * Also only there, the query and the fragment are split once more, at '/', '?', '&', '#' and '=', and each of these pieces
+ * is judged as one of the path is. In http, https, ws, wss and ftp a '\\' ends a piece too, there and in the path; in
+ * other schemes it parts nothing. These finer pieces only add texts to what the splits above give.
+ *
  * All these are hidden as written, decoded and percent-encoded, and their length is counted decoded.
  *
  * An address that cannot be read, such as one with a '/', '\\', '?' or '#' in a password that is not percent-encoded,
@@ -308,15 +312,12 @@ const spellings = (written: string): string[] => {
  *   without '://'.
  * - A key there, in an address written with '://', that has no run that looks like a key (shorter than 20, letters or
  *   digits only, or cut into shorter runs by another character, such as '-' or '.', as a UUID is), unless it has 20 or
- *   more characters and a digit and either begins as in KEY_BEGINNINGS or is a piece of the path, or of a route after
- *   the '#', just after one that names a key. A UUID on its own stays readable.
- * - A key between '/' in a query part, or in a part of the fragment with '=' unless it stands before the first '?' of
- *   that part: none of these is split there, so '#/key/', a UUID and '/v=2' stays readable.
+ *   more characters and a digit and either begins as in KEY_BEGINNINGS or is a piece of the path, the query or the
+ *   fragment just after one that names a key. A UUID on its own stays readable.
  * - A value in a query or fragment that is no token and whose name does not name a key (such as 'auth' or 'keys'), and
  *   a named one shorter than 8 characters.
  * - A key behind a password with a '?' or '#' that is not percent-encoded: the path, query and fragment are then not
  *   found where they begin.
- * - A key that a '\\' parts from the rest of the path or of a route, because only '/' ends a piece here.
  */
 export function addressSecrets(address: string): string[] {
   const text = address.trim();
@@ -324,18 +325,22 @@ export function addressSecrets(address: string): string[] {
   const full = withScheme ? text : `http://${text}`;
   // Cut from the text itself, because URL gives the name and the password only in its own spelling.
   const rest = full.slice(full.indexOf('://') + 3);
-  const inPath = withScheme ? pathSecrets(rest) : [];
-  const inParts = [...querySecrets(rest, withScheme), ...inPath, ...fragmentSecrets(rest, withScheme)];
+  const backslash = BACKSLASH_ENDS.test(full);
+  const inPath = withScheme ? pathSecrets(rest, backslash) : [];
+  const inFiner = withScheme ? finerSecrets(rest, backslash) : [];
+  const inParts = [...querySecrets(rest, withScheme), ...inPath, ...fragmentSecrets(rest, withScheme), ...inFiner];
   return [...new Set([...addressSignInSecrets(full, rest), ...inParts])];
 }
+
+/** In these schemes a '\\' ends the host and port as a '/' does; in others it can be part of a password. */
+const BACKSLASH_ENDS = /^(https?|wss?|ftp):/i;
 
 /** The texts to hide for the sign-in of an address: `full` with its scheme, `rest` without. */
 function addressSignInSecrets(full: string, rest: string): string[] {
   let normalized: string | undefined;
   try { normalized = new URL(full).password; } catch { /* taken apart below */ }
   if (normalized !== undefined) {
-    // In these schemes a '\\' ends the host and port as a '/' does; in others it can be part of a password.
-    const ends = /^(https?|wss?|ftp):/i.test(full) ? /[/\\?#]/ : /[/?#]/;
+    const ends = BACKSLASH_ENDS.test(full) ? /[/\\?#]/ : /[/?#]/;
     const beforePath = rest.split(ends, 1)[0]!;
     const hasPort = (host: string) => /:\d+$/.test(host.split(ends, 1)[0]!);
     const emptyPort = beforePath.endsWith(':');
@@ -390,10 +395,24 @@ function fragmentSecrets(rest: string, withScheme: boolean): string[] {
   });
 }
 
-/** The texts to hide for the pieces of the path of an address without its scheme. */
-const pathSecrets = (rest: string): string[] => pieceSecrets(rest.split(/[?#]/, 1)[0]!.split('/').slice(1));
+/**
+ * The texts to hide for the pieces of the path of an address without its scheme: split at '/' and, with `backslash`, once
+ * more at '\\' too, so that a key that holds a '\\' stays hidden whole.
+ */
+function pathSecrets(rest: string, backslash: boolean): string[] {
+  const path = rest.split(/[?#]/, 1)[0]!;
+  const split = (at: RegExp) => pieceSecrets(path.split(at).slice(1));
+  return [...split(/\//), ...(backslash ? split(/[/\\]/) : [])];
+}
 
-/** The texts to hide for the pieces between the '/' of a path or a route, in their order. */
+/** The texts to hide for the finer pieces of the query and the fragment of an address without its scheme. */
+function finerSecrets(rest: string, backslash: boolean): string[] {
+  const mark = rest.search(/[?#]/);
+  if (mark < 0) return [];
+  return pieceSecrets(rest.slice(mark + 1).split(backslash ? /[/\\?&#=]/ : /[/?&#=]/));
+}
+
+/** The texts to hide for pieces of an address, such as those between the '/' of a path, in their order. */
 function pieceSecrets(pieces: readonly string[]): string[] {
   return pieces.flatMap((piece, i) => {
     const decoded = percentDecoded(piece);
