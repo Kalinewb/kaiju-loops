@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PERSON_SCOPES } from '../server/auth.ts';
+import { TOKEN_LEVELS } from '../shared/token-levels.ts';
 import { TOKEN_REFUSAL_CODES, words } from '../shared/words.ts';
 import { setup } from './helpers/server.ts';
 import type { Reply } from './helpers/server.ts';
@@ -19,16 +20,17 @@ function refused(r: Reply, status: number, code: (typeof TOKEN_REFUSAL_CODES)[nu
 test('a token name or power level that is not text is refused with token_text_needed', async (t) => {
   const s = setup(); t.after(s.close);
   await s.login();
-  refused(await s.call('POST', '/api/tokens', { name: 5, scope: 'read' }), 400, 'token_text_needed', 'Write the token name and power level as text, then send them again.');
-  refused(await s.call('POST', '/api/tokens', { name: 'x', scope: ['read'] }), 400, 'token_text_needed', 'Write the token name and power level as text, then send them again.');
+  refused(await s.call('POST', '/api/tokens', { name: 5, scope: 'read' }), 400, 'token_text_needed', 'The token needs a name and a level, both written as text. Nothing was changed.');
+  refused(await s.call('POST', '/api/tokens', { name: 'x', scope: ['read'] }), 400, 'token_text_needed', 'The token needs a name and a level, both written as text. Nothing was changed.');
 });
 
 test('an unknown power level is refused with token_bad_scope, and the answer names the allowed levels', async (t) => {
   const s = setup(); t.after(s.close);
   await s.login();
   const r = await s.call('POST', '/api/tokens', { name: 'x', scope: 'root' });
-  refused(r, 400, 'token_bad_scope', `Unknown token power level. Use one of: ${PERSON_SCOPES.join(', ')}. A machine's token is made by adding a machine.`);
-  for (const level of PERSON_SCOPES) assert.ok(r.json.error.includes(level));
+  refused(r, 400, 'token_bad_scope', `That is not a level a token can have. Choose "Look only", "Do the work" or "Everything". A machine's token is made by adding a machine.`);
+  for (const level of PERSON_SCOPES) assert.ok(r.json.tech.includes(level));
+  for (const level of TOKEN_LEVELS) assert.ok(r.json.error.includes(level.title));
 });
 
 test('a token that revokes itself is refused with token_revoke_self', async (t) => {
@@ -41,7 +43,7 @@ test('a token that revokes itself is refused with token_revoke_self', async (t) 
 test('a body that is an array is refused with json_not_object', async (t) => {
   const s = setup(); t.after(s.close);
   await s.login();
-  refused(await s.call('POST', '/api/tokens', []), 400, 'json_not_object', 'The request was not valid JSON. Send a JSON object.');
+  refused(await s.call('POST', '/api/tokens', []), 400, 'json_not_object', 'What was sent could not be read. Try again from the app. Nothing was changed.');
 });
 
 test('TOKEN_REFUSAL_CODES lists exactly the four, and each is a word code', () => {

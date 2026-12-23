@@ -1,26 +1,30 @@
 // Wordings: access tokens and their levels, preferences, safety copies, sample data.
-import { tokenLevelTitle } from './token-levels.ts';
+import { TOKEN_LEVELS, tokenLevelTitle } from './token-levels.ts';
 import type { Template, WordParams } from './words-parts.ts';
 import { text, count } from './words-parts.ts';
 
 /** The preference key a refusal names, cut to 40 characters so a long one cannot fill the screen. */
 const prefKey = (p: WordParams): string => String(p.key ?? '').slice(0, 40);
-const PREFS_HELP = 'Send the preferences as an object with "mode" (simple or advanced), "setup" (guided or all), or both. Nothing was changed.';
+const PREFS_HELP = 'Choose a mode ("Simple" or "Advanced"), how the setup is shown ("Guided" or "All settings"), or both. Nothing was changed.';
+/** The keys and values a program sends, for the technical wording only. */
+const PREFS_SEND = 'send mode (simple, advanced), setup (guided, all), or both';
+/** The levels as the screens name them: '"a", "b" or "c"'. */
+const LEVEL_TITLES = TOKEN_LEVELS.map((l) => `"${l.title}"`).join(', ').replace(/, (?=[^,]*$)/, ' or ');
 
 const DAILY_FAILED = "Today's safety copy could not be made, so the copies from earlier days were kept. The disk may be full: ask whoever set up VibMngr to free some space.";
 /** The system's own message, for the technical wording only: it may hold a path. */
 const cause = (p: WordParams): string => (p.detail ? ` (${String(p.detail).slice(0, 300)})` : '');
 
 export const ACCESS_WORDS_1 = {
-  prefs_bad_body: { tech: () => 'prefs refused: the body is not a JSON object', plain: () => PREFS_HELP },
-  prefs_unknown_key: { tech: (p) => `prefs refused: unknown key "${prefKey(p)}"`, plain: (p) => `"${prefKey(p)}" is not a preference VibMngr keeps. ${PREFS_HELP}` },
-  prefs_bad_mode: { tech: () => 'prefs refused: mode is not one of simple, advanced', plain: () => 'The mode must be "simple" or "advanced". Nothing was changed.' },
-  prefs_bad_setup: { tech: () => 'prefs refused: setup is not one of guided, all', plain: () => 'The setup view must be "guided" or "all". Nothing was changed.' },
+  prefs_bad_body: { tech: () => `prefs refused: the body is not a JSON object; ${PREFS_SEND}`, plain: () => PREFS_HELP },
+  prefs_unknown_key: { tech: (p) => `prefs refused: unknown key "${prefKey(p)}"; ${PREFS_SEND}`, plain: (p) => `"${prefKey(p)}" is not a preference VibMngr keeps. ${PREFS_HELP}` },
+  prefs_bad_mode: { tech: () => 'prefs refused: mode is not one of simple, advanced', plain: () => 'The mode must be "Simple" or "Advanced". Nothing was changed.' },
+  prefs_bad_setup: { tech: () => 'prefs refused: setup is not one of guided, all', plain: () => 'The setup must be shown as "Guided" or "All settings". Nothing was changed.' },
 } satisfies Record<string, Template>;
 
 export const ACCESS_WORDS_2 = {
   // The token routes and a body that is not a JSON object.
-  token_text_needed: { tech: () => 'token refused: "name" or "scope" was present but not a string (400)', plain: () => 'Write the token name and power level as text, then send them again.' },
+  token_text_needed: { tech: () => 'token refused: "name" or "scope" was present but not a string (400)', plain: () => 'The token needs a name and a level, both written as text. Nothing was changed.' },
   token_level_low: {
     tech: (p) => `token refused: its level is ${text(p.scope, 'unknown')}, this call needs ${text(p.need, 'a higher one')} (403)`,
     plain: (p) => {
@@ -31,9 +35,9 @@ export const ACCESS_WORDS_2 = {
   },
   token_machine_only: { tech: () => "token refused: a machine's token was used outside the machine addresses (403)", plain: () => "This token belongs to a machine, so it can only be used for the machine's own jobs. Nothing was changed." },
   token_not_machine: { tech: () => "token refused: a person's token was used on a machine address (403)", plain: () => "This token cannot do that. This address is for machines that run jobs, and only a machine's own token can use it. Nothing was changed." },
-  token_bad_scope: { tech: (p) => `token refused: "scope" was not one of ${text(p.levels, 'the person levels')} (400); a machine token is made by the join flow`, plain: (p) => `Unknown token power level. Use one of: ${text(p.levels, 'read, operate, full')}. A machine's token is made by adding a machine.` },
+  token_bad_scope: { tech: (p) => `token refused: "scope" was not one of ${text(p.levels, TOKEN_LEVELS.map((l) => l.value).join(', '))} (400); a machine token is made by the join flow`, plain: () => `That is not a level a token can have. Choose ${LEVEL_TITLES}. A machine's token is made by adding a machine.` },
   token_revoke_self: { tech: () => 'token revoke refused: a token cannot revoke the token making the request (409)', plain: () => 'This is the token making this request, so it cannot revoke itself. Revoke it in the app.' },
-  json_not_object: { tech: () => 'request refused: the body was not valid JSON, or was JSON but not an object (400)', plain: () => 'The request was not valid JSON. Send a JSON object.' },
+  json_not_object: { tech: () => 'request refused: the body was not valid JSON, or was JSON but not an object (400)', plain: () => 'What was sent could not be read. Try again from the app. Nothing was changed.' },
   // Safety copies: the copy made on request (server/app.ts, server/backup.ts) and the daily one (server/daily-copies.ts).
   backup_no_place: { tech: () => 'safety copy refused: the server was started with no copy folder given, so there is nowhere to write a copy (503)', plain: () => 'VibMngr was started without a place for safety copies, so no copy was made. Ask whoever set up VibMngr to start it the usual way.' },
   backup_not_copied: { tech: () => 'safety copy failed: the copy could not be written to the manual-copies folder; the unfinished file was removed and the cause is in the server log (500)', plain: () => 'VibMngr could not make a safety copy of its data. Ask whoever set up VibMngr to check the free disk space on the server, then try again.' },

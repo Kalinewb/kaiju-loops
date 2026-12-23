@@ -125,10 +125,10 @@ test('a name or power level that is not text, or an unknown power level, is a 40
   for (const body of [{ name: 5, scope: 'read' }, { name: 'x', scope: 7 }, { name: ['x'], scope: 'read' }]) {
     const r = await create(s, undefined, body);
     assert.equal(r.status, 400);
-    assert.equal(r.json.error, 'Write the token name and power level as text, then send them again.');
+    assert.equal(r.json.error, 'The token needs a name and a level, both written as text. Nothing was changed.');
   }
   const unknown = await create(s, undefined, { name: 'x', scope: 'root' });
   assert.equal(unknown.status, 400);
-  assert.match(unknown.json.error, /^Unknown token power level\. Use one of: read, operate, full\./);
+  assert.match(unknown.json.error, /^That is not a level a token can have\. Choose "Look only", "Do the work" or "Everything"\./);
   assert.equal(await count(s), before);
 });

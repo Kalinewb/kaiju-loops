@@ -6,7 +6,7 @@ import { HttpError } from '../server/http/errors.ts';
 import { PREFS_REFUSAL_CODES, words } from '../shared/words.ts';
 import { setup } from './helpers/server.ts';
 
-const TAIL = 'Send the preferences as an object with "mode" (simple or advanced), "setup" (guided or all), or both. Nothing was changed.';
+const TAIL = 'Choose a mode ("Simple" or "Advanced"), how the setup is shown ("Guided" or "All settings"), or both. Nothing was changed.';
 
 async function stored(s: ReturnType<typeof setup>) {
   assert.equal(s.db.prepare('SELECT count(*) AS n FROM prefs').get()!.n, 0);
@@ -26,8 +26,8 @@ test('every preferences refusal code has both wordings', () => {
 test('the plain sentences are the ones people already read', () => {
   assert.equal(words('prefs_bad_body').plain, TAIL);
   assert.equal(words('prefs_unknown_key', { key: 'colour' }).plain, `"colour" is not a preference VibMngr keeps. ${TAIL}`);
-  assert.equal(words('prefs_bad_mode').plain, 'The mode must be "simple" or "advanced". Nothing was changed.');
-  assert.equal(words('prefs_bad_setup').plain, 'The setup view must be "guided" or "all". Nothing was changed.');
+  assert.equal(words('prefs_bad_mode').plain, 'The mode must be "Simple" or "Advanced". Nothing was changed.');
+  assert.equal(words('prefs_bad_setup').plain, 'The setup must be shown as "Guided" or "All settings". Nothing was changed.');
 });
 
 for (const [name, body, code, params] of [

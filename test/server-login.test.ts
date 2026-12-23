@@ -151,7 +151,8 @@ test('a request that is not a JSON object is a plain 400, not a server fault', a
   await s.login();
   const r = await s.call('PATCH', '/api/me/prefs', [1, 2]);
   assert.equal(r.status, 400);
-  assert.match(r.json.error, /JSON object/);
+  assert.equal(r.json.error, 'What was sent could not be read. Try again from the app. Nothing was changed.');
+  assert.match(r.json.tech, /not valid JSON/);
 });
 
 test('private addresses, and how long a login lasts', () => {
