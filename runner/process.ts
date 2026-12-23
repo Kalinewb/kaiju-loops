@@ -268,8 +268,10 @@ const spellings = (written: string): string[] => {
  * SHORT_PASSWORD or more characters; a shorter one can be a word that results hold too. The name stays readable.
  *
  * Only in an address written with '://': a part without '=' is hidden whole when it looks like a key (see looksLikeKey),
- * and so is a part of the fragment whose name does. A piece of the path between two '/' is hidden when it looks like a
- * key, or when it is a token and the piece just before it names a key, such as a UUID after '/key/'.
+ * and so is a part whose name does, with that name on its own; a value that is a secret by the rule above stays one. A
+ * piece of the path between two '/' is hidden when it looks like a key, or when it is a token and the piece just before
+ * it names a key, such as a UUID after '/key/'. A part of the fragment without '=' that is not hidden whole is a route:
+ * it is split at '/' too, and its pieces are judged as those of the path are.
  *
  * All these are hidden as written, decoded and percent-encoded, and their length is counted decoded.
  *
@@ -298,17 +300,21 @@ const spellings = (written: string): string[] => {
  *   with no port at the end, or one with an '@' in the password before a '/', '?' or '#' (name:pass@word/more@host).
  * - A password of one character in an address with no name and no http:// in front.
  * - A key in the host name.
- * - A key in the path, or in a query or fragment part without '=', of an address written without '://'.
+ * - A key in the path, as the name of a query or fragment part or in a part without '=', of an address written
+ *   without '://'.
  * - A key there, in an address written with '://', that has no run that looks like a key (shorter than 20, letters or
  *   digits only, or cut into shorter runs by another character, such as '-' or '.', as a UUID is), unless it has 20 or
- *   more characters and a digit and either begins as in KEY_BEGINNINGS or is a piece of the path just after one that
- *   names a key. A UUID on its own stays readable.
- * - The fragment is not split at '/', so the piece before a key there does not count: '#/key/' and a UUID stays readable.
+ *   more characters and a digit and either begins as in KEY_BEGINNINGS or is a piece of the path, or of a route after
+ *   the '#', just after one that names a key. A UUID on its own stays readable.
+ * - A key in a route after the '#' in a part with '=', which is not split at '/': '#/key/', a UUID and '?v=2' stays
+ *   readable. A query part is never split at '/'. A '?' in a route does not end a piece.
+ * - A key on its own, when the whole route it stands in is hidden: the route is not split then, so only the route as a
+ *   whole is hidden.
  * - A value in a query or fragment that is no token and whose name does not name a key (such as 'auth' or 'keys'), and
  *   a named one shorter than 8 characters.
  * - A key behind a password with a '?' or '#' that is not percent-encoded: the path, query and fragment are then not
  *   found where they begin.
- * - A key that a '\\' parts from the rest of the path, because only '/' ends a piece here.
+ * - A key that a '\\' parts from the rest of the path or of a route, because only '/' ends a piece here.
  */
 export function addressSecrets(address: string): string[] {
   const text = address.trim();
@@ -347,15 +353,16 @@ function addressSignInSecrets(full: string, rest: string): string[] {
 
 /**
  * The texts to hide for one part of a query or fragment: the value when it is a token or named as a key and, `withScheme`,
- * a part without '=' that looks like a key.
+ * a part without '=' that looks like a key, or the whole of a part whose name does, and that name.
  */
 function partSecrets(part: string, withScheme: boolean): string[] {
   const equals = part.indexOf('=');
   if (equals < 0) return withScheme && looksLikeKey(percentDecoded(part)) ? spellings(part) : [];
-  const written = part.slice(equals + 1);
+  const name = part.slice(0, equals), written = part.slice(equals + 1);
   const value = percentDecoded(written);
-  const secret = isToken(value) || (value.length >= SHORT_PASSWORD && namesKey(part.slice(0, equals)));
-  return secret ? spellings(written) : [];
+  const secret = isToken(value) || (value.length >= SHORT_PASSWORD && namesKey(name));
+  const keyAsName = withScheme && looksLikeKey(percentDecoded(name));
+  return [...(keyAsName ? [...spellings(part), ...spellings(name)] : []), ...(secret ? spellings(written) : [])];
 }
 
 /** The texts to hide for the query of an address without its scheme. */
@@ -365,22 +372,24 @@ function querySecrets(rest: string, withScheme: boolean): string[] {
 }
 
 /**
- * The texts to hide for the fragment of an address without its scheme: as for the query and, `withScheme`, the whole of
- * a part whose name looks like a key.
+ * The texts to hide for the fragment of an address without its scheme: as for the query and, `withScheme`, those of the
+ * pieces of a part without '=' that is not hidden whole.
  */
 function fragmentSecrets(rest: string, withScheme: boolean): string[] {
   const hash = rest.indexOf('#');
   if (hash < 0) return [];
   return rest.slice(hash + 1).split('&').flatMap((part) => {
-    const equals = part.indexOf('=');
-    const keyAsName = withScheme && equals >= 0 && looksLikeKey(percentDecoded(part.slice(0, equals)));
-    return keyAsName ? spellings(part) : partSecrets(part, withScheme);
+    const found = partSecrets(part, withScheme);
+    const route = withScheme && found.length === 0 && !part.includes('=');
+    return route ? pieceSecrets(part.split('/')) : found;
   });
 }
 
 /** The texts to hide for the pieces of the path of an address without its scheme. */
-function pathSecrets(rest: string): string[] {
-  const pieces = rest.split(/[?#]/, 1)[0]!.split('/').slice(1);
+const pathSecrets = (rest: string): string[] => pieceSecrets(rest.split(/[?#]/, 1)[0]!.split('/').slice(1));
+
+/** The texts to hide for the pieces between the '/' of a path or a route, in their order. */
+function pieceSecrets(pieces: readonly string[]): string[] {
   return pieces.flatMap((piece, i) => {
     const decoded = percentDecoded(piece);
     const secret = looksLikeKey(decoded) || (i > 0 && isToken(decoded) && namesKey(pieces[i - 1]!));
