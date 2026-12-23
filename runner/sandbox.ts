@@ -152,6 +152,12 @@ const HOME_SECRETS = [
   '.cache/huggingface/token', '.cache/huggingface/stored_tokens',
   // Browsers keep signed-in sessions in these.
   '.mozilla', '.config/google-chrome', '.config/chromium', '.config/BraveSoftware',
+  '.config/mozilla', '.librewolf', '.config/google-chrome-beta', '.config/google-chrome-unstable', '.config/microsoft-edge',
+  '.config/microsoft-edge-beta', '.config/microsoft-edge-dev', '.config/vivaldi', '.config/opera',
+  // The same browsers as snap or flatpak, which keep each app's files in a folder of its own.
+  'snap/firefox/common/.mozilla', 'snap/chromium/common/chromium',
+  ...['org.mozilla.firefox', 'org.chromium.Chromium', 'com.google.Chrome', 'com.brave.Browser', 'com.microsoft.Edge',
+    'com.vivaldi.Vivaldi', 'com.opera.Opera', 'io.gitlab.librewolf-community'].map((app) => `.var/app/${app}`),
 ];
 
 /**
@@ -176,14 +182,15 @@ const MOVED_FOLDERS: [variable: string, folder: string][] = [
   ['XDG_CONFIG_HOME', '.config'], ['XDG_DATA_HOME', '.local/share'], ['CARGO_HOME', '.cargo'], ['GRADLE_USER_HOME', '.gradle'],
   ['COMPOSER_HOME', '.composer'], ['DOCKER_CONFIG', '.docker'], ['CODEX_HOME', '.codex'], ['GNUPGHOME', '.gnupg'],
   ['AZURE_CONFIG_DIR', '.azure'], ['CLOUDSDK_CONFIG', '.config/gcloud'], ['GH_CONFIG_DIR', '.config/gh'],
-  ['PASSWORD_STORE_DIR', '.password-store'],
+  ['PASSWORD_STORE_DIR', '.password-store'], ['XDG_CACHE_HOME', '.cache'], ['HF_HOME', '.cache/huggingface'],
 ];
 
 /** Variables that name one file. KUBECONFIG names a list of them. */
 const MOVED_FILES: [variable: string, name: string][] = [
   ['AWS_SHARED_CREDENTIALS_FILE', '.aws'], ['AWS_CONFIG_FILE', '.aws'], ['NPM_CONFIG_USERCONFIG', '.npmrc'],
   ['npm_config_userconfig', '.npmrc'], ['PIP_CONFIG_FILE', '.config/pip'], ['NETRC', '.netrc'], ['PGPASSFILE', '.pgpass'],
-  ['TF_CLI_CONFIG_FILE', '.terraform.d/credentials.tfrc.json'], ['KUBECONFIG', '.kube'],
+  ['TF_CLI_CONFIG_FILE', '.terraform.d/credentials.tfrc.json'], ['KUBECONFIG', '.kube'], ['RCLONE_CONFIG', '.config/rclone'],
+  ['REGISTRY_AUTH_FILE', '.config/containers/auth.json'], ['HF_TOKEN_PATH', '.cache/huggingface/token'],
 ];
 
 /** Sockets that control the machine's containers. /var/run is usually a link to /run, and then each counts once. */
@@ -208,6 +215,9 @@ export function movedSecrets(env: NodeJS.ProcessEnv, home: string): MovedSecret[
     const value = env[variable] ?? '';
     for (const path of variable === 'KUBECONFIG' ? value.split(':') : [value]) if (posix.isAbsolute(path)) add(path, name);
   }
+  // The Hugging Face tool keeps its other sign-ins beside the token file, wherever that is.
+  const token = env.HF_TOKEN_PATH ?? '';
+  if (posix.isAbsolute(token)) add(posix.join(posix.dirname(token), 'stored_tokens'), '.cache/huggingface/stored_tokens');
   return moved;
 }
 
