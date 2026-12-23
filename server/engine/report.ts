@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FlowEvent } from '../../shared/flow.ts';
 import { MAX_LOG_CHUNK, SAFE_ID, parseEvent, parseResult } from '../../shared/runner-api.ts';
-import type { BatchResult, BisectJobResult, BuildResult, ChecksResult, FinishRequest, FinishResponse, JobKind, MergeResult, ReviewResult, RoleJobResult, RunnerEvent } from '../../shared/runner-api.ts';
+import type { BatchResult, BisectJobResult, BuildResult, ChecksResult, DeployJobResult, FinishRequest, FinishResponse, JobKind, MergeResult, ReviewResult, RoleJobResult, RunnerEvent } from '../../shared/runner-api.ts';
 import type { WordParams } from '../../shared/words.ts';
 import { RUNNER_PARSE_REFUSAL_CODES, RUNNER_REFUSAL_CODES, words } from '../../shared/words.ts';
 import { HttpError } from '../http/errors.ts';
 import { applyEvent, inTransaction } from './apply.ts';
 import { finishBisect } from './bisect-finish.ts';
 import { finishBatch } from './batch-job.ts';
-import type { EngineContext } from './context.ts';
+import type { EngineContext, Outbox } from './context.ts';
 import { finishGoals } from './goals-job.ts';
 import { finishLead } from './lead-job.ts';
 import { finishLook } from './look-job.ts';
@@ -20,6 +20,7 @@ import { machineState } from './machines.ts';
 import type { JobRow } from './jobs.ts';
 import { finishPlainJob } from './plain-job.ts';
 import { finishSplit } from './split.ts';
+import { systemEvent } from './system-event.ts';
 import { finishTriage } from './triage.ts';
 
 /** The most one job's log may hold, and the most one request may add. */
@@ -45,6 +46,27 @@ function flowEvent(job: JobRow, result: unknown): FlowEvent {
     case 'checks': return { type: 'checks_done', result: result as ChecksResult };
     case 'review': return { type: 'review_done', result: result as ReviewResult };
     default: return { type: 'merge_done', result: result as MergeResult };
+  }
+}
+
+/**
+ * A release that is live starts the loop that waited for the first one, a new project's "Look after"
+ * (server/engine/team.ts). Only a loop that still gives that reason starts, so one the owner started or paused is left
+ * alone, and it happens once. Call in the transaction that ends the deploy job.
+ */
+function startAfterRelease(ctx: EngineContext, ob: Outbox, job: JobRow, result: DeployJobResult): void {
+  if (result.outcome !== 'done') return;
+  const state = result.state as { sha?: unknown; live?: unknown } | null;
+  if (typeof state?.sha !== 'string' || !state.sha || state.live === false) return;
+  const waiting = ctx.db.prepare("SELECT id, name, engineers_max FROM loops WHERE project_id=? AND state='stopped' AND state_reason_code='loop_waits_release' ORDER BY sort, id")
+    .all(job.project_id) as { id: string; name: string; engineers_max: number }[];
+  for (const loop of waiting) {
+    const now = ctx.now();
+    const w = words('loop_running', { max: loop.engineers_max });
+    ctx.db.prepare("UPDATE loops SET state='running', state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template', started_at=? WHERE id=?")
+      .run(w.code, w.tech, w.plain, now, loop.id);
+    systemEvent(ctx.db, { at: now, projectId: job.project_id, taskId: null, kind: 'loop', text: words('loop_started_release', { loopName: loop.name }), data: { state: 'running' } });
+    ob.add('loops');
   }
 }
 
@@ -86,6 +108,7 @@ export function finishWork(ctx: EngineContext, machineId: string, jobId: string,
     }
     else if (job.kind === 'batch') finishBatch(ctx, ob, job, 'error' in req ? { error: req.error } : { result: result as BatchResult });
     else if (job.kind === 'bisect') finishBisect(ctx, ob, job, 'error' in req ? { error: req.error } : { result: result as BisectJobResult });
+    else if (job.kind === 'deploy') { if (!('error' in req)) startAfterRelease(ctx, ob, job, result as DeployJobResult); }
     else if (job.task_id) applyEvent(ctx, ob, job.task_id, event, job.attempt_id);
     // The machine is `ready` again once its last job is done.
     const now = machineState(ctx.db, machineId);

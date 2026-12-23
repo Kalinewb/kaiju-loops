@@ -11,7 +11,7 @@ import type { Words } from '../../shared/api.ts';
 import { record, registerUndoable, type Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { knownPeople } from '../engine/team.ts';
+import { knownPeople, OF_TEAM } from '../engine/team.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
@@ -74,7 +74,7 @@ function list(db: DatabaseSync): PresetView[] {
  * added up. A job the owner wrote cannot be in a preset; `left` names the people who have one.
  */
 function teamOf(db: DatabaseSync, project: string): { people: TeamMember[]; left: string[] } {
-  const rows = db.prepare('SELECT template, name, count FROM people WHERE project_id=? AND working=1 ORDER BY sort, rowid')
+  const rows = db.prepare(`SELECT template, name, count FROM people WHERE ${OF_TEAM} AND working=1 ORDER BY sort, rowid`)
     .all(project) as { template: string; name: string; count: number }[];
   const counts = new Map<string, number>();
   const left: string[] = [];

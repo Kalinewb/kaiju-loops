@@ -9,7 +9,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row, Undoable } from '../changes.ts';
 import { transaction } from '../db.ts';
 import { readSampleMarker } from '../engine/sample-projects.ts';
-import { insertPerson, placePerson } from '../engine/team.ts';
+import { insertPerson, OF_TEAM, placePerson } from '../engine/team.ts';
 import type { PersonRow, StoredRule } from '../engine/team.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
@@ -134,8 +134,9 @@ const view = (r: Record<string, any>): PersonView => ({
 });
 const SELECT = 'SELECT id, sort, template, name, job_line, instructions, may, runs, runs_arg, provider_id, model_tier, model_id, effort, spend_share, count, working FROM people';
 const viewOf = (db: DatabaseSync, id: string): PersonView => view(db.prepare(`${SELECT} WHERE id=?`).get(id) as Record<string, any>);
+/** The project's team, the Build loop's people and those of its own checking loops. Another loop's people are listed with that loop. */
 const list = (db: DatabaseSync, project: string): PersonView[] =>
-  (db.prepare(`${SELECT} WHERE project_id=? ORDER BY sort, rowid`).all(project) as Record<string, any>[]).map(view);
+  (db.prepare(`${SELECT} WHERE ${OF_TEAM} ORDER BY sort, rowid`).all(project) as Record<string, any>[]).map(view);
 
 /** The checked change, or a 400 that says what the schema says. */
 function checked(db: DatabaseSync, project: string, body: Record<string, unknown>): SettingsChange {

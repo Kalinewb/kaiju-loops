@@ -23,6 +23,9 @@ async function server(t: TestContext) {
     const made = await s.call('POST', '/api/projects', { name, repo_url: 'https://github.com/example/x.git', machine_id: o.machine === undefined ? machine.machine_id : o.machine });
     assert.equal(made.status, 201);
     if (o.ready !== false) assert.equal((await s.call('POST', `/api/projects/${made.json.id}/finish`)).status, 200);
+    // These tests add their own "Look after", so the one a new project starts with is taken away first.
+    s.db.prepare("DELETE FROM people WHERE loop_id IN (SELECT id FROM loops WHERE project_id=? AND job='maintain')").run(made.json.id);
+    s.db.prepare("DELETE FROM loops WHERE project_id=? AND job='maintain'").run(made.json.id);
     return made.json.id as string;
   };
   const add = (p: string, body: Record<string, unknown> = {}) => s.call('POST', `/api/projects/${p}/loops`, { name: 'Look after', job: 'maintain', ...body });

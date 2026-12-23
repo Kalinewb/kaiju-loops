@@ -23,7 +23,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { addPersonFromTemplate, looksAround } from '../engine/team.ts';
+import { addLoopPerson, insertLoop, looksAround } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
@@ -138,13 +138,6 @@ type Team = Record<string, Row | null>;
 const readTeam = (db: DatabaseSync, ids: Iterable<string>, recorded?: Team): Team =>
   Object.fromEntries([...ids].map((id) => [id, personInLoopUndo.read(db, id, recorded?.[id])]));
 
-/** Adds a job's people to the loop. */
-function addPerson(db: DatabaseSync, projectId: string, loopId: string, m: TeamMember): string {
-  const id = addPersonFromTemplate(db, projectId, m.template, m.count)!;
-  db.prepare('UPDATE people SET loop_id=? WHERE id=?').run(loopId, id);
-  return id;
-}
-
 /**
  * Makes the loop's team the listed jobs. A job nobody in the loop has is added. When the working count of a job differs,
  * its first person gets the count and works, and others with that job rest. A ready-made job the list leaves out rests;
@@ -158,7 +151,7 @@ function setTeam(db: DatabaseSync, projectId: string, loopId: string, team: Team
   const rest = db.prepare('UPDATE people SET working=0 WHERE id=?');
   for (const m of team) {
     const same = have.filter((p) => p.template === m.template);
-    if (!same.length) added.push(addPerson(db, projectId, loopId, m));
+    if (!same.length) added.push(addLoopPerson(db, projectId, loopId, m.template, m.count));
     else if (same.reduce((n, p) => n + (p.working ? p.count : 0), 0) !== m.count) {
       db.prepare('UPDATE people SET working=1, count=? WHERE id=?').run(m.count, same[0].id);
       for (const p of same.slice(1)) rest.run(p.id);
@@ -303,12 +296,8 @@ export function projectLoopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' 
         name: '', job: null, wakes: 'always', wakes_arg: null,
         goal: start.goal, week_share: start.week_share, engineers_max: start.engineers_max, reserve_pct: RESERVE_DEFAULT,
       }, false);
-      const w = words('loop_stopped_ready');
-      const { sort } = db.prepare('SELECT coalesce(max(sort), 0) + 1 AS sort FROM loops WHERE project_id=?').get(project) as { sort: number };
-      db.prepare(`INSERT INTO loops (id, project_id, sort, state, state_reason_code, state_reason_tech, state_reason_plain, state_reason_plain_by, ${EDITABLE.join(', ')})
-        VALUES (?,?,?,'stopped',?,?,?,'template',${EDITABLE.map(() => '?').join(',')})`)
-        .run(id, project, sort, w.code, w.tech, w.plain, ...EDITABLE.map((k) => values[k]));
-      const members = (people ?? []).map((m) => addPerson(db, project, id, m));
+      insertLoop(db, id, project, values, words('loop_stopped_ready'));
+      const members = (people ?? []).map((m) => addLoopPerson(db, project, id, m.template, m.count));
       refuseIdleLookers(db, project, id, values.job);
       const none: Team = Object.fromEntries(members.map((m) => [m, null]));
       return record(db, {

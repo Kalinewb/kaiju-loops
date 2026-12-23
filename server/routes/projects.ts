@@ -18,7 +18,7 @@ import { PROMISES_JOBS } from '../engine/promises-job.ts';
 import { dropStaleRead, READ_JOBS } from '../engine/read-job.ts';
 import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
 import { START_JOBS, startTalk } from '../engine/start-job.ts';
-import { giveTeamIfNone, teamIsUntouched } from '../engine/team.ts';
+import { addLookAfterLoop, giveTeamIfNone, teamIsUntouched } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
@@ -245,9 +245,12 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
         db.prepare('UPDATE projects SET key=? WHERE id=?').run(uniqueKey(db, p.name, id), id);
       }
       // The loop's team: the people of its preset, only when it has none (Undo leaves them, so finishing again adds nobody).
-      giveTeamIfNone(db, id);
+      const newTeam = giveTeamIfNone(db, id);
       giveAreasIfNone(db, id);
       giveRulesIfNone(db, id);
+      // The second loop comes with the first finish only, so one the owner removed stays gone. After the rules, which
+      // name the Build team's people.
+      if (newTeam && p.setup_state !== 'ready') addLookAfterLoop(db, id);
       const after = readProject(db, id)!;
       // A round still waiting for a computer is never handed out once the project is ready, so the owner is told.
       const note = startTalk(db, id).state === 'waiting' ? words('start_talk_not_asked') : undefined;

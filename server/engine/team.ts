@@ -8,6 +8,8 @@
 // there; migration 14 did the same, once, for the people of older data.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { LoopJob } from '../../shared/loop-work.ts';
+import type { LoopWakes } from '../../shared/loops.ts';
 import { BUILTIN_PRESETS, PERSON_TEMPLATES, personFromTemplate } from '../../shared/presets.ts';
 import { defaultsOf, TEAM_MAX, type TeamMember } from '../../shared/setup-schema.ts';
 import { words } from '../../shared/words.ts';
@@ -46,6 +48,54 @@ export function addPersonFromTemplate(db: DatabaseSync, projectId: string, templ
   if (!PERSON_TEMPLATES[template]) return null;
   const { sort: _sort, ...row } = personValues(template, count, 0);
   return insertPerson(db, projectId, row);
+}
+
+/** A job's people, made from the template, in this loop. Returns the new person's id. The template must be a known one. */
+export function addLoopPerson(db: DatabaseSync, projectId: string, loopId: string, template: string, count: number): string {
+  const id = addPersonFromTemplate(db, projectId, template, count)!;
+  db.prepare('UPDATE people SET loop_id=? WHERE id=?').run(loopId, id);
+  return id;
+}
+
+/** What a new loop is stored with, besides its id, its project and its place in the list. */
+export interface NewLoop {
+  name: string; job: LoopJob; wakes: LoopWakes; wakes_arg: number | null;
+  goal: string; week_share: number; engineers_max: number; reserve_pct: number;
+}
+
+/**
+ * The one insert of an added loop: stopped, with the reason it gives until it is started, last in the project's list.
+ * Adding a loop and a new project's "Look after" both go through it.
+ */
+export function insertLoop(db: DatabaseSync, id: string, projectId: string, values: NewLoop, reason: ReturnType<typeof words>): void {
+  const { sort } = db.prepare('SELECT coalesce(max(sort), 0) + 1 AS sort FROM loops WHERE project_id=?').get(projectId) as { sort: number };
+  db.prepare(`INSERT INTO loops (id, project_id, sort, state, state_reason_code, state_reason_tech, state_reason_plain, state_reason_plain_by,
+      name, job, wakes, wakes_arg, goal, week_share, engineers_max, reserve_pct) VALUES (?,?,?,'stopped',?,?,?,'template',?,?,?,?,?,?,?,?)`)
+    .run(id, projectId, sort, reason.code, reason.tech, reason.plain, values.name, values.job, values.wakes, values.wakes_arg,
+      values.goal, values.week_share, values.engineers_max, values.reserve_pct);
+}
+
+/** The one working person a new project's "Look after" loop has. The reviewer, the lead and the product manager are the project's own. */
+const MAINTAINER = { template: 'engineer', name: 'Maintainer' } as const;
+
+/**
+ * Gives a project its second loop, "Look after", which waits for the first release (docs/PRODUCT.md, "Projects and
+ * loops"), with the Build loop's goal and share of the week. A Maintained project is released already, so there it is just
+ * ready to start. Nothing is made when the project has a loop that maintains, or no Build loop. Call once, when the setup
+ * of a project that had no team is finished.
+ */
+export function addLookAfterLoop(db: DatabaseSync, projectId: string): void {
+  if (db.prepare("SELECT 1 FROM loops WHERE project_id=? AND job='maintain'").get(projectId)) return;
+  const build = db.prepare('SELECT l.goal, l.week_share, p.stage FROM loops l JOIN projects p ON p.id=l.project_id WHERE l.id=?')
+    .get(projectId) as { goal: string; week_share: number; stage: string } | undefined;
+  if (!build) return;
+  const id = randomUUID();
+  insertLoop(db, id, projectId, {
+    name: 'Look after', job: 'maintain', wakes: 'always', wakes_arg: null,
+    goal: build.goal, week_share: build.week_share, engineers_max: 1, reserve_pct: 20,
+  }, words(build.stage === 'maintained' ? 'loop_stopped_ready' : 'loop_waits_release'));
+  const person = addLoopPerson(db, projectId, id, MAINTAINER.template, 1);
+  db.prepare('UPDATE people SET name=? WHERE id=?').run(MAINTAINER.name, person);
 }
 
 /**
@@ -193,7 +243,7 @@ export function intoCheckLoops(db: DatabaseSync, projectId: string): void {
  * with its id) and of the team's checking loops. A preset is this team, so the people of the project's other loops are
  * never read or changed here.
  */
-const OF_TEAM = 'project_id=?1 AND (coalesce(loop_id, project_id)=?1 OR loop_id IN (SELECT id FROM loops WHERE project_id=?1 AND of_team=1))';
+export const OF_TEAM = 'project_id=?1 AND (coalesce(loop_id, project_id)=?1 OR loop_id IN (SELECT id FROM loops WHERE project_id=?1 AND of_team=1))';
 
 const engineersWorking = (db: DatabaseSync, projectId: string): number =>
   (db.prepare(`SELECT coalesce(sum(count), 0) AS n FROM people WHERE ${OF_TEAM} AND template='engineer' AND working=1`).get(projectId) as { n: number }).n;
@@ -261,10 +311,10 @@ export function addPeopleOfPreset(db: DatabaseSync, projectId: string, presetId:
 /**
  * Gives a project its team when it has none: the Build loop's preset, or the built-in "Product team" (whose id is then stored
  * on the loop). The loop then lets all of the team's engineers work, and those who only look around are in the team's
- * checking loops. A project that already has a team gets nobody added and keeps its number.
+ * checking loops. A project that already has a team gets nobody added and keeps its number. True when it had none.
  */
-export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
-  if (db.prepare(`SELECT 1 FROM people WHERE ${OF_TEAM}`).get(projectId)) return;
+export function giveTeamIfNone(db: DatabaseSync, projectId: string): boolean {
+  if (db.prepare(`SELECT 1 FROM people WHERE ${OF_TEAM}`).get(projectId)) return false;
   const loop = db.prepare('SELECT preset_id FROM loops WHERE id=?').get(projectId) as { preset_id: string | null } | undefined;
   let presetId = loop?.preset_id ?? null;
   if (presetId === null) {
@@ -278,6 +328,7 @@ export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
   addPeopleOfPreset(db, projectId, presetId);
   intoCheckLoops(db, projectId);
   letEveryEngineerWork(db, projectId);
+  return true;
 }
 
 /**
@@ -292,15 +343,22 @@ function letEveryEngineerWork(db: DatabaseSync, projectId: string): void {
 }
 
 /**
- * True when the project's people are exactly the ones its loop's preset gives, none changed, added or removed. Such a
- * team can be made again by finishing the setup, so taking back the start of the project may remove it; any other team
- * is the owner's work and is kept.
+ * True when the project's people are exactly the ones finishing its setup gives, none changed, added or removed: the team
+ * of its loop's preset and, outside that team, at most the "Look after" loop's own person. Such people can be made again
+ * by finishing the setup, so taking back the start of the project may remove them; any other team is the owner's work and
+ * is kept.
  */
 export function teamIsUntouched(db: DatabaseSync, projectId: string): boolean {
   const loop = db.prepare('SELECT preset_id FROM loops WHERE id=?').get(projectId) as { preset_id: string | null } | undefined;
   if (!loop?.preset_id) return false;
+  const select = `SELECT template, sort, name, job_line, instructions, count, may, runs, runs_arg, working, model_tier, provider_id,
+      model_id, effort, spend_share FROM people WHERE`;
+  const same = (row: object, want: object) => JSON.stringify(Object.entries(row).sort()) === JSON.stringify(Object.entries(want).sort());
   const want = membersOf(db, loop.preset_id).map((m, i) => personValues(m.template, m.count, i + 1));
-  const have = db.prepare(`SELECT template, sort, name, job_line, instructions, count, may, runs, runs_arg, working, model_tier, provider_id,
-      model_id, effort, spend_share FROM people WHERE project_id=? ORDER BY sort, rowid`).all(projectId);
-  return have.length === want.length && have.every((row, i) => JSON.stringify(Object.entries(row).sort()) === JSON.stringify(Object.entries(want[i]).sort()));
+  const team = db.prepare(`${select} ${OF_TEAM} ORDER BY sort, rowid`).all(projectId);
+  if (team.length !== want.length || !team.every((row, i) => same(row, want[i]))) return false;
+  const others = db.prepare(`${select} project_id=?1 AND id NOT IN (SELECT id FROM people WHERE ${OF_TEAM})`).all(projectId) as { sort: number }[];
+  // Its place among the people is not the owner's to change, so whatever it is counts as untouched.
+  return others.length === 0 || (others.length === 1
+    && same(others[0], { ...personValues(MAINTAINER.template, 1, others[0].sort), name: MAINTAINER.name }));
 }
