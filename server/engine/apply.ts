@@ -154,7 +154,9 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   const before = getTask(db, taskId);
   if (!before) return null;
   const project = db.prepare('SELECT id, key, stage, machine_id, red_since FROM projects WHERE id=?').get(before.project_id) as { id: string; key: string; stage: ProjectStage; machine_id: string | null; red_since: number | null };
-  const loop = db.prepare('SELECT max_attempts FROM loops WHERE id=?').get(project.id) as { max_attempts: number } | undefined;
+  // The try limit of the loop that built, or is building, the task's newest attempt: the one the event is about. A claim
+  // needs no limit; its new attempt gets its loop only afterwards (server/engine/claim.ts).
+  const loop = db.prepare(`SELECT l.max_attempts FROM tasks t JOIN loops l ON l.id=${builtBySql('t')} WHERE t.id=?`).get(taskId) as { max_attempts: number } | undefined;
   let attempt: AttemptRow | null = null;
   if (event.type === 'owner_start') {
     // The owner's Start looks up no attempt: a held task has none open, and the fresh one is made by the next claim.
