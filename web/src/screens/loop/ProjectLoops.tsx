@@ -15,6 +15,7 @@ import { LoadState } from '../../components/LoadState.tsx';
 import { SelectCard } from '../../components/SelectCard.tsx';
 import { Words } from '../../components/Words.tsx';
 import { recorded } from '../../lib/api.ts';
+import { loopSaid } from '../../lib/loop-said.ts';
 import { useResource } from '../../lib/resource.ts';
 import { tellChange } from '../../lib/tell.ts';
 import { FieldList, useSettings } from '../../setup/fields.tsx';
@@ -83,10 +84,9 @@ function Row({ loop, ready, changing, onChange, onClose }: { loop: ProjectLoopEn
   const move = (to: 'start' | 'stop') => run(async () => {
     const { reply, changeId } = await recorded<ProjectLoopEntry | undefined>('POST', `${path}/${to}`, {})
       .catch((x: unknown) => { wasOnStopNow.current = false; throw x; });
-    const said = to === 'stop'
-      ? (reply?.state === 'stopping' ? `${loop.name} is pausing. It finishes what it has started.` : `${loop.name} is paused.`)
-      : (reply?.reason.code === 'loop_sample_still' ? `${loop.name}: ${reply.reason.plain}` : `${loop.name} is running.`);
-    tellChange(changeId, said);
+    const usual = to === 'start' ? `${loop.name} is running.`
+      : reply?.state === 'stopping' ? `${loop.name} is pausing. It finishes what it has started.` : `${loop.name} is paused.`;
+    tellChange(changeId, loopSaid(loop.name, reply, usual));
   });
   const ask = () => run(async () => {
     const { changeId } = await recorded('POST', `${path}/ask`, {})

@@ -10,6 +10,7 @@ import { LoadState } from '../../components/LoadState.tsx';
 import { SampleNote } from '../../components/SampleNote.tsx';
 import { Said, Words } from '../../components/Words.tsx';
 import { recorded } from '../../lib/api.ts';
+import { loopSaid } from '../../lib/loop-said.ts';
 import { useResource, type Snapshot } from '../../lib/resource.ts';
 import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { Page } from '../Page.tsx';
@@ -133,8 +134,8 @@ function LoopCard({ loop, first, announce, machines }: { loop: LoopEntry; first:
         )}
         <div className="flex flex-wrap gap-2">
           {loop.setup_state !== 'ready' && <LinkButton aria-describedby={heading} to="/setup">Finish the setup</LinkButton>}
-          {canStart(loop) && <Button aria-describedby={heading} variant={first ? 'filled' : 'plain'} disabled={busy} onClick={() => void change('POST', `${base}/start`, {}, (r) => (r?.reason.code === 'loop_sample_still' ? `${loop.name}: ${r.reason.plain}` : `${loop.name} is running.`), setBusy)}>Start</Button>}
-          {running && <Button aria-describedby={heading} disabled={busy} onClick={() => void change('POST', `${base}/stop`, {}, (r) => (r?.state === 'stopping' ? `${loop.name} is stopping. It finishes what it has started.` : `${loop.name} is stopped.`), setBusy)}>Stop</Button>}
+          {canStart(loop) && <Button aria-describedby={heading} variant={first ? 'filled' : 'plain'} disabled={busy} onClick={() => void change('POST', `${base}/start`, {}, (r) => loopSaid(loop.name, r, `${loop.name} is running.`), setBusy)}>Start</Button>}
+          {running && <Button aria-describedby={heading} disabled={busy} onClick={() => void change('POST', `${base}/stop`, {}, (r) => loopSaid(loop.name, r, r?.state === 'stopping' ? `${loop.name} is stopping. It finishes what it has started.` : `${loop.name} is stopped.`), setBusy)}>Stop</Button>}
           <LinkButton aria-describedby={heading} to={`/loop/${encodeURIComponent(loop.project_id)}`}>Open loop</LinkButton>
         </div>
       </section>
