@@ -303,6 +303,7 @@ export class Runner {
     let flushing: Promise<void> = Promise.resolve();
     const env: JobEnv = {
       home: this.home, adapters: this.adapters, defaultAdapter: this.config.adapter, secrets: kind ? connectionEnvFor(kind, job.connection) : {},
+      hide: [...secrets],
       emit: (e) => { events.push(e); }, log: (t) => {
         buffer += hider.push(t);
         if (buffer.length >= MAX_LOG_CHUNK) flushing = flushing.then(flushLog);
@@ -310,6 +311,8 @@ export class Runner {
       sandbox: this.config.sandbox, secretFiles: [this.config.tokenFile], serverData: this.serverData,
     };
     let body: FinishRequest;
+    // What a project's commands print was hidden already, before it was cut to its end (`hide`): a key that a cut goes
+    // through is not recognised here any more. The hiding below is for whole keys in every other text.
     try {
       const result: JobResult = await runJob(env, job.payload);
       body = { result: redactDeep(result, secrets) };

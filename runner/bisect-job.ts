@@ -43,7 +43,7 @@ export async function runBisectJob(env: JobEnv, p: BisectPayload): Promise<Bisec
     suite: async (dir) => {
       const notInstalled = p.install ? await installPackages(env, dir, ref.main_branch, p.install) : null;
       if (notInstalled) return { outcome: 'could_not_run', detail: notInstalled };
-      return (await runChecks(p.checks, { cwd: dir, sandbox, timeoutS: p.timeout_s, layer: 'full', signal: env.signal, log: env.log })).result;
+      return (await runChecks(p.checks, { cwd: dir, sandbox, timeoutS: p.timeout_s, layer: 'full', signal: env.signal, log: env.log, hide: env.hide })).result;
     },
     workDir,
     log: env.log,

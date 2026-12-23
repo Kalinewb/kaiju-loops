@@ -41,6 +41,8 @@ export interface InstallEnv {
   sandbox?: SandboxOptions;
   log: (text: string) => void;
   signal?: AbortSignal;
+  /** Texts to hide in what the command prints, before that output is cut to its end. */
+  hide?: readonly string[];
   /** The install comes before a build, not before tests. */
   building?: boolean;
 }
@@ -121,7 +123,7 @@ async function runOn(env: InstallEnv, dir: string, head: string, commit: string,
   try {
     await onlyCommitted(dir, commit);
     const { result, runs } = await runChecks([{ cmd: install.cmd, expect: 'exit0' }], {
-      cwd: dir, sandbox: installSandbox(env, env.building), timeoutS: install.timeout_s, signal: env.signal, log: env.log, label: 'install',
+      cwd: dir, sandbox: installSandbox(env, env.building), timeoutS: install.timeout_s, signal: env.signal, log: env.log, label: 'install', hide: env.hide,
     });
     if (result.outcome !== 'passed') {
       const why = result.outcome === 'failed' ? `"${install.cmd}" ended with exit ${result.failed?.exit ?? 'unknown'}` : result.detail ?? 'the command could not run';

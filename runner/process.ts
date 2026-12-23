@@ -3,6 +3,7 @@
 // never use this: they start their processes through the Spawner they are given.
 import { spawn } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import type { Spawner } from './adapters/types.ts';
 
 /**
@@ -32,11 +33,20 @@ export function gitEnv(extra: Record<string, string> = {}): Record<string, strin
 /** How long the output of a program that has ended (or been stopped) gets to drain before what still holds it is stopped. */
 const EXIT_GRACE_MS = 1000;
 
-export interface ExecResult { code: number | null; signal: string | null; stdout: string; stderr: string; timedOut: boolean; error?: string }
+export interface ExecResult {
+  code: number | null; signal: string | null; stdout: string; stderr: string; timedOut: boolean; error?: string;
+  /** With `hide`: the same output with those texts hidden. Use these for everything that is written down or sent. */
+  hidden?: { stdout: string; stderr: string };
+}
 export interface ExecOptions {
   cwd?: string; env?: Record<string, string>; timeoutMs?: number; input?: string; signal?: AbortSignal; maxBytes?: number;
   /** Starts the program in place of node's own spawn. `env` is then the whole environment: nothing of the runner's is added. */
   spawn?: Spawner;
+  /**
+   * Texts to hide, such as keys. They are hidden as the output arrives and only then is its end kept (`hidden`): a cut
+   * through a key would leave a rest of it that is no longer recognised.
+   */
+  hide?: readonly string[];
 }
 
 /**
@@ -52,10 +62,10 @@ export function exec(command: string, args: string[], o: ExecOptions = {}): Prom
       const env = o.spawn ? { ...o.env } : { ...process.env, ...o.env };
       child = (o.spawn ?? spawn)(command, args, { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     } catch (e) { resolve({ code: null, signal: null, stdout: '', stderr: '', timedOut: false, error: (e as Error).message }); return; }
-    let stdout = '', stderr = '', timedOut = false, error: string | undefined, done = false;
-    const keep = (s: string, add: Buffer) => { const t = s + add.toString('utf8'); return t.length > max ? t.slice(t.length - max) : t; };
-    child.stdout?.on('data', (b: Buffer) => { stdout = keep(stdout, b); });
-    child.stderr?.on('data', (b: Buffer) => { stderr = keep(stderr, b); });
+    let timedOut = false, error: string | undefined, done = false;
+    const out = collector(max, o.hide), err = collector(max, o.hide);
+    child.stdout?.on('data', (b: Buffer) => { out.push(b); });
+    child.stderr?.on('data', (b: Buffer) => { err.push(b); });
     const killTree = () => { try { if (child.pid) process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } } };
     let grace: NodeJS.Timeout | undefined, exited: { code: number | null; signal: string | null } | undefined;
     const finish = (code: number | null, signal: string | null) => {
@@ -63,7 +73,9 @@ export function exec(command: string, args: string[], o: ExecOptions = {}): Prom
       if (timer) clearTimeout(timer);
       if (grace) clearTimeout(grace);
       o.signal?.removeEventListener('abort', onAbort);
-      resolve({ code, signal, stdout, stderr, timedOut, error });
+      const stdout = out.end(), stderr = err.end();
+      const hidden = o.hide ? { hidden: { stdout: stdout.hidden, stderr: stderr.hidden } } : {};
+      resolve({ code, signal, stdout: stdout.text, stderr: stderr.text, timedOut, error, ...hidden });
     };
     // The program is gone (it exited, or it was stopped) but something it started may still hold its output open, and
     // 'close' waits for every holder. Give the output a moment to drain, stop what is left in the group, close the pipes.
@@ -91,6 +103,29 @@ export function exec(command: string, args: string[], o: ExecOptions = {}): Prom
     child.stdin?.on('error', () => { /* the program did not read its input */ });
     child.stdin?.end(o.input ?? '');
   });
+}
+
+/**
+ * One stream of a program's output as it arrives, its end kept: `text` as it was printed and, with `hide`, `hidden`. A
+ * character that arrives in two pieces is put together first, or a key that holds it would not be recognised.
+ */
+function collector(max: number, hide: readonly string[] | undefined) {
+  const decoder = new StringDecoder('utf8');
+  const hider = hide ? makeLogHider(hide) : null;
+  const keep = (s: string, add: string) => { const t = s + add; return t.length > max ? t.slice(t.length - max) : t; };
+  let text = '', hidden = '';
+  const add = (piece: string) => {
+    text = keep(text, piece);
+    if (hider) hidden = keep(hidden, hider.push(piece));
+  };
+  return {
+    push: (b: Buffer) => add(decoder.write(b)),
+    end: () => {
+      add(decoder.end());
+      if (hider) hidden = keep(hidden, hider.flush());
+      return { text, hidden };
+    },
+  };
 }
 
 /**

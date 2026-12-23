@@ -60,12 +60,12 @@ async function restore(dir: string, sha: string) {
  * will be pushed. A command that failed is run again up to twice, each time on that commit, so that one which fails by
  * chance does not throw away a finished change. One that could not run is not run again.
  */
-async function recheck(dir: string, sha: string, checks: CheckSpec[], sandbox: CheckSandbox, timeoutS: number, log: (t: string) => void): Promise<ChecksResult> {
+async function recheck(dir: string, sha: string, checks: CheckSpec[], sandbox: CheckSandbox, timeoutS: number, log: (t: string) => void, hide?: readonly string[]): Promise<ChecksResult> {
   const putBack = () => git(dir, ['reset', '--hard', '--quiet', sha]);
   for (const check of checks) {
     for (let run = 1; ; run++) {
       // Not runChecks' `rerun`: that runs again in the files the run before left.
-      const { result } = await runChecks([check], { cwd: dir, sandbox, timeoutS, log });
+      const { result } = await runChecks([check], { cwd: dir, sandbox, timeoutS, log, hide });
       if (result.outcome === 'passed') {
         if (run > 1) log(`"${check.cmd}" failed at first and passed when it was run again (run ${run} of ${RERUNS + 1}).\n`);
         break;
@@ -82,7 +82,9 @@ async function recheck(dir: string, sha: string, checks: CheckSpec[], sandbox: C
 export async function mergeAttempt(
   home: RunnerHome, p: MergePayload, log: (t: string) => void = () => {}, sandbox: CheckSandbox = checkSandbox({ home }, p.install),
   /** Installs the project's packages in the worktree before a recheck; says why when it could not. */
-  install: (dir: string) => Promise<string | null> = async (dir) => (p.install ? installPackages({ home, log }, dir, p.project.main_branch, p.install) : null),
+  install: (dir: string) => Promise<string | null> = async (dir) => (p.install ? installPackages({ home, log, hide }, dir, p.project.main_branch, p.install) : null),
+  /** Texts to hide in what the checks print, before that output is cut to its end. */
+  hide?: readonly string[],
 ): Promise<MergeResult> {
   const main = p.project.main_branch;
   const remoteMain = `refs/remotes/origin/${main}`;
@@ -153,7 +155,7 @@ export async function mergeAttempt(
             log(`${main} changed files near this change (${near.slice(0, 20).join(', ')}): running the checks again\n`);
             const notInstalled = await install(wt.dir);
             if (notInstalled) return { outcome: 'error', detail: notInstalled };
-            const result = await recheck(wt.dir, sha, p.task.checks, sandbox, p.timeout_s ?? CHECK_TIMEOUT_S, log);
+            const result = await recheck(wt.dir, sha, p.task.checks, sandbox, p.timeout_s ?? CHECK_TIMEOUT_S, log, hide);
             if (result.outcome === 'failed') {
               const detail = `"${result.failed!.cmd}" failed once the change was combined with the newer work on ${main}, so nothing was pushed.`;
               log(`${detail}\n`);

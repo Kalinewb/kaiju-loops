@@ -73,7 +73,7 @@ export async function runBatchJob(env: JobEnv, p: BatchPayload): Promise<BatchRe
     const sandbox = checkSandbox(env, p.install);
     for (const spec of p.checks) {
       // One command at a time, the whole suite layer, nothing skipped: a pass that was kept would hide a break.
-      const { result, runs } = await runChecks([spec], { cwd: dir, sandbox, timeoutS: p.timeout_s, treeSha: tree, expectedCommit: commit, layer: 'full', signal: env.signal, log: env.log, clock: env.now });
+      const { result, runs } = await runChecks([spec], { cwd: dir, sandbox, timeoutS: p.timeout_s, treeSha: tree, expectedCommit: commit, layer: 'full', signal: env.signal, log: env.log, clock: env.now, hide: env.hide });
       for (const r of runs) env.emit({ id: randomUUID(), kind: 'check_run', data: r.report });
       if (result.outcome === 'could_not_run') return notRun(result.detail ?? 'A test command could not be run, so nothing can be said about the code.');
       if (result.outcome === 'failed') failures.push({ cmd: spec.cmd, expect: spec.expect, exit: result.failed?.exit ?? null });

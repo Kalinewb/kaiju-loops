@@ -38,6 +38,8 @@ export interface JobEnv {
   defaultAdapter: string | null;
   /** The connection variables of this job's provider (its key and address), sent with the job and passed to the adapter as environment variables. Empty when the job has none. */
   secrets: Record<string, string>;
+  /** The texts to hide in what a project's commands print, before that output is cut to its end: this job's key and this machine's own secrets. */
+  hide?: readonly string[];
   emit: (event: RunnerEvent) => void;
   log: (text: string) => void;
   signal: AbortSignal;
@@ -287,7 +289,7 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
   }
   const tree = (await git(wt.dir, ['rev-parse', 'HEAD^{tree}'])).out;
   const cacheDir = join(env.home.root, 'cache', 'pass', safeName(p.project.id));
-  const opts = { cwd: wt.dir, sandbox: checkSandbox(env, p.install), timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now, cacheDir, rerun: true };
+  const opts = { cwd: wt.dir, sandbox: checkSandbox(env, p.install), timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now, cacheDir, rerun: true, hide: env.hide };
   let result: ChecksResult;
   if (!p.layers) {
     const ran = await runChecks(p.task.checks, opts);
@@ -408,7 +410,7 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
 
 export async function runMerge(env: JobEnv, p: MergePayload): Promise<MergeResult> {
   const install = p.install;
-  const result = await mergeAttempt(env.home, p, env.log, checkSandbox(env, install), install ? (dir) => installPackages(env, dir, p.project.main_branch, install) : undefined);
+  const result = await mergeAttempt(env.home, p, env.log, checkSandbox(env, install), install ? (dir) => installPackages(env, dir, p.project.main_branch, install) : undefined, env.hide);
   if (result.outcome !== 'merged') await discardAttempt(env.home, project(p), p.task.id, p.attempt.n, env.now());
   return result;
 }
