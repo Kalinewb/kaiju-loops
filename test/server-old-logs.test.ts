@@ -174,7 +174,8 @@ function freePort(): Promise<number> {
   });
 }
 
-test('a started server removes an old log at start and again from its hourly timer', async (t) => {
+/** A fresh data folder for the real server, with a way to put an old log in it and to start it. */
+function serverData(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'vibmngr-old-logs-start-'));
   const stops: (() => Promise<unknown>)[] = [];
   t.after(async () => {
@@ -194,18 +195,33 @@ test('a started server removes an old log at start and again from its hourly tim
     utimesSync(path, old, old);
     return path;
   };
-  const atStart = oldLog('at-start');
-  const young = join(dir, 'logs', 'young');
+  const start = async (nodeArgs: string[] = []) => {
+    const child = spawn(process.execPath, [...nodeArgs, join(root, 'server', 'index.ts')], {
+      cwd: dir, env: { ...env, HOST: '127.0.0.1', PORT: String(await freePort()) }, stdio: 'ignore',
+    });
+    const exited = new Promise((ok) => child.once('exit', ok));
+    stops.push(async () => { if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exited; } });
+  };
+  return { dir, oldLog, start };
+}
+
+test('a started server removes an old log at start', async (t) => {
+  const s = serverData(t);
+  const atStart = s.oldLog('at-start');
+  const young = join(s.dir, 'logs', 'young');
   mkdirSync(young);
-
-  const child = spawn(process.execPath, ['--import', SHORT_HOUR, join(root, 'server', 'index.ts')], {
-    cwd: dir, env: { ...env, HOST: '127.0.0.1', PORT: String(await freePort()) }, stdio: 'ignore',
-  });
-  const exited = new Promise((ok) => child.once('exit', ok));
-  stops.push(async () => { if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exited; } });
-
+  // No shortened timer here: only the removal at start can take the log away.
+  await s.start();
   await until(() => !existsSync(atStart), 'the old log removed at start', { limitMs: 20_000 });
-  const later = oldLog('later');
-  await until(() => !existsSync(later), 'a later old log removed by the timer', { limitMs: 20_000 });
   assert.ok(existsSync(young));
+});
+
+test('a started server removes old logs again from its hourly timer', async (t) => {
+  const s = serverData(t);
+  const atStart = s.oldLog('at-start');
+  await s.start(['--import', SHORT_HOUR]);
+  await until(() => !existsSync(atStart), 'the old log removed at start', { limitMs: 20_000 });
+  // Written after the removal at start, so only the timer can take it away.
+  const later = s.oldLog('later');
+  await until(() => !existsSync(later), 'a later old log removed by the timer', { limitMs: 20_000 });
 });
