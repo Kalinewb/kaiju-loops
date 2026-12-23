@@ -269,8 +269,8 @@ const spellings = (written: string): string[] => {
  *
  * Only in an address written with '://': a part without '=' is hidden whole when it looks like a key (see looksLikeKey),
  * and so is a part whose name does, with that name on its own; a value that is a secret by the rule above stays one. A
- * piece of the path between two '/' is hidden when it looks like a key, or when it is a token and the piece just before
- * it names a key, such as a UUID after '/key/'.
+ * piece of the path between two '/' is hidden when it looks like a key, or when it is a token and the last piece before
+ * it that is not empty names a key, such as a UUID after '/key/' or '/key//'.
  *
  * Also only there, the fragment can hold routes. A part of it with a '?' is cut at the first one: what stands before is a
  * route, and what follows is judged as a query part is. A route is split at '/' and its pieces are judged as those of
@@ -280,6 +280,11 @@ const spellings = (written: string): string[] => {
  * Also only there, the query and the fragment are split once more, at '/', '?', '&', '#' and '=', and each of these pieces
  * is judged as one of the path is. In http, https, ws, wss and ftp a '\\' ends a piece too, there and in the path; in
  * other schemes it parts nothing. These finer pieces only add texts to what the splits above give.
+ *
+ * A percent-encoded separator parts pieces too, so that a UUID in '%2Fkey%2F<uuid>' is found: '%2F' in the path and in a
+ * route, also '%3F', '%26', '%23' and '%3D' in the query and the fragment, and '%5C' where a '\\' ends a piece. All the
+ * pieces, with each encoded one parted this way, are judged once more by the same rule, in their order. So the last
+ * piece before an encoded text counts as the one before its first inner piece. This, too, only adds texts.
  *
  * All these are hidden as written, decoded and percent-encoded, and their length is counted decoded.
  *
@@ -313,7 +318,8 @@ const spellings = (written: string): string[] => {
  * - A key there, in an address written with '://', that has no run that looks like a key (shorter than 20, letters or
  *   digits only, or cut into shorter runs by another character, such as '-' or '.', as a UUID is), unless it has 20 or
  *   more characters and a digit and either begins as in KEY_BEGINNINGS or is a piece of the path, the query or the
- *   fragment just after one that names a key. A UUID on its own stays readable.
+ *   fragment after one that names a key, with only separators between them. A UUID on its own stays readable.
+ * - A text that is percent-encoded twice, such as '%252F', is not looked into.
  * - A value in a query or fragment that is no token and whose name does not name a key (such as 'auth' or 'keys'), and
  *   a named one shorter than 8 characters.
  * - A key behind a password with a '?' or '#' that is not percent-encoded: the path, query and fragment are then not
@@ -395,13 +401,18 @@ function fragmentSecrets(rest: string, withScheme: boolean): string[] {
   });
 }
 
+/** The percent-encoded separators of a path: '/' and, with `backslash`, '\\'. */
+const encodedInPath = (backslash: boolean): RegExp => (backslash ? /%(?:2F|5C)/i : /%2F/i);
+/** Those of a query or fragment: also '?', '&', '#' and '='. */
+const encodedInQuery = (backslash: boolean): RegExp => (backslash ? /%(?:2F|5C|3F|26|23|3D)/i : /%(?:2F|3F|26|23|3D)/i);
+
 /**
  * The texts to hide for the pieces of the path of an address without its scheme: split at '/' and, with `backslash`, once
  * more at '\\' too, so that a key that holds a '\\' stays hidden whole.
  */
 function pathSecrets(rest: string, backslash: boolean): string[] {
   const path = rest.split(/[?#]/, 1)[0]!;
-  const split = (at: RegExp) => pieceSecrets(path.split(at).slice(1));
+  const split = (at: RegExp) => pieceSecrets(path.split(at).slice(1), encodedInPath(backslash));
   return [...split(/\//), ...(backslash ? split(/[/\\]/) : [])];
 }
 
@@ -409,14 +420,27 @@ function pathSecrets(rest: string, backslash: boolean): string[] {
 function finerSecrets(rest: string, backslash: boolean): string[] {
   const mark = rest.search(/[?#]/);
   if (mark < 0) return [];
-  return pieceSecrets(rest.slice(mark + 1).split(backslash ? /[/\\?&#=]/ : /[/?&#=]/));
+  const pieces = rest.slice(mark + 1).split(backslash ? /[/\\?&#=]/ : /[/?&#=]/);
+  return pieceSecrets(pieces, encodedInQuery(backslash));
 }
 
-/** The texts to hide for pieces of an address, such as those between the '/' of a path, in their order. */
-function pieceSecrets(pieces: readonly string[]): string[] {
-  return pieces.flatMap((piece, i) => {
+/**
+ * The texts to hide for pieces of an address, such as those between the '/' of a path, in their order: those of the
+ * pieces as they are, and those of the inner pieces when each is parted at `encoded` too. The pieces are parted as they
+ * are written, so an inner piece is hidden as it stands in the address. A route has only '/' to part it: what else an
+ * encoded text in it holds is found with the finer pieces.
+ */
+function pieceSecrets(pieces: readonly string[], encoded = /%2F/i): string[] {
+  return [...judgedPieces(pieces), ...judgedPieces(pieces.flatMap((piece) => piece.split(encoded)))];
+}
+
+/** Each piece that looks like a key, or is a token where the last piece before it that is not empty names a key. */
+function judgedPieces(pieces: readonly string[]): string[] {
+  let before = '';
+  return pieces.flatMap((piece) => {
     const decoded = percentDecoded(piece);
-    const secret = looksLikeKey(decoded) || (i > 0 && isToken(decoded) && namesKey(pieces[i - 1]!));
+    const secret = looksLikeKey(decoded) || (isToken(decoded) && namesKey(before));
+    before = piece || before;
     return secret ? spellings(piece) : [];
   });
 }

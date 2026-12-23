@@ -67,7 +67,7 @@ test('a UUID just after a piece of the path that names a key is hidden, and afte
       hides(`https://gateway.invalid/${rest}`, UUID);
     }
   }
-  for (const before of ['v1', 'deployments', 'monkey', 'key/v1', 'key/']) {
+  for (const before of ['v1', 'deployments', 'monkey', 'key/v1']) {
     assert.deepEqual(addressSecrets(`https://gateway.invalid/${before}/${UUID}/v1`), [], before);
   }
   // On its own, first in the path, and behind a host that ends like a name of a key.
