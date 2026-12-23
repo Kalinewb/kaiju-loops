@@ -2,9 +2,11 @@
 // projects fail (Von Restorff), four figures at most (Miller), every wait with its cause, a handful of moves and "and N
 // more" (pages in E-ink). Props only; the three parts are exported on their own because the board sits between them.
 import { useId } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { moveTime, newestFirst, nowFigures } from '../../../../shared/now-status.ts';
 import type { NowFigures, RedMain, TeamMove } from '../../../../shared/now-status.ts';
 import type { Words as Wording } from '../../../../shared/api.ts';
+import { TASK_FLOW_TITLE } from '../../../../shared/task-flow.ts';
 import { Paged } from '../../components/Paged.tsx';
 import { StatusLine } from '../../components/StatusLine.tsx';
 import { Words } from '../../components/Words.tsx';
@@ -36,6 +38,8 @@ export function RedLine({ red }: { red: readonly RedMain[] }) {
 
 export function Figures({ figures }: { figures: NowFigures }) {
   const say = useSay();
+  // These parts are also drawn on their own, where there is no page to go to.
+  const routed = useInRouterContext();
   return (
     <div className="space-y-2">
     <ul aria-label="Figures" className="box grid gap-3 p-3 grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))]">
@@ -47,6 +51,7 @@ export function Figures({ figures }: { figures: NowFigures }) {
       ))}
     </ul>
     {figures.note && <p className="text-sm text-mut [overflow-wrap:anywhere]">{say(figures.note)}</p>}
+    {routed && <p><Link to="/how" className="inline-flex min-h-target items-center underline">{TASK_FLOW_TITLE}</Link></p>}
     </div>
   );
 }
