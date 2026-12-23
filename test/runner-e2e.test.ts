@@ -37,7 +37,7 @@ async function world(o: { body?: string; maxAttempts?: number } = {}) {
     if (String(input).endsWith('/claim') && net.afterClaim) { const text = await res.clone().text(); if (JSON.parse(text).job) net.afterClaim(); }
     return res;
   };
-  const config: RunnerConfig = { ...configFromArgs([], { VIBMNGR_SERVER: url }).config, home, tokenFile: join(home, 'token'), adapter: 'fake', name: 'Test laptop', pollMs: 20, fetch: flaky };
+  const config: RunnerConfig = { ...configFromArgs([], { VIBMNGR_SERVER: url }).config, home, tokenFile: join(home, 'token'), adapter: 'fake', adapters: registryOf([fakeAdapter]), name: 'Test laptop', pollMs: 20, fetch: flaky };
   // The sandbox has its own tests (test/runner-sandbox-wiring.test.ts), and not every machine can start one.
   config.sandbox = { available: () => false, allowUnsandboxed: true };
   await joinServer(config, createJoinCode(s.db).code);

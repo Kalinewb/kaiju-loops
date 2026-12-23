@@ -20,6 +20,8 @@ import type { ClaimedJob } from '../shared/runner-api.ts';
 import { makeRemote, pushCommit, tempDir } from './helpers/git.ts';
 import { T0, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
+import { registryOf } from '../runner/adapters/index.ts';
+import { createOpenAiCompatAdapter } from '../runner/adapters/openai-compat.ts';
 
 const KEY = 'sk-test-0123456789abcdefXYZ-not-a-real-key';
 const SLOTS = { free_engineer_slots: 1, free_test_slots: 1 };
@@ -228,6 +230,7 @@ async function runnerWorld(reply?: Reply) {
   const config: RunnerConfig = {
     ...configFromArgs([], { VIBMNGR_SERVER: `http://127.0.0.1:${(http.address() as AddressInfo).port}` }).config,
     home, tokenFile: join(home, 'token'), name: 'Test laptop', pollMs: 20,
+    adapters: registryOf([createOpenAiCompatAdapter({ models: [] })]),
     sandbox: { available: () => false, allowUnsandboxed: true }, // the sandbox has its own tests, and not every machine can start one
   };
   await joinServer(config, createJoinCode(w.s.db).code);

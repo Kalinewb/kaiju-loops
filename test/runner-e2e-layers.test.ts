@@ -13,6 +13,8 @@ import type { RunnerConfig } from '../runner/index.ts';
 import { makeRemote, remoteMain, tempDir } from './helpers/git.ts';
 import { all, one, seedProject } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
+import { registryOf } from '../runner/adapters/index.ts';
+import { fakeAdapter } from '../runner/adapters/fake.ts';
 
 const GOOD = { files: [{ path: 'built.txt', content: 'built by the fake provider\n' }], commit: 'Add built.txt' };
 const script = (s: object) => `Make built.txt.\nFAKE-SCRIPT: ${JSON.stringify(s)}`;
@@ -32,7 +34,7 @@ async function world(staticChecks: unknown[]) {
   const server = serve({ fetch: s.app.fetch, port: 0, hostname: '127.0.0.1' });
   await new Promise<void>((done) => server.once('listening', done));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const config: RunnerConfig = { ...configFromArgs([], { VIBMNGR_SERVER: url }).config, home, tokenFile: join(home, 'token'), adapter: 'fake', name: 'Test laptop', pollMs: 20 };
+  const config: RunnerConfig = { ...configFromArgs([], { VIBMNGR_SERVER: url }).config, home, tokenFile: join(home, 'token'), adapter: 'fake', adapters: registryOf([fakeAdapter]), name: 'Test laptop', pollMs: 20 };
   // The sandbox has its own tests (test/runner-sandbox-wiring.test.ts), and not every machine can start one.
   config.sandbox = { available: () => false, allowUnsandboxed: true };
   await joinServer(config, createJoinCode(s.db).code);
