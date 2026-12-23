@@ -116,7 +116,7 @@ const REASON = ['state', 'state_reason_code', 'state_reason_tech', 'state_reason
 function readLoop(db: DatabaseSync, id: string, recorded?: Row | null): Row | null {
   const cols = recorded && !('started_at' in recorded) ? [...REASON] : [...REASON, 'started_at'];
   const row = (db.prepare(`SELECT ${cols.join(', ')} FROM loops WHERE id=?`).get(id) as Row | undefined) ?? null;
-  // A first Start of Build also started the team's checking loops: the line holds them under `team`.
+  // A Start of Build that also started the team's checking loops holds them in its line under `team`.
   const team = recorded?.team as Record<string, Row> | undefined;
   return row && team ? { ...row, team: Object.fromEntries(Object.entries(team).map(([other, was]) => [other, readLoop(db, other, was)])) } : row;
 }
@@ -167,10 +167,13 @@ export function moveLoop(db: DatabaseSync, now: number, loopId: string, ask: 'ru
     : to === 'stopping' ? words('loop_stopping') : words('loop_stopped_owner');
   // Only a real move to 'running' (a Start that changed something) writes the start time; Stop leaves it as it was.
   const set = db.prepare(`UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template'${to === 'running' ? ', started_at=?' : ''} WHERE id=?`);
-  // The checking loops the team came with have never run either, so the first Start of Build starts them too. From then on
-  // each is paused and started on its own.
-  const team = to === 'running' && before.state === 'setting_up' && loopId === loop.project_id
-    ? (db.prepare("SELECT id FROM loops WHERE project_id=? AND of_team=1 AND state='setting_up' ORDER BY sort, id").all(loopId) as { id: string }[]).map((l) => l.id)
+  // The checking loops the team came with have never run either, so the first Start of Build starts them too. The same for
+  // a Start of a Build that finished on its date: they finished with it. Otherwise each is paused and started on its own.
+  const withTeam = to === 'running' && loopId === loop.project_id;
+  const theirs = !withTeam ? null : before.state === 'setting_up' ? "state='setting_up'"
+    : before.state_reason_code === 'loop_finished' ? "state='stopped' AND state_reason_code='loop_finished'" : null;
+  const team = theirs
+    ? (db.prepare(`SELECT id FROM loops WHERE project_id=? AND of_team=1 AND ${theirs} ORDER BY sort, id`).all(loopId) as { id: string }[]).map((l) => l.id)
     : [];
   const sides = () => Object.fromEntries(team.map((id) => [id, readLoop(db, id)]));
   const was = team.length ? { ...before, team: sides() } : before;
