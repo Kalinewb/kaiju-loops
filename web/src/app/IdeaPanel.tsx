@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
 import { SidePanel } from '../components/SidePanel.tsx';
+import { Said } from '../components/Words.tsx';
 import type { FeedbackChoices } from '../../../shared/feedback.ts';
 import { words } from '../../../shared/words.ts';
-import { ApiError, api } from '../lib/api.ts';
+import { ApiError, api, bothWords } from '../lib/api.ts';
 import { useResource } from '../lib/resource.ts';
 import { ALL_PROJECTS, useProjectChoices, useScope } from '../lib/scope.ts';
 import { offerUndo, undoChange } from '../lib/undo.ts';
@@ -39,19 +40,19 @@ export function IdeaPanel({ onClose }: { onClose: () => void }) {
   const loading = !choices && (!error || retrying);
   const retry = () => { select.current?.focus(); setRetrying(true); reload(); };
   const [text, setText] = useState('');
-  const [problem, setProblem] = useState(''); const [saved, setSaved] = useState(''); // the sentence after a send; empty while the form shows
+  const [problem, setProblem] = useState<ReturnType<typeof bothWords> | null>(null); const [saved, setSaved] = useState(''); // the sentence after a send; empty while the form shows
   const [busy, once] = useOnce();
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => area.current?.focus(), []); // after the panel has taken the keyboard
   const send = () => once(async () => {
-    setProblem('');
+    setProblem(null);
     try {
       const { reply, changeId } = await api.sendIdea({ text: text.trim(), project: project === ALL_PROJECTS ? undefined : project });
       setSaved(reply.note?.plain ?? IDEA_SAVED);
       // Undo takes the idea back and puts the form back with what was written, to change or send again.
       if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); setSaved(''); }, 'Idea taken back.');
     }
-    catch (x) { setProblem(x instanceof ApiError && x.status === 404 ? NOT_BUILT : (x as Error).message); }
+    catch (x) { setProblem(x instanceof ApiError && x.status === 404 ? { plain: NOT_BUILT, tech: NOT_BUILT } : bothWords(x)); }
   });
   return (
     <SidePanel title="Idea" onClose={onClose}>
@@ -62,7 +63,7 @@ export function IdeaPanel({ onClose }: { onClose: () => void }) {
         </div>
       ) : (
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void send(); }}>
-          <Field label="What should be built or fixed?" error={problem}>
+          <Field label="What should be built or fixed?" error={problem && <Said {...problem} />}>
             {(c) => <textarea {...c} ref={area} value={text} onChange={(e) => setText(e.target.value)} />}
           </Field>
           <Field label="Project">

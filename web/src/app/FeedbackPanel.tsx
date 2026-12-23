@@ -5,8 +5,9 @@ import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
 import { SelectCard } from '../components/SelectCard.tsx';
 import { SidePanel } from '../components/SidePanel.tsx';
+import { Said } from '../components/Words.tsx';
 import type { ChoiceTask, FeedbackChoices } from '../../../shared/feedback.ts';
-import { ApiError, api } from '../lib/api.ts';
+import { ApiError, api, bothWords } from '../lib/api.ts';
 import { useMode } from '../lib/mode.ts';
 import { useNarrow } from '../lib/narrow.ts';
 import { useResource } from '../lib/resource.ts';
@@ -51,7 +52,7 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   const [picked, setPicked] = useState(''); const [picking, setPicking] = useState(false);
   const [taskId, setTaskId] = useState('');
   const [note, setNote] = useState('');
-  const [problem, setProblem] = useState(''); const [reply, setReply] = useState('');
+  const [problem, setProblem] = useState<ReturnType<typeof bothWords> | null>(null); const [reply, setReply] = useState('');
   const [busy, once] = useOnce();
   // On a phone the panel covers the whole page, so while picking it shrinks to a strip and the page can be tapped. The
   // rest of the form is only out of sight: what was chosen and typed is kept here and comes back.
@@ -135,14 +136,14 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   const shownReason = busy ? '' : reason;
   const send = () => once(async () => {
     if (!verdict) return;
-    setProblem('');
+    setProblem(null);
     try {
       const subject = about === 'screen' ? { kind: about, name: picked } : about === 'task' ? { kind: about, id: taskId } : { kind: about };
       const { reply: r, changeId } = await api.sendFeedback({ verdict, about: subject, note: note.trim() || undefined });
       setReply(outcome(r, verdict));
       // Undo takes the feedback back, and the form comes back with what was chosen, to change or send again.
       if (changeId) offerUndo('Feedback sent.', async () => { await undoChange(changeId); setReply(''); }, 'Feedback taken back.');
-    } catch (x) { setProblem(x instanceof ApiError && x.status === 404 ? NOT_BUILT : (x as Error).message); }
+    } catch (x) { setProblem(x instanceof ApiError && x.status === 404 ? { plain: NOT_BUILT, tech: NOT_BUILT } : bothWords(x)); }
   });
 
   return (
@@ -185,7 +186,7 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
           {!docked && (
             <>
               <Field label="Say more (optional)">{(c) => <input {...c} type="text" value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
-              {problem && <p role="alert" className="text-bad">{problem}</p>}
+              {problem && <p role="alert" className="text-bad"><Said {...problem} /></p>}
               <Button type="submit" variant="filled" disabled={busy || !ready} aria-describedby={shownReason ? reasonId : undefined}>{busy ? 'Sending…' : 'Send'}</Button>
               {shownReason && <p id={reasonId} className="text-sm text-mut">{shownReason}</p>}
             </>

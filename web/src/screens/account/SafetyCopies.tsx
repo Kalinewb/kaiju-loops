@@ -7,7 +7,8 @@ import { timeOfDay } from '../../../../shared/time-of-day.ts';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
-import { req } from '../../lib/api.ts';
+import { Said } from '../../components/Words.tsx';
+import { bothWords, req } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
 import { useOnce } from '../../lib/ui.ts';
@@ -44,9 +45,9 @@ function Copies({ title, copies }: { title: string; copies: Copy[] }) {
 }
 
 export function SafetyCopies() {
-  const { data, error, reload } = useResource<Backups>('/api/backups');
+  const { data, error, problem, reload } = useResource<Backups>('/api/backups');
   const [made, setMade] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<ReturnType<typeof bothWords> | null>(null);
   const [busy, once] = useOnce();
   // No message says when the daily copy ran or failed, so a list kept from an earlier visit is read again.
   useEffect(() => { if (data) reload(); }, []);
@@ -54,19 +55,19 @@ export function SafetyCopies() {
   // The list reads again by itself after a change that worked (lib/api.ts).
   const make = () => once(async () => {
     setMade(false); setRefused(null);
-    try { await req('POST', '/backups'); setMade(true); } catch (x) { setRefused((x as Error).message); }
+    try { await req('POST', '/backups'); setMade(true); } catch (x) { setRefused(bothWords(x)); }
   });
 
   return (
     <section aria-labelledby="account-copies" className="space-y-3">
       <h2 id="account-copies" className="text-xl">Safety copies</h2>
       <p>VibMngr copies its data every day and keeps the last seven. The copies stay on the computer that runs VibMngr. They hold your login, so they cannot be downloaded here.</p>
-      {!data ? <LoadState error={error} onRetry={reload} /> : (
+      {!data ? <LoadState error={error} problem={problem} onRetry={reload} /> : (
         <>
           {data.last_error && <p className="rounded-ui border border-warn bg-warns px-3 py-2 text-warn">Warning: {data.last_error}</p>}
           <Copies title="Made every day" copies={data.daily} />
           <Copies title="Made when you asked" copies={data.manual} />
-          {refused && <p role="alert" className="text-bad">{refused}</p>}
+          {refused && <p role="alert" className="text-bad"><Said {...refused} /></p>}
           <Button disabled={busy} onClick={() => void make()}>Make a copy now</Button>
           <p role="status">{made && 'A safety copy was made.'}</p>
         </>

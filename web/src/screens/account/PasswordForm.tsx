@@ -4,12 +4,16 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
-import { ApiError, api } from '../../lib/api.ts';
+import { Said } from '../../components/Words.tsx';
+import { ApiError, api, bothWords } from '../../lib/api.ts';
 import { useOnce } from '../../lib/ui.ts';
 
 const SAVED = 'Password saved. You stay logged in here. Every other device has to log in again with the new password.';
 
-interface Problems { current?: string; next?: string; again?: string; other?: string }
+/** One of the form's own sentences, or both wordings of a refusal from the server. */
+type Problem = string | ReturnType<typeof bothWords>;
+interface Problems { current?: Problem; next?: Problem; again?: Problem; other?: Problem }
+const said = (p: Problem | undefined) => (typeof p === 'object' ? <Said {...p} /> : p);
 
 export function PasswordForm() {
   const [current, setCurrent] = useState('');
@@ -39,23 +43,23 @@ export function PasswordForm() {
         setSaved(true);
       } catch (x) {
         const status = x instanceof ApiError ? x.status : 0;
-        setProblems({ [status === 401 ? 'current' : status === 400 ? 'next' : 'other']: (x as Error).message });
+        setProblems({ [status === 401 ? 'current' : status === 400 ? 'next' : 'other']: bothWords(x) });
       }
     });
   }
 
   return (
     <form className="max-w-sm space-y-4" noValidate onSubmit={save}>
-      <Field label="Your password now" error={problems.current}>
+      <Field label="Your password now" error={said(problems.current)}>
         {(c) => <input {...c} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />}
       </Field>
-      <Field label="New password" hint={min === null ? undefined : `At least ${min} characters.`} error={problems.next}>
+      <Field label="New password" hint={min === null ? undefined : `At least ${min} characters.`} error={said(problems.next)}>
         {(c) => <input {...c} type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />}
       </Field>
-      <Field label="New password again" error={problems.again}>
+      <Field label="New password again" error={said(problems.again)}>
         {(c) => <input {...c} type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />}
       </Field>
-      {problems.other && <p role="alert" className="text-bad">{problems.other}</p>}
+      {problems.other && <p role="alert" className="text-bad">{said(problems.other)}</p>}
       <Button type="submit" variant="filled" disabled={busy}>Save the new password</Button>
       <p role="status">{saved && SAVED}</p>
     </form>

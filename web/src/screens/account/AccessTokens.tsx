@@ -10,7 +10,8 @@ import { Field } from '../../components/Field.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { SelectCard } from '../../components/SelectCard.tsx';
-import { TOKENS_URL, api } from '../../lib/api.ts';
+import { Said } from '../../components/Words.tsx';
+import { TOKENS_URL, api, bothWords } from '../../lib/api.ts';
 import type { AccessToken, TokenLevel } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
@@ -38,9 +39,9 @@ export function AccessTokens() {
 }
 
 function Unfolded({ onRemoved }: { onRemoved: () => void }) {
-  const { data, error, reload } = useResource<AccessToken[]>(TOKENS_URL);
+  const { data, error, problem, reload } = useResource<AccessToken[]>(TOKENS_URL);
   const [made, setMade] = useState<{ id: string; token: string } | null>(null);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<ReturnType<typeof bothWords> | null>(null);
   const [removing, once] = useOnce();
   // Nothing says when a token was used, so a list kept from an earlier look is read again.
   useEffect(() => { if (data) reload(); }, []);
@@ -52,13 +53,13 @@ function Unfolded({ onRemoved }: { onRemoved: () => void }) {
       // A token that was just removed is no use to copy.
       setMade((m) => (m?.id === id ? null : m));
       onRemoved();
-    } catch (x) { setRefused((x as Error).message); }
+    } catch (x) { setRefused(bothWords(x)); }
   });
 
   return (
     <div className="space-y-4">
       <p>A removed token stops working at once and cannot be brought back.</p>
-      {(!data || error) && <LoadState error={error} onRetry={reload} />}
+      {(!data || error) && <LoadState error={error} problem={problem} onRetry={reload} />}
       {data && (data.length === 0 ? <p className="text-mut">No access tokens yet.</p> : (
         <Paged items={data} label="Access tokens">
           {(t) => (
@@ -72,7 +73,7 @@ function Unfolded({ onRemoved }: { onRemoved: () => void }) {
           )}
         </Paged>
       ))}
-      {refused && <p role="alert" className="text-bad">{refused}</p>}
+      {refused && <p role="alert" className="text-bad"><Said {...refused} /></p>}
       {/* Only a newly made token replaces the one shown: a refused or failed attempt must not lose it. */}
       <MakeToken onMade={setMade} />
       {made && <NewToken key={made.id} token={made.token} />}
@@ -83,7 +84,7 @@ function Unfolded({ onRemoved }: { onRemoved: () => void }) {
 function MakeToken({ onMade }: { onMade: (made: { id: string; token: string }) => void }) {
   const [name, setName] = useState('');
   const [level, setLevel] = useState<TokenLevel>('read');
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<ReturnType<typeof bothWords> | null>(null);
   const [busy, once] = useOnce();
   const group = useId();
 
@@ -95,7 +96,7 @@ function MakeToken({ onMade }: { onMade: (made: { id: string; token: string }) =
         const { id, token } = await api.makeToken(name, level);
         setName(''); setLevel('read');
         onMade({ id, token });
-      } catch (x) { setRefused((x as Error).message); }
+      } catch (x) { setRefused(bothWords(x)); }
     });
   }
 
@@ -110,7 +111,7 @@ function MakeToken({ onMade }: { onMade: (made: { id: string; token: string }) =
           <SelectCard key={l.value} name={group} value={l.value} checked={level === l.value} title={l.title} onSelect={() => setLevel(l.value)}>{l.line}</SelectCard>
         ))}
       </fieldset>
-      {refused && <p role="alert" className="text-bad">{refused}</p>}
+      {refused && <p role="alert" className="text-bad"><Said {...refused} /></p>}
       <Button type="submit" variant="filled" disabled={busy}>Make a token</Button>
     </form>
   );
