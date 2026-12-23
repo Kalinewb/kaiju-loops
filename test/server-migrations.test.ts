@@ -34,6 +34,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   12: '78f45b07f848f63c066e3222c0e105f3b5e6f22771e152c5f734604e6dd4a561',
   13: '1e64fc684047623bc50a1109050b7ccf36ab4d30b1f2ce0220b0859d060dca66',
   14: '42adccc8d1d62bbf53f45cdff942c04bfad06095850d70ed3f6ed3cd53fa5edd',
+  15: 'e37974cca70f6e09696d55267d8390f82e94f77953b968e22f9e22613f5bb34e',
 };
 
 /** What the case for version 12 wrote, to compare with after the upgrade. */
@@ -156,6 +157,7 @@ const UPGRADES: Record<number, UpgradeCase> = {
         state_reason_code: 'started', state_reason_tech: 'started by the owner', state_reason_plain: 'You started it.', state_reason_plain_by: 'template',
         stuck_failures: null, stuck_hours: null, started_at: null,
         id: 'p1', name: 'Build', job: 'build', wakes: 'always', wakes_arg: null, reserve_pct: 0, sort: 0, of_team: 0,
+        asked_at: null,
       });
       // Version 5: the four pace modes can be stored, and any other word is still refused.
       for (const goal of ['five_hour', 'week', 'half', 'full', 'steady', 'fast']) {
@@ -196,6 +198,7 @@ const UPGRADES: Record<number, UpgradeCase> = {
         state_reason_code: 'stopped', state_reason_tech: 'stopped by the owner', state_reason_plain: 'You stopped it.', state_reason_plain_by: 'template',
         stuck_failures: null, stuck_hours: null, started_at: null,
         id: 'p1', name: 'Build', job: 'build', wakes: 'always', wakes_arg: null, reserve_pct: 0, sort: 0, of_team: 0,
+        asked_at: null,
       });
       // Version 6: both limits can be set to whole numbers, and can be emptied again.
       db.exec("UPDATE loops SET stuck_failures = 3, stuck_hours = 12 WHERE project_id='p1'");
@@ -435,6 +438,23 @@ const UPGRADES: Record<number, UpgradeCase> = {
         ['Daily checks', 'daily', 1, 'running', 'fast', 40, 1000, 0]);
       assert.deepEqual(db.prepare('SELECT id, loop_id, runs FROM people ORDER BY id').all().map((r) => ({ ...r })),
         [{ id: 'pe1', loop_id: 'p1', runs: 'always' }, { id: 'pe2', loop_id: loop.id, runs: 'daily' }]);
+    },
+  },
+  // Version 14: a project with a Build loop and a checking loop that looks when asked. Version 15 adds the time of the last
+  // ask: both keep their values and were never asked.
+  14: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000);
+        INSERT INTO loops (id, project_id, state, started_at) VALUES ('p1', 'p1', 'running', 1000);
+        INSERT INTO loops (id, project_id, name, job, state, wakes, sort) VALUES ('c1', 'p1', 'Checks when you ask', 'check', 'running', 'on_ask', 1);
+      `);
+    },
+    check(db) {
+      assert.deepEqual(db.prepare('SELECT id, state, wakes, started_at, asked_at FROM loops ORDER BY sort').all().map((r) => ({ ...r })),
+        [{ id: 'p1', state: 'running', wakes: 'always', started_at: 1000, asked_at: null },
+          { id: 'c1', state: 'running', wakes: 'on_ask', started_at: null, asked_at: null }]);
     },
   },
 };

@@ -76,6 +76,23 @@ export const LOOPS_WORDS_1 = {
     tech: () => 'running · checking loop; looks when its wake rule is due',
     plain: () => 'Running. It looks around when its moment comes.',
   },
+  // A loop that looks around only when asked.
+  loop_check_on_ask: {
+    tech: () => 'running · checking loop; looks when asked, no ask is open',
+    plain: () => 'Running. It looks around when you ask.',
+  },
+  loop_check_asked: {
+    tech: () => 'running · asked; due, starts when a claim can take it',
+    plain: () => 'Running. You asked it to look around. It looks as soon as there is room.',
+  },
+  loop_check_looking: {
+    tech: () => 'running · asked; a look job of this loop is open',
+    plain: () => 'Running. You asked it to look around, and it is looking now.',
+  },
+  loop_check_ask_retry: {
+    tech: () => 'running · asked; waits before trying again after a look without an answer',
+    plain: () => 'Running. You asked it to look around. The last try gave no answer, so it tries again later.',
+  },
 } satisfies Record<string, Template>;
 
 export const LOOPS_WORDS_2 = {
@@ -146,6 +163,9 @@ export const LOOPS_WORDS_3 = {
   loop_people_need_check: { tech: () => 'loop refused: a person who only looks around needs a check loop', plain: () => 'Someone who only looks around belongs in a loop that looks around and reports. Nothing was changed.' },
   loop_remove_build: { tech: () => 'loop removal refused: it is the build loop', plain: () => 'Every project keeps its Build loop. Pause it instead. Nothing was removed.' },
   loop_remove_running: { tech: () => 'loop removal refused: the loop is running or stopping', plain: () => 'Pause this loop first, and remove it once it has stopped. Nothing was removed.' },
+  loop_ask_moment: { tech: () => "loop ask refused: it is not a check loop with wakes 'on_ask'", plain: () => 'This loop cannot be asked to look around. Only a loop that looks around when you ask can be. Nothing was changed.' },
+  loop_ask_paused: { tech: () => 'loop ask refused: the loop is not running', plain: () => 'Start this loop first, then ask it to look around. Nothing was changed.' },
+  loop_ask_nobody: { tech: () => 'loop ask refused: no working person in the loop may look around', plain: () => 'Nobody in this loop can look around. Add someone who can, then ask again. Nothing was changed.' },
 } satisfies Record<string, Template>;
 
 export const LOOPS_WORDS_4 = {
@@ -153,8 +173,8 @@ export const LOOPS_WORDS_4 = {
   loop_share_hidden: { tech: () => 'loop settings refused: week_share sent while goal is not steady', plain: () => 'A share of the week only applies when the loop goes steady. Nothing was changed.' },
 } satisfies Record<string, Template>;
 
-export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_stopping_away', 'loop_sample_still', 'loop_waits_release', 'loop_check_nobody', 'loop_check_open', 'loop_check_limit', 'loop_check_pace', 'loop_check_full', 'loop_check_waiting'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
+export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_stopping_away', 'loop_sample_still', 'loop_waits_release', 'loop_check_nobody', 'loop_check_open', 'loop_check_limit', 'loop_check_pace', 'loop_check_full', 'loop_check_waiting', 'loop_check_on_ask', 'loop_check_asked', 'loop_check_looking', 'loop_check_ask_retry'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
 /** The three reasons the loops routes refuse a start or an Undo. */
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
 /** The reasons the routes for a project's loops refuse (a refused limit or team carries the schema's own code, not one of these). */
-export const PROJECT_LOOP_REFUSAL_CODES = ['loop_gone', 'loop_unknown_field', 'loop_body_too_big', 'loop_no_name', 'loop_name_long', 'loop_bad_job', 'loop_second_build', 'loop_build_job_fixed', 'loop_job_running', 'loop_bad_wakes', 'loop_check_needs_moment', 'loop_only_always', 'loop_bad_wakes_arg', 'loop_wakes_arg_unused', 'loop_bad_reserve', 'loop_build_reserve', 'loop_remove_build', 'loop_remove_running', 'loop_people_need_check'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
+export const PROJECT_LOOP_REFUSAL_CODES = ['loop_gone', 'loop_unknown_field', 'loop_body_too_big', 'loop_no_name', 'loop_name_long', 'loop_bad_job', 'loop_second_build', 'loop_build_job_fixed', 'loop_job_running', 'loop_bad_wakes', 'loop_check_needs_moment', 'loop_only_always', 'loop_bad_wakes_arg', 'loop_wakes_arg_unused', 'loop_bad_reserve', 'loop_build_reserve', 'loop_remove_build', 'loop_remove_running', 'loop_people_need_check', 'loop_ask_moment', 'loop_ask_paused', 'loop_ask_nobody'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];

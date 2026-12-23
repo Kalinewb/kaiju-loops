@@ -1,7 +1,9 @@
 // A project's loops (docs/PRODUCT.md, "Projects and loops"): list them in order with the Build loop first, add, change,
 // start, stop and remove one. A project has one Build loop, the row whose id is the project's id. A 'maintain' loop is
 // awake all the time it runs; a 'check' loop wakes at a moment. A loop's project is always read from its stored row.
-// Start and stop are those of server/routes/loops.ts. Every change writes one undo line and tells the open screens.
+// Start and stop are those of server/routes/loops.ts. A check loop whose moment is 'on_ask' is asked here: the time is
+// stored, and the engine hands out the looks (server/engine/look-job.ts). Every change writes one undo line and tells the
+// open screens.
 //
 // The team of a loop is given as jobs with a count. Nobody is deleted by a change: a job the list does not name rests.
 // Somebody who only looks around works in a loop that checks, so no other loop takes such a person. A team's checking loop
@@ -25,7 +27,7 @@ import { transaction } from '../db.ts';
 import { heldReviews, localTime, lookBlock } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { providerHolds } from '../engine/hold.ts';
-import { dueLookers, openLookJobs } from '../engine/look-job.ts';
+import { askedLookers, dueLookers, openLookJobs } from '../engine/look-job.ts';
 import { addLoopPerson, insertLoop, looksAround } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
@@ -123,7 +125,7 @@ function checked(body: Record<string, unknown>, current: Omit<Values, 'job'> & {
 
 // ---------- the rows ----------
 
-type StoredLoop = Values & { id: string; project_id: string; state: LoopState };
+type StoredLoop = Values & { id: string; project_id: string; state: LoopState; asked_at: number | null };
 
 function find(db: DatabaseSync, id: string): StoredLoop {
   const row = db.prepare('SELECT * FROM loops WHERE id=?').get(id) as StoredLoop | undefined;
@@ -224,7 +226,8 @@ function writeSnapshot(db: DatabaseSync, id: string, row: Row | null): void {
     return;
   }
   const now = rowOf(db, id);
-  if (now && now.job !== loop.job && busy(now.state)) throw refusal(409, 'loop_job_running');
+  // The line of an ask holds no job, so it changes none.
+  if (now && 'job' in loop && now.job !== loop.job && busy(now.state)) throw refusal(409, 'loop_job_running');
   const cols = Object.keys(loop);
   const values = cols.map((c) => loop[c] as SQLInputValue);
   try {
@@ -260,25 +263,42 @@ const SELECT = `SELECT l.*, p.setup_state, p.machine_id, m.name AS machine, m.en
   l.state_reason_code AS code, l.state_reason_tech AS tech, l.state_reason_plain AS plain
   FROM loops l JOIN projects p ON p.id=l.project_id LEFT JOIN machines m ON m.id=p.machine_id`;
 
+/** Is there a working person in the loop who may look around? */
+const hasLooker = (db: DatabaseSync, projectId: string, loopId: string): boolean =>
+  (db.prepare('SELECT may, template FROM people WHERE project_id=? AND loop_id=? AND working=1')
+    .all(projectId, loopId) as { may: string; template: string }[]).some(looksAround);
+
+const looksOnAsk = (loop: Pick<StoredLoop, 'job' | 'wakes'>): boolean => loop.job === 'check' && loop.wakes === 'on_ask';
+
+/** The people who still have to look for the loop's last ask; none for a loop with another moment. */
+const askOpen = (db: DatabaseSync, loop: StoredLoop) =>
+  looksOnAsk(loop) ? askedLookers(db, loop.project_id, loop.id, loop.asked_at) : [];
+
 /**
  * What a running checking loop says about itself: why nobody has looked yet, asked as takeLook asks it
- * (server/engine/claim.ts). A wait is named only when none of the due people could start. Reads only.
+ * (server/engine/claim.ts). A wait is named only when none of the due people could start. A loop that looks when asked
+ * says first whether an ask is open. Reads only.
  */
 function checkReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow) {
   const { db } = ctx;
-  const members = db.prepare('SELECT may, template FROM people WHERE project_id=? AND loop_id=? AND working=1')
-    .all(r.project_id, r.id) as { may: string; template: string }[];
-  if (!members.some(looksAround)) return words('loop_check_nobody');
+  if (!hasLooker(db, r.project_id, r.id)) return words('loop_check_nobody');
+  const onAsk = looksOnAsk(r);
+  const asked = askOpen(db, r);
+  if (onAsk && !asked.length) return words('loop_check_on_ask');
+  if (asked.some((p) => p.looking)) return words('loop_check_looking');
   const now = ctx.now();
   const due = dueLookers(db, r.project_id, now).filter((p) => p.check.loop === r.id);
-  if (!due.length || r.machine_id === null) return words('loop_check_waiting');
+  const free = words(onAsk ? 'loop_check_asked' : 'loop_check_waiting');
+  // Asked and not due: the last look brought no answer, and the wait after it has not passed.
+  if (!due.length) return onAsk ? words('loop_check_ask_retry') : free;
+  if (r.machine_id === null) return free;
   if (openLookJobs(db, r.project_id) > 0) return words('loop_check_open');
 
   const machine = { id: r.machine_id, engineer_slots: r.engineer_slots! };
   const holds = providerHolds(db, machine.id, now);
   const held = heldReviews(ctx, machine.id, holds);
   const blocks = due.map((p) => lookBlock(ctx, r.project_id, r.id, p, machine, holds, held));
-  if (blocks.some((b) => !b.hold && !b.full)) return words('loop_check_waiting');
+  if (blocks.some((b) => !b.hold && !b.full)) return free;
 
   const waits = blocks.flatMap((b) => (b.hold ? [b.hold] : [])).sort((a, b) => a.until - b.until);
   const limit = waits.find((h) => h.phase.cause?.code === 'waiting_limit');
@@ -297,6 +317,7 @@ function entry(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow): ProjectLoopE
     id: r.id, project_id: r.project_id, name: r.name, job: r.job, wakes: r.wakes, wakes_arg: r.wakes_arg, state: r.state,
     limits: { goal: r.goal, week_share: r.week_share, engineers_max: r.engineers_max, reserve_pct: r.reserve_pct },
     people: peopleOf(ctx.db, r.project_id, r.id).map((p) => ({ id: p.id, name: p.name, template: p.template, count: p.count, working: p.working === 1 })),
+    asked: askOpen(ctx.db, r).length > 0,
     reason: atWork && r.job === 'check' ? checkReason(ctx, r) : reason,
   };
 }
@@ -376,6 +397,27 @@ export function projectLoopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' 
   }
   app.post('/api/project-loops/:id/start', (c) => move(c, 'running'));
   app.post('/api/project-loops/:id/stop', (c) => move(c, 'stopped'));
+
+  app.post('/api/project-loops/:id/ask', (c) => {
+    const id = c.req.param('id');
+    const changeId = transaction(db, () => {
+      const loop = find(db, id);
+      if (!looksOnAsk(loop)) throw refusal(409, 'loop_ask_moment');
+      if (loop.state !== 'running') throw refusal(409, 'loop_ask_paused');
+      if (!hasLooker(db, loop.project_id, id)) throw refusal(409, 'loop_ask_nobody');
+      // Somebody still has to look for the last ask, so asking again adds nothing.
+      if (askOpen(db, loop).length) return null;
+      const now = ctx.now();
+      db.prepare('UPDATE loops SET asked_at=? WHERE id=?').run(now, id);
+      return record(db, {
+        ...by(c), table: UNDO_TABLE, rowId: id,
+        before: { loop: { asked_at: loop.asked_at }, team: {} } satisfies Snapshot,
+        after: { loop: { asked_at: now }, team: {} } satisfies Snapshot,
+      });
+    });
+    told(c, changeId);
+    return c.json(view(id));
+  });
 
   app.delete('/api/project-loops/:id', (c) => {
     const id = c.req.param('id');

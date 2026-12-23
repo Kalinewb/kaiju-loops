@@ -45,6 +45,11 @@ export interface ProjectLoopEntry {
   state: LoopState;
   limits: LoopLimits;
   people: LoopPerson[];
+  /**
+   * True while somebody in a loop that looks around only when asked still has to look for the last ask. Every answer of the
+   * server has it.
+   */
+  asked?: boolean;
   reason: Words & { code: string };
 }
 /** A project's loops, the Build loop first. */

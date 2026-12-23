@@ -13,6 +13,7 @@ import * as loopIdIndexes from './011-loop-id-indexes.ts';
 import * as planItems from './012-plan-items.ts';
 import * as loopSameProject from './013-loop-same-project.ts';
 import * as schedulesToLoops from './014-schedules-to-loops.ts';
+import * as loopAsked from './015-loop-asked.ts';
 
 export interface Migration { version: number; name: string; up: (db: DatabaseSync) => void }
 
@@ -36,6 +37,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 12, name: 'plan-items', up: planItems.up },
   { version: 13, name: 'loop-same-project', up: loopSameProject.up },
   { version: 14, name: 'schedules-to-loops', up: schedulesToLoops.up },
+  { version: 15, name: 'loop-asked', up: loopAsked.up },
 ];
 
 export const LATEST_VERSION: number = MIGRATIONS.length;

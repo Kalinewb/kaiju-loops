@@ -16,11 +16,14 @@
 // waits for something merged since the last look. When nobody may change code nothing is merged, so a rule that runs on
 // changes or merges runs daily.
 //
-// Nothing here is stored beyond the jobs that already exist, so what to do next is read from them. The wait of a rule is
-// counted from the person's newest look job, whatever became of it. What they "last looked" at is their newest job that
-// brought an answer: a limit, a failure of the machine, a failed job and a lost lease looked at nothing, so what was merged
-// before them is still to be looked at. A person who looks on changes or after some merges is therefore asked again after
-// such a run, without waiting for another merge: after 30 minutes, or after a day when run after run failed.
+// A rule that looks only when asked waits for the owner (`loops.asked_at`): each person looks until one look of theirs that
+// started since the ask brought an answer, whether or not anything was merged.
+//
+// Apart from that time nothing here is stored beyond the jobs that already exist, so what to do next is read from them. The
+// wait of a rule is counted from the person's newest look job, whatever became of it. What they "last looked" at is their
+// newest job that brought an answer: a limit, a failure of the machine, a failed job and a lost lease looked at nothing, so
+// what was merged before them is still to be looked at. A person who looks on changes or after some merges is therefore asked
+// again after such a run, without waiting for another merge: after 30 minutes, or after a day when run after run failed.
 import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { Runs } from '../../shared/presets.ts';
@@ -37,7 +40,7 @@ import { FINDINGS_SCHEMA, applyFindings, buildFindingsPrompt, findingsGoTo } fro
 import { readSampleMarker } from './sample-projects.ts';
 import { scheduleFacts } from './schedule-facts.ts';
 import { storedList } from './stored-list.ts';
-import { OWN_WAY } from './team.ts';
+import { OWN_WAY, looksAround } from './team.ts';
 
 /** The most one look-around may take and cost. */
 export const LOOK_MAX_SECONDS = 10 * 60;
@@ -76,12 +79,14 @@ export interface Looker { id: string; role: RoleInfo; check: { loop: string; ove
 
 interface PersonRow {
   id: string; may: string; model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null;
-  loop: string; wakes: Runs; wakes_arg: number | null; started_at: number | null; of_team: number; building: number;
+  loop: string; wakes: Runs; wakes_arg: number | null; asked_at: number | null; started_at: number | null; of_team: number; building: number;
 }
 
 /** What a person is judged by: their loop's rule, and what a team's own loop adds to it. */
 interface Rule {
   id: string; runs: Runs; runs_arg: number | null;
+  /** When the loop was last asked to look around; null when never. Only a rule that looks when asked reads it. */
+  askedAt: number | null;
   /** False when the rule has to do without merges, because nobody may change code. */
   codes: boolean;
   /** Does a daily look wait for something merged since the last one? */
@@ -140,6 +145,40 @@ function failedRunAfterRun(db: DatabaseSync, projectId: string, personId: string
   return rows.length === ENV_FAILED_CAP && rows.every((r) => !r.answered);
 }
 
+/** How long after a run that brought no answer the person is asked again. */
+const retryWait = (db: DatabaseSync, projectId: string, personId: string): number =>
+  failedRunAfterRun(db, projectId, personId) ? CAPPED_RETRY_MS : RETRY_MS;
+
+/** Is the ask of `askedAt` still open for this person: has no look of theirs that started since brought an answer? */
+function stillToLook(db: DatabaseSync, projectId: string, personId: string, askedAt: number): boolean {
+  const looked = lastLook(db, projectId, personId, ANSWERED);
+  return !looked || looked.created_at < askedAt;
+}
+
+/**
+ * The people of a loop who still have to look for its ask of `askedAt`: working people who may look around. `looking` is
+ * true for one whose look is open now. None when the loop was never asked. Reads only.
+ */
+export function askedLookers(db: DatabaseSync, projectId: string, loopId: string, askedAt: number | null): { id: string; looking: boolean }[] {
+  if (askedAt === null) return [];
+  const people = db.prepare('SELECT id, may, template FROM people WHERE project_id=? AND loop_id=? AND working=1')
+    .all(projectId, loopId) as { id: string; may: string; template: string }[];
+  return people.filter((p) => looksAround(p) && stillToLook(db, projectId, p.id, askedAt))
+    .map((p) => ({ id: p.id, looking: lastLook(db, projectId, p.id)?.open === 1 }));
+}
+
+/**
+ * A rule that looks when asked: due when the loop was asked, by `now`, and the person has not looked for that ask. A look
+ * for it that ended without an answer is tried again after the usual wait.
+ */
+function dueForAsk(db: DatabaseSync, projectId: string, p: Rule, now: number): boolean {
+  if (p.askedAt === null || p.askedAt > now || !stillToLook(db, projectId, p.id, p.askedAt)) return false;
+  const last = lastLook(db, projectId, p.id);
+  if (!last) return true;
+  if (last.open) return false;
+  return last.created_at < p.askedAt || now - last.created_at >= retryWait(db, projectId, p.id);
+}
+
 /**
  * The newest run ended without an answer, so nobody looked at what it was made for. Is the schedule still due, counted from
  * the last answer (from the beginning when there is none), and has the wait after the newest run passed?
@@ -147,7 +186,7 @@ function failedRunAfterRun(db: DatabaseSync, projectId: string, personId: string
 function askAfterNoAnswer(db: DatabaseSync, projectId: string, p: Rule, now: number): boolean {
   const last = lastLook(db, projectId, p.id);
   if (!last || last.open || last.answered) return false;
-  if (now - last.created_at < (failedRunAfterRun(db, projectId, p.id) ? CAPPED_RETRY_MS : RETRY_MS)) return false;
+  if (now - last.created_at < retryWait(db, projectId, p.id)) return false;
   const looked = lastLook(db, projectId, p.id, ANSWERED);
   return scheduleDue(p, factsAt(db, projectId, now, looked?.created_at ?? null));
 }
@@ -157,12 +196,13 @@ const mergedSince = (db: DatabaseSync, projectId: string, after: number, now: nu
   db.prepare('SELECT 1 FROM tasks WHERE project_id=? AND merged_at > ? AND merged_at <= ? LIMIT 1').get(projectId, after, now) !== undefined;
 
 /**
- * Is it this person's time? Without `codes`, a person who runs on a change or after some merges runs daily. A daily run with
- * `waitsForMerge` waits for something merged since the person last looked. After an answer that made nothing, they are left
+ * Is it this person's time? A rule that looks when asked is judged by the ask alone (dueForAsk). Without `codes`, a person
+ * who runs on a change or after some merges runs daily. A daily run with `waitsForMerge` waits for something merged since the person last looked. After an answer that made nothing, they are left
  * alone until something is merged or a day has passed. A person who runs on a change or after some merges, and is not due
  * since their newest run, is judged once more from their last answer if that run brought none (askAfterNoAnswer).
  */
 function isDue(db: DatabaseSync, projectId: string, p: Rule, now: number): boolean {
+  if (p.runs === 'on_ask') return dueForAsk(db, projectId, p, now);
   const last = lastLook(db, projectId, p.id);
   if (p.unfillable && last && now - last.created_at < UNFILLABLE_GAP_MS) return false;
   const onMerges = p.runs === 'every_change' || p.runs === 'every_n_merges';
@@ -201,7 +241,7 @@ function overdue(db: DatabaseSync, projectId: string, p: Rule, startedAt: number
  */
 export function dueLookers(db: DatabaseSync, projectId: string, now: number): Looker[] {
   if (readSampleMarker(db)?.projects.includes(projectId)) return [];
-  const people = db.prepare(`SELECT p.id, p.may, p.model_id, p.model_tier, p.effort, v.kind, v.models, l.id AS loop, l.wakes, l.wakes_arg, l.started_at, l.of_team,
+  const people = db.prepare(`SELECT p.id, p.may, p.model_id, p.model_tier, p.effort, v.kind, v.models, l.id AS loop, l.wakes, l.wakes_arg, l.asked_at, l.started_at, l.of_team,
       EXISTS (SELECT 1 FROM loops b WHERE b.id = p.project_id AND b.state='running') AS building
     FROM people p JOIN loops l ON l.id = p.loop_id AND l.job='check' AND l.state='running' LEFT JOIN providers v ON v.id = p.provider_id
     WHERE p.project_id=? AND p.working=1 AND p.may IN ('read','tasks') AND p.template NOT IN (${OWN_WAY.map(() => '?').join(',')})
@@ -213,7 +253,7 @@ export function dueLookers(db: DatabaseSync, projectId: string, now: number): Lo
     const codes = p.of_team !== 1 || someoneCodes;
     const to = findingsGoTo(p);
     const rule: Rule = {
-      id: p.id, runs: p.wakes, runs_arg: p.wakes_arg, codes, waitsForMerge: p.of_team === 1 && p.building === 1 && codes,
+      id: p.id, runs: p.wakes, runs_arg: p.wakes_arg, askedAt: p.asked_at, codes, waitsForMerge: p.of_team === 1 && p.building === 1 && codes,
       unfillable: p.wakes === 'queue_low' && to === 'ideas', filesForQueue: p.wakes === 'queue_low' && to === 'tasks',
     };
     if (!isDue(db, projectId, rule, now)) return [];
