@@ -14,8 +14,9 @@ import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { currentMockJob, projectMock } from '../engine/mock-job.ts';
 import { addPlanItems } from '../engine/plan-items.ts';
-import { finishedList, projectPromises, PROMISES_JOBS } from '../engine/promises-job.ts';
+import { comparedText, finishedList, projectPromises, PROMISES_JOBS } from '../engine/promises-job.ts';
 import { hasExactly } from '../engine/roles/start.ts';
+import { setupState, stillSettingUp } from '../engine/setup-state.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
@@ -32,7 +33,7 @@ export const PROJECT_CONFIRM_REFUSAL_CODES = [
 interface Planned { kind: PlanItemKind; text: string; asked_by: AskedBy }
 
 /** The same kind and text is the same item; spaces and capitals make no difference, as within the list of promises. */
-const keyOf = ({ kind, text }: { kind: string; text: string }) => `${kind}\n${text.replace(/\s+/g, ' ').trim().toLowerCase()}`;
+const keyOf = ({ kind, text }: { kind: string; text: string }) => `${kind}\n${comparedText(text.trim())}`;
 
 /**
  * The added parts the owner has kept. A mock made again draws the parts kept before without listing them as added
@@ -79,17 +80,6 @@ function remember(db: DatabaseSync, jobId: string, added: { kind: PlanItemKind; 
   db.prepare("UPDATE jobs SET payload=json_set(payload,'$.confirmed',json(?)) WHERE id=?").run(JSON.stringify(all), jobId);
 }
 
-function setupState(db: DatabaseSync, id: string): string {
-  const p = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(id) as { setup_state: string } | undefined;
-  if (!p) throw refusal(404, 'refusal_project_gone');
-  return p.setup_state;
-}
-
-/** The plan is confirmed only while the project is being set up. */
-function stillSettingUp(db: DatabaseSync, id: string): void {
-  if (setupState(db, id) !== 'setting_up') throw refusal(409, 'confirm_project_ready');
-}
-
 function confirmState(db: DatabaseSync, id: string): ConfirmState {
   const settingUp = setupState(db, id) === 'setting_up';
   const usage = words('confirm_usage_unknown');
@@ -108,10 +98,10 @@ export function projectConfirmRoutes(app: Hono<Env>, ctx: EngineContext): void {
 
   app.post('/api/projects/:id/confirm', async (c) => {
     const id = c.req.param('id');
-    stillSettingUp(db, id);
+    stillSettingUp(db, id, 'confirm_project_ready');
     const body = await jsonObject(c);
     const done = inTransaction(ctx, (ob) => {
-      stillSettingUp(db, id); // it may have been finished or removed while the body was on its way
+      stillSettingUp(db, id, 'confirm_project_ready'); // it may have been finished or removed while the body was on its way
       if (!hasExactly(body, [])) throw refusal(400, 'confirm_bad_request');
       const { state, outdated } = projectPromises(db, id);
       if (state !== 'done') throw refusal(409, 'confirm_no_promises');

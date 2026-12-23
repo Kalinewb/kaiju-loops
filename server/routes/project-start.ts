@@ -15,6 +15,7 @@ import type { Row } from '../changes.ts';
 import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { MAX_ANSWER, MAX_IDEA, hasExactly, isObj } from '../engine/roles/start.ts';
+import { setupState, stillSettingUp } from '../engine/setup-state.ts';
 import { makeStartJob, START_JOBS, startTalk } from '../engine/start-job.ts';
 import { readGoal, writeGoal } from './plan.ts';
 import { DRAFT_NAME } from './projects.ts';
@@ -95,17 +96,6 @@ function nextRound(sent: Exclude<Sent, { stop: true }>, talk: StartTalk): StartT
   return { idea: talk.idea, answered: [...talk.answered, ...answered] };
 }
 
-function setupState(db: DatabaseSync, id: string): string {
-  const p = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(id) as { setup_state: string } | undefined;
-  if (!p) throw refusal(404, 'refusal_project_gone');
-  return p.setup_state;
-}
-
-/** Only a project that is still being set up can be talked about. */
-function stillSettingUp(db: DatabaseSync, id: string): void {
-  if (setupState(db, id) !== 'setting_up') throw refusal(409, 'start_talk_project_ready');
-}
-
 /** Takes back the newest round while no computer has taken it. It never ran, so its job just goes. Call in a transaction. */
 function takeBack(db: DatabaseSync, projectId: string): void {
   const gone = db.prepare(`DELETE FROM jobs WHERE state='queued'
@@ -137,7 +127,7 @@ registerUndoable('start_use', { topic: 'loops', read: readUse, write: writeUse }
 
 /** Fills the project in from the talk's summary. Call in a transaction. Makes no task, idea or job. */
 function useSummary(db: DatabaseSync, projectId: string, by: { actor: string; via: string }, now: number) {
-  stillSettingUp(db, projectId);
+  stillSettingUp(db, projectId, 'start_talk_project_ready');
   const { state, summary } = startTalk(db, projectId);
   if (state !== 'summary' || !summary) throw refusal(409, 'start_talk_no_summary');
   const old = db.prepare('SELECT name, stage FROM projects WHERE id=?').get(projectId) as { name: string; stage: string };
@@ -173,10 +163,10 @@ export function projectStartRoutes(app: Hono<Env>, ctx: EngineContext): void {
 
   app.post('/api/projects/:id/start-talk', async (c) => {
     const id = c.req.param('id');
-    stillSettingUp(db, id);
+    stillSettingUp(db, id, 'start_talk_project_ready');
     const body = await jsonObject(c);
     const view = inTransaction(ctx, (ob) => {
-      stillSettingUp(db, id); // it may have been finished or removed while the body was on its way
+      stillSettingUp(db, id, 'start_talk_project_ready'); // it may have been finished or removed while the body was on its way
       const sent = read(body);
       if ('stop' in sent) {
         takeBack(db, id);

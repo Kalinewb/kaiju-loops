@@ -19,7 +19,7 @@ import { hasExactly, isObj } from '../engine/roles/start.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
-import { refuseUndoAfterSetup } from '../engine/setup-undo.ts';
+import { refuseUndoAfterSetup, setupState, stillSettingUp } from '../engine/setup-state.ts';
 
 /** The reasons asking for screens, or choosing one, is refused. A project that is not there is `refusal_project_gone`. */
 export const PROJECT_LOOKS_REFUSAL_CODES = [
@@ -57,17 +57,6 @@ function opinionOn(looks: Looks, said: Said): LooksOpinion {
   return { liked: named(said.liked), disliked: named(said.disliked), note: said.note };
 }
 
-function setupState(db: DatabaseSync, id: string): string {
-  const p = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(id) as { setup_state: string } | undefined;
-  if (!p) throw refusal(404, 'refusal_project_gone');
-  return p.setup_state;
-}
-
-/** Screens are drawn and chosen only while the project is being set up. */
-function stillSettingUp(db: DatabaseSync, id: string): void {
-  if (setupState(db, id) !== 'setting_up') throw refusal(409, 'looks_project_ready');
-}
-
 // The row is a looks job; its Undo puts back the choice kept in it, and is refused when the job is gone.
 registerUndoable('start_look', {
   topic: 'loops',
@@ -100,10 +89,10 @@ export function projectLooksRoutes(app: Hono<Env>, ctx: EngineContext): void {
 
   app.post('/api/projects/:id/looks', async (c) => {
     const id = c.req.param('id');
-    stillSettingUp(db, id);
+    stillSettingUp(db, id, 'looks_project_ready');
     const body = await jsonObject(c);
     const view = inTransaction(ctx, (ob) => {
-      stillSettingUp(db, id); // it may have been finished or removed while the body was on its way
+      stillSettingUp(db, id, 'looks_project_ready'); // it may have been finished or removed while the body was on its way
       const said = readSaid(body);
       const made = makeLooksJob(ctx, ob, id, said && opinionOn(projectLooks(db, id), said));
       if (!made.ok) throw refusal(409, NOT_MADE[made.why]);
@@ -114,10 +103,10 @@ export function projectLooksRoutes(app: Hono<Env>, ctx: EngineContext): void {
 
   app.post('/api/projects/:id/looks/choose', async (c) => {
     const id = c.req.param('id');
-    stillSettingUp(db, id);
+    stillSettingUp(db, id, 'looks_project_ready');
     const body = await jsonObject(c);
     const done = inTransaction(ctx, (ob) => {
-      stillSettingUp(db, id);
+      stillSettingUp(db, id, 'looks_project_ready');
       const { look } = body;
       if (!hasExactly(body, ['look']) || !(look === null || isPlace(look))) throw badRequest();
       const chosen = choose(db, id, look, { actor: c.get('actor'), via: c.get('via') });

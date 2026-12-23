@@ -45,8 +45,11 @@ type Stored = PromisesPayload & {
 
 const stored = (job: JobRow): Stored => JSON.parse(job.payload) as Stored;
 
+/** A text in the form in which it is compared: how many spaces stand between words, and capitals, make no difference. */
+export const comparedText = (text: string) => text.replace(/\s+/g, ' ').toLowerCase();
+
 /** Two lines say the same when only spaces or capitals differ, as when a list is checked (shared/promises.ts). */
-export const sameText = (a: string, b: string) => a.replace(/\s+/g, ' ').toLowerCase() === b.replace(/\s+/g, ' ').toLowerCase();
+export const sameText = (a: string, b: string) => comparedText(a) === comparedText(b);
 
 const newestJob = (db: DatabaseSync, projectId: string): JobRow | undefined =>
   db.prepare(`SELECT * FROM jobs WHERE project_id=? AND ${PROMISES_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(projectId) as JobRow | undefined;

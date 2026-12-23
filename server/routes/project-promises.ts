@@ -14,7 +14,7 @@ import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext, Outbox } from '../engine/context.ts';
 import { MAX_LINES, MAX_LINE_TEXT, finishedList, linesOf, makePromisesJob, nextPlace, projectPromises, sameText, writeLine } from '../engine/promises-job.ts';
 import type { PromisesJobMade, StoredLine } from '../engine/promises-job.ts';
-import { refuseUndoAfterSetup } from '../engine/setup-undo.ts';
+import { refuseUndoAfterSetup, setupState, stillSettingUp } from '../engine/setup-state.ts';
 import { hasExactly } from '../engine/roles/start.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
@@ -35,17 +35,6 @@ const NOT_MADE: Record<Extract<PromisesJobMade, { ok: false }>['why'], (typeof P
 };
 
 const badRequest = () => refusal(400, 'promises_bad_request');
-
-function setupState(db: DatabaseSync, id: string): string {
-  const p = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(id) as { setup_state: string } | undefined;
-  if (!p) throw refusal(404, 'refusal_project_gone');
-  return p.setup_state;
-}
-
-/** The list is written and changed only while the project is being set up. */
-function stillSettingUp(db: DatabaseSync, id: string): void {
-  if (setupState(db, id) !== 'setting_up') throw refusal(409, 'promises_project_ready');
-}
 
 /** A sentence the owner typed, without the spaces around it. It is kept and sent as data, never read as markup. */
 function typed(text: string): string {
@@ -125,10 +114,10 @@ export function projectPromisesRoutes(app: Hono<Env>, ctx: EngineContext): void 
 
   app.post('/api/projects/:id/promises', async (c) => {
     const id = c.req.param('id');
-    stillSettingUp(db, id);
+    stillSettingUp(db, id, 'promises_project_ready');
     const body = await jsonObject(c);
     const view = inTransaction(ctx, (ob) => {
-      stillSettingUp(db, id); // it may have been finished or removed while the body was on its way
+      stillSettingUp(db, id, 'promises_project_ready'); // it may have been finished or removed while the body was on its way
       if (!hasExactly(body, [])) throw badRequest();
       const made = makePromisesJob(ctx, ob, id);
       if (!made.ok) throw refusal(409, NOT_MADE[made.why]);
@@ -146,10 +135,10 @@ export function projectPromisesRoutes(app: Hono<Env>, ctx: EngineContext): void 
 
   app.post('/api/projects/:id/promises/lines', async (c) => {
     const id = c.req.param('id');
-    stillSettingUp(db, id);
+    stillSettingUp(db, id, 'promises_project_ready');
     const body = await jsonObject(c);
     const done = inTransaction(ctx, change(() => {
-      stillSettingUp(db, id);
+      stillSettingUp(db, id, 'promises_project_ready');
       const { text } = body;
       const kind = body.kind as PromiseLine['kind'];
       if (!hasExactly(body, ['kind', 'text']) || (kind !== 'promise' && kind !== 'not_included') || typeof text !== 'string') throw badRequest();
@@ -167,10 +156,10 @@ export function projectPromisesRoutes(app: Hono<Env>, ctx: EngineContext): void 
 
   app.patch('/api/projects/:id/promises/lines/:line', async (c) => {
     const id = c.req.param('id');
-    stillSettingUp(db, id);
+    stillSettingUp(db, id, 'promises_project_ready');
     const body = await jsonObject(c);
     const done = inTransaction(ctx, change(() => {
-      stillSettingUp(db, id);
+      stillSettingUp(db, id, 'promises_project_ready');
       const { text } = body;
       if (!hasExactly(body, ['text']) || typeof text !== 'string') throw badRequest();
       const sentence = typed(text);
@@ -188,7 +177,7 @@ export function projectPromisesRoutes(app: Hono<Env>, ctx: EngineContext): void 
   app.delete('/api/projects/:id/promises/lines/:line', (c) => {
     const id = c.req.param('id');
     const done = inTransaction(ctx, change(() => {
-      stillSettingUp(db, id);
+      stillSettingUp(db, id, 'promises_project_ready');
       const { jobId, line } = lineOf(db, id, c.req.param('line'));
       const changeId = put(db, { actor: c.get('actor'), via: c.get('via') }, jobId, line.id, line, null);
       return { changeId, note: words('promises_line_removed') };

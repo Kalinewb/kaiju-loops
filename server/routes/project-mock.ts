@@ -11,7 +11,7 @@ import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { currentMockJob, makeMockJob, projectMock, readPartChoice, writePartChoice } from '../engine/mock-job.ts';
 import type { MockJobMade } from '../engine/mock-job.ts';
-import { refuseUndoAfterSetup } from '../engine/setup-undo.ts';
+import { refuseUndoAfterSetup, setupState, stillSettingUp } from '../engine/setup-state.ts';
 import { hasExactly } from '../engine/roles/start.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
@@ -28,17 +28,6 @@ const NOT_MADE: Record<Extract<MockJobMade, { ok: false }>['why'], (typeof PROJE
 };
 
 const badRequest = () => refusal(400, 'mock_bad_request');
-
-function setupState(db: DatabaseSync, id: string): string {
-  const p = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(id) as { setup_state: string } | undefined;
-  if (!p) throw refusal(404, 'refusal_project_gone');
-  return p.setup_state;
-}
-
-/** A mock is made and chosen on only while the project is being set up. */
-function stillSettingUp(db: DatabaseSync, id: string): void {
-  if (setupState(db, id) !== 'setting_up') throw refusal(409, 'mock_project_ready');
-}
 
 /** An undo line's row is one part of one mock job: `<job id>:<part>`. Neither holds a ":". */
 const rowParts = (rowId: string) => rowId.split(':') as [string, string];
@@ -77,10 +66,10 @@ export function projectMockRoutes(app: Hono<Env>, ctx: EngineContext): void {
 
   app.post('/api/projects/:id/mock', async (c) => {
     const id = c.req.param('id');
-    stillSettingUp(db, id);
+    stillSettingUp(db, id, 'mock_project_ready');
     const body = await jsonObject(c);
     const view = inTransaction(ctx, (ob) => {
-      stillSettingUp(db, id); // it may have been finished or removed while the body was on its way
+      stillSettingUp(db, id, 'mock_project_ready'); // it may have been finished or removed while the body was on its way
       if (!hasExactly(body, [])) throw badRequest();
       const made = makeMockJob(ctx, ob, id);
       if (!made.ok) throw refusal(409, NOT_MADE[made.why]);
@@ -91,10 +80,10 @@ export function projectMockRoutes(app: Hono<Env>, ctx: EngineContext): void {
 
   app.post('/api/projects/:id/mock/parts', async (c) => {
     const id = c.req.param('id');
-    stillSettingUp(db, id);
+    stillSettingUp(db, id, 'mock_project_ready');
     const body = await jsonObject(c);
     const done = inTransaction(ctx, (ob) => {
-      stillSettingUp(db, id);
+      stillSettingUp(db, id, 'mock_project_ready');
       const { part, kept } = body;
       if (!hasExactly(body, ['part', 'kept']) || typeof part !== 'string' || !(kept === null || typeof kept === 'boolean')) throw badRequest();
       const chosen = choose(db, id, part, kept, { actor: c.get('actor'), via: c.get('via') });
