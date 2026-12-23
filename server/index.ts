@@ -75,7 +75,7 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, () => {
   console.log(`VibMngr listening on http://${host}:${port}`);
   if (!auth.hasPassword()) console.warn(`No password is set yet. To choose one:\n${PASSWORD_HELP_TEXT}`);
   // One copy a day, always. unref: the timer never keeps VibMngr running.
-  startLeaseSweeper(app.engine); // jobs left leased by an earlier run are marked lost now, then every 15 s
+  startLeaseSweeper(app.engine); // every 15 s; a job whose lease ran out while the server was off gets one lease length to be heard
   // First, what a stop in the middle of a copy left behind is removed. It never throws.
   const keepCopies = () => {
     removeLeftoverCopies(dataDir, Date.now());

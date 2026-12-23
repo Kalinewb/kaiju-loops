@@ -6,6 +6,9 @@
 // ends as lost too, but no computer stopped answering, so none is shown as asleep for it and the history says what happened.
 // A lost start talk, read, looks, mock or promises job also tells the open screens to read it again ('loops'), so they show that it failed. A
 // lost plain-words job leaves its text as it was, marked 'fallback' (plain-job.ts).
+// While the server is off no computer can be heard. So when the sweeper starts, a lease that has already run out gets one
+// more lease length for its computer to report, say hello or send a heartbeat, and no computer is marked asleep for being
+// quiet in that time. A lease_until of 0 gets no such time.
 // The sweep also ends a fast loop whose Finish-by date has come (finish-by.ts), so the date holds when no computer asks for
 // work. It does so after the lost jobs, so a task whose computer went away is back in 'ready' and does not keep its loop
 // 'stopping'. claimWork makes the same move, so that no work starts in the seconds before the next sweep.
@@ -21,9 +24,14 @@ import { timeOfDay } from '../../shared/time-of-day.ts';
 /**
  * Marks every job whose lease ran out before `at` as lost and sends its task back to ready, and every machine that has
  * been quiet for a lease as asleep, and ends the loops whose Finish-by date has come by then. Returns the lost jobs. Callable with a fixed
- * clock from tests; the server runs it on a timer (and once when it starts).
+ * clock from tests.
  */
 export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow[] {
+  return sweep(ctx, at, true);
+}
+
+/** `markQuiet` is false while computers may still be quiet only because the server was away. */
+function sweep(ctx: EngineContext, at: number, markQuiet: boolean): JobRow[] {
   return inTransaction(ctx, (ob) => {
     const { db } = ctx;
     const lost = expireJobs(db, at);
@@ -46,18 +54,25 @@ export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow
     }
     // A whole-suite run whose job was lost has no one to report it: end it as not run so the main line is tested again.
     if (lost.some((j) => j.kind === 'batch')) endLostBatches(ctx);
-    const quiet = db.prepare("UPDATE machines SET state='asleep' WHERE state IN ('ready','running') AND last_seen_at < ? AND id NOT LIKE 'sample-%'")
-      .run(at - ctx.leaseMs);
-    if (quiet.changes) ob.add('machines');
+    const quiet = markQuiet && db.prepare("UPDATE machines SET state='asleep' WHERE state IN ('ready','running') AND last_seen_at < ? AND id NOT LIKE 'sample-%'")
+      .run(at - ctx.leaseMs).changes;
+    if (quiet) ob.add('machines');
     if (finishDueLoops(db, at).length) ob.add('loops');
     return lost;
   });
 }
 
-/** Runs the sweep on a timer. The timer never keeps the server running. Returns a function that stops it. */
+/**
+ * Runs the sweep now and then on a timer, giving the jobs and computers of before the start their time to be heard (see
+ * the top of this file). The timer never keeps the server running. Returns a function that stops it.
+ */
 export function startLeaseSweeper(ctx: EngineContext, everyMs = 15_000): () => void {
-  expireLeases(ctx); // jobs left leased by a server that was stopped
-  const timer = setInterval(() => { try { expireLeases(ctx); } catch (e) { console.error(e); } }, everyMs);
+  const startedAt = ctx.now();
+  const heardBy = startedAt + ctx.leaseMs;
+  ctx.db.prepare("UPDATE jobs SET lease_until=? WHERE state='leased' AND lease_until > 0 AND lease_until < ?").run(heardBy, startedAt);
+  const run = () => { const at = ctx.now(); sweep(ctx, at, at > heardBy); };
+  run();
+  const timer = setInterval(() => { try { run(); } catch (e) { console.error(e); } }, everyMs);
   timer.unref();
   return () => clearInterval(timer);
 }

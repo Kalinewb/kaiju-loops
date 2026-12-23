@@ -19,13 +19,16 @@ function world(leased = true) {
 }
 const jobState = (w: ReturnType<typeof world>) => getJob(w.s.db, w.job!.id)!.state;
 
-test('a job left leased by an earlier run, past its lease, is lost the moment the sweeper starts', (t) => {
+test('a job left leased by an earlier run, past its lease, is still leased when the sweeper starts and lost after one lease length', (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const w = world(); t.after(w.s.close);
   assert.equal(jobState(w), 'leased');
   w.c.tick(LEASE_MS + 1000); // the server was stopped; the lease ended while it was down
   const stop = startLeaseSweeper(w.ctx); t.after(stop);
-  assert.equal(jobState(w), 'lost', 'no tick needed');
+  assert.equal(jobState(w), 'leased', 'its computer has not had time to answer');
+  w.c.tick(LEASE_MS + 1000);
+  t.mock.timers.tick(15_000);
+  assert.equal(jobState(w), 'lost');
   const a = one<any>(w.s.db, 'SELECT * FROM attempts');
   assert.equal(a.outcome, 'lost'); assert.equal(a.counted, 0);
   assert.equal(one<any>(w.s.db, "SELECT stage FROM tasks WHERE id='N-1'").stage, 'ready');

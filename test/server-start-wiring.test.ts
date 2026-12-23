@@ -97,11 +97,14 @@ test('a started server adds the built-in teams, marks a lost job, and keeps and 
   const teams = () => all<{ id: string }>(db, 'SELECT id FROM presets WHERE builtin=1 ORDER BY id').map((r) => r.id);
   assert.deepEqual(teams(), [], 'only the start adds them');
 
-  // A job leased ten minutes ago, by a server that is no longer running: its lease has run out.
+  // A job leased ten minutes ago, by a server that is no longer running: its lease has run out. It is marked as putting a
+  // safety copy back marks it (lease_until 0), which the sweep ends at once; any other gets a lease length to be heard
+  // first (engine-lease-restart).
   const c = clock(Date.now() - 10 * 60_000);
   const machine = joinMachine(db, 'Laptop', c.now);
   seedProject(db, machine.machine_id);
   const job = claimWork(makeCtx(db, c), machine.machine_id, { free_engineer_slots: 1, free_test_slots: 1 })!;
+  db.prepare('UPDATE jobs SET lease_until=0 WHERE id=?').run(job.id);
   assert.equal(getJob(db, job.id)!.state, 'leased');
   assert.ok(getJob(db, job.id)!.lease_until! < Date.now());
 
