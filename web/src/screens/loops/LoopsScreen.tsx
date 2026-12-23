@@ -2,7 +2,7 @@
 // once and offer Undo (no confirmation). A project with no machine says so and offers the choice, saved like any setting.
 // "No machine has joined yet" is said only once the list of machines has been read; before that the card says why not.
 import { useState } from 'react';
-import type { LoopEntry, LoopsAnswer, ProjectLoopsAnswer } from '../../../../shared/loops.ts';
+import type { LoopEntry, LoopsAnswer, ProjectLoopEntry, ProjectLoopsAnswer } from '../../../../shared/loops.ts';
 import type { Option } from '../../../../shared/setup-schema.ts';
 import { Button, LinkButton } from '../../components/Button.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
@@ -61,17 +61,35 @@ function MachineChoice({ loop, id, machines: { list, problem, reading, retry }, 
 }
 
 /**
- * The line for the loops of a project besides Build, e.g. '2 more loops: 1 running, 1 paused'; nothing when there is none.
- * A stopped loop that waits for the first release is counted as that, not as paused: nobody paused it.
+ * What the loops besides Build are counted as, in the order the line names them. Each is found by the key: the state of a
+ * loop that is running or stopping, or the reason of a stopped one. A stopped loop whose reason is not here is paused.
+ */
+const OTHER_LOOPS: [key: string, words: string][] = [
+  ['running', 'running'],
+  ['stopping', 'stopping'],
+  ['paused', 'paused'],
+  ['loop_stopped_ready', 'ready to start'],
+  ['loop_finished', 'finished'],
+  ['loop_setting_up', 'not started yet'],
+  ['loop_waits_release', 'off until the first release'],
+];
+
+const countedAs = (l: ProjectLoopEntry) => {
+  const key = l.state === 'running' || l.state === 'stopping' ? l.state : l.reason.code;
+  return OTHER_LOOPS.some(([k]) => k === key) ? key : 'paused';
+};
+
+/**
+ * The line for the loops of a project besides Build, e.g. '3 more loops: 1 running, 1 paused, 1 finished'; nothing when
+ * there is none. A loop that is running or stopping counts by its state. A stopped one is called paused only when it is
+ * not ready to start, finished, not started yet or off until the first release: nobody paused those.
  */
 function MoreLoops({ project }: { project: string }) {
   const more = useResource<ProjectLoopsAnswer>(`/api/projects/${encodeURIComponent(project)}/loops`, ['loops']).data?.loops.filter((l) => l.id !== l.project_id) ?? [];
   if (!more.length) return null;
-  const running = more.filter((l) => l.state === 'running').length;
-  const stopping = more.filter((l) => l.state === 'stopping').length;
-  const waiting = more.filter((l) => l.state !== 'running' && l.state !== 'stopping' && l.reason.code === 'loop_waits_release').length;
-  const paused = more.length - running - stopping - waiting;
-  const counts = [running && `${running} running`, stopping && `${stopping} stopping`, paused && `${paused} paused`, waiting && `${waiting} off until the first release`].filter(Boolean).join(', ');
+  const keys = more.map(countedAs);
+  const counts = OTHER_LOOPS.map(([key, words]) => ({ n: keys.filter((k) => k === key).length, words }))
+    .filter((c) => c.n).map((c) => `${c.n} ${c.words}`).join(', ');
   return <p className="text-mut">{`${more.length} more ${more.length === 1 ? 'loop' : 'loops'}: ${counts}`}</p>;
 }
 
