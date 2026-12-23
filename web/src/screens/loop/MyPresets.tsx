@@ -1,7 +1,9 @@
 // "Your own presets" on the Loop page (design: screens.md "Preset"): save this loop's working team under a name, see
-// the saved ones and remove one. Saving and removing act at once and offer Undo, never a dialog. The keyboard follows
-// what was done. "Import a preset file" is left out: there is no file to import yet.
+// the saved ones, remove one, and carry one as a file ("Save as a file", "Import a preset file"). Saving, importing and
+// removing act at once and offer Undo, never a dialog. The keyboard follows what was done.
 import { useEffect, useId, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
+import { PRESET_FILE_MAX } from '../../../../shared/preset-file.ts';
 import { SETUP, validateChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
@@ -68,6 +70,49 @@ function SaveForm({ project, onClose }: { project: string; onClose: () => void }
   );
 }
 
+// A character takes at most three bytes, and three more may mark the start of the file: enough bytes to hold one
+// character past the limit, which is all the server needs to refuse a file that is too long.
+const BYTES_READ = (PRESET_FILE_MAX + 1) * 3 + 3;
+const UNREADABLE = { plain: 'That file could not be read. Choose it again, or choose another.', tech: 'The browser could not read the chosen file.' };
+
+function ImportFile() {
+  const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
+  const [, once] = useOnce();
+  const chooser = useRef<HTMLInputElement>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (refusal) alert.current?.focus(); }, [refusal]);
+
+  const send = (chosen: File) => once(async () => {
+    setRefusal(null);
+    let file: string;
+    try {
+      file = (await chosen.slice(0, BYTES_READ).text()).slice(0, PRESET_FILE_MAX + 1);
+    } catch {
+      setRefusal(UNREADABLE);
+      return;
+    }
+    try {
+      told(await req<PresetChanged>('POST', '/presets/import', { file }));
+    } catch (x) {
+      setRefusal(bothWords(x));
+    }
+  });
+
+  const picked = (e: ChangeEvent<HTMLInputElement>) => {
+    const chosen = e.target.files?.[0];
+    e.target.value = ''; // or choosing the same file again would not be noticed
+    if (chosen) void send(chosen);
+  };
+
+  return (
+    <div className="space-y-2">
+      <Button variant="quiet" className="underline" onClick={() => chooser.current?.click()}>Import a preset file</Button>
+      <input ref={chooser} type="file" accept=".json,application/json" className="hidden" onChange={picked} />
+      {refusal && <p ref={alert} tabIndex={-1} role="alert" className="text-sm text-bad"><Said {...refusal} /></p>}
+    </div>
+  );
+}
+
 export function MyPresets({ project }: { project: string }) {
   const headingId = useId();
   const saved = useResource<{ presets: PresetView[] }>('/api/presets', TOPICS);
@@ -97,6 +142,7 @@ export function MyPresets({ project }: { project: string }) {
       {open
         ? <SaveForm project={project} onClose={() => { back.current = true; setOpen(false); }} />
         : <Button ref={opener} className="w-full border-dashed" onClick={() => setOpen(true)}>Save this setup as my preset</Button>}
+      <ImportFile />
       {!rows && !saved.error && <p className="text-mut">Loading your presets</p>}
       {!rows && saved.error && (
         <div className="space-y-2">
@@ -116,9 +162,12 @@ export function MyPresets({ project }: { project: string }) {
                 {p.people && <p className="text-sm text-mut">People: {p.people}</p>}
                 {p.usedBy.length > 0 && <p className="text-sm text-mut">Used by {p.usedBy.join(', ')}.</p>}
               </div>
-              {p.usedBy.length === 0 && (
-                <Button variant="danger" disabled={busy} onClick={() => remove(p.id)} aria-label={`Remove preset ${p.name}`}>Remove</Button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <a href={`/api/presets/${encodeURIComponent(p.id)}/file`} download className="inline-flex min-h-target items-center px-2 underline" aria-label={`Save as a file: preset ${p.name}`}>Save as a file</a>
+                {p.usedBy.length === 0 && (
+                  <Button variant="danger" disabled={busy} onClick={() => remove(p.id)} aria-label={`Remove preset ${p.name}`}>Remove</Button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
