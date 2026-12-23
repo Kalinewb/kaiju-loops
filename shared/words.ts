@@ -452,6 +452,15 @@ const T = {
     tech: (p) => `waiting for ${text(p.deps, 'earlier tasks')}`,
     plain: (p) => { const n = count(p.count); return n === undefined || n === 1 ? 'Waiting for an earlier task to be finished first.' : `Waiting for ${n} earlier tasks to be finished first.`; },
   },
+  // One line of a task's history: it starts although earlier tasks it waited for were dropped. tech: deps.  plain: count, title (of the one).
+  deps_dropped: {
+    tech: (p) => `goes on without dropped ${text(p.deps, 'earlier tasks')}`,
+    plain: (p) => {
+      const n = count(p.count);
+      if (n !== undefined && n > 1) return `Goes on without ${n} earlier tasks that were dropped.`;
+      return `Goes on without ${text(p.title, '') ? `"${text(p.title, '')}"` : 'an earlier task'}, which was dropped.`;
+    },
+  },
   // The person the task would go to uses an AI that can only read. tech: person, kind.  plain: nothing.
   waiting_reader: {
     tech: (p) => `${text(p.person, 'the assigned person')} uses provider ${text(p.kind, 'unknown')}, which reads but does not edit files, so no build can start`,

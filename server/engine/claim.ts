@@ -36,6 +36,7 @@ import { takeBisect } from './bisect-job.ts';
 import { busyEngineers } from './busy.ts';
 import { endLostBatches, takeBatch } from './batch-job.ts';
 import { takeDeploy } from './deploy-job.ts';
+import { openDeps } from './open-deps.ts';
 import { finishDueLoops } from './finish-by.ts';
 import { goalsDue, startGoalsJob } from './goals-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
@@ -478,6 +479,20 @@ function engineerFor(db: DatabaseSync, task: ReadyRow, loopId: string) {
 }
 
 /**
+ * Writes in a starting task's history that it goes on without the earlier tasks that were dropped: once for the same dropped
+ * tasks, not again at each new attempt.
+ */
+function recordDroppedDeps(ctx: EngineContext, task: TaskRow): void {
+  const { db } = ctx;
+  const dropped = db.prepare("SELECT x.id, x.title FROM task_deps d JOIN tasks x ON x.id = d.dep_id WHERE d.task_id=? AND x.stage='dropped' ORDER BY x.id").all(task.id) as { id: string; title: string }[];
+  if (!dropped.length) return;
+  const ids = dropped.map((d) => d.id);
+  if (db.prepare("SELECT 1 FROM events WHERE task_id=? AND text_code='deps_dropped' AND json_extract(data, '$.dropped') = json(?)").get(task.id, JSON.stringify(ids))) return;
+  const text = words('deps_dropped', { deps: ids.join(', '), count: ids.length, title: dropped[0]!.title });
+  systemEvent(db, { at: ctx.now(), projectId: task.project_id, taskId: task.id, kind: 'moved', text, data: { dropped: ids } });
+}
+
+/**
  * Starts a new attempt for the best ready task this machine may take, or says nothing can start. `leased` is the number of
  * engineer jobs already leased to the machine when that alone fills its stored slots (the owner may have lowered them below the
  * work running), or all of them when the runner reports none free: then nothing starts, but each ready task is marked just as it is when its project's engineers are all busy.
@@ -544,10 +559,10 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
         for (const t of mine) setPhase(db, t, { phase: 'waiting_slot', cause: { code: 'ramp_growing', params: { allowed: ramp.allowed, max, step: RAMP_STEP_MIN, next: timeOfDay(ramp.nextAt!) } } }, ctx.now());
         continue;
       }
-      // A task waits for the tasks it depends on to be merged.
+      // A task waits for the tasks it depends on to be merged, or dropped (open-deps.ts).
       for (const t of mine) {
-        const deps = db.prepare("SELECT d.dep_id FROM task_deps d JOIN tasks x ON x.id = d.dep_id WHERE d.task_id=? AND x.stage <> 'merged' ORDER BY d.dep_id").all(t.id) as { dep_id: string }[];
-        if (deps.length) setPhase(db, t, { phase: 'waiting_deps', cause: { code: 'waiting_deps', params: { deps: deps.map((d) => d.dep_id).join(', '), count: deps.length } } }, ctx.now());
+        const deps = openDeps(db, t.id);
+        if (deps.length) setPhase(db, t, { phase: 'waiting_deps', cause: { code: 'waiting_deps', params: { deps: deps.join(', '), count: deps.length } } }, ctx.now());
         else open.push(t);
       }
     }
@@ -584,6 +599,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     });
     if (!t) continue;
     db.prepare('UPDATE attempts SET loop_id=? WHERE id=?').run(loopId, attemptId);
+    recordDroppedDeps(ctx, row);
     const job = db.prepare("SELECT * FROM jobs WHERE attempt_id=? AND kind='build' AND state='queued'").get(attemptId) as unknown as JobRow;
     leaseJob(db, job.id, ctx.now(), ctx.leaseMs);
     db.prepare('UPDATE machines SET state=? WHERE id=?').run('running', machine.id);
