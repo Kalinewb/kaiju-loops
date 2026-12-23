@@ -34,13 +34,13 @@ export function wakesWords(wakes: LoopWakes, n: number | null): string {
 /** A moment as a card. `n` is the number of merges or minutes, for the moments that have one. */
 export interface Moment { wakes: LoopWakes; n: number | null; title: string }
 
-// 'only when you ask' is left out: nothing on a screen can ask a loop yet, so it would never wake.
 export const MOMENTS: readonly Moment[] = [
   { wakes: 'daily', n: null, title: 'Once a day' },
   { wakes: 'every_change', n: null, title: 'After every change' },
   { wakes: 'every_n_merges', n: 5, title: 'After every 5 merged changes' },
   { wakes: 'queue_low', n: null, title: 'When there is little left to build' },
   { wakes: 'ideas_low', n: null, title: 'When ideas run low' },
+  { wakes: 'on_ask', n: null, title: 'Only when I ask' },
 ];
 const same = (a: Moment, b: Moment) => a.wakes === b.wakes && a.n === b.n;
 

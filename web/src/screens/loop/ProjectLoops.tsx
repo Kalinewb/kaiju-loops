@@ -1,8 +1,8 @@
 // "Loops" at the top of a project's page: one row per loop with what it does, when it wakes, its state and why, and one
-// button, Pause or Start (a stopping loop also has Stop now); an added loop also has Change (ChangeLoop.tsx) and, while it
-// is paused, Remove; then "Add a loop". Every change acts at once and offers Undo, never a dialog. Only one form is open at
-// a time. UX: what belongs to one loop sits in one box (Law of Proximity); the add form asks one of its four questions at a
-// time (Hick's Law).
+// button, Pause or Start (a stopping loop also has Stop now, and a running loop that looks only when asked has Ask now);
+// an added loop also has Change (ChangeLoop.tsx) and, while it is paused, Remove; then "Add a loop". Every change acts at
+// once and offers Undo, never a dialog. Only one form is open at a time. UX: what belongs to
+// one loop sits in one box (Law of Proximity); the add form asks one of its four questions at a time (Hick's Law).
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { LoopJob } from '../../../../shared/loop-work.ts';
 import type { LoopWakes, ProjectLoopEntry, ProjectLoopsAnswer } from '../../../../shared/loops.ts';
@@ -57,6 +57,20 @@ function Row({ loop, ready, changing, onChange, onClose }: { loop: ProjectLoopEn
     if (!at || at === document.body || !at.isConnected) start.current?.focus();
   }, [stopping, busy]);
 
+  // Ask now goes away while the loop has still to look. A keyboard that was on it goes to Pause.
+  const canAsk = running && loop.wakes === 'on_ask' && !loop.asked;
+  const wasOnAsk = useRef(false);
+  const pause = useRef<HTMLButtonElement>(null);
+  const askNow = useCallback((el: HTMLButtonElement | null) => () => {
+    if (document.activeElement === el) wasOnAsk.current = true;
+  }, []);
+  useEffect(() => {
+    if (canAsk || busy || !wasOnAsk.current) return;
+    wasOnAsk.current = false;
+    const at = document.activeElement;
+    if (!at || at === document.body || !at.isConnected) pause.current?.focus();
+  }, [canAsk, busy]);
+
   const row = useRef<HTMLLIElement>(null);
   const change = useRef<HTMLButtonElement>(null);
   /** After Save or Close the keyboard is on 'Change'. One that has gone on to something else stays there. */
@@ -74,6 +88,11 @@ function Row({ loop, ready, changing, onChange, onClose }: { loop: ProjectLoopEn
       : (reply?.reason.code === 'loop_sample_still' ? `${loop.name}: ${reply.reason.plain}` : `${loop.name} is running.`);
     tellChange(changeId, said);
   });
+  const ask = () => run(async () => {
+    const { changeId } = await recorded('POST', `${path}/ask`, {})
+      .catch((x: unknown) => { wasOnAsk.current = false; throw x; });
+    tellChange(changeId, `${loop.name} was asked to look around.`);
+  });
   const remove = () => run(async () => {
     const { changeId } = await recorded('DELETE', path);
     tellChange(changeId, `Removed ${loop.name}.`);
@@ -87,7 +106,12 @@ function Row({ loop, ready, changing, onChange, onClose }: { loop: ProjectLoopEn
       <p className="text-mut">{DOES[loop.job]} · {wakesWords(loop.wakes, loop.wakes_arg)}</p>
       <Words t={loop.reason} />
       <div className="flex flex-wrap gap-2">
-        {running && <Button disabled={busy} aria-label={`Pause: ${loop.name}`} onClick={() => void move('stop')}>Pause</Button>}
+        {canAsk && <Button ref={askNow} disabled={busy} aria-label={`Ask now: ${loop.name}`} onClick={(e) => {
+          // Noted before the button is disabled, which takes the keyboard off it.
+          if (document.activeElement === e.currentTarget) wasOnAsk.current = true;
+          void ask();
+        }}>Ask now</Button>}
+        {running && <Button ref={pause} disabled={busy} aria-label={`Pause: ${loop.name}`} onClick={() => void move('stop')}>Pause</Button>}
         {stopping && <Button ref={stopNow} disabled={busy} aria-label={`Stop now: ${loop.name}`} onClick={(e) => {
           // Noted before the button is disabled, which takes the keyboard off it.
           if (document.activeElement === e.currentTarget) wasOnStopNow.current = true;
