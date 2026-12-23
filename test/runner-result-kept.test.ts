@@ -104,13 +104,14 @@ test('a change the rules refused keeps that result', async (t) => {
   w.said();
 });
 
-test('a failed install before the tests keeps its reason', async (t) => {
+test('a failed install before the tests keeps its reason and clears nothing away', async (t) => {
   const w = world(t);
   const head = await w.built();
   const install: InstallSpec = { cmd: 'exit 7', timeout_s: 30 };
   const result = await runChecksJob(w.env(), w.checks(head, { install }));
   assert.equal(result.outcome, 'could_not_run', w.lines.join(''));
-  w.said();
+  assert.match(result.detail!, /packages could not be installed: "exit 7"/);
+  assert.doesNotMatch(w.lines.join(''), new RegExp(CLEARING), 'the change is kept for the tests to run again');
 });
 
 test('a review that refuses keeps its verdict', async (t) => {

@@ -472,7 +472,7 @@ test('the work of a runner that was killed during a build is kept before the nex
   assert.equal(existsSync(dir), false, 'the old worktree is cleared away');
 });
 
-test('after a runner that was killed during the tests, the next attempt goes on from the finished change', async (t) => {
+test('after a runner that was killed during the tests, the same commit is tested again, with no second build', async (t) => {
   const w = await world(t);
   w.config.heartbeatMs = NO_HEARTBEAT;
   // The install before the tests runs on the main line's files, so the files of the change are not there meanwhile.
@@ -483,16 +483,20 @@ test('after a runner that was killed during the tests, the next attempt goes on 
   await w.runner().claimOne();
   for (let i = 0; !existsSync(holding); i++) { assert.ok(i < 1000, 'the install started'); await new Promise((done) => setTimeout(done, 20)); }
   expireLeases(w.s.app.engine, Date.now() + 130_000);
-  assert.deepEqual(w.attempts(), ['lost']);
+  assert.deepEqual(w.attempts(), [null], 'the attempt stays open');
   rmSync(hold);
 
+  // The killed install left the main line's files in the worktree: they are put back before the tests run again.
   w.newRunner();
-  await w.build(() => 'error');
-  assert.equal(w.payload().resume, true);
-  assert.equal(sh(w.repo, 'log', '-1', '--format=%s', w.kept()[0]), 'The change', 'what is kept is the built commit, with nothing on top');
-  assert.equal(w.seen[1].files['two.txt'], 'the finished change\n');
-  assert.equal(w.seen[1].files['old.txt'], null);
-  assert.deepEqual(w.seen[1].status.split('\n').map((l) => l.slice(3)).sort(), ['old.txt', 'two.txt']);
+  await w.job();
+  assert.equal(one<{ stage: string }>(w.s.db, "SELECT stage FROM tasks WHERE id='N-1'").stage, 'review', 'the tests passed');
+  assert.equal(all(w.s.db, "SELECT 1 FROM jobs WHERE kind='build'").length, 1, 'no second build');
+  const dir = join(w.home, 'worktrees', 'N', 'N-1-a1');
+  assert.equal(sh(dir, 'log', '-1', '--format=%s'), 'The change', 'the built commit, with nothing on top');
+  assert.equal(sh(dir, 'status', '--porcelain'), '');
+  assert.equal(readFileSync(join(dir, 'two.txt'), 'utf8'), 'the finished change\n');
+  assert.equal(existsSync(join(dir, 'old.txt')), false);
+  assert.deepEqual(w.kept(), [], 'nothing was thrown away');
 });
 
 /** Asks the server as the owner does. */

@@ -26,6 +26,7 @@ import { claimWork } from '../server/engine/claim.ts';
 import { Outbox } from '../server/engine/context.ts';
 import { DEFAULT_TEST_GLOBS, buildPayload } from '../server/engine/payload.ts';
 import { finishWork } from '../server/engine/report.ts';
+import { ENV_FAILED_CAP } from '../shared/flow.ts';
 import { isPackageFile } from '../shared/package-files.ts';
 import type { BuildPayload, CheckSpec, ChecksPayload, ClaimedJob, InstallSpec, JobResult, MergePayload, ReviewPayload } from '../shared/runner-api.ts';
 import { words } from '../shared/words.ts';
@@ -285,11 +286,13 @@ test('a failed install is a failure of the machine, with the end of its output, 
 
   for (const result of [build, checks] as JobResult[]) {
     const s = setup(); t.after(s.close);
-    const ctx = makeCtx(s.db, clock()); const m = joinMachine(s.db); seedProject(s.db, m.machine_id);
+    const c = clock(); const ctx = makeCtx(s.db, c); const m = joinMachine(s.db); seedProject(s.db, m.machine_id);
     const claim = () => claimWork(ctx, m.machine_id, { free_engineer_slots: 1, free_test_slots: 1 })!;
     const finish = (job: ClaimedJob, done: JobResult) => finishWork(ctx, m.machine_id, job.id, { result: done });
     if (result === checks) finish(claim(), { outcome: 'ok', head_sha: 'abc1234', base_sha: 'def5678', files_changed: ['built.txt'] });
     finish(claim(), result);
+    // The tests are run again up to the cap before the attempt ends; a build ends it at once.
+    if (result === checks) for (let i = 0; i < ENV_FAILED_CAP; i++) { c.tick(10 * 60_000); finish(claim(), result); }
     const row = one<{ counted: number; outcome: string; fail_tech: string; fail_plain: string }>(s.db, 'SELECT counted, outcome, fail_tech, fail_plain FROM attempts ORDER BY n');
     assert.deepEqual([row.counted, row.outcome], [0, 'env_failed']);
     assert.match(row.fail_tech, /could not reach the registry/);

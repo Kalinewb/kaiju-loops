@@ -111,6 +111,8 @@ export interface ChecksPayload extends PayloadBase {
   allowPaths: string[]; ownerAllowPaths: string[];
   /** The project's layers for this stage (shared/check-layers.ts). Absent: only the task's own checks run. */
   layers?: ProjectChecks;
+  /** The tests of this attempt ran before and did not finish: the files are put back to `head_sha` first. */
+  again?: true;
 }
 export interface ReviewPayload extends PayloadBase {
   kind: 'review';
@@ -400,6 +402,8 @@ export interface ChecksResult {
   /** blocked: the change rules the attempt broke. No check was run. */
   blocks?: RuleBlock[];
   detail?: string;
+  /** could_not_run: the runner was told to stop, so this run says nothing about the computer either. */
+  stopped?: true;
 }
 export interface Finding { severity: 'blocking' | 'follow_up'; text: string; path?: string }
 /** What the reviewer says. A change with any blocking finding does not pass. */
@@ -409,11 +413,15 @@ export interface ReviewResult {
   verdict?: ReviewVerdict;
   limit?: { window: string; resets_at?: number; tech: string };
   detail?: string;
+  /** error or env_failed: the runner was told to stop. */
+  stopped?: true;
 }
 export interface MergeResult {
   outcome: 'merged' | 'conflict' | 'error';
   /** merged: the commit that is now the tip of the main line. */
   sha?: string; files?: string[]; base?: string; detail?: string;
+  /** error: the runner was told to stop. */
+  stopped?: true;
 }
 /** The most a role's answer may hold, as text: a longer one is refused at the boundary. */
 export const ROLE_ANSWER_MAX_CHARS = 200_000;
@@ -638,6 +646,7 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
     if (raw.detail !== undefined && !str(raw.detail, 4000)) return bad('The detail must be text.');
     const value: ChecksResult = { outcome: raw.outcome };
     if (raw.detail !== undefined) value.detail = raw.detail as string;
+    if (raw.stopped === true && raw.outcome === 'could_not_run') value.stopped = true;
     if (raw.outcome === 'failed') {
       const f = raw.failed;
       if (!isObj(f) || !str(f.cmd, 4000) || !(f.exit === null || num(f.exit)) || !str(f.output_tail ?? '', 20000)) return bad('A failed check must say which command failed, its exit code and the end of its output.');
@@ -660,6 +669,7 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
     if (isProblem(limit)) return limit;
     const value: ReviewResult = { outcome: raw.outcome };
     if (raw.detail !== undefined) value.detail = raw.detail as string;
+    if (raw.stopped === true && (raw.outcome === 'error' || raw.outcome === 'env_failed')) value.stopped = true;
     if (limit) value.limit = limit;
     if (raw.outcome === 'ok') {
       const v = raw.verdict;
@@ -683,6 +693,7 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
   const value: MergeResult = { outcome: raw.outcome };
   for (const k of ['sha', 'base', 'detail'] as const) if (raw[k] !== undefined) value[k] = raw[k] as string;
   if (raw.files !== undefined) value.files = raw.files as string[];
+  if (raw.stopped === true && raw.outcome === 'error') value.stopped = true;
   return { ok: true, value };
 }
 

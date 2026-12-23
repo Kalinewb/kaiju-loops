@@ -1,6 +1,6 @@
 // Wordings: why an attempt ended, the questions about it, and what the team did.
 import type { Template } from './words-parts.ts';
-import { text, count, plural, attempt, who, project, okTech, okPlain } from './words-parts.ts';
+import { text, count, plural, attempt, who, project, okTech, okPlain, keptStep } from './words-parts.ts';
 
 export const ATTEMPTS_WORDS = {
   // ---------- why an attempt ended without a merge: the attempt's failure (attempts.outcome) ----------
@@ -61,6 +61,17 @@ export const ATTEMPTS_WORDS = {
   review_limit: {
     tech: (p) => `${attempt(p.n)} review hit the provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}: change kept, review queued again, not counted`,
     plain: (p) => `The AI plan's usage limit was reached during the review. The finished change is kept and will be reviewed ${p.until ? `after ${text(p.until, '')}` : 'when the limit resets'}. It does not count against the task.`,
+  },
+  // A review run that did not finish: the change is kept and reviewed again. tech: n, detail.  plain: none.
+  // Tests or a merge that did not finish: the change is kept and only that step runs again. tech: n, step, detail.  plain: step.
+  step_retry: {
+    tech: (p) => `${attempt(p.n)} ${keptStep(p.step).tech} did not finish${p.detail ? `: ${text(p.detail, '')}` : ''}: change kept, ${keptStep(p.step).tech} queued again, not counted`,
+    plain: (p) => `Something went wrong during ${keptStep(p.step).during}. The finished change is kept and only ${keptStep(p.step).runs} again. It does not count against the task.`,
+  },
+  // VibMngr on the computer was closed during a step. tech: n, step.  plain: step.
+  step_stopped: {
+    tech: (p) => `${attempt(p.n)} ${keptStep(p.step).tech} cut off because VibMngr on the computer was closing: change kept, ${keptStep(p.step).tech} queued again, not counted`,
+    plain: (p) => `VibMngr on the computer was closed during ${keptStep(p.step).during}. The finished change is kept and only ${keptStep(p.step).runs} again. It does not count against the task.`,
   },
   // A review run that did not finish: the change is kept and reviewed again. tech: n, detail.  plain: none.
   review_retry: {

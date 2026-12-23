@@ -37,19 +37,19 @@ function world(opts: Parameters<typeof seedProject>[2] = {}) {
     if (by === 'build') return finish(build, ENV_BUILD);
     if (by === 'job') return finishWork(ctx, m.machine_id, build.id, { error: 'The machine ran out of space' });
     finish(build, BUILD_OK);
+    // Tests, a review and a merge are run again up to the cap: the run after that ends the attempt.
+    const upToTheCap = (first: ClaimedJob, kind: string, failed: JobResult) => {
+      let ended = finish(first, failed);
+      for (let i = 0; i < ENV_FAILED_CAP; i++) ended = finish(take(kind), failed);
+      return ended;
+    };
     const checks = claim()!;
-    if (by === 'checks') return finish(checks, { outcome: 'could_not_run', detail: 'The test runner would not start' });
+    if (by === 'checks') return upToTheCap(checks, 'checks', { outcome: 'could_not_run', detail: 'The test runner would not start' });
     finish(checks, { outcome: 'passed' });
     const review = claim()!;
-    if (by === 'review') {
-      // The review of one attempt is run again up to the cap: the run after that ends the attempt.
-      const failed: JobResult = { outcome: 'env_failed', detail: 'The reviewer could not be reached' };
-      let ended = finish(review, failed);
-      for (let i = 0; i < ENV_FAILED_CAP; i++) ended = finish(take('review'), failed);
-      return ended;
-    }
+    if (by === 'review') return upToTheCap(review, 'review', { outcome: 'env_failed', detail: 'The reviewer could not be reached' });
     finish(review, PASS);
-    return finish(claim()!, { outcome: 'error', detail: 'The main line could not be updated' });
+    return upToTheCap(claim()!, 'merge', { outcome: 'error', detail: 'The main line could not be updated' });
   };
   /** One attempt that ends as a counted failure (the checks fail). */
   const countedFailure = () => {

@@ -197,10 +197,10 @@ test('failed review runs keep the change up to the cap, limits not counted, and 
 
   await w.run();
   assertKept(w, head);
-  assert.equal(w.wait().cause_code, 'waiting_retry');
+  assert.equal(w.wait().cause_code, 'waiting_retry_kept');
   w.pass(5 * MIN - 5_000);
   assert.equal(await w.run(), false, 'it rests before the next run');
-  assert.equal(w.wait().cause_code, 'waiting_retry');
+  assert.equal(w.wait().cause_code, 'waiting_retry_kept');
   w.pass(5_000);
   await w.run(); // the limit
   assertKept(w, head);
@@ -310,7 +310,7 @@ test('a lost lease during a review keeps the change, and the same commit is revi
   assert.equal(w.wait().phase, 'asleep');
 
   assert.equal(await w.run(), false, 'it rests before the next run');
-  assert.equal(w.wait().cause_code, 'waiting_retry');
+  assert.equal(w.wait().cause_code, 'waiting_retry_kept');
   w.pass(5 * MIN);
   assert.equal(await w.run(), true, 'the review');
   assert.equal(await w.run(), true, 'the merge');

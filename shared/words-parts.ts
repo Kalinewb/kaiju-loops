@@ -27,6 +27,12 @@ export const lastedPlain = (v: unknown): string => {
 export const forPlain = (p: WordParams) => (lastedPlain(p.minutes) ? ` for ${lastedPlain(p.minutes)}` : '');
 /** "Attempt 2", or "This attempt". */
 export const attempt = (v: unknown): string => { const n = count(v); return n === undefined ? 'This attempt' : `Attempt ${n}`; };
+/** The step of a built change that is run again: its short name, "during ..." and "only ... again". An unknown one still reads well. */
+export const keptStep = (v: unknown): { tech: string; during: string; runs: string } => ({
+  tests: { tech: 'tests', during: 'the tests', runs: 'the tests run' },
+  review: { tech: 'review', during: 'the review', runs: 'the review runs' },
+  merge: { tech: 'merge', during: 'the merge', runs: 'the merge runs' },
+})[text(v, '') as 'tests'] ?? { tech: 'last step', during: 'the last step', runs: 'that step runs' };
 export const who = (v: unknown, fallback = 'The engineer') => text(v, fallback);
 export const project = (v: unknown) => text(v, 'The project');
 export const since = (v: unknown) => { const s = text(v, ''); return s ? ` since ${s}` : ''; };

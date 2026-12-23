@@ -12,6 +12,7 @@ import { claimWork } from '../server/engine/claim.ts';
 import { DEFAULT_TEST_GLOBS } from '../server/engine/payload.ts';
 import { finishWork } from '../server/engine/report.ts';
 import { applyTriage } from '../server/engine/roles/pm.ts';
+import { ENV_FAILED_CAP } from '../shared/flow.ts';
 import type { ChecksPayload, ClaimedJob, JobResult, RunnerEvent } from '../shared/runner-api.ts';
 import { addTask, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 import { makeRemote, pushCommit, sh, tempDir } from './helpers/git.ts';
@@ -32,10 +33,10 @@ interface Stored { project?: Partial<Record<Column, string[] | string>>; task?: 
 
 function world(t: TestContext) {
   const s = setup(); t.after(s.close);
-  const ctx = makeCtx(s.db, clock()); const m = joinMachine(s.db);
+  const c = clock(); const ctx = makeCtx(s.db, c); const m = joinMachine(s.db);
   const claim = () => claimWork(ctx, m.machine_id, { free_engineer_slots: 1, free_test_slots: 1 })!;
   const finish = (job: ClaimedJob, result: JobResult) => finishWork(ctx, m.machine_id, job.id, { result });
-  return { s, ctx, m, claim, finish };
+  return { s, c, ctx, m, claim, finish };
 }
 
 /**
@@ -131,7 +132,13 @@ for (const [of, column, name] of LISTS) {
       assert.ok(a.result.detail!.includes(`${name} is not a list of text`), a.result.detail);
       assert.equal(a.checked, false, value);
 
+      // The tests are run again up to the cap; the run after that ends the attempt.
       a.finish(a.job, a.result);
+      for (let i = 0; i < ENV_FAILED_CAP; i++) {
+        assert.equal(one<{ outcome: string | null }>(a.s.db, 'SELECT outcome FROM attempts').outcome, null, 'the change is kept');
+        a.c.tick(10 * 60_000);
+        a.finish(a.claim(), a.result);
+      }
       const stored = one<{ outcome: string; fail_tech: string; fail_plain: string }>(a.s.db, 'SELECT outcome, fail_tech, fail_plain FROM attempts');
       assert.equal(stored.outcome, 'env_failed');
       assert.match(stored.fail_tech, /is not a list of text/);

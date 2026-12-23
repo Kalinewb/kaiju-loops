@@ -25,6 +25,7 @@ import type { SandboxOptions } from '../runner/sandbox.ts';
 import { claimWork } from '../server/engine/claim.ts';
 import { DEFAULT_TEST_GLOBS } from '../server/engine/payload.ts';
 import { finishWork } from '../server/engine/report.ts';
+import { ENV_FAILED_CAP } from '../shared/flow.ts';
 import type { CheckSpec, ChecksPayload, ClaimedJob, JobResult, MergePayload, RunnerEvent } from '../shared/runner-api.ts';
 import { clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 import { makeRemote, pushCommit, sh } from './helpers/git.ts';
@@ -278,12 +279,14 @@ test('on Linux without a sandbox no check runs: could_not_run with both wordings
   assert.deepEqual(events, []);
 
   const s = setup(); t.after(s.close);
-  const ctx = makeCtx(s.db, clock()); const m = joinMachine(s.db); seedProject(s.db, m.machine_id);
+  const c = clock(); const ctx = makeCtx(s.db, c); const m = joinMachine(s.db); seedProject(s.db, m.machine_id);
   s.db.prepare('UPDATE machines SET engineer_slots=5').run();
   const claim = () => claimWork(ctx, m.machine_id, { free_engineer_slots: 1, free_test_slots: 1 })!;
   const finish = (job: ClaimedJob, done: JobResult) => finishWork(ctx, m.machine_id, job.id, { result: done });
   finish(claim(), { outcome: 'ok', head_sha: 'abc1234', base_sha: 'def5678', files_changed: ['built.txt'] });
+  // The tests are run again up to the cap, and the run after that ends the attempt. None of them counts.
   finish(claim(), result);
+  for (let i = 0; i < ENV_FAILED_CAP; i++) { c.tick(10 * 60_000); finish(claim(), result); }
   const row = one<{ counted: number; outcome: string }>(s.db, 'SELECT counted, outcome FROM attempts');
   assert.deepEqual([row.counted, row.outcome], [0, 'env_failed']);
   assert.equal(one<{ attempts_count: number }>(s.db, "SELECT attempts_count FROM tasks WHERE id='N-1'").attempts_count, 0);

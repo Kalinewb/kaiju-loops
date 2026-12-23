@@ -179,6 +179,6 @@ for (const [verb, what] of [['ls-files', 'listed'], ['clean', 'removed']] as con
     assert.equal(r.outcome, 'could_not_run');
     assert.match(r.detail!, new RegExp(`tests were not run: git ${verb} failed: Permission denied by the test`));
     assert.deepEqual(a.events, []);
-    assert.equal(existsSync(a.wt.dir), false, 'the worktree went, as after the other reasons the tests could not run');
+    assert.equal(existsSync(a.wt.dir), true, 'the worktree stays, as after the other reasons the tests could not run, for them to run again');
   });
 }

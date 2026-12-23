@@ -7,9 +7,11 @@
 // the step after `maxAttempts` counted failures: held with the product manager's split under way when the policy allows
 // one (`canSplit`, see server/engine/split.ts), else held with a question. Prototype projects skip the review.
 //
-// A review that did not decide throws nothing away: after a usage limit, a failed review run or a lost lease the task stays
-// in review, its attempt stays open and the same commit is queued for review again. Only a refusal ends it, or more than
-// `ENV_FAILED_CAP` runs that did not finish (limits do not count).
+// A step of a built change that did not finish throws nothing away: after tests that could not run, a failed review run or
+// merge, the runner's own failure or a lost lease the task stays in its stage, its attempt stays open and the same step is
+// queued again for the same commit. A usage limit does the same for a review. Only a decision ends the attempt (a failed test,
+// a broken change rule, a refusal, a conflict), or more than `ENV_FAILED_CAP` runs that did not finish, the three steps
+// counted together. A run cut off because the runner was closing is queued again and not counted, and neither is a limit.
 //
 // Failed checks are not counted (`requeued_red`) when the command that failed is one the main line itself fails (`redMain`).
 //
@@ -38,10 +40,11 @@ export interface FlowTask {
   /** How many attempts in a row ended env_failed before the one now ending (the engine reads it; see `ENV_FAILED_CAP`). */
   envFailedInRow?: number;
   /**
-   * How many runs of the open attempt's review did not finish (failed, or lost with its lease), the one now ending included.
-   * Limits are not counted. The engine reads it; absent means none (see `ENV_FAILED_CAP`).
+   * How many runs of the open attempt's tests, review and merge did not finish (failed, or lost with its lease), the one now
+   * ending included. Limits and runs cut off by a closing runner are not counted. The engine reads it; absent means none (see
+   * `ENV_FAILED_CAP`).
    */
-  reviewFailedRuns?: number;
+  stepFailedRuns?: number;
   /** Critical tasks and repairs are not held for a red main line, so their failures always count (see `redMain`). */
   priority?: string; kind?: string;
 }
@@ -61,7 +64,7 @@ export interface FlowPolicy {
   needsOk?: ApprovalKind;
   /** The main line is red now. Absent means it is green. */
   redMain?: RedMain;
-  /** The wait before a review that did not finish runs again, from now (the engine reads the clock). Absent means it waits for the reviewer. */
+  /** The wait before a step that did not finish runs again, from now (the engine reads the clock). Absent means it waits for its turn. */
   retryWait?: PhaseSpec;
 }
 export interface RedMain {
@@ -152,7 +155,7 @@ export function escalate(tier: Tier, failures: number): Tier {
 
 /**
  * After this many environment failures in a row, this one included, the task stops and asks the owner. It is also how many
- * times the review of one attempt may fail to finish and be run again; the next such failure ends the attempt.
+ * times the tests, review and merge of one attempt may fail to finish and be run again; the next such failure ends it.
  */
 export const ENV_FAILED_CAP = 3;
 
@@ -238,19 +241,41 @@ function limited(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, limit: Limi
   return ended(task, a, policy, { outcome: 'limit', code: 'limit', params, counted: false, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params } } });
 }
 
-/** The built change waits for another review run: the attempt stays open, nothing is counted, and the same commit is queued again. */
-function reviewAgain(a: FlowAttempt, phase: PhaseSpec, text: Cause, outcome: Outcome): Transition {
-  return { stage: 'review', jobs: [{ kind: 'review' }], phase, events: [{ kind: 'moved', text, data: { attempt: a.n, outcome, counted: false } }], task: {} };
+/** The stages of a built change: each has one step that is run again when it does not finish. */
+export type KeptStage = 'tests' | 'review' | 'merging';
+export type KeptStep = 'tests' | 'review' | 'merge';
+export const KEPT_STEPS: Record<KeptStage, { step: KeptStep; job: 'checks' | 'review' | 'merge' }> = {
+  tests: { step: 'tests', job: 'checks' }, review: { step: 'review', job: 'review' }, merging: { step: 'merge', job: 'merge' },
+};
+export const isKeptStage = (stage: Stage): stage is KeptStage => Object.hasOwn(KEPT_STEPS, stage);
+
+/** The phase of a step that is queued and waits for nothing but its turn. */
+export function queuedPhase(stage: KeptStage): PhaseSpec {
+  if (stage === 'merging') return { phase: 'merging' };
+  const phase = stage === 'tests' ? 'waiting_tests' : 'waiting_review';
+  return { phase, cause: { code: phase, params: {} } };
+}
+
+/** The built change waits for another run of its step: the attempt stays open, nothing is counted, and the same commit is queued again. */
+function stepAgain(stage: KeptStage, a: FlowAttempt, phase: PhaseSpec, text: Cause, outcome: Outcome): Transition {
+  return { stage, jobs: [{ kind: KEPT_STEPS[stage].job }], phase, events: [{ kind: 'moved', text, data: { attempt: a.n, outcome, counted: false } }], task: {} };
 }
 
 /**
- * A review run that did not finish: it is run again, up to `ENV_FAILED_CAP` times for one attempt, and the next one ends the
+ * A run of a step that did not finish: it is run again, up to `ENV_FAILED_CAP` times for one attempt, and the next one ends the
  * attempt as an environment failure. `lost` is the wait of a lost lease, which says the computer stopped answering.
  */
-function reviewFailed(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, detail: string, lost?: PhaseSpec): Transition {
-  if ((task.reviewFailedRuns ?? 0) > ENV_FAILED_CAP) return ended(task, a, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail }, counted: false, ...(lost ? { phase: lost } : {}) });
-  const wait = lost ?? policy.retryWait ?? { phase: 'waiting_review' as const, cause: { code: 'waiting_review', params: {} } };
-  return reviewAgain(a, wait, { code: 'review_retry', params: { n: a.n, detail } }, lost ? 'lost' : 'env_failed');
+function stepFailed(stage: KeptStage, task: FlowTask, a: FlowAttempt, policy: FlowPolicy, detail: string, lost?: PhaseSpec): Transition {
+  if ((task.stepFailedRuns ?? 0) > ENV_FAILED_CAP) return ended(task, a, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail }, counted: false, ...(lost ? { phase: lost } : {}) });
+  const text: Cause = stage === 'review'
+    ? { code: 'review_retry', params: { n: a.n, detail } }
+    : { code: 'step_retry', params: { n: a.n, step: KEPT_STEPS[stage].step, detail } };
+  return stepAgain(stage, a, lost ?? policy.retryWait ?? queuedPhase(stage), text, lost ? 'lost' : 'env_failed');
+}
+
+/** A step the runner cut off because it was closing: queued again, and not one of the runs that count. */
+function stepStopped(stage: KeptStage, a: FlowAttempt): Transition {
+  return stepAgain(stage, a, queuedPhase(stage), { code: 'step_stopped', params: { n: a.n, step: KEPT_STEPS[stage].step } }, 'stopped');
 }
 
 /** What a failed build or run means, by the state the provider ended in. */
@@ -345,7 +370,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
         return ended(task, attempt, policy, { outcome: 'checks_failed', code: 'checks_failed', params: { cmd, exit: r.failed?.exit ?? undefined }, counted: true });
       }
       if (r.outcome === 'blocked') return ended(task, attempt, policy, { outcome: 'guard_blocked', code: 'guard_blocked', params: { rule: r.blocks?.[0]?.rule, path: r.blocks?.[0]?.path }, counted: true });
-      return ended(task, attempt, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail ?? 'the checks could not run' }, counted: false });
+      return r.stopped ? stepStopped('tests', attempt) : stepFailed('tests', task, attempt, policy, r.detail ?? 'the checks could not run');
     }
 
     case 'review_done': {
@@ -353,9 +378,9 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
       const r = event.result;
       if (r.outcome === 'limit') {
         const params = limitParams(r.limit);
-        return reviewAgain(attempt, { phase: 'waiting_limit', cause: { code: 'waiting_limit', params } }, { code: 'review_limit', params: { n: attempt.n, ...params } }, 'limit');
+        return stepAgain('review', attempt, { phase: 'waiting_limit', cause: { code: 'waiting_limit', params } }, { code: 'review_limit', params: { n: attempt.n, ...params } }, 'limit');
       }
-      if (r.outcome !== 'ok' || !r.verdict) return reviewFailed(task, attempt, policy, r.detail ?? 'the review did not finish');
+      if (r.outcome !== 'ok' || !r.verdict) return r.stopped ? stepStopped('review', attempt) : stepFailed('review', task, attempt, policy, r.detail ?? 'the review did not finish');
       if (r.verdict.pass) return { ...toMerge(attempt, policy), attemptSet: { reviewVerdict: r.verdict } };
       const t = ended(task, attempt, policy, { outcome: 'review_blocked', code: 'review_blocked', params: { blocking: r.verdict.blocking, summary: r.verdict.summary }, counted: true });
       t.attemptSet = { reviewVerdict: r.verdict };
@@ -378,26 +403,27 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
         };
       }
       if (r.outcome === 'conflict') return ended(task, attempt, policy, { outcome: 'conflict', code: 'conflict', params: { files: r.files?.join(', '), base: r.base }, counted: true, solo: true });
-      return ended(task, attempt, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail ?? 'the merge did not finish' }, counted: false });
+      return r.stopped ? stepStopped('merging', attempt) : stepFailed('merging', task, attempt, policy, r.detail ?? 'the merge did not finish');
     }
 
     case 'job_failed':
       if (!RUNNING.includes(task.stage)) return null;
-      if (task.stage === 'review') return reviewFailed(task, attempt, policy, event.error);
+      if (isKeptStage(task.stage)) return stepFailed(task.stage, task, attempt, policy, event.error);
       return ended(task, attempt, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: event.error }, counted: false });
 
     case 'lease_lost': {
       if (!RUNNING.includes(task.stage)) return null;
       if (event.restored) {
-        // Not a run that failed: it never counts towards the review's retries, which would end it blaming the computer.
+        // Not a run that failed: it never counts towards the review's retries, which would end it blaming the computer. The
+        // tests and the merge end instead: unfinished work of a copy starts over (server/copy-back.ts), so nothing old is merged.
         if (task.stage === 'review') {
-          return reviewAgain(attempt, { phase: 'waiting_review', cause: { code: 'waiting_review', params: {} } }, { code: 'review_retry', params: { n: attempt.n, detail: 'a safety copy was put back' } }, 'lost');
+          return stepAgain('review', attempt, queuedPhase('review'), { code: 'review_retry', params: { n: attempt.n, detail: 'a safety copy was put back' } }, 'lost');
         }
         return ended(task, attempt, policy, { outcome: 'lost', code: 'lost', params: { lease: event.lease, restored: true }, counted: false });
       }
       const params = { machine: event.machine, machineName: event.machineName, since: event.since, lease: event.lease };
       const asleep: PhaseSpec = { phase: 'asleep', cause: { code: 'asleep', params } };
-      if (task.stage === 'review') return reviewFailed(task, attempt, policy, 'the computer stopped answering', asleep);
+      if (isKeptStage(task.stage)) return stepFailed(task.stage, task, attempt, policy, 'the computer stopped answering', asleep);
       return ended(task, attempt, policy, { outcome: 'lost', code: 'lost', params, counted: false, phase: asleep });
     }
   }

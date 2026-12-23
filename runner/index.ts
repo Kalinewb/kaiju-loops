@@ -12,7 +12,7 @@ import { connectionEnvFor, defaultAdapters, machineSecrets } from './adapters/in
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { codeMark } from './code-mark.ts';
 import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs, removeLeftoverCheckouts, safeName } from './git.ts';
-import { removeLeftoverRuns, removeLeftoverTalks, runJob } from './jobs.ts';
+import { cutOff, removeLeftoverRuns, removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
 import { hiddenForms, makeLogHider, redact, redactDeep, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
@@ -332,16 +332,21 @@ export class Runner {
       sandbox: this.config.sandbox, secretFiles: [this.config.tokenFile], serverData: this.serverData,
     };
     let body: FinishRequest;
+    // True when this runner is closing and stopped the job itself, not when the server said to stop one job.
+    const closing = () => this.stopped && abort.signal.aborted;
     // What a project's commands print was hidden already, before it was cut to its end (`hide`): a key that a cut goes
     // through is not recognised here any more. The hiding below is for whole keys in every other text.
     try {
       if (job.payload.kind === 'build' && job.payload.resume) await this.keepLeftovers(job.payload, env.log);
       const result: JobResult = await runJob(env, job.payload);
-      body = { result: redactDeep(result, secrets) };
+      body = { result: redactDeep(closing() ? cutOff(job.payload.kind, result) : result, secrets) };
     } catch (e) {
       // The runner itself failed (not the change): the server counts it as an environment failure.
-      body = { error: redact((e as Error).message, secrets) };
-      env.log(`runner error: ${body.error}\n`);
+      const error = redact((e as Error).message, secrets);
+      env.log(`runner error: ${error}\n`);
+      // A closing runner's own failure must not use up a try either, for the steps that can say so.
+      const outcome = job.payload.kind === 'checks' ? 'could_not_run' : job.payload.kind === 'review' || job.payload.kind === 'merge' ? 'error' : undefined;
+      body = closing() && outcome ? { result: cutOff(job.payload.kind, { outcome, detail: error.slice(0, 4000) } as JobResult) } : { error };
     }
     buffer += hider.flush(); // what the hider still held is text too, and goes out before the job ends
     // The log and the events go before the finish, so the server has them when the job ends. Events that cannot be

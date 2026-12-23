@@ -271,6 +271,8 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
       ownerOnlyGlobs: storedPaths(project.owner_only_paths), protectedGlobs: storedPaths(project.protected_paths),
       testGlobs: Array.isArray(tests) ? [...DEFAULT_TEST_GLOBS, ...tests] : tests, appendOnlyGlobs: storedPaths(project.append_only_paths),
       allowPaths: storedPaths(task.allow_paths), ownerAllowPaths: storedPaths(task.owner_allow_paths),
+      // A second test run of the same attempt: the one before may have left files behind.
+      ...(db.prepare("SELECT 1 FROM jobs WHERE attempt_id=? AND kind='checks' LIMIT 1").get(attempt.id) ? { again: true as const } : {}),
     };
     return p;
   }

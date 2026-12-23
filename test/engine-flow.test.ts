@@ -77,8 +77,8 @@ const rows: Row[] = [
     assert.equal(t.phase?.phase, 'waiting_start');
     assert.deepEqual(t.events.map((e) => e.kind), ['moved']);
   } },
-  { name: 'tests could not run -> ready, not counted', task: task('tests'), event: { type: 'checks_done', result: { outcome: 'could_not_run', detail: 'timeout' } }, check: (t) => {
-    assert.equal(t.stage, 'ready'); assert.equal(t.attemptEnd?.outcome, 'env_failed'); assert.equal(t.task.attemptsCount, 0);
+  { name: 'tests could not run -> still in tests, the same attempt tested again, not counted', task: task('tests'), event: { type: 'checks_done', result: { outcome: 'could_not_run', detail: 'timeout' } }, check: (t) => {
+    assert.equal(t.stage, 'tests'); assert.deepEqual(t.jobs, [{ kind: 'checks' }]); assert.equal(t.attemptEnd, undefined); assert.equal(t.task.attemptsCount, undefined);
   } },
   { name: 'review pass -> merging, verdict kept', task: task('review'), event: { type: 'review_done', result: { outcome: 'ok', verdict: { pass: true, blocking: 0, findings: [], summary: 'ok' } } }, check: (t) => {
     assert.equal(t.stage, 'merging'); assert.deepEqual(t.jobs, [{ kind: 'merge' }]); assert.equal(t.attemptSet?.reviewVerdict?.pass, true);
@@ -104,11 +104,11 @@ const rows: Row[] = [
   { name: 'merge conflict -> ready, solo, counted', task: task('merging'), event: { type: 'merge_done', result: { outcome: 'conflict', files: ['a.ts', 'b.ts'], base: 'origin/main' } }, check: (t) => {
     assert.equal(t.stage, 'ready'); assert.equal(t.task.solo, true); assert.equal(t.attemptEnd?.outcome, 'conflict'); assert.equal(t.task.attemptsCount, 1);
   } },
-  { name: 'merge error -> ready, not counted', task: task('merging'), event: { type: 'merge_done', result: { outcome: 'error', detail: 'push refused' } }, check: (t) => {
-    assert.equal(t.stage, 'ready'); assert.equal(t.attemptEnd?.outcome, 'env_failed'); assert.equal(t.task.attemptsCount, 0);
+  { name: 'merge error -> still merging, the same attempt merged again, not counted', task: task('merging'), event: { type: 'merge_done', result: { outcome: 'error', detail: 'push refused' } }, check: (t) => {
+    assert.equal(t.stage, 'merging'); assert.deepEqual(t.jobs, [{ kind: 'merge' }]); assert.equal(t.attemptEnd, undefined); assert.equal(t.task.attemptsCount, undefined);
   } },
-  { name: 'the runner failed at the job -> ready, not counted', task: task('tests'), event: { type: 'job_failed', error: 'out of memory' }, check: (t) => {
-    assert.equal(t.stage, 'ready'); assert.equal(t.attemptEnd?.outcome, 'env_failed'); assert.equal(t.attemptEnd?.counted, false);
+  { name: 'the runner failed at the job -> the step runs again, not counted', task: task('tests'), event: { type: 'job_failed', error: 'out of memory' }, check: (t) => {
+    assert.equal(t.stage, 'tests'); assert.deepEqual(t.jobs, [{ kind: 'checks' }]); assert.equal(t.attemptEnd, undefined); assert.equal(t.task.attemptsCount, undefined);
   } },
   { name: 'a lost lease -> ready, lost, not counted, an asleep phase with its cause', task: task('building', { attemptsCount: 1 }), event: { type: 'lease_lost', machineName: 'This laptop', since: '01:22' }, check: (t) => {
     assert.equal(t.stage, 'ready'); assert.equal(t.attemptEnd?.outcome, 'lost'); assert.equal(t.attemptEnd?.counted, false); assert.equal(t.task.attemptsCount, 1);

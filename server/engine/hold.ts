@@ -2,7 +2,7 @@
 // every few seconds (docs/ARCHITECTURE.md section 5: a provider whose limit was hit waits until the limit resets).
 // Nothing extra is stored: the reset time is read from the finished job's result.
 import type { DatabaseSync } from 'node:sqlite';
-import type { PhaseSpec } from '../../shared/flow.ts';
+import type { KeptStep, PhaseSpec } from '../../shared/flow.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
 
 /** How long a limit holds its provider when the provider did not say when it resets. */
@@ -119,18 +119,31 @@ export function providerHold(holds: ProviderHold[], work: WorkProvider): Hold | 
     .reduce<Hold | undefined>(later, undefined);
 }
 
-/** An ended review run that did not finish: the job failed or was lost, or its answer was neither a verdict nor a limit. */
-const UNFINISHED_REVIEW = "kind='review' AND state IN ('done','failed','lost') AND coalesce(json_extract(result,'$.outcome'),'') NOT IN ('ok','limit')";
-
-/** How many review runs of this attempt did not finish. A limit neither adds to it nor ends it. */
-export function reviewRunsFailed(db: DatabaseSync, attemptId: string): number {
-  return (db.prepare(`SELECT count(*) AS n FROM jobs WHERE attempt_id=? AND ${UNFINISHED_REVIEW}`).get(attemptId) as { n: number }).n;
+/** The wait before one step of a built change runs again: the same rest, and the card says that the change is kept. */
+export function keptHold(endedAt: number, step: KeptStep): Hold {
+  const until = endedAt + RETRY_AFTER_MS;
+  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry_kept', params: { step, until: timeOfDay(until) } } } };
 }
 
-/** The rest before an attempt's review runs again after one that did not finish; undefined when none has, or the rest is over. */
-export function reviewRetryHold(db: DatabaseSync, attemptId: string, now: number): Hold | undefined {
-  const last = db.prepare(`SELECT max(ended_at) AS at FROM jobs WHERE attempt_id=? AND ${UNFINISHED_REVIEW}`).get(attemptId) as { at: number | null };
-  const hold = last.at === null ? undefined : retryHold(last.at);
+/**
+ * An ended run of the tests, the review or the merge that did not finish: the job failed or was lost, or its answer decided
+ * nothing (a limit is no failure). A run the closing runner cut off is not one.
+ */
+const UNFINISHED_STEP = `state IN ('done','failed','lost') AND coalesce(json_extract(result,'$.stopped'),0)=0 AND CASE kind
+  WHEN 'checks' THEN coalesce(json_extract(result,'$.outcome'),'') NOT IN ('passed','failed','blocked')
+  WHEN 'review' THEN coalesce(json_extract(result,'$.outcome'),'') NOT IN ('ok','limit')
+  WHEN 'merge' THEN coalesce(json_extract(result,'$.outcome'),'') NOT IN ('merged','conflict')
+  ELSE 0 END`;
+
+/** How many runs of this attempt's three steps did not finish. */
+export function stepRunsFailed(db: DatabaseSync, attemptId: string): number {
+  return (db.prepare(`SELECT count(*) AS n FROM jobs WHERE attempt_id=? AND ${UNFINISHED_STEP}`).get(attemptId) as { n: number }).n;
+}
+
+/** The rest before an attempt's `step` runs again after a run that did not finish; undefined when none has, or the rest is over. */
+export function stepRetryHold(db: DatabaseSync, attemptId: string, now: number, step: KeptStep): Hold | undefined {
+  const last = db.prepare(`SELECT max(ended_at) AS at FROM jobs WHERE attempt_id=? AND ${UNFINISHED_STEP}`).get(attemptId) as { at: number | null };
+  const hold = last.at === null ? undefined : keptHold(last.at, step);
   return hold && hold.until > now ? hold : undefined;
 }
 
@@ -168,5 +181,5 @@ export function taskHold(db: DatabaseSync, task: { id: string; assignee_person_i
 
 /** Does the task still show a hold? Asked once the hold is over, so that a wait never names a time that has passed. */
 export function showsHold(db: DatabaseSync, taskId: string): boolean {
-  return db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_limit','waiting_retry')").get(taskId) !== undefined;
+  return db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_limit','waiting_retry','waiting_retry_kept')").get(taskId) !== undefined;
 }

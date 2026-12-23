@@ -1,6 +1,6 @@
 // Wordings: why something waits: pace, the gradual start, holds, the product manager's triage.
 import type { Template } from './words-parts.ts';
-import { text, count, plural, project, since, okTech, okPlain } from './words-parts.ts';
+import { text, count, plural, project, since, okTech, okPlain, keptStep } from './words-parts.ts';
 
 export const PROVIDER_KINDS = ['claude-code', 'codex-cli', 'gemini-cli', 'opencode', 'openai-compat'];
 /** "about 12 minutes", or nothing when it is not known. */
@@ -17,6 +17,11 @@ export const WAITS_WORDS_1 = {
   waiting_retry: {
     tech: (p) => `retry after an environment failure${p.until ? `, not before ${text(p.until, '')}` : ''}`,
     plain: (p) => `Something on the computer went wrong, so this waits a few minutes before the next try${p.until ? ` at ${text(p.until, '')}` : ''}.`,
+  },
+  // The tests, the review or the merge of a built change did not finish, and only that step runs again. tech: step, until.  plain: step, until.
+  waiting_retry_kept: {
+    tech: (p) => `retry of the ${keptStep(p.step).tech} only after an environment failure${p.until ? `, not before ${text(p.until, '')}` : ''}: change kept`,
+    plain: (p) => `The change is finished and kept. Something on the computer went wrong during ${keptStep(p.step).during}, so only ${keptStep(p.step).runs} again${p.until ? ` at ${text(p.until, '')}` : ''}.`,
   },
   // A new idea became a task in triage and the product manager has not taken it yet.
   waiting_pm: {

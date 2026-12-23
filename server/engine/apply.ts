@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { needsApproval, readApprovals } from '../../shared/approvals.ts';
-import { next } from '../../shared/flow.ts';
+import { KEPT_STEPS, isKeptStage, next } from '../../shared/flow.ts';
 import type { Cause, FlowEvent, PhaseSpec, QuestionSpec, RedMain, Stage, Transition } from '../../shared/flow.ts';
 import type { Risk } from '../../shared/risk.ts';
 import type { ProjectStage, Tier } from '../../shared/runner-api.ts';
@@ -18,7 +18,7 @@ import { insertEvent } from './system-event.ts';
 import { WORK_JOBS, builtBySql } from './project-loops.ts';
 import { createFollowUpTasks } from './review-followups.ts';
 import { assessAttempt, buildPayload, countLessonsUsed, jobPriority } from './payload.ts';
-import { retryHold, reviewRunsFailed } from './hold.ts';
+import { keptHold, stepRunsFailed } from './hold.ts';
 import { refreshTestWaits } from './queue.ts';
 import { canSplit } from './roles/split.ts';
 import { standsStill } from './sample-projects.ts';
@@ -186,12 +186,12 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
       { risk: (before.risk as Risk | null) ?? 'medium', sensitive: assessed.hits.length > 0 }) ?? undefined
     : undefined;
   const red = event.type === 'checks_done' && project.red_since !== null ? redMain(db, project.id, project.stage) : undefined;
-  // A review run that did not finish is run again: how often that has happened, and until when the next one rests.
-  const reviewing = before.stage === 'review' && attempt !== null;
+  // Tests, a review or a merge that did not finish are run again: how often that has happened, and until when the next rests.
+  const keeping = attempt !== null && isKeptStage(before.stage) ? { failed: stepRunsFailed(db, attempt.id), wait: keptHold(now, KEPT_STEPS[before.stage].step).phase } : undefined;
   const t = next(
     { id: before.id, stage: before.stage, priority: before.priority, kind: before.kind, attemptsCount: before.attempts_count, solo: before.solo === 1, envFailedInRow: attempt ? envFailedInRow(db, taskId) : 0,
-      ...(event.type === 'owner_approve' ? { heldForOk: heldForOk(db, taskId) } : {}), ...(reviewing ? { reviewFailedRuns: reviewRunsFailed(db, attempt!.id) } : {}) },
-    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3, canSplit: canSplit(db, before), ...(needsOk ? { needsOk } : {}), ...(red ? { redMain: red } : {}), ...(reviewing ? { retryWait: retryHold(now).phase } : {}) },
+      ...(event.type === 'owner_approve' ? { heldForOk: heldForOk(db, taskId) } : {}), ...(keeping ? { stepFailedRuns: keeping.failed } : {}) },
+    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3, canSplit: canSplit(db, before), ...(needsOk ? { needsOk } : {}), ...(red ? { redMain: red } : {}), ...(keeping ? { retryWait: keeping.wait } : {}) },
   );
   if (!t) return null;
 
@@ -253,7 +253,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
     }
   }
   // The task that just built sees its place in line, and after a test run starts the ones behind it move up.
-  if (machineId && (event.type === 'checks_started' || t.jobs.some((j) => j.kind === 'checks') && attemptRef)) refreshTestWaits(db, machineId);
+  if (machineId && (event.type === 'checks_started' || t.jobs.some((j) => j.kind === 'checks') && attemptRef)) refreshTestWaits(db, machineId, now);
 
   const after = getTask(db, taskId)!;
   // The owner's Stop and Start write their own Undo lines (server/routes/task-stop.ts, task-start.ts); the owner's OK has none

@@ -113,5 +113,6 @@ test('a tests job whose command was stopped does not count against the task', as
   const checks = claim();
   assert.equal(checks.payload.kind, 'checks');
   finishWork(ctx, m.machine_id, checks.id, { result: stopped.result });
-  assert.deepEqual({ ...one<{ stage: string; attempts_count: number }>(s.db, "SELECT stage, attempts_count FROM tasks WHERE id='N-1'") }, { stage: 'ready', attempts_count: 0 });
+  assert.deepEqual({ ...one<{ stage: string; attempts_count: number }>(s.db, "SELECT stage, attempts_count FROM tasks WHERE id='N-1'") }, { stage: 'tests', attempts_count: 0 });
+  assert.equal(one<{ state: string }>(s.db, "SELECT state FROM jobs WHERE kind='checks' ORDER BY rowid DESC LIMIT 1").state, 'queued', 'the tests run again');
 });

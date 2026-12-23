@@ -10,13 +10,15 @@
 // A checking loop's people look when that loop's own rule says, also while the Build loop is paused. One who has been due for
 // too long (LOOK_OVERDUE_MS) goes before a new build, so that a busy Build loop cannot keep them waiting for ever.
 // Builds, reviews, the lead, triage, splits, that planning, that looking and those words wait while their provider's limit
-// lasts, and a task rests after a failure of the machine (hold.ts), as does a review that did not finish.
+// lasts, and a task rests after a failure of the machine (hold.ts), as does the step of a built change (tests,
+// review or merge) that did not finish.
 // A project can have several loops (shared/loop-work.ts). A ready task is taken for the one loop its kind names, and that
 // loop's engineers, gradual start and pace decide; the machine's slots and the overlap with running work are shared by all.
 // The project's own jobs (lead, triage, split, the tests of the main line, releases) are made once per project, under the
 // limits of the Build loop, or of the maintenance loop when only that runs.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { KEPT_STEPS, queuedPhase } from '../../shared/flow.ts';
 import type { PhaseSpec } from '../../shared/flow.ts';
 import { loopFor, projectLoop } from '../../shared/loop-work.ts';
 import { decidePace } from '../../shared/pace.ts';
@@ -40,9 +42,9 @@ import { openDeps } from './open-deps.ts';
 import { finishDueLoops } from './finish-by.ts';
 import { goalsDue, startGoalsJob } from './goals-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { personProvider, providerHold, providerHolds, providerOfWork, reviewRetryHold, showsHold as showsLimitHold, taskHold } from './hold.ts';
+import { personProvider, providerHold, providerHolds, providerOfWork, showsHold as showsLimitHold, stepRetryHold, taskHold } from './hold.ts';
 import type { Hold, ProviderHold, WorkProvider } from './hold.ts';
-import { getJob, leaseJob, leaseNext, leasedCount } from './jobs.ts';
+import { getJob, leaseJob, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
 import { leadDue, startLeadJob } from './lead-job.ts';
@@ -55,7 +57,7 @@ import type { EngineLoop } from './project-loops.ts';
 import { reviewRoleNow } from './payload.ts';
 import { nextSplitTask, openSplitJobs, splitHold, splitWaiting, splitWaitingTasks, startSplitJob } from './split.ts';
 import { PAUSED_SHAPINGS_MAX, nextTriageTask, openTriageJobs, pausedShapings, personOfTemplate, pmPerson, shapesWhilePaused, startTriageJob } from './triage.ts';
-import { queuedChecks } from './queue.ts';
+import { queuedChecks, refreshTestWaits } from './queue.ts';
 import { queuedLooks } from './looks-job.ts';
 import { queuedMock } from './mock-job.ts';
 import { queuedPromises } from './promises-job.ts';
@@ -226,21 +228,53 @@ const showsAsleep = (db: DatabaseSync, taskId: string): boolean => db.prepare("S
 /** Of two holds, the one that lasts longer. */
 const longer = (a: Hold | undefined, b: Hold | undefined): Hold | undefined => (a && b ? (b.until > a.until ? b : a) : a ?? b);
 
-/** Takes the next queued job of these kinds for the machine, skipping (and losing) any that no longer fit their task. */
-function takeQueued(ctx: EngineContext, ob: Outbox, machineId: string, kinds: JobRow['kind'][]): JobRow | null {
-  for (let i = 0; i < 20; i++) {
-    const job = leaseNext(ctx.db, { machineId, kinds, now: ctx.now(), leaseMs: ctx.leaseMs });
-    if (!job) return null;
-    if (job.kind === 'checks' && job.task_id) {
-      // The test run starts now. A job whose task is no longer waiting for it is stale: hand it back as lost.
-      if (!applyEvent(ctx, ob, job.task_id, { type: 'checks_started' }, job.attempt_id)) {
-        ctx.db.prepare("UPDATE jobs SET state='lost', ended_at=?, lease_until=NULL WHERE id=?").run(ctx.now(), job.id);
-        continue;
+/**
+ * Takes the next queued tests or merge job for the machine, in the order of leaseNext, skipping (and losing) any that no
+ * longer fit their task. One that rests after a run that did not finish (hold.ts) stays queued and holds back no other.
+ */
+function takeQueued(ctx: EngineContext, ob: Outbox, machineId: string, kind: 'checks' | 'merge'): JobRow | null {
+  const { db } = ctx;
+  const queued = db.prepare("SELECT * FROM jobs WHERE state='queued' AND machine_id=? AND kind=? ORDER BY priority DESC, created_at ASC, id ASC").all(machineId, kind) as unknown as JobRow[];
+  for (const job of queued) {
+    if (job.attempt_id && stepRetryHold(db, job.attempt_id, ctx.now(), kind === 'checks' ? 'tests' : 'merge')) continue;
+    leaseJob(db, job.id, ctx.now(), ctx.leaseMs);
+    if (job.task_id) {
+      if (kind === 'checks') {
+        // The test run starts now. A job whose task is no longer waiting for it is stale: hand it back as lost.
+        if (!applyEvent(ctx, ob, job.task_id, { type: 'checks_started' }, job.attempt_id)) {
+          db.prepare("UPDATE jobs SET state='lost', ended_at=?, lease_until=NULL WHERE id=?").run(ctx.now(), job.id);
+          continue;
+        }
+      } else {
+        const task = getTask(db, job.task_id);
+        if (task?.stage === 'merging') setPhase(db, task, { phase: 'merging' }, ctx.now(), job.attempt_id);
       }
     }
-    return job;
+    return getJob(db, job.id)!;
   }
   return null;
+}
+
+/**
+ * What the tasks whose tests or merge are queued for this machine say: one that rests says until when its step runs again,
+ * and once the rest is over, or its computer is back, it waits like any other, so that no wait names a time that has passed.
+ */
+function showKeptSteps(ctx: EngineContext, machineId: string): void {
+  const { db } = ctx;
+  const now = ctx.now();
+  let inLineAgain = false;
+  for (const job of db.prepare("SELECT * FROM jobs WHERE state='queued' AND machine_id=? AND kind IN ('checks','merge')").all(machineId) as unknown as JobRow[]) {
+    const stage = job.kind === 'checks' ? 'tests' : 'merging';
+    const task = job.task_id ? getTask(db, job.task_id) : undefined;
+    if (!task || task.stage !== stage || !job.attempt_id) continue;
+    const hold = stepRetryHold(db, job.attempt_id, now, KEPT_STEPS[stage].step);
+    if (hold) setPhase(db, task, hold.phase, now, job.attempt_id);
+    else if (showsLimitHold(db, task.id) || showsAsleep(db, task.id)) {
+      setPhase(db, task, queuedPhase(stage), now, job.attempt_id);
+      inLineAgain ||= stage === 'tests';
+    }
+  }
+  if (inLineAgain) refreshTestWaits(db, machineId, now);
 }
 
 /**
@@ -321,7 +355,7 @@ function queuedReviewHold(ctx: Pick<EngineContext, 'db' | 'now'>, job: JobRow, p
   const provider = providerOfWork(db, personId, payload.role.provider_kind);
   // A review follows the line of the loop that built the change.
   const attempt = db.prepare('SELECT loop_id FROM attempts WHERE id=?').get(job.attempt_id) as { loop_id: string | null } | undefined;
-  return longer(longer(providerHold(holds, provider), paceHold(ctx, attempt?.loop_id ?? job.project_id, provider)), job.attempt_id ? reviewRetryHold(db, job.attempt_id, ctx.now()) : undefined);
+  return longer(longer(providerHold(holds, provider), paceHold(ctx, attempt?.loop_id ?? job.project_id, provider)), job.attempt_id ? stepRetryHold(db, job.attempt_id, ctx.now(), 'review') : undefined);
 }
 
 /** The ids of the tasks whose queued review on this machine is held, so takes no engineer: takeReview's answer, read only. */
@@ -734,11 +768,12 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     const engineerLeased = leasedCount(db, machineId, ['build', 'review', 'role']);
     const engineerFree = req.free_engineer_slots > 0 && engineerLeased < machine.engineer_slots;
     const testFree = req.free_test_slots > 0 && leasedCount(db, machineId, ['checks', 'batch', 'bisect', 'deploy']) < machine.test_slots;
-    let job: JobRow | null = takeQueued(ctx, ob, machineId, ['merge']);
+    showKeptSteps(ctx, machineId);
+    let job: JobRow | null = takeQueued(ctx, ob, machineId, 'merge');
     if (!job && testFree) {
-      job = takeQueued(ctx, ob, machineId, ['checks']);
+      job = takeQueued(ctx, ob, machineId, 'checks');
       // The whole suite on the main line waits for the tests of tasks: it is offered only when no checks job is queued.
-      if (!job && queuedChecks(ctx.db, machineId).length === 0) job = takeBisect(ctx, ob, machine) ?? takeBatch(ctx, ob, machine) ?? takeDeploy(ctx, ob, machine);
+      if (!job && queuedChecks(ctx.db, machineId, ctx.now()).length === 0) job = takeBisect(ctx, ob, machine) ?? takeBatch(ctx, ob, machine) ?? takeDeploy(ctx, ob, machine);
     }
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());

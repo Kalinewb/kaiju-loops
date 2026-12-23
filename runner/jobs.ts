@@ -9,7 +9,7 @@ import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
-import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, removeCheckout, removeKilledLocks, resumeWork, safeName, removeOpening, removeThrowaway, shownPath } from './git.ts';
+import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, openFolders, removeCheckout, removeKilledLocks, resumeWork, safeName, removeOpening, removeThrowaway, shownPath } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { installAgain, installPackages } from './install.ts';
@@ -306,14 +306,36 @@ function uncommittedLine(files: string[], hide?: readonly string[]): string {
   return `The engineer left ${files.length} ${one ? 'file without committing it' : 'files without committing them'}, so the tests do not see ${one ? 'it' : 'them'}: ${names}${more}`;
 }
 
+/**
+ * Puts the attempt's worktree back to the built commit after a test run that did not finish: what it left behind would be
+ * refused as not committed. Files that .gitignore names stay, such as installed packages.
+ */
+async function putBack(dir: string, branch: string, head: string): Promise<void> {
+  // A git command that was killed with that run leaves its lock.
+  await removeKilledLocks(dir, branch);
+  // A command of that run may have left another branch checked out, which the reset must not move.
+  await git(dir, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
+  const reset = () => git(dir, ['reset', '--hard', '--quiet', head]);
+  await reset().catch(() => { openFolders(dir); return reset(); });
+  await removeUncommitted(dir);
+}
+
+/** Tests that fail or a broken change rule throw the change away. Tests that could not run keep it for another run. */
 export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<ChecksResult> {
   const ref = project(p);
   const wt = await ensureWorktree(env.home, ref, p.task.id, p.attempt.n, p.head_sha);
+  if (p.again && p.head_sha) {
+    try { await putBack(wt.dir, wt.branch, p.head_sha); } catch (e) {
+      const detail = hiddenCut(`The files could not be put back to the change that was built, so the tests were not run: ${(e as Error).message}`, env.hide, 1000);
+      env.log(`${detail}\n`);
+      return { outcome: 'could_not_run', detail };
+    }
+  }
   const head = (await git(wt.dir, ['rev-parse', 'HEAD'])).out;
   if (p.head_sha && head !== p.head_sha) return { outcome: 'could_not_run', detail: 'The files on this machine are not the change that was built, so the tests were not run.' };
   const refused = await refuseByRules(env, p, wt.dir, head);
   if (refused) {
-    await discard(env, ref, p);
+    if (refused.outcome === 'blocked') await discard(env, ref, p);
     return refused;
   }
   // After the rules, which refuse a changed file that was not committed, and before anything runs on the files.
@@ -324,16 +346,11 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
   } catch (e) {
     const detail = hiddenCut(`The files that nobody committed could not be removed, so the tests were not run: ${(e as Error).message}`, env.hide, 1000);
     env.log(`${detail}\n`);
-    // What stopped the removal can stop this one too; the reason must still reach the server.
-    await discard(env, ref, p);
     return { outcome: 'could_not_run', detail };
   }
   if (stray) env.log(`${stray}\n`);
   const notInstalled = p.install ? await installPackages(env, wt.dir, ref.main_branch, p.install) : null;
-  if (notInstalled) {
-    await discard(env, ref, p);
-    return { outcome: 'could_not_run', detail: notInstalled };
-  }
+  if (notInstalled) return { outcome: 'could_not_run', detail: notInstalled };
   const tree = (await git(wt.dir, ['rev-parse', 'HEAD^{tree}'])).out;
   const cacheDir = join(env.home.root, 'cache', 'pass', safeName(p.project.id));
   const opts = { cwd: wt.dir, sandbox: checkSandbox(env, p.install), timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now, cacheDir, rerun: true, hide: env.hide };
@@ -359,7 +376,7 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
     const { output_tail } = result.failed;
     result = { ...result, failed: { ...result.failed, output_tail: `${output_tail}${output_tail && !output_tail.endsWith('\n') ? '\n' : ''}${stray}` } };
   }
-  if (result.outcome !== 'passed') await discard(env, ref, p);
+  if (result.outcome === 'failed') await discard(env, ref, p);
   return result;
 }
 
@@ -556,7 +573,8 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
 export async function runMerge(env: JobEnv, p: MergePayload): Promise<MergeResult> {
   const install = p.install;
   const result = await mergeAttempt(env.home, p, env.log, checkSandbox(env, install), install ? (dir) => installPackages(env, dir, p.project.main_branch, install) : undefined, env.hide);
-  if (result.outcome !== 'merged') await discard(env, project(p), p);
+  // After an error the change is kept and merged again (a merge that worked has cleared its own files away).
+  if (result.outcome === 'conflict') await discard(env, project(p), p);
   return result;
 }
 
@@ -831,6 +849,16 @@ export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload | Goa
   const lead = p.role_name === 'lead';
   const res = await withCheckout(env, project(p), (dir) => runRole(env, lead ? 'lead' : 'pm', chosen.adapter, work(dir, systemText(lead ? LEAD : PRODUCT_MANAGER, p.instructions))));
   return roleResult(res, lead ? 'lead' : 'product manager', env.hide);
+}
+
+/**
+ * The result of tests, a review or a merge that did not finish because the runner was told to stop: it says so, and the
+ * server runs the step again without counting it. Any result that decides something is left as it is.
+ */
+export function cutOff(kind: JobPayload['kind'], result: JobResult): JobResult {
+  const { outcome } = result as { outcome?: string };
+  const unfinished = (kind === 'checks' && outcome === 'could_not_run') || (kind === 'review' && (outcome === 'error' || outcome === 'env_failed')) || (kind === 'merge' && outcome === 'error');
+  return unfinished ? { ...result, stopped: true } as JobResult : result;
 }
 
 /** Does the job. Throws only when the runner itself failed (the caller reports that as the job failing, not as the change failing). */
