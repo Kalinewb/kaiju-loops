@@ -4,6 +4,7 @@
 import { createContext, useContext, useId, useState } from 'react';
 import { PRIORITY_LETTER, boardColumns } from '../../../../shared/board.ts';
 import type { BoardCard, BoardColumn } from '../../../../shared/board.ts';
+import { initials } from '../../../../shared/initials.ts';
 import type { Words } from '../../../../shared/api.ts';
 import type { Priority } from '../../../../shared/pick.ts';
 import { Button } from '../../components/Button.tsx';
@@ -29,6 +30,7 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (id: string) => void 
   const say = (w: Words) => (simple ? w.plain : <span className="mono">{w.tech}</span>);
   const { letter, word } = PRIORITY_LETTER[card.priority];
   const fresh = useContext(NewCards).has(card.id);
+  const mark = initials(card.person ?? '');
   return (
     <button type="button" onClick={() => onOpen(card.id)} className="box block min-h-target w-full p-3 text-left [overflow-wrap:anywhere] hover:border-fg">
       <span className="flex items-center gap-2">
@@ -41,9 +43,15 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (id: string) => void 
         {card.projectName} · {say(card.status)}
         {card.stage === 'merged' && card.mergedAt !== undefined && <span className="figures"> · {timeOfDay(card.mergedAt)}</span>}
       </span>
-      {card.assignee && <span className="mt-1 block text-sm text-mut" data-pick="who has it">{say(card.assignee)}</span>}
       {card.problem && <span className="mt-1 block text-sm text-bad">Problem: {say(card.problem)}</span>}
       {card.stuck && <span className="mt-1 block text-sm text-warn" data-pick="stuck">{say(card.stuck)}</span>}
+      {card.assignee && (
+        <span className="mt-2 flex items-center justify-end gap-2 text-sm text-mut">
+          {/* The name is read beside it, so the circle is for the eye only. */}
+          {mark && <span aria-hidden="true" className="figures flex size-7 shrink-0 items-center justify-center rounded-full border border-current text-xs">{mark}</span>}
+          <span className="min-w-0 text-right" data-pick="who has it">{say(card.assignee)}</span>
+        </span>
+      )}
     </button>
   );
 }

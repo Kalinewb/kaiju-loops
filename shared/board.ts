@@ -14,6 +14,8 @@ export interface BoardCard {
   status: Words;
   /** Who has the task; left out once merged. */
   assignee?: Words;
+  /** The name of the person who has the task; left out when no person does (merged, kept by the owner, nobody). */
+  person?: string;
   /** Why the last attempt failed, when it did. */
   problem?: Words;
   /** Why the task is not moving, when the stuck detector says so. */

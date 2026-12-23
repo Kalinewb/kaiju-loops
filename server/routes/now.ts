@@ -204,9 +204,11 @@ export function stuckOf(db: DatabaseSync, read: StatementSync, t: Pick<TaskRow, 
 function card(t: TaskRow, now: number, ahead = 0, stuck: Words | null = null): BoardCard {
   const problem = t.stage === 'merged' ? null : recorded(t.fail_code, t.fail_tech, t.fail_plain);
   const assignee = assigneeOf(t);
+  // The same cases in which assigneeOf words a person.
+  const person = t.stage === 'merged' || t.assignee_owner ? null : t.person_name;
   return {
     id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, now, ahead),
-    ...(assignee && { assignee }), ...(problem && { problem }), ...(stuck && { stuck }), ...(t.stage === 'merged' && { mergedAt: t.merged_at! }),
+    ...(assignee && { assignee }), ...(person && { person }), ...(problem && { problem }), ...(stuck && { stuck }), ...(t.stage === 'merged' && { mergedAt: t.merged_at! }),
   };
 }
 
