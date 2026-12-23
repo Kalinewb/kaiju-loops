@@ -6,15 +6,14 @@
 // project no longer points at. None is made in its place: only the owner asks for a reading.
 import type { DatabaseSync } from 'node:sqlite';
 import type { ProjectRead } from '../../shared/project-read.ts';
-import type { ReadPayload, RoleJobResult } from '../../shared/runner-api.ts';
-import { timeOfDay } from '../../shared/time-of-day.ts';
+import type { ReadPayload } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
-import type { WordCode, WordParams } from '../../shared/words.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { limitHold } from './hold.ts';
 import { createJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { READ_SCHEMA, buildReadPrompt, readSetupSuggestions } from './roles/setup.ts';
+import { setupOutcome } from './setup-outcome.ts';
+import type { SetupCodes } from './setup-outcome.ts';
 import { machinesFor, placeFor, queuedWait } from './start-job.ts';
 import type { WaitCodes } from './start-job.ts';
 
@@ -74,27 +73,16 @@ type Outcome = Pick<ProjectRead, 'state' | 'found' | 'failure'>;
 
 const at = (state: ProjectRead['state']): Outcome => ({ state, found: null, failure: null });
 
-function failed(code: WordCode, params: WordParams = {}): Outcome {
-  const { tech, plain } = words(code, params);
-  return { ...at('failed'), failure: { code, tech, plain } };
-}
+const CODES: SetupCodes = { lost: 'read_lost', job: 'read_no_code', limit: 'read_limit', machine: 'read_machine', other: 'read_failed' };
 
 /** What has become of one reading. A model's answer is checked here, each time it is read. */
 function outcomeOf(job: JobRow): Outcome {
-  if (job.state === 'queued') return at('waiting');
-  if (job.state === 'leased') return at('reading');
-  if (job.state === 'lost') return failed('read_lost');
-  const result = (job.result ? JSON.parse(job.result) : {}) as Partial<RoleJobResult> & { error?: string };
-  const detail = (result.error ?? result.detail)?.slice(0, 500);
-  if (job.state === 'failed') return failed('read_no_code', { detail });
-  if (result.outcome === 'limit') {
-    const { until } = limitHold(job.ended_at!, result.limit?.resets_at ?? null, result.limit?.window ?? null);
-    return failed('read_limit', { window: result.limit?.window, until: timeOfDay(until) });
-  }
-  if (result.outcome === 'env_failed') return failed('read_machine', { detail });
-  if (result.outcome !== 'ok') return failed('read_failed', { detail });
-  const answer = readSetupSuggestions(result.answer);
-  if (!answer.ok) return failed(answer.code);
+  const now = setupOutcome(job, CODES);
+  if (now.at === 'queued') return at('waiting');
+  if (now.at === 'leased') return at('reading');
+  if (now.at === 'failed') return { ...at('failed'), failure: now.failure };
+  const answer = readSetupSuggestions(now.answer);
+  if (!answer.ok) return { ...at('failed'), failure: { ...words(answer.code), code: answer.code } };
   const { ok: _ok, ...found } = answer;
   return { ...at('done'), found };
 }

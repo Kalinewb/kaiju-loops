@@ -1,7 +1,7 @@
 // Project setup with AI (KL-039), the checked half. A model reads the repository's name and top-level file names and
 // suggests what the screen "Reading the project" shows. The answer is model output: only the schema's keys are read, every
 // part is checked, and a refusal is one fixed plain sentence that never repeats anything the model wrote. The job is made
-// in server/engine/read-job.ts and asked for through server/routes/project-read.ts; the screen is a later task.
+// in server/engine/read-job.ts and asked for through server/routes/project-read.ts; the screen is web/src/screens/setup/ReadProject.tsx.
 import type { ProjectFound } from '../../../shared/project-read.ts';
 import { parseExpect } from '../../../shared/runner-api.ts';
 import type { CheckSpec, ProjectStage } from '../../../shared/runner-api.ts';

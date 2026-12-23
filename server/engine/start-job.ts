@@ -6,12 +6,12 @@
 // Reading the project (read-job.ts) is the other such job, and takes from here the sample machines, the choice of machine
 // and provider, and why a queued job waits.
 import type { DatabaseSync } from 'node:sqlite';
-import type { RoleJobResult, StartPayload } from '../../shared/runner-api.ts';
+import type { StartPayload } from '../../shared/runner-api.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
 import { words } from '../../shared/words.ts';
-import type { WordCode, WordParams } from '../../shared/words.ts';
+import type { WordCode } from '../../shared/words.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { limitHold, providerHold, providerHolds } from './hold.ts';
+import { providerHold, providerHolds } from './hold.ts';
 import { createJob, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
@@ -19,6 +19,8 @@ import { listedModel } from './payload.ts';
 import { MAX_ANSWER, MAX_IDEA, MAX_ROUNDS, START_SCHEMA, asksAssumptions, readStartAnswer, startPrompt } from './roles/start.ts';
 import type { StartRefusedLine, StartSummary } from './roles/start.ts';
 import { readSampleMarker } from './sample-projects.ts';
+import { setupOutcome } from './setup-outcome.ts';
+import type { SetupCodes } from './setup-outcome.ts';
 
 /** The most one round of questions may take and cost. */
 export const START_MAX_SECONDS = 180;
@@ -108,28 +110,18 @@ const newestJob = (db: DatabaseSync, projectId: string): JobRow | undefined =>
 
 type Outcome = Pick<StartTalk, 'state' | 'questions' | 'summary' | 'failure'>;
 
+const CODES: SetupCodes = { lost: 'start_talk_lost', job: 'start_talk_failed', limit: 'start_talk_limit', machine: 'start_talk_machine', other: 'start_talk_failed' };
+
 /** What has become of one round. A model's answer is checked here, each time it is read. */
 function outcomeOf(job: JobRow): Outcome {
   const at = (state: StartTalk['state']): Outcome => ({ state, questions: [], summary: null, failure: null });
-  const failed = (code: WordCode, params: WordParams = {}): Outcome => {
-    const w = words(code, params);
-    return { ...at('failed'), failure: { code, tech: w.tech, plain: w.plain } };
-  };
-  if (job.state === 'queued') return at('waiting');
-  if (job.state === 'leased') return at('thinking');
-  if (job.state === 'lost') return failed('start_talk_lost');
-  const result = (job.result ? JSON.parse(job.result) : {}) as Partial<RoleJobResult> & { error?: string };
-  const detail = (result.error ?? result.detail)?.slice(0, 500);
-  if (job.state === 'failed') return failed('start_talk_failed', { detail });
-  if (result.outcome === 'limit') {
-    const { until } = limitHold(job.ended_at!, result.limit?.resets_at ?? null, result.limit?.window ?? null);
-    return failed('start_talk_limit', { window: result.limit?.window, until: timeOfDay(until) });
-  }
-  if (result.outcome === 'env_failed') return failed('start_talk_machine', { detail });
-  if (result.outcome !== 'ok') return failed('start_talk_failed', { detail });
+  const now = setupOutcome(job, CODES);
+  if (now.at === 'queued') return at('waiting');
+  if (now.at === 'leased') return at('thinking');
+  if (now.at === 'failed') return { ...at('failed'), failure: now.failure };
   const { round, talk, schema } = JSON.parse(job.payload) as Stored;
-  const answer = readStartAnswer(result.answer, { last: round >= MAX_ROUNDS, answered: talk.answered, older: !asksAssumptions(schema) });
-  if (!answer.ok) return failed(answer.code);
+  const answer = readStartAnswer(now.answer, { last: round >= MAX_ROUNDS, answered: talk.answered, older: !asksAssumptions(schema) });
+  if (!answer.ok) return { ...at('failed'), failure: { ...words(answer.code), code: answer.code } };
   return 'questions' in answer ? { ...at('questions'), questions: answer.questions } : { ...at('summary'), summary: answer.summary };
 }
 
