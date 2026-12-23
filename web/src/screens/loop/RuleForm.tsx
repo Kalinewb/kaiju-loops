@@ -1,7 +1,7 @@
 // "Add a rule" and "Edit" on the Loop page: one small form for both. "When" picks what a task must be like (one choice,
 // with the one extra field it needs), "Give it to" and "On" say who and how strong a model; "Then" (a second person) waits
-// behind "More choices". It sends exactly the body the rule routes accept and is given `onSave`, which resolves to the
-// server's plain sentence when it refused (shown beside the form, typed values kept) or null when it was saved.
+// behind "More choices". It sends exactly the body the rule routes accept and is given `onSave`, which resolves to both
+// wordings of a refusal (shown beside the form, typed values kept) or null when it was saved.
 // UX: few choices at a time; no dialog (the caller offers Undo). loop.ceo: work is assigned with a stated reason, so
 // every rule gets both its wordings written from what was chosen: a plain sentence, and a technical line made of the
 // stored values. A sensitive area is only ever chosen, never typed: a name that matches nothing would protect nothing.
@@ -12,6 +12,8 @@ import { useState } from 'react';
 import { TIER_OPTIONS, tierWord } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
+import { Said } from '../../components/Words.tsx';
+import { bothWords } from '../../lib/api.ts';
 
 export interface RuleFull {
   id: string;
@@ -26,6 +28,9 @@ export type RuleBody = Record<string, unknown>;
 
 /** A list the form needs and does not have yet: whether reading it failed, and a way to read again. */
 export interface Unread { failed: boolean; retry: () => void }
+
+/** Both wordings of a refused save. */
+type Refusal = ReturnType<typeof bothWords>;
 
 type When = 'all' | 'area' | 'failed' | 'words' | 'kept';
 
@@ -97,7 +102,7 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
   people: PersonChoice[];
   /** The names of the project's sensitive areas, or what is known while they are not read. */
   areas: string[] | Unread;
-  onSave: (body: RuleBody) => Promise<string | null> | string | null;
+  onSave: (body: RuleBody) => Promise<Refusal | null> | Refusal | null;
   onClose: () => void;
 }) {
   const start = rule?.match ?? {};
@@ -113,7 +118,7 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
   const [then, setThen] = useState(rule?.thenPersonId ?? '');
   const [more, setMore] = useState(Boolean(rule?.thenPersonId));
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | typeof NO_AREAS | null>(null);
+  const [problem, setProblem] = useState<string | Refusal | typeof NO_AREAS | null>(null);
   const noAreas = Array.isArray(areas) ? null : areas.failed
     ? 'The sensitive areas cannot be read, so none can be chosen. Press "Try again" under "Which area".'
     : 'The sensitive areas are still loading. Save again in a moment.';
@@ -166,8 +171,8 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
       if (Object.keys(body).length) Object.assign(body, wording(made.match));
     }
     setBusy(true);
-    let why: string | null;
-    try { why = await onSave(body); } catch (x) { why = (x as Error).message; }
+    let why: Refusal | null;
+    try { why = await onSave(body); } catch (x) { why = bothWords(x); }
     setBusy(false);
     if (why === null) onClose(); else setProblem(why);
   }
@@ -245,7 +250,7 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
           </Field>
         )
         : <Button variant="quiet" aria-expanded={false} onClick={() => setMore(true)}>More choices</Button>}
-      {said && <p role="alert" className="text-sm text-bad">{said}</p>}
+      {said && <p role="alert" className="text-sm text-bad">{typeof said === 'string' ? said : <Said {...said} />}</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="filled" disabled={busy} onClick={(e) => { e.preventDefault(); void save(); }}>{rule ? 'Save this rule' : 'Add this rule'}</Button>
         <Button variant="quiet" onClick={onClose}>Close</Button>

@@ -8,6 +8,7 @@ import type { Choices, SettingsChange } from '../../../../shared/setup-schema.ts
 import { Button } from '../../components/Button.tsx';
 import { recorded } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
+import { tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { FieldList, useSettings } from '../../setup/fields.tsx';
@@ -30,7 +31,7 @@ function Fields({ project, values, choices, reload }: { project: string; values:
       reload();
       return true;
     } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
+      tellRefusal(x);
       reload();
       return false;
     }

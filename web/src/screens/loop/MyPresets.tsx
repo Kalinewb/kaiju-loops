@@ -5,9 +5,10 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { SETUP, validateChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
-import { req } from '../../lib/api.ts';
+import { Said } from '../../components/Words.tsx';
+import { bothWords, req } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
-import { toast } from '../../lib/toast.ts';
+import { tellRefusal } from '../../lib/tell.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 
@@ -27,7 +28,7 @@ function SaveForm({ project, onClose }: { project: string; onClose: () => void }
   const [name, setName] = useState('');
   const [line, setLine] = useState('');
   const [missing, setMissing] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
   const [busy, once] = useOnce();
   const first = useRef<HTMLInputElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
@@ -45,7 +46,7 @@ function SaveForm({ project, onClose }: { project: string; onClose: () => void }
         given.line ? given : { name: given.name }));
       onClose();
     } catch (x) {
-      setRefusal((x as Error).message);
+      setRefusal(bothWords(x));
     }
   });
 
@@ -58,7 +59,7 @@ function SaveForm({ project, onClose }: { project: string; onClose: () => void }
         {(c) => <input {...c} type="text" maxLength={LINE.validation.maxLength} className={INPUT} value={line} onChange={(e) => setLine(e.target.value)} />}
       </Field>
       <p className="text-sm text-mut">Keeps who is working in this loop and how many. What you changed on a person, the goal and the pace stay with this loop.</p>
-      {refusal && <p ref={alert} tabIndex={-1} role="alert" className="text-sm text-bad">{refusal}</p>}
+      {refusal && <p ref={alert} tabIndex={-1} role="alert" className="text-sm text-bad"><Said {...refusal} /></p>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="filled" disabled={busy} onClick={(e) => { e.preventDefault(); void save(); }}>Save preset</Button>
         <Button variant="quiet" disabled={busy} onClick={onClose}>Cancel</Button>
@@ -85,7 +86,7 @@ export function MyPresets({ project }: { project: string }) {
       told(await req<PresetChanged>('DELETE', `/presets/${encodeURIComponent(id)}`));
       heading.current?.focus();
     } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
+      tellRefusal(x);
     }
   });
 
@@ -100,6 +101,7 @@ export function MyPresets({ project }: { project: string }) {
       {!rows && saved.error && (
         <div className="space-y-2">
           <p>Your presets cannot be read.</p>
+          {saved.problem && <p><Said {...saved.problem} /></p>}
           <Button onClick={saved.reload}>Check again</Button>
         </div>
       )}

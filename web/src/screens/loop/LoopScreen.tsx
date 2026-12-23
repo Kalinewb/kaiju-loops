@@ -8,8 +8,9 @@ import { Link, useParams } from 'react-router-dom';
 import { LoadState } from '../../components/LoadState.tsx';
 import { SampleNote } from '../../components/SampleNote.tsx';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
-import { recorded, req } from '../../lib/api.ts';
+import { bothWords, recorded, req } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
+import { tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Page } from '../Page.tsx';
@@ -54,7 +55,7 @@ export function LoopScreen() {
 
   const areas = useResource<{ areas: AreaRow[] }>(`/api/projects/${encodeURIComponent(project)}/areas`, TOPICS);
 
-  // A person's change: the server's text is shown when it refuses, and Undo is offered only when something was recorded.
+  // A person's change: the server's words are shown when it refuses, and Undo is offered only when something was recorded.
   const change = async (id: string, what: SettingsChange): Promise<boolean> => {
     const person = people.data?.people.find((p) => p.id === id);
     const name = person?.name ?? 'This person';
@@ -68,7 +69,7 @@ export function LoopScreen() {
       else toast('Nothing was changed.');
       return true;
     } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
+      tellRefusal(x);
       return false;
     }
   };
@@ -82,7 +83,7 @@ export function LoopScreen() {
       else toast(text);
       return true;
     } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
+      tellRefusal(x);
       return false;
     }
   };
@@ -95,7 +96,7 @@ export function LoopScreen() {
       if (changeId) offerUndo(done.note.plain, () => undoChange(changeId));
       else toast(done.note.plain);
     } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
+      tellRefusal(x);
     }
   };
   const move = (id: string, place: number) => changed(req<Changed>('POST', `/rules/${encodeURIComponent(id)}/move`, { to: place + 1 }));
@@ -111,13 +112,13 @@ export function LoopScreen() {
       else toast(done.note.plain);
       return true;
     } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
+      tellRefusal(x);
       return false;
     }
   };
 
-  // A save posts or patches; the server's note is told, and a refusal comes back as its sentence for the form to show.
-  const saveRule = async (id: string | null, body: RuleBody): Promise<string | null> => {
+  // A save posts or patches; the server's note is told, and a refusal comes back in both wordings for the form to show.
+  const saveRule = async (id: string | null, body: RuleBody): Promise<ReturnType<typeof bothWords> | null> => {
     try {
       const done = await (id === null
         ? req<Changed>('POST', `/projects/${encodeURIComponent(project)}/rules`, body)
@@ -128,7 +129,7 @@ export function LoopScreen() {
       rules.reload();
       return null;
     } catch (x) {
-      return (x as Error).message;
+      return bothWords(x);
     }
   };
   const editing = form && form !== 'new' ? rules.data?.rules.find((r) => r.id === form) : undefined;
@@ -148,7 +149,7 @@ export function LoopScreen() {
       <LoopSettings project={project} />
       <MyPresets key={project} project={project} />
       <StageRisk project={project} />
-      {(rules.error || !rows) && <LoadState what="the rules" error={rules.error} onRetry={rules.reload} />}
+      {(rules.error || !rows) && <LoadState what="the rules" error={rules.error} problem={rules.problem} onRetry={rules.reload} />}
       {rows && <Rules rows={rows} onMove={move} onRemove={remove} onAdd={() => setForm('new')} onEdit={setForm} />}
       {gone && <RuleFormGone onClose={() => setForm(null)} />}
       {asked && !people.data && <RuleFormUnread editing={editing !== undefined} people={unread(people)} onClose={() => setForm(null)} />}
@@ -158,9 +159,9 @@ export function LoopScreen() {
       )}
       <Approvals project={project} />
       <Checks project={project} />
-      {(areas.error || !areas.data) && <LoadState what="the sensitive areas" error={areas.error} onRetry={areas.reload} />}
+      {(areas.error || !areas.data) && <LoadState what="the sensitive areas" error={areas.error} problem={areas.problem} onRetry={areas.reload} />}
       {areas.data && <Areas rows={areas.data.areas} onRemove={removeArea} onAdd={addArea} />}
-      {(people.error || !people.data) && <LoadState what="the people" error={people.error} onRetry={people.reload} />}
+      {(people.error || !people.data) && <LoadState what="the people" error={people.error} problem={people.problem} onRetry={people.reload} />}
       {people.data && <People rows={people.data.people} choices={people.data.choices} onChange={change} />}
       {people.data && <AddPerson choices={people.data.choices} onAdd={add} />}
       <ProjectDetails key={`details-${project}`} project={project} />
