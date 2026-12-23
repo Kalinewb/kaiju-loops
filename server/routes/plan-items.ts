@@ -1,9 +1,10 @@
 // The routes of a project's plan items: list, add, change the text or the slice, move, drop and open again. Every change
 // is one line in the undo log, so one Undo takes it back, and the open screens are told ('plan').
 //
-// ONLY THE OWNER DROPS AN ITEM: the drop route below is the one place that sets 'dropped', and it answers only a login
-// or a full access token. No AI role can: the engine can only suggest it (suggestDrop in server/engine/plan-items.ts,
-// which never changes the state), and Undo of a change of state asks for the same level as the drop itself.
+// ONLY THE OWNER DROPS AN ITEM OR CHANGES WHAT IT SAYS: the drop route below is the one place that sets 'dropped', and
+// PATCH the one that changes a text. Both answer only a login or a full access token (PATCH without a text, so a change
+// of slice alone, works for an "operate" token). No AI role can drop: the engine can only suggest it (suggestDrop in
+// server/engine/plan-items.ts, which never changes the state). Undo asks for the same level (see the tables there).
 import type { DatabaseSync } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import type { Changed, PlanItem, PlanItems } from '../../shared/plan.ts';
@@ -34,11 +35,11 @@ function existing(db: DatabaseSync, id: string): Item {
   return item;
 }
 
-/** The login, or a full access token: the level the owner acts at. */
-function requireOwner(c: Context<Env>): void {
+/** The login, or a full access token: the level the owner acts at. `code` says what was refused. */
+function requireOwner(c: Context<Env>, code: 'plan_item_drop_owner_only' | 'plan_item_text_owner_only'): void {
   const scope = c.get('scope');
   if (scope === 'owner' || scope === 'full') return;
-  const no = refusal(403, 'plan_item_drop_owner_only');
+  const no = refusal(403, code);
   no.extra = { ...no.extra, needs_scope: 'full', token_scope: scope }; // the two fields the guard sends
   throw no;
 }
@@ -72,6 +73,8 @@ export function planItemRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | '
   app.patch('/api/plan-items/:id', async (c) => {
     const id = c.req.param('id');
     const body = await jsonObject(c);
+    // Refused whole, also with a slice beside it and also when the text says what it said.
+    if ('text' in body) requireOwner(c, 'plan_item_text_owner_only');
     return change(c, () => {
       const item = existing(db, id);
       if (!('text' in body) && !('slice' in body)) throw refusal(400, 'plan_item_no_text');
@@ -128,7 +131,7 @@ export function planItemRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | '
   }
 
   app.post('/api/plan-items/:id/drop', (c) => {
-    requireOwner(c);
+    requireOwner(c, 'plan_item_drop_owner_only');
     const id = c.req.param('id');
     return change(c, () => {
       if (existing(db, id).state === 'dropped') return { changeId: null, note: words('plan_item_already_dropped', { id }) };

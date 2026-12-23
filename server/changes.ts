@@ -20,6 +20,9 @@ export interface ChangeInput {
   after: Row | null;
 }
 
+/** A recorded change, as a table's `needs` is shown it: who made it, and the row before and after. */
+export interface Recorded { actor: string; via: string; before: Row | null; after: Row | null }
+
 /**
  * How one table reads and writes its rows for Undo. A table's `rowId` and row shape are whatever the table's own
  * route records; `read` must give the same shape that was recorded, or null when the row is not there. A table whose
@@ -33,8 +36,11 @@ export interface Undoable {
   topic?: StreamMessage['topic'];
   /** Further screens to tell after the main topic, when one change also touches what another screen shows. */
   also?: StreamMessage['topic'][];
-  /** Set when making these changes takes more than an "operate" token: taking one back or redoing it takes the same. */
-  needs?: 'full';
+  /**
+   * Set when making these changes takes more than an "operate" token: taking one back or redoing it takes the same.
+   * A function, for a table where only some do: it is asked whether this change, for whoever asks now, needs "full".
+   */
+  needs?: 'full' | ((change: Recorded, asker: { actor: string; via: string }) => boolean);
 }
 
 const tables = new Map<string, Undoable>();
@@ -73,9 +79,9 @@ const parse = (s: string | null): Row | null => (s === null ? null : JSON.parse(
 /**
  * Puts the row back as it was before the change. Refuses, in plain words, when the change was already undone or
  * the row has changed since (undoing it then would lose the newer change). Returns the id of the new log line.
- * `scope` is the level of whoever asks over the API (`owner` for a login): a table that needs a full token refuses any
- * other level. Calls from inside the server give no scope. The log never holds it, nor `dataDir`, the data folder that is
- * handed to the table's write.
+ * `scope` is the level of whoever asks over the API (`owner` for a login): a change that needs a full token, as its
+ * table says, is refused to any other level. Calls from inside the server give no scope. The log never holds it, nor
+ * `dataDir`, the data folder that is handed to the table's write.
  */
 export function undo(db: DatabaseSync, changeId: string, by: { actor: string; via: string; scope?: string } = { actor: 'owner', via: 'login' }, dataDir?: string): { changeId: string; table: string } {
   const { scope, ...who } = by;
@@ -83,7 +89,9 @@ export function undo(db: DatabaseSync, changeId: string, by: { actor: string; vi
     const c = db.prepare('SELECT * FROM changes WHERE id=?').get(changeId) as ChangeRow | undefined;
     if (!c) throw refusal(404, 'undo_not_found');
     const how = tables.get(c.table_name);
-    if (how?.needs === 'full' && scope !== undefined && scope !== 'owner' && scope !== 'full') {
+    const weaker = scope !== undefined && scope !== 'owner' && scope !== 'full';
+    const needs = how?.needs;
+    if (weaker && (typeof needs === 'function' ? needs({ actor: c.actor, via: c.via, before: parse(c.before), after: parse(c.after) }, who) : needs === 'full')) {
       const no = refusal(403, 'undo_needs_full', { table: c.table_name });
       no.extra = { ...no.extra, needs_scope: 'full', token_scope: scope }; // the two fields the guard sends
       throw no;

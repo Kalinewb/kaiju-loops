@@ -1,10 +1,12 @@
 // The items of a project's plan (docs/PRODUCT.md, "From idea to a working app"): what the app has ('part'), the
 // sentences that must stay true ('promise') and what is left out ('not_included').
 //
-// ONLY THE OWNER DROPS AN ITEM. Only a route called by the owner (a login, or a full access token) can set 'dropped':
-// server/routes/plan-items.ts. Nothing in this file sets it, so no AI role can: the engine's way in for that,
-// suggestDrop, stores why an agent thinks an item should go and leaves its state alone. Undo is no way round it either:
-// taking back or redoing a change of state needs the owner's level too (table 'plan_item_state', needs 'full').
+// ONLY THE OWNER DROPS AN ITEM, AND ONLY THE OWNER CHANGES WHAT ONE SAYS. Only a route called by the owner (a login, or
+// a full access token) can set 'dropped' or change a text: server/routes/plan-items.ts. Nothing in this file does
+// either, so no AI role can: the engine's way in for a drop, suggestDrop, stores why an agent thinks an item should go
+// and leaves its state alone. Undo is no way round it: taking back or redoing a change of state ('plan_item_state') or
+// of a text ('plan_item_edit') needs the owner's level too, and so does taking items out of the plan or putting them
+// back ('plan_item_adds'), except for the one item that whoever asks added.
 //
 // Every change is one line in the undo log. Each row shape holds only what its change wrote, so undoing one thing never
 // takes back a newer, unrelated one. The text is typed by a person or written by a model: it is data, never markup.
@@ -80,8 +82,11 @@ function insert(db: DatabaseSync, id: string, row: Row): void {
 }
 
 // One line for all the items added together: the row id lists them and the row is { item id: what was added }.
+// Undoing it deletes what was added, so a weaker token may do that only to one item, added by itself. The line that
+// such an Undo writes is its own too, so it can redo it.
 registerUndoable('plan_item_adds', {
   topic: 'plan',
+  needs: ({ actor, via, before, after }, asker) => Object.keys(after ?? before ?? {}).length !== 1 || actor !== asker.actor || via !== asker.via,
   read(db, ids) {
     const found: Row = {};
     for (const id of ids.split(',')) {
@@ -115,9 +120,11 @@ export function writeColumns(db: DatabaseSync, id: string, row: Row): void {
   db.prepare(`UPDATE plan_items SET ${columns.map((c) => `"${c}"=?`).join(', ')} WHERE id=?`).run(...columns.map((c) => row[c] as SQLInputValue), id);
 }
 
-// A change of text or slice: only the columns it changed.
+// A change of text or slice: only the columns it changed. One that holds a text is the owner's to take back or redo,
+// whoever made it.
 registerUndoable('plan_item_edit', {
   topic: 'plan',
+  needs: ({ after }) => after !== null && 'text' in after,
   read: (db, id, recorded) => readColumns(db, id, Object.keys(recorded ?? {})),
   write: (db, id, row) => writeColumns(db, id, row!),
 });

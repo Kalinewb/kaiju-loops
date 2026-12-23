@@ -187,7 +187,7 @@ test('only the owner drops: read and operate tokens are refused, and Undo is no 
   assert.equal((await s.withToken(operate, 'POST', `/api/undo/${takenBack}`)).status, 403);
   assert.equal(s.state(a), 'open');
   // A change an operate token makes itself stays its own to undo.
-  const edit = (await s.withToken(operate, 'PATCH', `/api/plan-items/${a}`, { text: 'A2' })).json.changeId;
+  const edit = (await s.withToken(operate, 'PATCH', `/api/plan-items/${a}`, { slice: 2 })).json.changeId;
   assert.equal((await s.withToken(operate, 'POST', `/api/undo/${edit}`)).status, 200);
 
   // A full token is the owner's level.
