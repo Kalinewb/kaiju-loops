@@ -130,10 +130,12 @@ export function ChangeForm({ loop, onClose }: { loop: ProjectLoopEntry; onClose:
   /** People with a job of the owner's own. They cannot be named in what is sent, and the server leaves them alone. */
   const own = working.filter((p) => p.template === 'custom');
 
+  /** Ready-made people who work in the loop and whom the form does not offer. It cannot untick them, so they stay. */
+  const kept = (offeredIds: string[]) => [...new Set(working.map((p) => p.template).filter((t) => t !== 'custom' && !offeredIds.includes(t)))];
+
   /** The whole list the server takes: a ready-made person who is left out rests. */
   function team(offeredIds: string[], engineers: number, engineersChanged: boolean) {
-    const others = working.map((p) => p.template).filter((t) => t !== 'custom' && !offeredIds.includes(t));
-    return [...offeredIds.filter(ticked), ...new Set(others)].map((template) => {
+    return [...offeredIds.filter(ticked), ...kept(offeredIds)].map((template) => {
       if (template === 'engineer' && (engineersChanged || !isIn(template))) return { template, count: Math.max(1, engineers) };
       const count = working.filter((p) => p.template === template).reduce((sum, p) => sum + p.count, 0);
       return { template, count: count || (loop.people.find((p) => p.template === template)?.count ?? 1) };
@@ -159,7 +161,7 @@ export function ChangeForm({ loop, onClose }: { loop: ProjectLoopEntry; onClose:
     const ids = peopleFor(job).map(([id]) => id);
     const reticked = ids.some((id) => ticked(id) !== isIn(id));
     if (!reticked && !Object.keys(change).length) { onClose(); return; }
-    if (!own.length && !ids.some(ticked)) { setProblem('Choose at least one person.'); return; }
+    if (!own.length && !kept(ids).length && !ids.some(ticked)) { setProblem('Choose at least one person.'); return; }
     const engineersChanged = 'engineers_max' in change;
     if (reticked || engineersChanged) change.people = team(ids, Number(change.engineers_max ?? engineers_max), engineersChanged);
     await run(async () => {

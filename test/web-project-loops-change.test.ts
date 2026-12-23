@@ -179,6 +179,18 @@ test('nobody ticked says so and sends nothing', async (t) => {
   assert.deepEqual(sent(m), []);
 });
 
+test('a loop whose only person the form does not offer can still be renamed and have its limits changed', async (t) => {
+  const { m } = await opened(t, { ...CARE, people: [person('reviewer')] });
+  assert.deepEqual(ticked(form(m)), []);
+  await type(nameBox(form(m)), 'Keep it well');
+  await save(m);
+  assert.deepEqual(sent(m), [{ name: 'Keep it well' }]);
+  await press(button(m, 'Change: Look after'));
+  await type(engineers(form(m)), '4');
+  await save(m);
+  assert.deepEqual(sent(m).at(-1), { engineers_max: 4, people: [{ template: 'reviewer', count: 1 }] });
+});
+
 test('nobody needs to be ticked where a person with a job of their own works', async (t) => {
   const { m } = await opened(t, { ...LOOK, people: [person('qa-tester'), person('custom', 1, { name: 'Mara' })] });
   await tick(form(m, 'Look around'), 'qa-tester');
