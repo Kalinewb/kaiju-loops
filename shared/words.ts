@@ -541,6 +541,10 @@ const T = {
     tech: () => 'no loop running',
     plain: () => 'No loop is running. Start one to get work going.',
   },
+  idle_only_checks: {
+    tech: () => 'no build or maintain loop running · check loops running',
+    plain: () => 'No loop is building. Start one to get work going. The loops that look around and report go on.',
+  },
   idle_nothing_ready: {
     tech: () => 'no ready task in a running loop',
     plain: () => 'No task is ready to be built.',

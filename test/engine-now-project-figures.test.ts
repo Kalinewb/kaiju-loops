@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import type { NowAnswer } from '../shared/now.ts';
 import { words } from '../shared/words.ts';
 import { T0, joinMachine, seedProject } from './helpers/engine.ts';
+import { giveTeamIfNone } from '../server/engine/team.ts';
 import { setup } from './helpers/server.ts';
 
 const NOW = T0 + 60 * 60_000;
@@ -25,7 +26,7 @@ async function world(t: { after: (f: () => void) => void }) {
   return { ...s, figures };
 }
 
-const wording = (code: 'idle_no_loop' | 'loop_stopping') => { const w = words(code); return { tech: w.tech, plain: w.plain }; };
+const wording = (code: 'idle_no_loop' | 'idle_only_checks' | 'loop_stopping') => { const w = words(code); return { tech: w.tech, plain: w.plain }; };
 
 test('the engineers figure counts all running loops, or only the chosen project\'s', async (t) => {
   const w = await world(t);
@@ -51,4 +52,42 @@ test('a chosen project whose loop is stopping says it is stopping', async (t) =>
   const w = await world(t);
   w.db.prepare("UPDATE loops SET state='stopping' WHERE project_id='p1'").run();
   assert.deepEqual((await w.figures('&project=p1')).idle, wording('loop_stopping'));
+});
+
+/** The world, with p1's usual team: its checking loops run beside Build. One task is ready (seedProject). */
+async function withTeam(t: { after: (f: () => void) => void }) {
+  const w = await world(t);
+  giveTeamIfNone(w.db, 'p1');
+  const checks = w.db.prepare("SELECT state FROM loops WHERE project_id='p1' AND job='check'").all() as { state: string }[];
+  assert.ok(checks.length > 0 && checks.every((l) => l.state === 'running'), JSON.stringify(checks));
+  assert.equal((w.db.prepare("SELECT count(*) AS n FROM tasks WHERE project_id='p1' AND stage='ready'").get() as { n: number }).n, 1);
+  const move = (stage: string) => w.db.prepare("UPDATE tasks SET stage=? WHERE project_id='p1'").run(stage);
+  const build = (state: string) => w.db.prepare("UPDATE loops SET state=? WHERE id='p1'").run(state);
+  const ask = async () => ((await w.call('GET', `/api/ask?q=waiting&since=${DAY}&project=p1`)).json as { lead: { tech: string; plain: string } }).lead;
+  return { ...w, move, build, ask };
+}
+
+test('with Build stopped beside running checking loops, Now says no loop is building, not that nothing is ready', async (t) => {
+  const w = await withTeam(t);
+  w.build('stopped');
+  const idle = wording('idle_only_checks');
+  assert.deepEqual((await w.figures('&project=p1')).idle, idle);
+  // Ask gives the same reason when nothing waits.
+  w.move('dropped');
+  assert.deepEqual(await w.ask(), { tech: `nothing waiting · ${idle.tech}`, plain: `Nothing is waiting. ${idle.plain}` });
+  // Once nobody is left in the checking loops, or they are paused too, no loop is running.
+  w.db.prepare("UPDATE people SET loop_id=NULL WHERE project_id='p1'").run();
+  assert.deepEqual((await w.figures('&project=p1')).idle, wording('idle_no_loop'));
+  w.db.prepare("UPDATE loops SET state='stopped' WHERE project_id='p1'").run();
+  assert.deepEqual((await w.figures('&project=p1')).idle, wording('idle_no_loop'));
+});
+
+test('with Build stopping beside running checking loops, Now says it is stopping, with and without engineers at work', async (t) => {
+  const w = await withTeam(t);
+  w.build('stopping');
+  assert.deepEqual((await w.figures('&project=p1')).idle, wording('loop_stopping'));
+  w.move('building');
+  const f = await w.figures('&project=p1');
+  assert.equal(f.atWork, 1);
+  assert.deepEqual(f.idle, wording('loop_stopping'));
 });

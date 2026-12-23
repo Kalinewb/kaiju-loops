@@ -245,11 +245,25 @@ function startedAway(tasks: TaskRow[], now: number): Words | null {
   return reasons.every(Boolean) ? reasons[0] ?? null : null;
 }
 
+/**
+ * The states of the loops that take tasks, of one project or of all. By project_id on purpose: a maintenance loop counts as
+ * much as the Build loop. A checking loop takes no task, so whether it runs says nothing about why no task moves.
+ */
+const workStates = (db: DatabaseSync, project: string | null): string[] =>
+  (db.prepare(`SELECT DISTINCT state FROM loops WHERE job IN ${WORK_JOBS} AND (? IS NULL OR project_id=?)`).all(project, project) as { state: string }[]).map((l) => l.state);
+
+/** Does a checking loop run? A team's own that nobody is in is not shown to the owner, so it does not count. */
+const checksRun = (db: DatabaseSync, project: string | null): boolean =>
+  db.prepare(`SELECT 1 FROM loops l WHERE l.job='check' AND l.state='running' AND (? IS NULL OR l.project_id=?)
+    AND (l.of_team=0 OR EXISTS (SELECT 1 FROM people p WHERE p.loop_id=l.id))`).get(project, project) !== undefined;
+
 /** Why nobody is at work. `tasks` has the ready ones in the order they are taken. */
 export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words {
-  // By project_id on purpose: the question is whether any loop of the project runs, not only its Build loop.
-  const states = (db.prepare('SELECT DISTINCT state FROM loops WHERE (? IS NULL OR project_id=?)').all(project, project) as { state: string }[]).map((l) => l.state);
-  if (!states.includes('running')) return states.includes('stopping') ? startedAway(tasks, now) ?? say('loop_stopping') : say('idle_no_loop');
+  const states = workStates(db, project);
+  if (!states.includes('running')) {
+    if (states.includes('stopping')) return startedAway(tasks, now) ?? say('loop_stopping');
+    return say(checksRun(db, project) ? 'idle_only_checks' : 'idle_no_loop');
+  }
   const ready = tasks.filter((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
   // One whose computer answers says more about what happens next than one whose computer is away.
   const next = ready.find((t) => t.machine_state !== 'asleep') ?? ready[0];
@@ -294,8 +308,7 @@ function figures(db: DatabaseSync, tasks: TaskRow[], now: number, project: strin
   return {
     atWork, engineers, ...(note && { note }),
     // With engineers at work only in loops that are stopping, idleWhy says they are stopping.
-    // By project_id, as in idleWhy: any running loop of the project counts, not only its Build loop.
-    idle: atWork && db.prepare("SELECT 1 FROM loops WHERE state='running' AND (? IS NULL OR project_id=?)").get(project, project) ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks, now, project),
+    idle: atWork && workStates(db, project).includes('running') ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks, now, project),
     tests: waiting(tasks, now, 'tests', 'waiting_tests'),
     // A ready task whose loop is not running, or whose computer is away, waits for that, which its card says; not for an engineer.
     slot: waiting(tasks, now, 'ready', 'waiting_slot', (t) => loopWhy(t) === null && !awayWhy(t, now)),
