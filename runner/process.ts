@@ -270,8 +270,12 @@ const spellings = (written: string): string[] => {
  * Only in an address written with '://': a part without '=' is hidden whole when it looks like a key (see looksLikeKey),
  * and so is a part whose name does, with that name on its own; a value that is a secret by the rule above stays one. A
  * piece of the path between two '/' is hidden when it looks like a key, or when it is a token and the piece just before
- * it names a key, such as a UUID after '/key/'. A part of the fragment without '=' that is not hidden whole is a route:
- * it is split at '/' too, and its pieces are judged as those of the path are.
+ * it names a key, such as a UUID after '/key/'.
+ *
+ * Also only there, the fragment can hold routes. A part of it with a '?' is cut at the first one: what stands before is a
+ * route, and what follows is judged as a query part is. A part with neither '?' nor '=' is a route as a whole. A route
+ * is split at '/' and its pieces are judged as those of the path are, also when the part is hidden whole, so that a key
+ * in it is hidden on its own too.
  *
  * All these are hidden as written, decoded and percent-encoded, and their length is counted decoded.
  *
@@ -306,10 +310,8 @@ const spellings = (written: string): string[] => {
  *   digits only, or cut into shorter runs by another character, such as '-' or '.', as a UUID is), unless it has 20 or
  *   more characters and a digit and either begins as in KEY_BEGINNINGS or is a piece of the path, or of a route after
  *   the '#', just after one that names a key. A UUID on its own stays readable.
- * - A key in a route after the '#' in a part with '=', which is not split at '/': '#/key/', a UUID and '?v=2' stays
- *   readable. A query part is never split at '/'. A '?' in a route does not end a piece.
- * - A key on its own, when the whole route it stands in is hidden: the route is not split then, so only the route as a
- *   whole is hidden.
+ * - A key between '/' in a query part, or in a part of the fragment with '=' and no '?', which are not split there:
+ *   '#/key/', a UUID and '/v=2' stays readable.
  * - A value in a query or fragment that is no token and whose name does not name a key (such as 'auth' or 'keys'), and
  *   a named one shorter than 8 characters.
  * - A key behind a password with a '?' or '#' that is not percent-encoded: the path, query and fragment are then not
@@ -372,16 +374,19 @@ function querySecrets(rest: string, withScheme: boolean): string[] {
 }
 
 /**
- * The texts to hide for the fragment of an address without its scheme: as for the query and, `withScheme`, those of the
- * pieces of a part without '=' that is not hidden whole.
+ * The texts to hide for the fragment of an address without its scheme. Each part between '&' is judged as a query part is.
+ * To that come what follows the first '?' of a part, judged the same way, and, `withScheme`, the pieces of its route:
+ * what stands before that '?', or the whole of a part with neither '?' nor '='.
  */
 function fragmentSecrets(rest: string, withScheme: boolean): string[] {
   const hash = rest.indexOf('#');
   if (hash < 0) return [];
   return rest.slice(hash + 1).split('&').flatMap((part) => {
-    const found = partSecrets(part, withScheme);
-    const route = withScheme && found.length === 0 && !part.includes('=');
-    return route ? pieceSecrets(part.split('/')) : found;
+    const mark = part.indexOf('?');
+    const after = mark < 0 ? [] : partSecrets(part.slice(mark + 1), withScheme);
+    const route = mark >= 0 ? part.slice(0, mark) : part.includes('=') ? '' : part;
+    const inRoute = withScheme ? pieceSecrets(route.split('/')) : [];
+    return [...partSecrets(part, withScheme), ...after, ...inRoute];
   });
 }
 
