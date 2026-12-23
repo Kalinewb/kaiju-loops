@@ -99,7 +99,7 @@ export function lockedTags(html: string): LockedTag[] {
   return tags;
 }
 
-const escaped = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escaped = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** The whole page around a checked part. Throws when the part is not allowed. */
 export function lockedDocument({ title, html, css }: { title: string; html: string; css: string }): string {

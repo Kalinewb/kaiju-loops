@@ -99,6 +99,7 @@ export function mockPrompt({ idea, answered, summary, look, kept, removed }: {
     `Only these attributes, and those starting with aria-: ${LOCKED_ATTRIBUTES.join(', ')}. Every value is in double quotes.`,
     `The type of an input is one of: ${LOCKED_INPUT_TYPES.join(', ')}. No comments. Write &lt; where the words need a "<".`,
     'Close every tag you open, on the same screen and in order (br, hr and input are never closed). No button inside a button, no select inside a select.',
+    'In a table, only thead, tbody or tr stand directly, in thead or tbody only tr, and in tr only th or td; these five stand nowhere else. A select holds only option, and an option holds no tag.',
     'An id holds only letters, digits, "-" and "_", and is used once in the whole mock. A `for` names an id on the same screen, except to open a screen.',
     'Never write "vm-" anywhere else, in html or css.',
     'No style attributes: all styling is in css. No scripts, pictures, links or web addresses.',

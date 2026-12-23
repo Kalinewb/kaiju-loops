@@ -4,7 +4,7 @@
 // A model writes the screens, so they are never trusted and, as in locked-page.ts, refused and never repaired. It is clicked
 // without scripts: our own code writes one radio input per screen in front of the screens, and css that shows only the
 // screen whose input is checked. A label with for="vm-go-<screen>" in the model's html then opens that screen. Pure: no I/O.
-import { checkLockedPart, lockedDocument, lockedTags } from './locked-page.ts';
+import { checkLockedPart, escaped, lockedDocument, lockedTags } from './locked-page.ts';
 import type { LockedTag } from './locked-page.ts';
 
 export const MIN_SCREENS = 2;
@@ -28,6 +28,14 @@ const SCREEN_ID = new RegExp(`^[a-z][a-z0-9-]{0,${MAX_SCREEN_ID - 1}}$`);
 const PART_ID = /^[A-Za-z0-9_-]+$/;
 /** The tags that are never closed. A browser ignores an end tag for one, or reads "</br>" as another break. */
 const VOID = ['br', 'hr', 'input'];
+/**
+ * What may stand directly in these tags. Anything else there makes a browser move it or close what is around it, up to the
+ * screen's own section. The tags of a table stand nowhere else.
+ */
+const HOLDS: Record<string, readonly string[]> = {
+  table: ['thead', 'tbody', 'tr'], thead: ['tr'], tbody: ['tr'], tr: ['th', 'td'], select: ['option'], option: [],
+};
+const TABLE_PARTS = ['thead', 'tbody', 'tr', 'th', 'td'];
 /** The start of every name our own code writes. */
 const OURS = 'vm-';
 const OPENS = 'vm-go-';
@@ -41,21 +49,29 @@ const asRead = (value: string) => value.replace(/&#(?:[xX]([0-9a-fA-F]+)|([0-9]+
 });
 
 /**
- * Whether every tag is closed on its own screen and in order, so that a screen stays inside its own section. A button or
- * a select inside another one makes a browser close what lies between, so those are refused too.
+ * Why the tags of a screen could leave its own section, or null. Every tag is closed on its own screen and in order, and a
+ * table and a select are written in their plain form. A button inside a button makes a browser close what lies between,
+ * so that is refused too.
  */
-function nested(tags: LockedTag[]): boolean {
+function nestingProblem(tags: LockedTag[]): string | null {
+  const unclosed = 'a tag that is not closed in order on its screen';
   const open: string[] = [];
   for (const { tag, closing } of tags) {
-    if (VOID.includes(tag)) continue;
+    const isVoid = VOID.includes(tag);
+    // A browser reads "</br>" as a tag of its own, so a void tag is placed by the same rule however it is written.
+    if (!closing || isVoid) {
+      const holds = HOLDS[open[open.length - 1] ?? ''];
+      if (holds ? !holds.includes(tag) : TABLE_PARTS.includes(tag)) return 'a tag where a table or a select may not have it';
+    }
+    if (isVoid) continue;
     if (closing) {
-      if (open.pop() !== tag) return false;
+      if (open.pop() !== tag) return unclosed;
     } else {
-      if ((tag === 'button' || tag === 'select') && open.includes(tag)) return false;
+      if (tag === 'button' && open.includes(tag)) return unclosed;
       open.push(tag);
     }
   }
-  return open.length === 0;
+  return open.length === 0 ? null : unclosed;
 }
 
 /** Whether this mock may be shown. The reason is technical, short and never repeats the mock's text. */
@@ -79,7 +95,8 @@ export function checkMock(mock: Mock): MockCheck {
     const locked = checkLockedPart({ html, css });
     if (!locked.ok) return no(locked.why);
     const tags = lockedTags(html);
-    if (!nested(tags)) return no('a tag that is not closed in order on its screen');
+    const misplaced = nestingProblem(tags);
+    if (misplaced !== null) return no(misplaced);
 
     const ids = new Set<string>();
     const named: string[] = [];
@@ -110,7 +127,12 @@ export function checkMock(mock: Mock): MockCheck {
   return { ok: true };
 }
 
-const escaped = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/** Declarations that set each of these properties to "none", whatever the model writes. */
+const none = (...names: string[]) => names.map((name) => `${name}:none!important`).join(';');
+const MOVES = ['transform', 'translate', 'scale', 'rotate'];
+const SEEN = 'visibility:visible!important;opacity:1!important';
+/** For the list of screens and its labels: nothing shrinks, cuts off, moves away or stops a press. */
+const PRESSABLE = `height:auto!important;max-height:none!important;overflow:visible!important;${none(...MOVES, 'filter', 'clip-path', 'mask')};pointer-events:auto!important;font-size:16px!important`;
 
 /**
  * Our own styles. They stand before the model's and in a layer of their own, so that what is marked `!important` here wins
@@ -121,9 +143,13 @@ function ownCss({ screens, added }: Mock, removed: ReadonlySet<string>): string 
     '@layer vm-own{',
     // Out of sight but not hidden, so that the keyboard reaches it: the arrow keys then move between the screens.
     'input.vm-go{display:block!important;visibility:visible!important;position:fixed!important;top:0!important;left:0!important;width:1px!important;height:1px!important;margin:0!important;opacity:0!important}',
-    '.vm-nav{display:flex!important;flex-wrap:wrap;gap:8px;padding:8px;position:static!important;visibility:visible!important;opacity:1!important}',
-    '.vm-nav label{display:flex!important;align-items:center;justify-content:center;min-height:44px!important;min-width:44px!important;padding:0 12px!important;border:1px solid;border-radius:8px;cursor:pointer;visibility:visible!important;opacity:1!important}',
+    // Whatever the model writes, the page and the list of screens stay in sight, and the list lies above every screen.
+    `html,body{display:block!important;position:static!important;${SEEN};${none('transform', 'filter', 'clip-path')}}`,
+    `.vm-nav{display:flex!important;flex-wrap:wrap;gap:8px;padding:8px;position:relative!important;inset:auto!important;z-index:2147483647!important;width:auto!important;max-width:none!important;margin:0!important;${SEEN};${PRESSABLE}}`,
+    `.vm-nav label{display:flex!important;align-items:center;justify-content:center;min-height:44px!important;min-width:44px!important;padding:0 12px!important;border:1px solid;border-radius:8px;cursor:pointer;${SEEN};${PRESSABLE}}`,
     '.vm-screen{display:none!important}',
+    // What a screen fixes in place then stays inside its section and under the list.
+    `.vm-screen{position:relative!important;inset:auto!important;z-index:0!important;contain:paint!important;${none(...MOVES)}}`,
     ...screens.flatMap(({ id }) => {
       const input = `[id="${OPENS}${id}"]`;
       const label = `.vm-nav label[for="${OPENS}${id}"]`;
