@@ -10,10 +10,10 @@ test('on Linux without a sandbox the status says what is refused, in both wordin
   const status = sandboxStatus(MISSING);
   assert.equal(status.code, 'sandbox_off');
   assert.equal(status.sandboxed, false);
-  assert.match(status.tech, /^no sandbox \(.+\): builds and reading runs that start a process are refused; a provider that starts no process still works$/);
+  assert.match(status.tech, /^no sandbox \(.+\): builds, checks and reading runs that start a process are refused; a provider that starts no process still works$/);
   assert.equal(
     status.plain,
-    'This machine cannot keep the AI inside the project folder, so nothing is built here, and a review that needs the internet is refused. Ask whoever looks after the machine to set that up.',
+    'This machine cannot keep the AI inside the project folder, so nothing is built or tested here, and a review that needs the internet is refused. Ask whoever looks after the machine to set that up.',
   );
   assert.doesNotMatch(status.plain, /\/|bwrap|bubblewrap|sandbox|only its own permissions/i);
 });

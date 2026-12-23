@@ -107,11 +107,12 @@ const CHECK_CACHES: Record<string, string> = {
 };
 
 /** What a command that runs in a task's folder is started with: a check, or the project's install command. */
-function commandSandbox({ home, secretFiles = [], serverData, sandbox: options = {} }: SandboxFacts, network: boolean, note: (sandboxed: boolean) => string | undefined): CheckSandbox {
+function commandSandbox({ home, secretFiles = [], serverData, sandbox: options = {} }: SandboxFacts, network: boolean, checks: boolean, note: (sandboxed: boolean) => string | undefined): CheckSandbox {
   return async (cwd) => {
     const { worktree, clone } = await gitFolders(cwd);
     const { spawn, status } = spawnerWithStatus({ mode: 'write', writable: [worktree], tools: [], network }, {
       ...options,
+      checks,
       extraReadonly: [clone, join(worktree, '.git'), ...(options.extraReadonly ?? [])],
       extraSecrets: hiding(home, secretFiles, options, serverData),
     });
@@ -131,7 +132,7 @@ export interface SandboxFacts { home: RunnerHome; secretFiles?: string[]; server
  * still works). Without one a check may have to install them, so the network stays on.
  */
 export function checkSandbox(facts: SandboxFacts, install?: InstallSpec): CheckSandbox {
-  return commandSandbox(facts, !install, (sandboxed) => {
+  return commandSandbox(facts, !install, true, (sandboxed) => {
     if (!install) return 'the internet is on: this project does not say how its packages are installed, so a check may have to install them';
     if (!sandboxed) return 'the internet is on: this machine has no sandbox, so nothing can close it';
     return 'no internet: the project\'s packages are installed before the checks';
@@ -139,4 +140,4 @@ export function checkSandbox(facts: SandboxFacts, install?: InstallSpec): CheckS
 }
 
 /** The sandbox of the project's install command (runner/install.ts): a check's, with the network on. */
-export const installSandbox = (facts: SandboxFacts): CheckSandbox => commandSandbox(facts, true, () => undefined);
+export const installSandbox = (facts: SandboxFacts): CheckSandbox => commandSandbox(facts, true, false, () => undefined);

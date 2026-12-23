@@ -73,6 +73,8 @@ export interface SandboxCheck {
 export interface SandboxOptions extends Partial<SandboxMachine>, SandboxCheck {
   /** Lets a run that changes files, or one with network, go ahead on Linux without a sandbox. */
   allowUnsandboxed?: boolean;
+  /** The commands are a task's checks, with no AI in them, so a refusal speaks of the tests. */
+  checks?: boolean;
   /** More read-only folders, looked up again at each start, for what is written after the Spawner was made. */
   lateReadonly?: () => string[];
 }
@@ -388,10 +390,10 @@ function statusOf({ ok, why }: Probe, check: SandboxCheck): SandboxStatus {
         code: 'sandbox_off',
         sandboxed: false,
         tech: linux
-          ? `no sandbox (${why}): builds and reading runs that start a process are refused; a provider that starts no process still works`
+          ? `no sandbox (${why}): builds, checks and reading runs that start a process are refused; a provider that starts no process still works`
           : `no sandbox (${why}): processes start directly`,
         plain: linux
-          ? 'This machine cannot keep the AI inside the project folder, so nothing is built here, and a review that needs the internet is refused. Ask whoever looks after the machine to set that up.'
+          ? 'This machine cannot keep the AI inside the project folder, so nothing is built or tested here, and a review that needs the internet is refused. Ask whoever looks after the machine to set that up.'
           : 'On this machine nothing keeps the AI inside the project folder, so only its own permissions limit it.',
       };
 }
@@ -416,6 +418,13 @@ export function spawnerWithStatus(access: Access, options: SandboxOptions = {}):
 function chooseSpawner(access: Access, options: SandboxOptions, found: Probe): Spawner {
   if (!found.ok) {
     if ((options.platform ?? process.platform) !== 'linux' || options.allowUnsandboxed) return passThroughSpawner;
+    if (access.mode === 'write' && options.checks) {
+      throw new SandboxError(
+        'sandbox_missing',
+        `refusing to run checks unsandboxed: ${found.why}`,
+        'The tests were not run, because this machine cannot keep them inside the project folder. Ask whoever looks after the machine to set that up.',
+      );
+    }
     if (access.mode === 'write') {
       throw new SandboxError(
         'sandbox_missing',

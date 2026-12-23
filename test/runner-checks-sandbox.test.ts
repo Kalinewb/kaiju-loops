@@ -272,7 +272,7 @@ test('on Linux without a sandbox no check runs: could_not_run with both wordings
   const result = await runChecksJob(w.env({ platform: 'linux', available: () => false }, { log: (s) => { log += s; }, emit: (e) => events.push(e) }), checksPayload(w, head, [exit0(`touch '${marker}'`)]));
   assert.equal(result.outcome, 'could_not_run');
   assert.match(result.detail!, /bubblewrap \(bwrap\) is not available/, 'the technical wording');
-  assert.match(result.detail!, /cannot keep it inside the project folder/, 'the plain wording');
+  assert.match(result.detail!, /The tests were not run, because this machine cannot keep them inside the project folder/, 'the plain wording');
   assert.ok(log.includes(result.detail!));
   assert.equal(existsSync(marker), false);
   assert.deepEqual(events, []);
