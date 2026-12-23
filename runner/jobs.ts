@@ -9,7 +9,7 @@ import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
-import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, removeKilledLocks, resumeWork, safeName, shownPath } from './git.ts';
+import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, removeCheckout, removeKilledLocks, resumeWork, safeName, shownPath } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { installAgain, installPackages } from './install.ts';
@@ -460,12 +460,7 @@ async function withCheckout<T>(env: JobEnv, ref: ProjectRef, work: (dir: string)
     mkdirSync(dirname(dir), { recursive: true });
     await git(repo, ['worktree', 'add', '--detach', dir, sha]);
   });
-  try { return await work(dir); } finally {
-    await serial(repo, async () => {
-      if ((await git(repo, ['worktree', 'remove', '--force', dir], { allowFail: true })).code !== 0) rmSync(dir, { recursive: true, force: true });
-      await git(repo, ['worktree', 'prune'], { allowFail: true });
-    });
-  }
+  try { return await work(dir); } finally { await serial(repo, () => removeCheckout(repo, dir, env.log)); }
 }
 
 /**

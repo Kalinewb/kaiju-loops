@@ -105,6 +105,34 @@ export async function cleanWorktree(dir: string, flags: string): Promise<void> {
   await clean().catch(() => { openFolders(dir); return clean(); });
 }
 
+/** Removes a file, link or folder; only when that failed, its folders are opened (openFolders) and it is tried once more. */
+export function removeOpening(path: string): void {
+  try { removeInPlace(path); } catch { openFolders(path); removeInPlace(path); }
+}
+
+/** Has git remove the checkout at `dir`, or removes it itself; a second try opens its folders first. A second failure is thrown. */
+async function removeCheckoutFolder(repo: string, dir: string): Promise<void> {
+  const remove = async () => {
+    const r = await git(repo, ['worktree', 'remove', '--force', dir], { allowFail: true });
+    if (r.code !== 0) rmSync(dir, { recursive: true, force: true });
+  };
+  // A read-only folder with files in it stops both ways of removing.
+  await remove().catch(() => { openFolders(dir); return remove(); });
+}
+
+/**
+ * Removes a throwaway checkout of a clone. Never throws: the job already has its answer, or its own error, so a folder
+ * that will not go is named in one line of the log and left. The caller holds the repository's turn.
+ */
+export async function removeCheckout(repo: string, dir: string, log: (text: string) => void): Promise<void> {
+  try {
+    await removeCheckoutFolder(repo, dir);
+    await git(repo, ['worktree', 'prune'], { allowFail: true });
+  } catch (e) {
+    log(`the temporary copy of the project could not be removed and stays at ${dir}: ${(e as Error).message.replace(/[\r\n\u2028\u2029]+/g, ' ')}\n`);
+  }
+}
+
 /** The marker a merge sets in the clone while it works on an attempt (see mergeAttempt); it must not outlive the attempt. */
 export const mergeMarkRef = (taskId: string, n: number) => `refs/merging/${branchFor(taskId, n)}`;
 
@@ -165,14 +193,7 @@ export function ensureWorktree(home: RunnerHome, p: ProjectRef, taskId: string, 
 }
 
 async function removeWorktree(repo: string, dir: string, branch: string) {
-  if (existsSync(dir)) {
-    const remove = async () => {
-      const r = await git(repo, ['worktree', 'remove', '--force', dir], { allowFail: true });
-      if (r.code !== 0) rmSync(dir, { recursive: true, force: true });
-    };
-    // A read-only folder with files in it stops both ways of removing.
-    await remove().catch(() => { openFolders(dir); return remove(); });
-  }
+  if (existsSync(dir)) await removeCheckoutFolder(repo, dir);
   // The same in git's own folders for the worktrees, which an engineer may write: what stays there would keep the branch.
   openFolders(join(repo, '.git', 'worktrees'));
   await git(repo, ['worktree', 'prune']);
@@ -398,10 +419,8 @@ export async function removeLeftoverCheckouts(home: RunnerHome): Promise<void> {
     for (const e of entries(folder)) {
       if (!e.name.startsWith('.') && !(THROWAWAY.test(e.name) && (e.isDirectory() || e.isSymbolicLink()))) continue;
       const path = join(folder, e.name);
-      try {
-        // A read-only folder with files in it stops the removal until it is opened.
-        try { removeInPlace(path); } catch { openFolders(path); removeInPlace(path); }
-      } catch (err) { report(path, err); }
+      // A read-only folder with files in it stops the removal until it is opened.
+      try { removeOpening(path); } catch (err) { report(path, err); }
     }
     const repo = join(home.root, 'repos', project.name);
     if (!existsSync(repo)) continue;

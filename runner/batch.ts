@@ -3,10 +3,10 @@
 // "Not run" is not "red": a command that cannot start or runs too long, a stop, or a commit that is not there says nothing
 // about the code.
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { runChecks } from './checks.ts';
-import { ensureClone, git, safeName } from './git.ts';
+import { ensureClone, git, removeCheckout, safeName } from './git.ts';
 import { installPackages } from './install.ts';
 import type { ProjectRef } from './git.ts';
 import type { JobEnv } from './jobs.ts';
@@ -81,9 +81,6 @@ export async function runBatchJob(env: JobEnv, p: BatchPayload): Promise<BatchRe
     if (env.signal.aborted) return notRun('The job was stopped before the tests were finished.');
     return failures.length ? { outcome: 'red', failures } : { outcome: 'green' };
   } finally {
-    await serial(repo, async () => {
-      if ((await git(repo, ['worktree', 'remove', '--force', dir], { allowFail: true })).code !== 0) rmSync(dir, { recursive: true, force: true });
-      await git(repo, ['worktree', 'prune'], { allowFail: true });
-    });
+    await serial(repo, () => removeCheckout(repo, dir, env.log));
   }
 }

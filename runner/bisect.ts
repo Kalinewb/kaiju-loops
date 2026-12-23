@@ -10,12 +10,12 @@
 //     never forced.
 // The suite is the caller's (it runs repository code, so the caller decides how); this file only picks the commit it
 // runs on. Reopening the task and telling people is the caller's too.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChecksResult } from '../shared/runner-api.ts';
 import { words } from '../shared/words.ts';
-import { git, gitList, shownPath } from './git.ts';
+import { cleanWorktree, git, gitList, removeOpening, shownPath } from './git.ts';
 import { serial } from './process.ts';
 
 /** One move of the main line. A move that no task made (a release, an earlier revert) has no task id. */
@@ -99,7 +99,7 @@ async function contains(repo: string, tip: string, commit: string): Promise<bool
 
 async function checkout(dir: string, sha: string) {
   await git(dir, ['checkout', '-q', '-f', '--detach', sha]);
-  await git(dir, ['clean', '-qfd']);
+  await cleanWorktree(dir, '-qfd');
 }
 
 /** Runs the suite on a commit; a failure is run once more before it counts. */
@@ -180,7 +180,7 @@ export async function bisectAndRevert(input: BisectInput): Promise<BisectResult>
       const gone = root;
       // A copy that cannot be removed must not hide what was already done to the main line.
       await serial(repo, async () => {
-        rmSync(gone, { recursive: true, force: true });
+        removeOpening(gone);
         await git(repo, ['worktree', 'prune']);
       }).catch((e: Error) => input.log?.(`could not remove ${gone}: ${e.message}\n`));
     }
