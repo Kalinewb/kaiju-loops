@@ -3,7 +3,8 @@
 // one changes nothing and leaves no line. Stop does not touch started tasks: while the project has any task building, in
 // tests, in review or merging, Stop writes 'stopping' (the loop finishes them and starts nothing new) and the engine
 // writes 'stopped' when the last one has left those stages (server/engine/apply.ts, settleStoppingLoop). Stop on a
-// 'stopping' loop writes 'stopped' at once, the owner's way out; Start on a 'stopping' loop moves it back to running.
+// 'stopping' loop writes 'stopped' at once, the owner's way out (a loop finishing on its date keeps that reason); Start on
+// a 'stopping' loop moves it back to running.
 // A running loop whose machine is asleep answers that its computer is away; the stored reason is not changed.
 // A running loop of a sample project that stands still (server/engine/sample-projects.ts) answers that no team works on
 // it, with no gradual start, since its tasks never move; the stored reason is not changed either.
@@ -147,7 +148,7 @@ registerUndoable('loops', { topic: 'loops', read: readLoop, write: writeLoop });
 /**
  * Moves one loop to where the owner asks, with its reason, unless it is there already (then null, and no undo line). The
  * project is read from the loop's stored row. A start needs a finished setup and a chosen computer; a stop while the loop's
- * own tasks run writes 'stopping'. Returns the id of the undo line. Call inside a transaction.
+ * own tasks run writes 'stopping', and a second stop ends it at once. Returns the id of the undo line. Call inside a transaction.
  */
 export function moveLoop(db: DatabaseSync, now: number, loopId: string, ask: 'running' | 'stopped', by: Pick<ChangeInput, 'actor' | 'via'>): string | null {
   const loop = db.prepare(`SELECT l.project_id, l.engineers_max, p.setup_state, p.machine_id, m.engineer_slots FROM loops l
@@ -165,6 +166,9 @@ export function moveLoop(db: DatabaseSync, now: number, loopId: string, ask: 'ru
   const to = ask === 'stopped' && before.state === 'running' && hasStartedTask(db, loop.project_id, loopId) ? 'stopping' : ask;
   const w = to === 'running' ? words('loop_running', capacity(loop))
     : to === 'stopping' ? words('loop_stopping') : words('loop_stopped_owner');
+  // A second Stop of a loop whose Finish-by date came moves only the state: the date did end it, and the next Start of a
+  // Build looks at that reason to start the team's checking loops again.
+  const dated = to === 'stopped' && before.state_reason_code === 'loop_finished';
   // Only a real move to 'running' (a Start that changed something) writes the start time; Stop leaves it as it was.
   const set = db.prepare(`UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template'${to === 'running' ? ', started_at=?' : ''} WHERE id=?`);
   // The checking loops the team came with have never run either, so the first Start of Build starts them too. The same for
@@ -177,7 +181,8 @@ export function moveLoop(db: DatabaseSync, now: number, loopId: string, ask: 'ru
     : [];
   const sides = () => Object.fromEntries(team.map((id) => [id, readLoop(db, id)]));
   const was = team.length ? { ...before, team: sides() } : before;
-  for (const id of [loopId, ...team]) set.run(to, w.code, w.tech, w.plain, ...(to === 'running' ? [now] : []), id);
+  if (dated) db.prepare("UPDATE loops SET state='stopped' WHERE id=?").run(loopId);
+  else for (const id of [loopId, ...team]) set.run(to, w.code, w.tech, w.plain, ...(to === 'running' ? [now] : []), id);
   const after = readLoop(db, loopId)!;
   return record(db, { ...by, table: 'loops', rowId: loopId, before: was, after: team.length ? { ...after, team: sides() } : after });
 }
