@@ -154,3 +154,14 @@ for (const blocked of [false, true]) {
     assert.notEqual(sh(repo, 'for-each-ref', 'refs/attempts/N-1'), '', 'the commit is kept');
   });
 }
+
+test('a build whose engineer throws keeps what was not committed', async (t) => {
+  const w = world(t);
+  const broke = new Error('the provider broke off');
+  const adapter = engineer({}, (dir) => { write(dir, 'src/half.txt', 'half done\n'); throw broke; });
+  await assert.rejects(runBuild(w.env(adapter), w.build), (e) => e === broke);
+  const repo = w.home.repoDir(w.project);
+  const kept = sh(repo, 'for-each-ref', '--format=%(refname)', 'refs/attempts/N-1');
+  assert.equal(sh(repo, 'show', `${kept}:src/half.txt`), 'half done', w.lines.join(''));
+  assert.equal(existsSync(w.home.worktreeDir(w.project, 'N-1', 1)), false, w.lines.join(''));
+});

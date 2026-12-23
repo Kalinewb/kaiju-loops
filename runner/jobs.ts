@@ -186,7 +186,8 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
   const ref = project(p);
   const wt = await createWorktree(env.home, ref, p.task.id, p.attempt.n);
   try { return await buildIn(env, p, chosen, ref, wt); } catch (e) {
-    await discard(env, ref, p);
+    // What the engineer had not committed is kept too; only a build that reached the engineer has any.
+    await discard(env, ref, p, env.log);
     throw e;
   }
 }
