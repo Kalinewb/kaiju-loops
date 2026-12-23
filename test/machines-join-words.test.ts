@@ -44,4 +44,5 @@ test('the screen holds neither sentence, and words.ts has no ten-minutes literal
   assert.ok(screen.includes("words('machine_join_run_out')") && screen.includes("words('machine_join_lifetime')"));
   const w = read('../shared/words.ts');
   assert.ok(!w.includes('10 minutes'));
+  assert.ok(!read('../shared/words-machines.ts').includes('10 minutes'));
 });

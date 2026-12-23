@@ -1,0 +1,110 @@
+// Wordings: goals, plan items, tasks made from goals, findings.
+import type { Template } from './words-parts.ts';
+import { text, count, plural, who, project } from './words-parts.ts';
+
+export const PLAN_WORDS_1 = {
+  // The Plan's routes refused a change. Nothing was changed in any of these.
+  plan_no_goal: { tech: () => 'plan refused: the goal does not exist or is no longer open', plain: () => 'This goal is no longer on the plan. Nothing was changed.' },
+  plan_no_idea: { tech: () => 'plan refused: the idea does not exist', plain: () => 'This idea is no longer there. Nothing was changed.' },
+  plan_idea_done: { tech: () => "plan refused: the idea's state is not new (already shaping, shaped or dropped)", plain: () => 'This idea was already shaped or dropped, so nothing was changed.' },
+  plan_not_queued: { tech: () => 'plan refused: the task is not in stage ready in the queue order, so it cannot be pinned to the top', plain: () => 'Only a task that is waiting in the queue can be moved to the top. Nothing was changed.' },
+  plan_needs_project: { tech: () => 'plan refused: the idea has no project, none was sent, and more than one project exists', plain: () => 'Choose which project this idea is for, then press "Shape it" again. Nothing was changed.' },
+  plan_no_projects: { tech: () => 'plan refused: the idea has no project, none was sent, and no project exists', plain: () => 'Add a project first, then press "Shape it" again. Nothing was changed.' },
+  plan_goal_in_use: { tech: () => 'plan refused: tasks reference the goal, so it cannot be deleted', plain: () => 'Tasks already serve this goal, so it was left on the plan. Nothing was changed.' },
+  plan_work_started: { tech: () => 'plan refused: the task made from the idea has dependencies, jobs or history, so undoing the shaping would lose work', plain: () => 'Work has already started on this idea, so it was left as it is. Nothing was changed.' },
+  plan_goal_no_title: { tech: () => 'goal refused: the title is empty', plain: () => 'Write what the goal is. Nothing was changed.' },
+  plan_goal_title_long: { tech: (p) => `goal refused: the title is longer than ${count(p.limit) ?? 200} characters`, plain: (p) => `A goal can be at most ${count(p.limit) ?? 200} characters. Make it shorter. Nothing was changed.` },
+  plan_bad_direction: { tech: () => 'goal move refused: "dir" was neither up nor down', plain: () => 'Choose whether the goal goes up or down. Nothing was changed.' },
+} satisfies Record<string, Template>;
+
+export const PLAN_WORDS_2 = {
+  goal_added: { tech: (p) => `goal ${String(p.id ?? '')} added`, plain: () => 'Goal added.' },
+  goal_same_name: { tech: (p) => `goal ${String(p.id ?? '')} already has that title`, plain: () => 'The goal already has that name.' },
+  goal_renamed: { tech: (p) => `goal ${String(p.id ?? '')} renamed`, plain: () => 'Goal renamed.' },
+  goal_finished: { tech: (p) => `goal ${String(p.id ?? '')} marked done`, plain: () => 'Goal marked done.' },
+  goal_dropped: { tech: (p) => `goal ${String(p.id ?? '')} dropped`, plain: () => 'Goal dropped.' },
+  goal_reopened: { tech: (p) => `goal ${String(p.id ?? '')} opened again`, plain: () => 'Goal opened again.' },
+  goal_at_end: { tech: (p) => `goal ${String(p.id ?? '')} is already ${String(p.end ?? '')}`, plain: (p) => `This goal is already ${String(p.end ?? '')}.` },
+  goal_moved: { tech: (p) => `goal ${String(p.id ?? '')} moved ${String(p.dir ?? '')}`, plain: (p) => `Goal moved ${String(p.dir ?? '')}.` },
+  task_already_top: { tech: (p) => `${String(p.id ?? '')} already has the highest queue_pin`, plain: () => 'You already moved this one ahead. Repairs, Critical tasks, your goals and priority still come first.' },
+  task_top: { tech: (p) => `${String(p.id ?? '')} queue_pin ${count(p.pin) ?? 0}: now first`, plain: () => 'It is now first in the queue.' },
+  task_top_of_group: { tech: (p) => `${String(p.id ?? '')} queue_pin ${count(p.pin) ?? 0}: place ${count(p.place) ?? 0}, behind repair, critical, goal rank or priority`, plain: (p) => `It is now number ${count(p.place) ?? 0} in the queue. Repairs, Critical tasks, your goals and priority still come first.` },
+} satisfies Record<string, Template>;
+
+export const PLAN_WORDS_3 = {
+  // ---------- the items of a project's plan (server/routes/plan-items.ts) ----------
+  plan_item_gone: { tech: () => 'plan item refused: no plan item has this id', plain: () => 'This is not in the plan any more. Nothing was changed.' },
+  plan_item_no_text: { tech: () => 'plan item refused: the text is missing or empty', plain: () => 'Write what it should say. Nothing was changed.' },
+  plan_item_text_long: { tech: (p) => `plan item refused: the text is longer than ${count(p.limit) ?? 300} characters`, plain: (p) => `One line in the plan can be at most ${count(p.limit) ?? 300} characters. Make it shorter. Nothing was changed.` },
+  plan_item_bad_kind: { tech: () => 'plan item refused: "kind" is not part, promise or not_included', plain: () => 'Choose whether this is something the app has, a promise, or something not included. Nothing was changed.' },
+  plan_item_bad_slice: { tech: () => 'plan item refused: "slice" must be a whole number from 1; a part needs one, not_included takes none', plain: () => 'Something the app has needs its slice, as a whole number from 1. A promise may have one, and something not included has none. Nothing was changed.' },
+  plan_items_full: { tech: (p) => `plan item refused: the project would hold more than ${count(p.limit) ?? 200} open items`, plain: (p) => `A project's plan holds at most ${count(p.limit) ?? 200} open items, and this would go over that. Drop some first. Nothing was changed.` },
+  plan_item_bad_direction: { tech: () => 'plan item move refused: "dir" was neither up nor down', plain: () => 'Choose whether this goes up or down. Nothing was changed.' },
+  plan_item_is_dropped: { tech: () => 'plan item move refused: the item is dropped', plain: () => 'This was dropped from the plan. Open it again before you move it. Nothing was changed.' },
+  plan_item_drop_owner_only: { tech: () => 'plan item drop refused: needs a login or a full token (403)', plain: () => 'Only you, or a full access token, can drop something from the plan. Nothing was changed.' },
+  plan_item_text_owner_only: { tech: () => 'plan item text change refused: needs a login or a full token (403)', plain: () => 'Only you, or a full access token, can change what the plan says. Nothing was changed.' },
+  plan_item_added: { tech: (p) => `plan item ${String(p.id ?? '')} added`, plain: () => 'Added to the plan.' },
+  plan_item_changed: { tech: (p) => `plan item ${String(p.id ?? '')} changed`, plain: () => 'The plan is changed.' },
+  plan_item_same: { tech: (p) => `plan item ${String(p.id ?? '')} already has that text and slice`, plain: () => 'It already reads like that.' },
+  plan_item_moved: { tech: (p) => `plan item ${String(p.id ?? '')} moved ${String(p.dir ?? '')}`, plain: (p) => `Moved ${p.dir === 'down' ? 'down' : 'up'}.` },
+  plan_item_at_end: { tech: (p) => `plan item ${String(p.id ?? '')} is already ${String(p.end ?? '')} in its group`, plain: (p) => `This is already the ${p.end === 'last' ? 'last' : 'first'} one.` },
+  plan_item_dropped: { tech: (p) => `plan item ${String(p.id ?? '')} dropped`, plain: () => 'Dropped from the plan.' },
+  plan_item_already_dropped: { tech: (p) => `plan item ${String(p.id ?? '')} is already dropped`, plain: () => 'This was already dropped.' },
+  plan_item_opened: { tech: (p) => `plan item ${String(p.id ?? '')} opened again`, plain: () => 'Back in the plan.' },
+  plan_item_already_open: { tech: (p) => `plan item ${String(p.id ?? '')} is already open`, plain: () => 'This is already open.' },
+} satisfies Record<string, Template>;
+
+export const PLAN_WORDS_4 = {
+  // ---------- tasks planned from the goals (server/engine/roles/goals.ts) ----------
+  // tech: n, left_out, detail.  plain: n (how many tasks were made). Nothing the model wrote is repeated.
+  pm_goals_made: {
+    tech: (p) => `goals answer: ${count(p.n) ?? 0} task(s) made, ${count(p.left_out) ?? 0} left out`,
+    plain: (p) => `The product manager planned ${count(p.n) === undefined ? 'new tasks' : plural(count(p.n)!, 'new task', 'new tasks')} from your goals.`,
+  },
+  pm_goals_none: {
+    tech: (p) => `goals answer: no task made, ${count(p.left_out) ?? 0} left out`,
+    plain: () => 'The product manager looked at your goals and found nothing new to add for now.',
+  },
+  pm_goals_refused: {
+    tech: (p) => `goals answer refused: ${text(p.detail, 'no reason given')}`,
+    plain: () => 'The product manager looked at your goals, but the answer could not be used, so no task was added.',
+  },
+  // Written by goals-job.ts when runs keep failing. tech: n, detail.  plain: n (the failures in a row).
+  pm_goals_failed: {
+    tech: (p) => `planning from the goals failed ${count(p.n) ?? 'several'} time(s) in a row, resting: ${text(p.detail, 'no detail given')}`,
+    plain: (p) => `Planning from the goals failed ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it rests. It is tried again when a goal changes, when a task is merged, or after a day.`,
+  },
+  // ---------- what the people who look around report (server/engine/roles/findings.ts) ----------
+  // tech: n, left_out, detail.  plain: who (the person's name), n. Nothing the model wrote is repeated.
+  findings_tasks: {
+    tech: (p) => `findings answer: ${count(p.n) ?? 0} task(s) made, ${count(p.left_out) ?? 0} left out`,
+    plain: (p) => `${who(p.who, 'A team member')} had a look and added ${count(p.n) === undefined ? 'new tasks' : plural(count(p.n)!, 'new task', 'new tasks')}.`,
+  },
+  findings_ideas: {
+    tech: (p) => `findings answer: ${count(p.n) ?? 0} idea(s) made, ${count(p.left_out) ?? 0} left out`,
+    plain: (p) => `${who(p.who, 'A team member')} had a look and added ${count(p.n) === undefined ? 'new ideas' : plural(count(p.n)!, 'new idea', 'new ideas')}.`,
+  },
+  findings_none: {
+    tech: (p) => `findings answer: nothing made, ${count(p.left_out) ?? 0} left out`,
+    plain: (p) => `${who(p.who, 'A team member')} had a look and found nothing new to report.`,
+  },
+  findings_refused: {
+    tech: (p) => `findings answer refused: ${text(p.detail, 'no reason given')}`,
+    plain: (p) => `${who(p.who, 'A team member')} had a look, but the answer could not be used, so nothing was added.`,
+  },
+  findings_work_started: {
+    tech: () => 'undo refused: the task made from a finding has dependencies, jobs or history, so removing it would lose work',
+    plain: () => 'Work has already started on this task, so it was left as it is. Nothing was changed.',
+  },
+} satisfies Record<string, Template>;
+
+/** The eight reasons the Plan's routes refuse a change. */
+export const PLAN_REFUSAL_CODES = ['plan_no_goal', 'plan_no_idea', 'plan_idea_done', 'plan_not_queued', 'plan_needs_project', 'plan_no_projects', 'plan_goal_in_use', 'plan_work_started'] as const satisfies readonly (keyof typeof PLAN_WORDS_1 | keyof typeof PLAN_WORDS_2 | keyof typeof PLAN_WORDS_3 | keyof typeof PLAN_WORDS_4)[];
+/** The refusals of the goal form, the sort direction and the Undo of a made task. */
+export const PLAN_FORM_REFUSAL_CODES = ['plan_goal_no_title', 'plan_goal_title_long', 'plan_bad_direction'] as const satisfies readonly (keyof typeof PLAN_WORDS_1 | keyof typeof PLAN_WORDS_2 | keyof typeof PLAN_WORDS_3 | keyof typeof PLAN_WORDS_4)[];
+/** The reasons the plan item routes refuse a change. */
+export const PLAN_ITEM_REFUSAL_CODES = ['plan_item_gone', 'plan_item_no_text', 'plan_item_text_long', 'plan_item_bad_kind', 'plan_item_bad_slice', 'plan_items_full', 'plan_item_bad_direction', 'plan_item_is_dropped', 'plan_item_drop_owner_only', 'plan_item_text_owner_only'] as const satisfies readonly (keyof typeof PLAN_WORDS_1 | keyof typeof PLAN_WORDS_2 | keyof typeof PLAN_WORDS_3 | keyof typeof PLAN_WORDS_4)[];
+/** The three things an answer about the goals can come to. */
+export const GOALS_CODES = ['pm_goals_made', 'pm_goals_none', 'pm_goals_refused'] as const satisfies readonly (keyof typeof PLAN_WORDS_1 | keyof typeof PLAN_WORDS_2 | keyof typeof PLAN_WORDS_3 | keyof typeof PLAN_WORDS_4)[];
+/** What an answer of a person who looks around can come to, and why its Undo can be refused. */
+export const FINDINGS_CODES = ['findings_tasks', 'findings_ideas', 'findings_none', 'findings_refused', 'findings_work_started'] as const satisfies readonly (keyof typeof PLAN_WORDS_1 | keyof typeof PLAN_WORDS_2 | keyof typeof PLAN_WORDS_3 | keyof typeof PLAN_WORDS_4)[];

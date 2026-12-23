@@ -1,0 +1,121 @@
+// Wordings: a project's loops.
+import type { Template } from './words-parts.ts';
+import { text, count, plural, who, project, since } from './words-parts.ts';
+
+export const LOOPS_WORDS_1 = {
+  // ---------- why a loop is in its state (loops.state_reason) ----------
+  // tech: engineers (at work now), or else max (how many may work) and slots (only when the machine is the limit).
+  // plain: the same.
+  loop_running: {
+    tech: (p) => {
+      const engineers = count(p.engineers);
+      if (engineers !== undefined) return `running · ${engineers} engineers`;
+      const max = count(p.max);
+      const limit = count(p.slots) === undefined ? '' : " · the machine's engineer slots are the limit";
+      return `running${max === undefined ? '' : ` · up to ${plural(max, 'engineer', 'engineers')}`}${limit}`;
+    },
+    plain: (p) => {
+      const engineers = count(p.engineers);
+      if (engineers !== undefined) return `Running: ${plural(engineers, 'engineer is', 'engineers are')} at work.`;
+      const max = count(p.max); const slots = count(p.slots);
+      if (slots === 0) return 'Running, but its machine is set to take no engineers.';
+      if (max === undefined) return 'Running.';
+      if (max === 0) return 'Running, but this loop has no engineers.';
+      return `Running with up to ${plural(max, 'engineer', 'engineers')}${slots === undefined ? '' : ', the most its machine takes at once'}.`;
+    },
+  },
+  // tech: since (already formatted).  plain: machineName, since.
+  loop_machine_away: {
+    tech: (p) => `running · machine asleep${since(p.since)}`,
+    plain: (p) => {
+      const name = text(p.machineName, '');
+      return `Running, but its computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. Work goes on when it is back.`;
+    },
+  },
+  // A running loop of a sample project that no computer ever works on.
+  loop_sample_still: {
+    tech: () => 'running · sample project on a sample machine that takes no work',
+    plain: () => 'Switched on, but this is a sample project that stands still. No team works on it, so its tasks do not move.',
+  },
+} satisfies Record<string, Template>;
+
+export const LOOPS_WORDS_2 = {
+  loop_stopping: {
+    tech: () => 'stopping · finishing started tasks',
+    plain: () => 'Stopping: it finishes the tasks it has already started, and starts nothing new.',
+  },
+  loop_setting_up: {
+    tech: () => 'setting up · not started',
+    plain: () => 'Being set up. Finish the setup, then start it.',
+  },
+  loop_stopped_ready: {
+    tech: () => 'stopped · setup complete',
+    plain: () => 'Stopped: ready to start.',
+  },
+  // The "Look after" loop a new project has beside Build, until the first release starts it.
+  loop_waits_release: {
+    tech: () => 'stopped: waits for the first release',
+    plain: () => 'Off until the first release. Then it starts by itself and fixes what breaks. You can start it now.',
+  },
+  // The event of that start. tech: loopName.  plain: loopName.
+  loop_started_release: {
+    tech: (p) => `loop "${text(p.loopName, 'Look after')}" started: first release is live`,
+    plain: (p) => `The first version is out, so the loop "${text(p.loopName, 'Look after')}" started.`,
+  },
+  loop_stopped_owner: {
+    tech: () => 'stopped by the owner',
+    plain: () => 'Stopped by you. Start it when you want it to go on.',
+  },
+  // tech: until, provider.  plain: until.
+  loop_stopped_limit: {
+    tech: (p) => `stopped: provider limit${p.until ? ` until ${text(p.until, '')}` : ''}`,
+    plain: (p) => `Stopped: the AI plan's usage limit is used up${p.until ? `, and it resets at ${text(p.until, '')}` : ''}.`,
+  },
+  // tech: machine, since.  plain: machineName, since.
+  loop_stopped_machine: {
+    tech: (p) => `stopped: machine ${text(p.machine, 'unknown')} not available${since(p.since)}`,
+    plain: (p) => `Stopped: ${text(p.machineName, 'the computer it runs on')} is not available${since(p.since)}.`,
+  },
+  // tech: finishBy.  plain: finishBy.
+  loop_finished: {
+    tech: (p) => `finished: goal date${p.finishBy ? ` ${text(p.finishBy, '')}` : ''} reached`,
+    plain: (p) => `Finished: the date you set${p.finishBy ? ` (${text(p.finishBy, '')})` : ''} has come.`,
+  },
+} satisfies Record<string, Template>;
+
+export const LOOPS_WORDS_3 = {
+  loops_not_set_up: { tech: () => 'loop start refused: the project setup_state is not ready', plain: () => 'Finish setting up this project before you start its loop. Nothing was changed.' },
+  loops_no_machine: { tech: () => 'loop start refused: the project has no machine_id', plain: () => 'Choose the machine this project runs on before you start its loop. Nothing was changed.' },
+  loops_no_loop_row: { tech: () => 'loops undo refused: there is no loops row to restore, and a loops row cannot be deleted by undo', plain: () => 'A loop cannot be removed on its own, so nothing was changed.' },
+  // ---------- the routes for a project's loops (server/routes/project-loops.ts) ----------
+  loop_gone: { tech: () => 'loop refused: no loop has this id', plain: () => 'This loop is not there any more. Nothing was changed.' },
+  loop_unknown_field: { tech: () => 'loop refused: the body has a field a loop does not take', plain: () => 'This setting does not exist for a loop, so nothing was saved.' },
+  loop_body_too_big: { tech: () => 'loop refused: the body is larger than 16 kB', plain: () => 'That is more than VibMngr takes at once. Use a shorter name or fewer people. Nothing was saved.' },
+  loop_no_name: { tech: () => 'loop refused: name is missing, empty or not text', plain: () => 'Give the loop a name. Nothing was changed.' },
+  loop_name_long: { tech: () => 'loop refused: name is longer than 60 characters', plain: () => 'Keep the name of the loop to 60 characters or fewer. Nothing was changed.' },
+  loop_bad_job: { tech: () => 'loop refused: job is missing or not maintain or check', plain: () => 'Choose what this loop does. Nothing was changed.' },
+  loop_second_build: { tech: () => 'loop refused: the project already has its build loop', plain: () => 'A project has only one loop that builds. Choose another job for this loop. Nothing was changed.' },
+  loop_build_job_fixed: { tech: () => "loop refused: the build loop's job cannot be changed", plain: () => 'The Build loop always builds. Add another loop for other work. Nothing was changed.' },
+  loop_job_running: { tech: () => 'loop refused: job cannot change while the loop is running or stopping', plain: () => 'Pause this loop before you change what it does. Nothing was changed.' },
+  loop_bad_wakes: { tech: () => 'loop refused: wakes is not a known rule', plain: () => 'Choose when this loop wakes. Nothing was changed.' },
+  loop_check_needs_moment: { tech: () => "loop refused: a check loop cannot have wakes 'always'", plain: () => 'A loop that checks cannot be awake all the time. Choose when it wakes. Nothing was changed.' },
+  loop_only_always: { tech: () => "loop refused: a build or maintain loop takes only wakes 'always'", plain: () => 'This loop is always awake while it runs, so no other moment can be chosen for it. Nothing was changed.' },
+  loop_bad_wakes_arg: { tech: () => 'loop refused: wakes_arg is not a whole number from 1 to 10000', plain: () => 'Enter how many merges or minutes pass between wakes, from 1 to 10000. Nothing was changed.' },
+  loop_wakes_arg_unused: { tech: () => 'loop refused: wakes_arg sent for a wakes rule that takes no number', plain: () => 'A number only applies when the loop wakes after some merges or minutes. Nothing was changed.' },
+  loop_bad_reserve: { tech: () => 'loop refused: reserve_pct is not a whole number from 0 to 50', plain: () => 'Keep from 0 to 50 percent of the usage for this loop. Nothing was changed.' },
+  loop_build_reserve: { tech: () => 'loop refused: reserve_pct cannot be set on the build loop', plain: () => 'Usage is kept for the other loops, not for Build. Set it on another loop. Nothing was changed.' },
+  loop_people_need_check: { tech: () => 'loop refused: a person who only looks around needs a check loop', plain: () => 'Someone who only looks around belongs in a loop that looks around and reports. Nothing was changed.' },
+  loop_remove_build: { tech: () => 'loop removal refused: it is the build loop', plain: () => 'Every project keeps its Build loop. Pause it instead. Nothing was removed.' },
+  loop_remove_running: { tech: () => 'loop removal refused: the loop is running or stopping', plain: () => 'Pause this loop first, and remove it once it has stopped. Nothing was removed.' },
+} satisfies Record<string, Template>;
+
+export const LOOPS_WORDS_4 = {
+  loop_finish_hidden: { tech: () => 'loop settings refused: finish_by sent while goal is not fast', plain: () => 'A finish date only applies when the loop goes fast. Nothing was changed.' },
+  loop_share_hidden: { tech: () => 'loop settings refused: week_share sent while goal is not steady', plain: () => 'A share of the week only applies when the loop goes steady. Nothing was changed.' },
+} satisfies Record<string, Template>;
+
+export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_sample_still', 'loop_waits_release'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
+/** The three reasons the loops routes refuse a start or an Undo. */
+export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
+/** The reasons the routes for a project's loops refuse (a refused limit or team carries the schema's own code, not one of these). */
+export const PROJECT_LOOP_REFUSAL_CODES = ['loop_gone', 'loop_unknown_field', 'loop_body_too_big', 'loop_no_name', 'loop_name_long', 'loop_bad_job', 'loop_second_build', 'loop_build_job_fixed', 'loop_job_running', 'loop_bad_wakes', 'loop_check_needs_moment', 'loop_only_always', 'loop_bad_wakes_arg', 'loop_wakes_arg_unused', 'loop_bad_reserve', 'loop_build_reserve', 'loop_remove_build', 'loop_remove_running', 'loop_people_need_check'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];

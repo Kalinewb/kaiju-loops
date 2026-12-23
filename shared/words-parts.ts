@@ -1,0 +1,49 @@
+// What the area files of the wording table (shared/words-*.ts) share: the shape of an entry and the small helpers.
+// Pure: no I/O.
+import { boardColumnName } from './board.ts';
+
+/** What a template may read. Plain texts use only the names and figures marked (plain) in each code's comment. */
+export type WordParams = Record<string, string | number | boolean | undefined>;
+
+export interface Template { tech(p: WordParams): string; plain(p: WordParams): string }
+
+export const text = (v: unknown, fallback: string): string => {
+  const s = v === undefined || v === null ? '' : String(v).trim();
+  return s === '' ? fallback : s;
+};
+export const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined);
+export const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+/** How long something has lasted: "2 h 5 min" (tech) or "2 hours" (plain), or nothing when it is not known. */
+export const lastedTech = (v: unknown): string => {
+  const n = count(v); if (n === undefined) return '';
+  const m = Math.max(0, Math.floor(n)), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return m < 60 ? `${m} min` : h < 24 ? `${h} h ${m % 60} min` : `${d} d ${h % 24} h`;
+};
+export const lastedPlain = (v: unknown): string => {
+  const n = count(v); if (n === undefined) return '';
+  const m = Math.floor(n), h = Math.floor(m / 60);
+  return m < 1 ? 'less than a minute' : m < 60 ? plural(m, 'minute', 'minutes') : h < 24 ? plural(h, 'hour', 'hours') : plural(Math.floor(h / 24), 'day', 'days');
+};
+export const forPlain = (p: WordParams) => (lastedPlain(p.minutes) ? ` for ${lastedPlain(p.minutes)}` : '');
+/** "Attempt 2", or "This attempt". */
+export const attempt = (v: unknown): string => { const n = count(v); return n === undefined ? 'This attempt' : `Attempt ${n}`; };
+export const who = (v: unknown, fallback = 'The engineer') => text(v, fallback);
+export const project = (v: unknown) => text(v, 'The project');
+export const since = (v: unknown) => { const s = text(v, ''); return s ? ` since ${s}` : ''; };
+/** Where a task is, said by the Now board's own column names ("in Merged today"); the stages the board does not show get plain names. */
+export const OFF_BOARD_PLACE: Record<string, string> = { triage: 'an idea being shaped', held: 'on hold', dropped: 'dropped' };
+export const taskPlace = (stage: string): string | undefined => {
+  const column = boardColumnName(stage);
+  return column === null ? OFF_BOARD_PLACE[stage] : `in ${column}`;
+};
+/** Why a finished change waits for the owner's OK, by the kind of approval the project asked for: [technical, plain, after "because"]. */
+export const OK_REASON: Record<string, [string, string]> = {
+  every_change: ['the project asks for an OK on every change', 'you asked to approve every change'],
+  high_risk: ['the change is high risk', 'it is a high-risk change'],
+  sensitive_area: ['the change touches a sensitive area', 'it touches a sensitive area'],
+};
+export const okTech = (v: unknown) => OK_REASON[text(v, '')]?.[0] ?? 'the project asks for an OK';
+/** "This change is ready. It waits for your OK before it joins the main line, because it is a high-risk change." */
+export const okPlain = (v: unknown) => `This change is ready. It waits for your OK before it joins the main line${OK_REASON[text(v, '')] ? `, because ${OK_REASON[text(v, '')]![1]}` : ''}.`;
+/** "a sensitive area: login and tokens". `areas` is the names already listed, `count` how many there are. */
+export const sensitive = (p: WordParams) => `${(count(p.count) ?? 1) === 1 ? 'a sensitive area' : 'sensitive areas'}${text(p.areas, '') ? `: ${text(p.areas, '')}` : ''}`;

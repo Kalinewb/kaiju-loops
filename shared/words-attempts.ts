@@ -1,0 +1,101 @@
+// Wordings: why an attempt ended, the questions about it, and what the team did.
+import type { Template } from './words-parts.ts';
+import { text, count, plural, attempt, who, project, okTech, okPlain } from './words-parts.ts';
+
+export const ATTEMPTS_WORDS = {
+  // ---------- why an attempt ended without a merge: the attempt's failure (attempts.outcome) ----------
+  // tech: cmd, exit, n.  plain: n.
+  checks_failed: {
+    tech: (p) => `${attempt(p.n)} failed: ${text(p.cmd, 'a check')}${count(p.exit) === undefined ? '' : ` (exit ${count(p.exit)})`}`,
+    plain: (p) => `${attempt(p.n)} built the change, but the tests did not pass. It goes back to be fixed.`,
+  },
+  // tech: blocking, summary.  plain: n.
+  review_blocked: {
+    tech: (p) => `${attempt(p.n)} review blocked: ${text(p.blocking, 'some')} blocking finding(s)${p.summary ? `: ${text(p.summary, '')}` : ''}`,
+    plain: (p) => `${attempt(p.n)} was stopped by the reviewer, who found problems that must be fixed first. It goes back with what they found.`,
+  },
+  // tech: rule, path.  plain: n.
+  guard_blocked: {
+    tech: (p) => `${attempt(p.n)} refused by the change rules: ${text(p.rule, 'a rule')}${p.path ? ` (${text(p.path, '')})` : ''}`,
+    plain: (p) => `${attempt(p.n)} broke one of the project's rules for changes, such as touching something it may not touch, so it was stopped. It goes back to be redone within the rules.`,
+  },
+  // tech: files, base.  plain: n.
+  conflict: {
+    tech: (p) => `${attempt(p.n)} merge conflict${p.files ? ` in ${text(p.files, '')}` : ''}${p.base ? ` against ${text(p.base, '')}` : ''}`,
+    plain: (p) => `${attempt(p.n)} clashed with newer work on the main line. It will be redone on top of that work, on its own.`,
+  },
+  // tech: question.  plain: n.
+  needs_you: {
+    tech: (p) => `${attempt(p.n)} needs the owner${p.question ? `: ${text(p.question, '')}` : ''}`,
+    plain: (p) => `${attempt(p.n)} cannot go on without an answer from you. The question is waiting under "Needs you".`,
+  },
+  // tech: by.  plain: n.
+  stopped: {
+    tech: (p) => `${attempt(p.n)} stopped by ${text(p.by, 'the owner')}`,
+    plain: (p) => `${attempt(p.n)} was stopped by you. It does not count against the task.`,
+  },
+  // tech: machine, lease.  plain: machineName.
+  lost: {
+    tech: (p) => `lease expired${p.machine ? ` on ${text(p.machine, '')}` : ''}${p.lease ? ` (${text(p.lease, '')})` : ''}: attempt not counted`,
+    plain: (p) => `${text(p.machineName, 'The computer')} stopped answering while this was being built, so the work was lost. It does not count against the task, and it starts again.`,
+  },
+  // tech: window, until, provider.  plain: until.
+  limit: {
+    tech: (p) => `provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}: attempt not counted`,
+    plain: (p) => `The AI plan's usage limit was reached, so the work paused${p.until ? ` until ${text(p.until, '')}` : ' until it resets'}. It does not count against the task.`,
+  },
+  // tech: detail.  plain: none.
+  env_failed: {
+    tech: (p) => `environment failure${p.detail ? `: ${text(p.detail, '')}` : ''}: attempt not counted`,
+    plain: () => 'Something on the computer went wrong, not the change itself, so this try does not count against the task. It starts again.',
+  },
+  // A review that hit a usage limit: the change is kept and reviewed later. tech: n, window, until.  plain: until.
+  review_limit: {
+    tech: (p) => `${attempt(p.n)} review hit the provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}: change kept, review queued again, not counted`,
+    plain: (p) => `The AI plan's usage limit was reached during the review. The finished change is kept and will be reviewed ${p.until ? `after ${text(p.until, '')}` : 'when the limit resets'}. It does not count against the task.`,
+  },
+  // A review run that did not finish: the change is kept and reviewed again. tech: n, detail.  plain: none.
+  review_retry: {
+    tech: (p) => `${attempt(p.n)} review did not finish${p.detail ? `: ${text(p.detail, '')}` : ''}: change kept, review queued again, not counted`,
+    plain: () => 'The review could not be finished. The finished change is kept and will be reviewed again. It does not count against the task.',
+  },
+  // tech: cmd.  plain: none.
+  requeued_red: {
+    tech: (p) => `requeued: the main line was red${p.cmd ? ` and fails the same command: ${text(p.cmd, '')}` : ''}: attempt not counted`,
+    plain: () => 'The main line was failing its tests, so this task was put back in the queue until that is fixed. It does not count against the task.',
+  },
+
+  // The build ended without a usable change (no commit, or the engineer's run failed). Counted, like a failed check.
+  // tech: why.  plain: n.
+  build_failed: {
+    tech: (p) => `${attempt(p.n)} build failed: ${text(p.why, 'no result')}`,
+    plain: (p) => `${attempt(p.n)} did not produce a usable change, so it counts as a failed try. It goes back to be done again.`,
+  },
+
+  // ---------- what the team did (events.text) ----------
+  // tech: sha, n.  plain: n, reviewed.
+  merged: {
+    tech: (p) => `merged${p.sha ? ` ${text(p.sha, '').slice(0, 12)}` : ''} on attempt ${count(p.n) ?? '?'}`,
+    plain: (p) => `${attempt(p.n)} passed its tests${p.reviewed === false ? '' : ' and the review'}, and the change is now part of the project.`,
+  },
+  // The question asked when a task used up its tries. tech: n, last.  plain: n.
+  question_attempts_cap: {
+    tech: (p) => `attempt cap reached after ${count(p.n) ?? '?'} counted attempts${p.last ? `; last: ${text(p.last, '')}` : ''}`,
+    plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working. Tell them what to try next, or drop the task.`,
+  },
+
+  // The question asked when the machine failed several times in a row. tech: n, last.  plain: none.
+  question_env_cap: {
+    tech: (p) => `environment failed ${count(p.n) ?? '?'} attempts in a row; stopped${p.last ? `; last: ${text(p.last, '')}` : ''}`,
+    plain: () => 'Something on the computer went wrong several times in a row, so the work has stopped and is not costing any more money. Fix the cause and try again, or drop the task.',
+  },
+
+  // The question asked when a finished change needs the owner's OK before it merges. tech: kind.  plain: kind (every_change, high_risk or sensitive_area).
+  question_needs_ok: {
+    tech: (p) => `waiting for the owner's OK before the merge: ${okTech(p.kind)} (${text(p.kind, 'unknown')})`,
+    plain: (p) => `${okPlain(p.kind)} Merge it, send it back to be done again, or drop it.`,
+  },
+} satisfies Record<string, Template>;
+
+/** The codes that explain why an attempt did not merge: the same names as `attempts.outcome`, without `merged`. */
+export const ATTEMPT_FAILURE_CODES = ['checks_failed', 'review_blocked', 'guard_blocked', 'conflict', 'needs_you', 'stopped', 'lost', 'limit', 'env_failed', 'requeued_red'] as const satisfies readonly (keyof typeof ATTEMPTS_WORDS)[];

@@ -1,0 +1,84 @@
+// Wordings: the red and green main line, and the bisect.
+import type { Template } from './words-parts.ts';
+import { text, count, plural, lastedTech, forPlain, project, since } from './words-parts.ts';
+
+export const MAIN_LINE_WORDS_1 = {
+  // ---------- the red main line (projects.red) ----------
+  // tech: since, failing, checks, repair.  plain: project, since, failing, repair. repair is 'merged' when a repair
+  // merged that the run which found the failure did not test, and 'none' when no repair is open or waiting for that
+  // test; without it one is being built.
+  red_main_prototype: {
+    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · stage prototype: work continues`,
+    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. Work goes on, because this project is only a prototype.`,
+  },
+  red_main_development: {
+    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · only Critical and repair tasks run${p.repair === 'merged' ? ' · a repair merged during the run, the next run decides' : p.repair === 'none' ? ' · no open repair task' : ''}`,
+    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}.${count(p.failing) === undefined ? '' : ` ${plural(count(p.failing)!, 'check fails', 'checks fail')}.`} Only Critical tasks run until it works again; ${p.repair === 'merged' ? 'a repair has just been merged and the next test run checks it' : p.repair === 'none' ? 'no repair is being built yet' : 'a repair is being built'}.`,
+  },
+  red_main_maintained: {
+    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · new tasks wait except Critical and repair tasks · changes already being built may merge · the culprit is reverted if it can be found`,
+    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. New tasks wait, except Critical ones and repairs. Changes already being built can still be merged. The change that broke it is looked for, and taken out when it can be found.`,
+  },
+
+  // Behind "Why?" on the red line. tech: minutes, other.  plain: minutes, otherTitle, stage. A maintained project gets
+  // no repair task from the test run, so with none it says what happens instead.
+  red_main_why: {
+    tech: (p) => `red for ${lastedTech(p.minutes) || 'an unknown time'} · ${p.other ? `repair ${text(p.other, '')}` : 'no open repair task'}`,
+    plain: (p) => `The tests on the main line have been failing${forPlain(p)}. ${p.otherTitle ? `The task "${text(p.otherTitle, '')}" is there to repair it.` : p.stage === 'maintained' ? 'The change that broke it is looked for, and taken out when it can be found.' : 'There is no task to repair it yet.'}`,
+  },
+} satisfies Record<string, Template>;
+
+export const MAIN_LINE_WORDS_2 = {
+  // ---------- what the whole-suite run on the main line recorded (events and the repair task's body) ----------
+  // tech: since (already formatted, optional).  plain: project (a name a person gave), nothing else.
+  green_main: {
+    tech: (p) => `main line green again · was red${since(p.since)}`,
+    plain: (p) => `${project(p.project)}: the tests pass again on its main line. Work goes on as usual.`,
+  },
+  // The line in a task's own history when the main line turned green and ended its red wait. plain: project.
+  red_wait_ended: {
+    tech: () => 'red-line wait ended: the full test run on the main line is green, waiting_red released to waiting_start',
+    plain: (p) => `${project(p.project)}: the tests pass again on its main line, so this task can start.`,
+  },
+  // The line in a task's own history when it starts waiting for the red main line. plain: project.
+  red_wait_started: {
+    tech: () => 'red-line wait started: the full test run on the main line is red, the task is held in waiting_red (only Critical and repair tasks start)',
+    plain: (p) => `${project(p.project)}: the tests fail on its main line, so only Critical and repair tasks start until they pass again. This task waits.`,
+  },
+  repair_task: {
+    tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',
+    plain: () => 'The tests fail on the main line. Find what broke them and make them pass again.',
+  },
+  red_repair_merged: {
+    tech: () => 'red, no repair task: a repair merged after this run began, so the next run decides (one defect, one task)',
+    plain: () => 'The tests still fail on the main line, but a repair was added while they ran, so the next run decides. Nothing needs you yet.',
+  },
+  red_repair_open: {
+    tech: () => 'red, no new repair task: one repair task is already open',
+    plain: () => 'The tests still fail on the main line. A repair is already being worked on, so no second one was added.',
+  },
+} satisfies Record<string, Template>;
+
+export const MAIN_LINE_WORDS_3 = {
+  // ---------- how a bisect of a red main line ends (runner/bisect.ts) ----------
+  // tech: detail.  plain: none.
+  no_green: { tech: (p) => text(p.detail, 'no_green'), plain: () => 'There is no earlier point where all tests passed, so the change that broke them cannot be found automatically. Nothing was taken back out.' },
+  moved_by_hand: { tech: (p) => text(p.detail, 'moved_by_hand'), plain: () => 'The main line was changed outside the team since the tests last passed, so the change that broke them cannot be found safely. Nothing was taken back out.' },
+  flaky: { tech: (p) => text(p.detail, 'flaky'), plain: () => 'The tests failed and then passed on the same work, so they are not reliable. No task is blamed and nothing was taken back out.' },
+  could_not_run: { tech: (p) => text(p.detail, 'could_not_run'), plain: () => 'The tests could not be run, so no task is blamed and nothing was taken back out.' },
+  outside_code: { tech: (p) => text(p.detail, 'outside_code'), plain: () => 'The tests now fail even on work that passed before, so the cause is outside the project\'s code, such as a tool or the computer. Nothing was taken back out.' },
+  several_suspects: { tech: (p) => text(p.detail, 'several_suspects'), plain: () => 'More than one task could have broken the tests, so none was taken back out by guesswork.' },
+  not_a_task: { tech: (p) => text(p.detail, 'not_a_task'), plain: () => 'The tests broke with a change to the main line that no task made. Nothing was taken back out.' },
+  culprit_found: { tech: (p) => text(p.detail, 'culprit_found'), plain: () => 'Found the task whose change broke the tests.' },
+  reverted: { tech: (p) => text(p.detail, 'reverted'), plain: () => 'The change that broke the tests was taken back out of the main line. Its task needs to be done again.' },
+  revert_conflict: { tech: (p) => text(p.detail, 'revert_conflict'), plain: () => 'The change that broke the tests could not be taken back out cleanly, because later work builds on it. The main line was left as it is and needs a repair.' },
+  already_gone: { tech: (p) => text(p.detail, 'already_gone'), plain: () => 'The change that broke the tests is no longer on the main line, so there was nothing to take back out.' },
+  main_rewritten: { tech: (p) => text(p.detail, 'main_rewritten'), plain: () => 'The main line was rewritten while the tests were being checked, so nothing was taken back out.' },
+  push_failed: { tech: (p) => text(p.detail, 'push_failed'), plain: () => 'The change that broke the tests could not be taken back out, because the main line did not accept the update. It is still there.' },
+  error: { tech: (p) => text(p.detail, 'error'), plain: () => 'Something on the computer went wrong while looking for the change that broke the tests. Nothing was taken back out.' },
+  bisect_given_up: { tech: () => 'red main line: the bisect of this commit was lost or failed 3 times, no more jobs are made', plain: () => 'The main line is red. VibMngr tried three times to find the change that broke it and could not, so it has stopped trying. You can look at the machine that runs the work.' },
+  bisect_no_command: { tech: () => 'red main line: the red run names no failing command and the project has no whole-suite commands, so no bisect job is made', plain: () => 'The main line is red, but VibMngr does not know which tests to run to find the change that broke it, so it is not looking. Add the whole-suite checks in the project\'s settings.' },
+} satisfies Record<string, Template>;
+
+export const RED_MAIN_CODES = ['red_main_prototype', 'red_main_development', 'red_main_maintained'] as const satisfies readonly (keyof typeof MAIN_LINE_WORDS_1 | keyof typeof MAIN_LINE_WORDS_2 | keyof typeof MAIN_LINE_WORDS_3)[];
+export const BISECT_CODES = ['no_green', 'moved_by_hand', 'flaky', 'could_not_run', 'outside_code', 'several_suspects', 'not_a_task', 'culprit_found', 'reverted', 'revert_conflict', 'already_gone', 'main_rewritten', 'push_failed', 'error'] as const satisfies readonly (keyof typeof MAIN_LINE_WORDS_1 | keyof typeof MAIN_LINE_WORDS_2 | keyof typeof MAIN_LINE_WORDS_3)[];
