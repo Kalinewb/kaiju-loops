@@ -1,5 +1,6 @@
 // For "a reset time passes while the page is open": read the figures again and draw once more, so a reset text,
-// "used up" sentence or goal line that is no longer true goes away. Shared by the top bar and the Loop page.
+// "used up" sentence or goal line that is no longer true goes away. Figures that arrive with a reset already past are read
+// again too, once for each reset time. Shared by the top bar and the Loop page.
 import { useEffect, useRef, useState } from 'react';
 
 /** How long after a read that did not work it is tried again, when the page is not looked at sooner. */
@@ -10,6 +11,8 @@ export function useRedrawAt(times: readonly (number | null | undefined)[], reloa
   const [, setTick] = useState(0);
   // Asks for the read that a passed reset calls for.
   const read = useRef<(reset: number) => void>(() => {});
+  // The reset times a read was already asked for, so a server that keeps sending a past one is not asked again and again.
+  const asked = useRef(new Set<number>());
   // The effect depends on the numbers, not on the array, so a new array with the same values does not restart the timer.
   const key = times.map((x) => (typeof x === 'number' ? x : '')).join(',');
 
@@ -19,12 +22,13 @@ export function useRedrawAt(times: readonly (number | null | undefined)[], reloa
     let busy = false;
     let failed = false;
     let began = 0;
-    let newest = 0; // the latest reset that asked for a read
+    let owed = false; // another read is wanted after the one under way
     let id: ReturnType<typeof setTimeout> | undefined;
     async function go() {
       clearTimeout(id);
       busy = true;
       failed = false;
+      owed = false;
       began = Date.now();
       const worked = await reload();
       if (gone) return;
@@ -32,11 +36,11 @@ export function useRedrawAt(times: readonly (number | null | undefined)[], reloa
       if (!worked) {
         failed = true;
         id = setTimeout(go, AGAIN_MS);
-      } else if (newest > began) void go(); // a reset passed while this read was under way
+      } else if (owed) void go();
     }
     read.current = (reset) => {
-      newest = Math.max(newest, reset);
       if (!busy) void go();
+      else if (reset > began) owed = true; // the read under way may have been answered before this reset
     };
     const retry = () => { if (failed && !busy) void go(); };
     const shown = () => { if (document.visibilityState === 'visible') retry(); };
@@ -53,8 +57,21 @@ export function useRedrawAt(times: readonly (number | null | undefined)[], reloa
   useEffect(() => {
     const resets = key.split(',').filter((x) => x !== '').map(Number).sort((a, b) => a - b);
     const after = (t: number) => resets.find((r) => r > t);
+    const opened = Date.now();
+    // Notes every reset up to `now` as asked for, and gives back those that were not yet.
+    const take = (now: number) => {
+      const fresh = resets.filter((r) => r <= now && !asked.current.has(r));
+      for (const r of fresh) asked.current.add(r);
+      return fresh;
+    };
+    // The figures arrived with a reset already past: one read, however many there are. It is owed even if a read is
+    // under way, because that one may be the very answer that brought them.
+    if (take(opened).length > 0) {
+      read.current(Infinity);
+      setTick((n) => n + 1);
+    }
     // The reset being waited for. It moves on when it is handled, so each one is handled once.
-    let waiting = after(Date.now());
+    let waiting = after(opened);
     if (waiting === undefined) return;
     let id: ReturnType<typeof setTimeout> | undefined;
     // The delay is capped: a larger one would make setTimeout fire at once.
@@ -69,6 +86,7 @@ export function useRedrawAt(times: readonly (number | null | undefined)[], reloa
       if (now >= waiting) {
         const passed = resets.filter((r) => r <= now).at(-1)!;
         waiting = after(now);
+        take(now);
         read.current(passed);
         setTick((n) => n + 1);
       }

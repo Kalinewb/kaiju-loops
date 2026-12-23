@@ -15,6 +15,12 @@ export function usedUpSentence(usedPct: number, resetsAt: number | null, now: nu
   return reset ? `The week is used up. Work starts again ${reset.replace(/^resets /, '')}.` : 'The week is used up.';
 }
 
+// What stands beside a meter. A figure whose reset has passed is from the window before, and says so (Mental Model).
+function meterNote(resetsAt: number | null, now: number): string | undefined {
+  if (resetsAt !== null && resetsAt <= now) return 'from before the reset';
+  return resetLine(resetsAt, now) ?? undefined;
+}
+
 // Made-up figures say so in words, so nobody reads them as their own use (Mental Model). Empty when all are real.
 function sampleSentence(week: Reading | null, five: Reading | null): string {
   const shown = [week, five].filter((m) => m !== null);
@@ -35,8 +41,8 @@ export function TopMeters() {
     <div className="flex flex-col">
       {(week || five) && (
         <div data-pick="the usage meters" aria-label="Usage" className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          {week && <Meter label="Week" value={week.usedPct} note={resetLine(week.resetsAt, now) ?? undefined} />}
-          {five && <Meter label="5-hour" value={five.usedPct} note={resetLine(five.resetsAt, now) ?? undefined} />}
+          {week && <Meter label="Week" value={week.usedPct} note={meterNote(week.resetsAt, now)} />}
+          {five && <Meter label="5-hour" value={five.usedPct} note={meterNote(five.resetsAt, now)} />}
         </div>
       )}
       {madeUp && <p data-pick="the sample figures line" className="text-xs text-mut">{madeUp}</p>}
