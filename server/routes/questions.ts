@@ -2,6 +2,7 @@
 // (docs/ARCHITECTURE.md section 6). Answers the server can act on are `retry` (a held task goes back in the queue),
 // `drop` (the task is dropped), `approve` (a task held for the owner's OK starts its merge) and `dismiss`; any other choice
 // is recorded on the question for whoever asked.
+// On a sample project that stands still nothing follows an answer, so the reply to one also says that, as `note`.
 // Each change is one line in the undo log, and Undo puts back the question and, when it moved, its task. A task held for an
 // OK still has its attempt open: `retry` and `drop` end it (stopped, not counted) and Undo opens it again, so the line's row
 // id carries the attempt's id. `approve` leaves no Undo line: the merge starts, and the owner can still press Stop on the card.
@@ -12,6 +13,7 @@ import type { OpenQuestion, QuestionChoice, QuestionKind } from '../../shared/qu
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { applyEvent, inTransaction, setPhase } from '../engine/apply.ts';
+import { standsStill } from '../engine/sample-projects.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { words } from '../../shared/words.ts';
 import { jsonObject } from '../http/errors.ts';
@@ -29,7 +31,7 @@ export const HOLDS_TASK = words('question_holds_task').plain;
 
 interface QuestionRow {
   id: string; kind: QuestionKind; task_id: string | null; blocks_text: string | null; choices: string; state: 'open' | 'answered' | 'dismissed';
-  body_code: string | null; body_tech: string | null; body_plain: string | null;
+  project_id: string | null; body_code: string | null; body_tech: string | null; body_plain: string | null;
   project_key: string | null; project_name: string | null; task_title: string | null; task_stage: string | null;
 }
 
@@ -155,14 +157,20 @@ export function questionRoutes(app: Hono<Env>, ctx: EngineContext) {
   // Both answer with `{ ok, changeId }` and name the line in the undo log in X-Change-Id (null, and no header, when the answer has none).
   app.post('/api/questions/:id/answer', async (c) => {
     const { choice } = await jsonObject(c) as { choice?: unknown };
+    // Set when the answer is one that a project's team would act on, and there is none.
+    let note: { tech: string; plain: string } | undefined;
     const changeId = close(ctx, { actor: c.get('actor'), via: c.get('via') }, c.req.param('id'), (q) => {
       if (typeof choice !== 'string' || !choice) throw refusal(400, 'question_no_choice');
       const picked = choicesOf(q).find((o) => o.label === choice);
       if (!picked) throw refusal(400, 'question_wrong_choice');
+      if (picked.action !== 'dismiss' && q.project_id && standsStill(ctx.db, q.project_id)) {
+        const { tech, plain } = words('sample_answer_ends');
+        note = { tech, plain };
+      }
       return { action: picked.action, answer: picked.label };
     });
     if (changeId) c.header('X-Change-Id', changeId);
-    return c.json({ ok: true, changeId });
+    return c.json({ ok: true, changeId, ...(note ? { note } : {}) });
   });
 
   app.post('/api/questions/:id/dismiss', (c) => {

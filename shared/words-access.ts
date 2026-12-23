@@ -59,6 +59,11 @@ export const ACCESS_WORDS_2 = {
     tech: (p) => `sample data added: ${count(p.n) ?? '?'} projects, ${count(p.count) ?? '?'} tasks`,
     plain: (p) => (count(p.n) === undefined || count(p.count) === undefined ? 'Sample data was added.' : `Sample data was added: ${count(p.n)} projects and ${count(p.count)} tasks.`),
   },
+  // Added to the reply of an answer (server/routes/questions.ts) on a sample project that stands still.
+  sample_answer_ends: {
+    tech: () => 'answer stored; the project is sample data with no machine that works on it, so no job follows',
+    plain: () => 'This was an example question. No team works on this sample project, so nothing more happens.',
+  },
 } satisfies Record<string, Template>;
 
 /** The four reasons the preferences route refuses a change. */

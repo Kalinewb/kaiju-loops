@@ -40,10 +40,12 @@ function Questions() {
 
   const send = (path: string, body: unknown, done: string) => once(async () => {
     try {
-      const { changeId } = await req<{ changeId: string | null }>('POST', `/questions/${path}`, body);
+      const { changeId, note } = await req<{ changeId: string | null; note?: { plain: string } }>('POST', `/questions/${path}`, body);
+      // The server adds a note when nothing follows from the answer, so it is said in the same message.
+      const said = note ? `${done} ${note.plain}` : done;
       // "Merge it" has no Undo line (the merge has started; Stop is on the card), so only the answer is said.
-      if (changeId) offerUndo(done, () => undoChange(changeId));
-      else toast(done);
+      if (changeId) offerUndo(said, () => undoChange(changeId));
+      else toast(said);
     } catch (x) {
       tellRefusal(x);
       reload(); // Refused: what is on screen may be out of date.
