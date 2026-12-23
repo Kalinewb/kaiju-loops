@@ -49,6 +49,7 @@ export const ACCESS_WORDS_2 = {
   copy_back_damaged: { tech: () => 'restore refused: the copy is not a database, fails PRAGMA quick_check, has no schema version or cannot be brought up to date; no data changed (409)', plain: () => 'This safety copy is damaged and cannot be used. Nothing was changed. Choose another one.' },
   copy_back_newer: { tech: () => 'restore refused: the copy has a newer schema version than this VibMngr knows; no data changed (409)', plain: () => 'This safety copy was made by a newer VibMngr than this one. Update VibMngr first. Nothing was changed.' },
   copy_back_failed: { tech: () => 'restore failed: the copy could not be put back and the transaction was rolled back; the cause is in the server log (500)', plain: () => 'The safety copy could not be put back, so everything is as it was. Ask whoever set up VibMngr to check the free disk space, then try again.' },
+  copy_back_not_kept: { tech: () => 'restore refused: the safety copy of the present data could not be written to the manual-copies folder; no data changed and the cause is in the server log (500)', plain: () => 'The safety copy was not put back, because VibMngr could not first make a copy of how things are now. Nothing was changed. Ask whoever set up VibMngr to check the free disk space on the server, then try again.' },
   // tech: stopped.  plain: stopped (only whether any loop was stopped).
   copy_back_done: {
     tech: (p) => `safety copy put back; loops stopped: ${count(p.stopped) ?? 0}`,
@@ -84,4 +85,4 @@ export const TOKEN_LEVEL_REFUSAL_CODES = ['token_level_low', 'token_machine_only
 /** The two reasons a safety copy asked for is not made. */
 export const BACKUP_REFUSAL_CODES = ['backup_no_place', 'backup_not_copied'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
 /** The reasons putting a safety copy back can refuse (server/copy-back.ts). */
-export const COPY_BACK_REFUSAL_CODES = ['copy_back_gone', 'copy_back_working', 'copy_back_damaged', 'copy_back_newer', 'copy_back_failed'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
+export const COPY_BACK_REFUSAL_CODES = ['copy_back_gone', 'copy_back_working', 'copy_back_damaged', 'copy_back_newer', 'copy_back_failed', 'copy_back_not_kept'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];

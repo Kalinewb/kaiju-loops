@@ -151,7 +151,7 @@ test('when the copy of the present data cannot be made, its own refusal goes out
   writeFileSync(join(w.dir, 'manual-copies'), 'not a folder');
   change(w);
   const before = snapshot(w.db);
-  assert.throws(() => putCopyBack(w.ctx, file), (e: unknown) => e instanceof HttpError && (e.extra as { code: string }).code === 'backup_not_copied');
+  assert.throws(() => putCopyBack(w.ctx, file), (e: unknown) => e instanceof HttpError && (e.extra as { code: string }).code === 'copy_back_not_kept');
   assert.deepEqual(snapshot(w.db), before);
   assert.deepEqual(restoringFiles(w), []);
 });

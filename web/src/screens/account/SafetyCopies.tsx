@@ -4,7 +4,7 @@
 // which puts that copy back. Nothing offers a download, because a copy holds the login.
 import { useEffect, useRef, useState } from 'react';
 import { dayMonth } from '../../../../shared/day-month.ts';
-import { timeOfDay } from '../../../../shared/time-of-day.ts';
+import { timeOfDay, timeOfDayWithSeconds } from '../../../../shared/time-of-day.ts';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
@@ -40,9 +40,25 @@ const size = (bytes: number) => {
   return kb < 1000 ? `${kb} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
 };
 
-interface CopiesProps { title: string; line?: string; kind: Kind; copies: Copy[]; busy: boolean; onPutBack: (kind: Kind, name: string) => void }
+/**
+ * When each copy was made, as its row and its button say it, by `kind/name`. No two copies on the page read the same:
+ * those of one minute show their seconds, and those of one second are numbered, the oldest first.
+ */
+function times(copies: { kind: Kind; copy: Copy }[]): Map<string, string> {
+  const all = copies.map(({ kind, copy }) => ({ key: `${kind}/${copy.name}`, name: copy.name, made: new Date(copy.made).getTime() }))
+    .sort((a, b) => a.made - b.made || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const toMinute = (ms: number) => `${dayMonth(ms)} ${timeOfDay(ms)}`;
+  const toSecond = (ms: number) => `${dayMonth(ms)} ${timeOfDayWithSeconds(ms)}`;
+  return new Map(all.map((c) => {
+    if (all.filter((o) => toMinute(o.made) === toMinute(c.made)).length === 1) return [c.key, toMinute(c.made)];
+    const same = all.filter((o) => toSecond(o.made) === toSecond(c.made));
+    return [c.key, same.length === 1 ? toSecond(c.made) : `${toSecond(c.made)} · ${same.indexOf(c) + 1} of ${same.length}`];
+  }));
+}
 
-function Copies({ title, line, kind, copies, busy, onPutBack }: CopiesProps) {
+interface CopiesProps { title: string; line?: string; kind: Kind; copies: Copy[]; whens: Map<string, string>; busy: boolean; onPutBack: (kind: Kind, name: string) => void }
+
+function Copies({ title, line, kind, copies, whens, busy, onPutBack }: CopiesProps) {
   const advanced = useMode() === 'advanced';
   return (
     <div className="space-y-2">
@@ -51,8 +67,7 @@ function Copies({ title, line, kind, copies, busy, onPutBack }: CopiesProps) {
       {copies.length === 0 ? <p className="text-mut">None yet.</p> : (
         <Paged items={copies} label={title}>
           {(c) => {
-            const made = new Date(c.made).getTime();
-            const when = `${dayMonth(made)} ${timeOfDay(made)}`;
+            const when = whens.get(`${kind}/${c.name}`)!;
             return (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <div className="figures min-w-0">
@@ -110,6 +125,9 @@ export function SafetyCopies() {
   const asked = data?.manual.filter((c) => c.why !== 'restore') ?? [];
   const before = data?.manual.filter((c) => c.why === 'restore') ?? [];
 
+  // Over all the groups and pages, so that a copy is never mistaken for one listed elsewhere.
+  const whens = times([...(data?.daily ?? []).map((copy) => ({ kind: 'daily' as const, copy })), ...(data?.manual ?? []).map((copy) => ({ kind: 'manual' as const, copy }))]);
+
   return (
     <section ref={section} aria-labelledby="account-copies" className="space-y-3">
       <h2 ref={heading} id="account-copies" tabIndex={-1} className="text-xl">Safety copies</h2>
@@ -118,9 +136,9 @@ export function SafetyCopies() {
         <>
           {data.last_error && <p className="rounded-ui border border-warn bg-warns px-3 py-2 text-warn [overflow-wrap:anywhere]">Warning: <CopyFailure backups={data} /></p>}
           {data.daily.length + data.manual.length > 0 && <p>Putting a copy back replaces your projects, tasks and settings with the ones in it. VibMngr first makes a copy of how things are now, so you can undo it. Your password, logins and access tokens stay.</p>}
-          <Copies title="Made every day" kind="daily" copies={data.daily} busy={busy} onPutBack={restore} />
-          <Copies title="Made when you asked" kind="manual" copies={asked} busy={busy} onPutBack={restore} />
-          {before.length > 0 && <Copies title="Made before a copy was put back" line="Put one of these back to return to how things were before." kind="manual" copies={before} busy={busy} onPutBack={restore} />}
+          <Copies title="Made every day" kind="daily" copies={data.daily} whens={whens} busy={busy} onPutBack={restore} />
+          <Copies title="Made when you asked" kind="manual" copies={asked} whens={whens} busy={busy} onPutBack={restore} />
+          {before.length > 0 && <Copies title="Made before a copy was put back" line="Put one of these back to return to how things were before." kind="manual" copies={before} whens={whens} busy={busy} onPutBack={restore} />}
           {refused && <p ref={alert} role="alert" tabIndex={-1} className="text-bad [overflow-wrap:anywhere]"><Said {...refused} /></p>}
           <Button disabled={busy} onClick={() => void make()}>Make a copy now</Button>
           <p role="status">{made && 'A safety copy was made.'}</p>

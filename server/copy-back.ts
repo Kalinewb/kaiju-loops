@@ -188,7 +188,8 @@ function takeRows(db: DatabaseSync, path: string, at: number, names: { copy: str
 /**
  * Puts the safety copy `file` (its path; the caller has checked the name) back. Synchronous, so nothing else happens in
  * the middle, and not to be called inside a transaction. The copy itself is never opened or changed. Refuses, having
- * changed nothing, with one of COPY_BACK_REFUSAL_CODES, or with the refusal of the safety copy of the present data.
+ * changed nothing, with one of COPY_BACK_REFUSAL_CODES; a safety copy of the present data that cannot be made is
+ * 'copy_back_not_kept'.
  */
 export function putCopyBack(ctx: EngineContext, file: string): CopyBack {
   const { db, dataDir } = ctx;
@@ -210,7 +211,11 @@ export function putCopyBack(ctx: EngineContext, file: string): CopyBack {
       throw e;
     }
     prepare(restoring);
-    kept = basename(safetyCopy(db, dataDir, 'restore'));
+    try { kept = basename(safetyCopy(db, dataDir, 'restore')); } catch (e) {
+      // Its own sentence speaks only of a copy; the owner also has to hear that nothing was put back.
+      if (e instanceof HttpError) throw refusal(500, 'copy_back_not_kept');
+      throw e;
+    }
     const live = stopLiveSample(db);
     try {
       stopped = takeRows(db, restoring, ctx.now(), { copy: basename(file), kept });
