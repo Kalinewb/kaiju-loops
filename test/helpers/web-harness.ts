@@ -116,12 +116,14 @@ export async function mount(t: TestContext, element: () => ReactElement, opts: {
   const { setMe } = await import('../../web/src/lib/me.ts');
   const { clearToasts } = await import('../../web/src/lib/toast.ts');
   const { clearResources } = await import('../../web/src/lib/resource.ts');
+  const { clearSaveQueues } = await import('../../web/src/lib/save-queue.ts');
   const { closeStream } = await import('../../web/src/lib/stream.ts');
   const { createRoot } = await import('react-dom/client');
   store.clear(); Object.entries(opts.saved ?? {}).forEach(([k, v]) => store.set(k, v));
   width = opts.width ?? 1200;
   page.documentElement.classes.clear(); page.activeElement = null;
   FakeEventSource.all.length = 0; resetAppearance(); setMe(null); clearToasts(); clearResources(); closeStream();
+  clearSaveQueues();
 
   const me: Me | null = opts.me === undefined ? { user: { id: 'u1', name: 'Owner' }, mode: 'simple', setup: 'guided' } : opts.me;
   const net = { sent: [], me, routes: new Map(), on(key: string, answer: (b: any) => Response | object) { net.routes.set(key, answer); } } as unknown as Net & { me: Me | null };

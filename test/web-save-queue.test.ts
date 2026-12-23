@@ -14,7 +14,7 @@ async function queue(t: TestContext, afterRefusal: AfterRefusal) {
   let reads = 0;
   const sent: { value: string[]; ok: () => void; refuse: () => void }[] = [];
   function Probe() {
-    hook = useSaveQueue<string[]>(['a'], false, () => { reads++; }, afterRefusal);
+    hook = useSaveQueue<string[]>('letters', ['a'], () => { reads++; }, afterRefusal);
     return null;
   }
   await mount(t, () => createElement(Probe));

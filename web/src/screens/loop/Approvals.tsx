@@ -22,7 +22,7 @@ export function Approvals({ project }: { project: string }) {
   const answer = useResource<{ approvals: ApprovalKind[] }>(`/api${path}`, ['loops']);
   const chosen = answer.data?.approvals;
   // A refusal shows the stored list again, even when a later tick is on its way.
-  const list = useSaveQueue(chosen, answer.refreshing, answer.reload, 'show_stored');
+  const list = useSaveQueue(`approvals:${project}`, chosen, answer.reload, 'show_stored');
   if (!chosen) return <LoadState what="the approvals" error={answer.error} problem={answer.problem} onRetry={answer.reload} />;
 
   // While a save runs (or its answer is not yet read again) the boxes show the newest list, so a tick shows at once.

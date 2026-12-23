@@ -8,7 +8,7 @@ import { onStream } from './stream.ts';
 type Topic = StreamMessage['topic'];
 /** Both wordings of a failed read. */
 type Problem = ReturnType<typeof bothWords>;
-interface Entry { data?: unknown; error?: string; problem?: Problem; loaded: boolean; loading: boolean; stale: boolean; at: number; topics: Set<Topic>; views: number; seq: number; snap: Snapshot<unknown> }
+interface Entry { data?: unknown; error?: string; problem?: Problem; loaded: boolean; loading: boolean; stale: boolean; at: number; topics: Set<Topic>; views: number; seq: number; reading?: Promise<void>; snap: Snapshot<unknown> }
 export type ResourceState = 'loading' | 'error' | 'empty' | 'ready';
 export interface Snapshot<T> { state: ResourceState; data: T | undefined; error: string | null; problem: Problem | null; refreshing: boolean; updatedAt: number | null }
 
@@ -32,9 +32,12 @@ const entry = (url: string): Entry => {
   return e;
 };
 
-async function load(url: string) {
+/** Resolves when the newest read of `url` has ended, also when this one was overtaken by it. */
+function load(url: string): Promise<void> {
   const e = entry(url);
-  const mine = ++e.seq;
+  return (e.reading = read(url, e, ++e.seq));
+}
+async function read(url: string, e: Entry, mine: number): Promise<void> {
   e.loading = true; e.stale = false; emit();
   try { const data = await getUrl(url); if (mine === e.seq) { e.data = data; e.error = undefined; e.problem = undefined; e.loaded = true; e.at = Date.now(); } }
   catch (x) {
@@ -45,7 +48,8 @@ async function load(url: string) {
       if (!e.loaded) e.data = undefined;
     }
   }
-  if (mine === e.seq) { e.loading = false; snapshot(e); emit(); }
+  if (mine !== e.seq) return e.reading;
+  e.loading = false; snapshot(e); emit();
 }
 
 /** Marks entries stale and reads the ones that are on screen again. `topic` omitted: every entry (after a drop, or "Update now"). */
@@ -63,7 +67,7 @@ onStream((m) => markStale(m?.topic));
 mutations.subs.add(() => markStale());
 
 /** Reads `url` (for example "/api/now") and keeps it up to date while `topics` are announced on the stream. `url` null: not asked yet. */
-export function useResource<T>(url: string | null, topics: readonly Topic[] = []): Snapshot<T> & { reload: () => void } {
+export function useResource<T>(url: string | null, topics: readonly Topic[] = []): Snapshot<T> & { reload: () => Promise<void> } {
   const topicKey = topics.join(',');
   const snap = useSyncExternalStore(subscribe, () => (url ? snapshot(entry(url)) : IDLE), () => IDLE) as Snapshot<T>;
   useEffect(() => {
@@ -78,7 +82,7 @@ export function useResource<T>(url: string | null, topics: readonly Topic[] = []
     if ((e.stale || failedAway) && !e.loading) void load(url);
     return () => { e.views--; emit(); };
   }, [url, topicKey]);
-  const reload = useCallback(() => { if (url) void load(url); }, [url]);
+  const reload = useCallback(() => (url ? load(url) : Promise.resolve()), [url]);
   return { ...snap, reload };
 }
 const IDLE: Snapshot<unknown> = { state: 'loading', data: undefined, error: null, problem: null, refreshing: false, updatedAt: null };
