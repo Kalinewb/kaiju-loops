@@ -1,6 +1,7 @@
 // Add a project: the guided steps or the one-page settings, on the same draft. Opening the page makes nothing; the
-// first answer does. A draft left half-way is picked up again (UX: Zeigarnik effect).
-import { useId, useState } from 'react';
+// first answer does. A draft left half-way is picked up again, and named, and the owner can start another or take up a
+// different one (UX: Zeigarnik effect; Tesler's Law, the page keeps track of what is unfinished).
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -19,6 +20,57 @@ import { ReadProject } from './ReadProject.tsx';
 import { StartStep } from './StartStep.tsx';
 import { StartTalk } from './StartTalk.tsx';
 import { useProjectSetup } from './useProjectSetup.ts';
+import type { Unfinished } from './useProjectSetup.ts';
+
+/** What a project without a name is called by the server (DRAFT_NAME in server/routes/projects.ts). */
+const NO_NAME = 'New project';
+const IDEA_WORDS = 8;
+const textOf = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+
+/** A project's name, or else the first words of its idea, or else where its code is. */
+function ProjectName({ project }: { project: Unfinished }) {
+  const name = textOf(project.values.name);
+  const named = name !== '' && name !== NO_NAME;
+  // The list of projects holds no idea, so it is read from the start talk, only for a project without a name.
+  const talk = useResource<{ idea?: string }>(named ? null : `/api/projects/${encodeURIComponent(project.id)}/start-talk`, ['loops']);
+  if (named) return <>{name}</>;
+  const words = textOf(talk.data?.idea).split(/\s+/).filter(Boolean);
+  if (words.length) return <>“{words.slice(0, IDEA_WORDS).join(' ')}{words.length > IDEA_WORDS && '…'}”</>;
+  return <>{textOf(project.values.repo_url) || 'a project with no name yet'}</>;
+}
+
+interface UnfinishedProps { projects: Unfinished[]; openId: string | null; busy: boolean; onPick: (to: Unfinished | null) => void }
+
+/** Says which unfinished project is open. With more to choose from, lists them, newest first. */
+function UnfinishedProjects({ projects, openId, busy, onPick }: UnfinishedProps) {
+  const id = useId();
+  if (!projects.length) return null;
+  const another = openId !== null && <Button disabled={busy} onClick={() => onPick(null)}>Start another project</Button>;
+  if (projects.length === 1 && projects[0]!.id === openId) {
+    return (
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="min-w-0 break-words">You are still setting up <ProjectName project={projects[0]!} />.</p>
+        {another}
+      </div>
+    );
+  }
+  return (
+    <section aria-labelledby={id} className="box space-y-3 p-4">
+      <h2 id={id} className="text-lg">Projects still being set up</h2>
+      {openId === null && <p>You are starting a new project. The earlier ones are kept.</p>}
+      <ul className="space-y-2">
+        {projects.map((p) => (
+          <li key={p.id} className="flex flex-wrap items-center gap-3">
+            <span id={`${id}-${p.id}`} className="min-w-0 flex-1 break-words"><ProjectName project={p} /></span>
+            {p.id === openId && <span className="text-sm text-mut">Open below</span>}
+            <Button disabled={busy} aria-describedby={`${id}-${p.id}`} onClick={() => onPick(p)}>Continue</Button>
+          </li>
+        ))}
+      </ul>
+      {another}
+    </section>
+  );
+}
 
 export function SetupScreen() {
   const view = useSetupView();
@@ -33,12 +85,20 @@ export function SetupScreen() {
   const hasDraft = Object.keys(s.values).length > 0; // nothing saved yet: nothing to finish
   const needs = useId();
   const sayNeeds = !hasDraft && !busy; // why Finish is off, on the one-page view
+  // No switching while a finish is on its way: its answer belongs to the project it was asked for.
   const done = async () => {
     const name = typeof s.values.name === 'string' && s.values.name.trim() ? s.values.name.trim() : 'The project';
-    const ready = await s.finish();
-    if (ready) setFinished({ ...ready, name });
+    setBusy(true);
+    try {
+      const ready = await s.finish();
+      if (ready) setFinished({ ...ready, name });
+    } finally { setBusy(false); }
   };
-  const finishHere = async () => { setBusy(true); try { await done(); } finally { setBusy(false); } };
+  // After a choice the keyboard goes to the project it opened. A new object each time.
+  const [picked, setPicked] = useState<object | null>(null);
+  const opened = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (picked) opened.current?.focus(); }, [picked]);
+  const pick = async (to: Unfinished | null) => { await s.switchTo(to); setPicked({}); };
   const props = { kind: 'project' as const, values: s.values, choices: s.choices, onChange: s.change };
   // The guided steps say why a save failed beside Next, so they are handed the reason.
   const guidedChange = async (c: SettingsChange) => {
@@ -65,24 +125,27 @@ export function SetupScreen() {
       ))}
       {s.error && <p role="alert" className="text-bad">{s.error.tech === s.error.plain ? s.error.plain : <Words t={s.error} />}</p>}
       {s.noMachine && <NoMachine />}
-      {!s.waiting && <StartTalk draftId={s.draftId} ensureDraft={s.ensureDraft} />}
-      {/* Only a draft that says where its code is has something to read. */}
-      {!s.waiting && s.draftId && typeof s.values.repo_url === 'string' && s.values.repo_url.trim() !== '' && (
-        <ReadProject key={s.draftId} draftId={s.draftId} stage={s.values.stage} onChange={s.change} />
-      )}
-      {s.waiting
-        ? <LoadState error={s.loadError} problem={s.loadProblem} onRetry={s.reload} />
-        : view === 'guided'
-          ? <Wizard {...props} onChange={guidedChange} onTold={s.clearError} onDone={done} />
-          : (
-            <>
-              <SettingsForm {...props} />
-              <div className="flex flex-wrap items-center gap-3">
-                <Button variant="filled" disabled={!hasDraft || busy} aria-describedby={sayNeeds ? needs : undefined} onClick={finishHere}>Finish</Button>
-                {sayNeeds && <span id={needs} className="text-sm text-mut">To finish, first fill in where the code is and a name.</span>}
-              </div>
-            </>
-          )}
+      <UnfinishedProjects projects={s.unfinished} openId={s.draftId} busy={busy} onPick={pick} />
+      <div key={s.form} ref={opened} tabIndex={-1} className="space-y-4">
+        {!s.waiting && <StartTalk draftId={s.draftId} ensureDraft={s.ensureDraft} />}
+        {/* Only a draft that says where its code is has something to read. */}
+        {!s.waiting && s.draftId && typeof s.values.repo_url === 'string' && s.values.repo_url.trim() !== '' && (
+          <ReadProject key={s.draftId} draftId={s.draftId} stage={s.values.stage} onChange={s.change} />
+        )}
+        {s.waiting
+          ? <LoadState error={s.loadError} problem={s.loadProblem} onRetry={s.reload} />
+          : view === 'guided'
+            ? <Wizard {...props} onChange={guidedChange} onTold={s.clearError} onDone={done} />
+            : (
+              <>
+                <SettingsForm {...props} />
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button variant="filled" disabled={!hasDraft || busy} aria-describedby={sayNeeds ? needs : undefined} onClick={done}>Finish</Button>
+                  {sayNeeds && <span id={needs} className="text-sm text-mut">To finish, first fill in where the code is and a name.</span>}
+                </div>
+              </>
+            )}
+      </div>
     </Page>
   );
 }

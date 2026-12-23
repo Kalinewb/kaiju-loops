@@ -1,5 +1,6 @@
 // The data side of "Add a project": finds the draft to resume (or makes one only when something is first entered),
-// saves each change, and finishes. The server's routes: GET/POST /api/projects, PATCH /api/projects/:id, POST /api/projects/:id/finish.
+// lets the owner take up another one or start from nothing, saves each change, and finishes.
+// The server's routes: GET/POST /api/projects, PATCH /api/projects/:id, POST /api/projects/:id/finish.
 import { useRef, useState } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import type { SettingsChange } from '../../../../shared/setup-schema.ts';
@@ -10,16 +11,22 @@ import { offerUndo, undoChange } from '../../lib/undo.ts';
 interface Listed { id: string; name: string; setup_state: 'setting_up' | 'ready'; values: Record<string, unknown>; machines?: { value: string; label: string }[] }
 interface Answer { projects: Listed[]; choices: { machines: { value: string; label: string }[] } }
 
+/** A project that is still being set up. */
+export interface Unfinished { id: string; values: Record<string, unknown> }
+
 export function useProjectSetup() {
   const list = useResource<Answer>('/api/projects', ['loops', 'machines']);
   const [error, setError] = useState<Words | null>(null);
-  // The draft in use. Set when the first change makes one, or when the page resumes one.
-  const made = useRef<{ id: string; values: Record<string, unknown> } | null>(null);
+  // The draft in use. Set when the first change makes one, or when the owner picks one with "Continue".
+  const made = useRef<Unfinished | null>(null);
   const making = useRef<Promise<unknown> | null>(null);
   const seen = useRef(false);
+  // How often the owner has switched drafts while the page is open. After the first time the newest is not resumed by itself.
+  const [form, setForm] = useState(0);
 
   const projects = list.data?.projects ?? [];
-  const resumed = projects.find((p) => p.setup_state === 'setting_up'); // the list is newest first
+  const settingUp = projects.filter((p) => p.setup_state === 'setting_up'); // the list is newest first
+  const resumed = form === 0 ? settingUp[0] : undefined;
   const listed = made.current ? projects.find((p) => p.id === made.current!.id) : undefined;
   // Once the list has shown the draft, a later list without it means Undo removed it: start again from nothing.
   if (listed) seen.current = true;
@@ -29,6 +36,20 @@ export function useProjectSetup() {
   const own = projects.find((p) => p.id === draft?.id)?.machines;
   const draftId = useRef<string | null>(null);
   draftId.current = draft?.id ?? null;
+  // A draft that was only just made is not in the list yet, and is the newest.
+  const unfinished: Unfinished[] = draft && !listed && !resumed ? [draft, ...settingUp] : settingUp;
+
+  /** Goes on with one unfinished project, or with null starts from nothing. The one left behind is kept. */
+  async function switchTo(to: Unfinished | null): Promise<void> {
+    if (making.current) await making.current.catch(() => {}); // the project being made belongs to the form being left
+    const same = to !== null && to.id === draftId.current;
+    made.current = to && { id: to.id, values: to.values }; // picked, so a newer one does not take its place
+    seen.current = false;
+    if (same) return; // open already: what is typed stays
+    draftId.current = to?.id ?? null;
+    setError(null);
+    setForm((n) => n + 1);
+  }
 
   const fail = (x: unknown) => {
     setError(bothWords(x));
@@ -108,6 +129,9 @@ export function useProjectSetup() {
     /** True only once the list was read and held no machine. */
     noMachine: list.data?.choices?.machines.length === 0,
     draftId: draft?.id ?? null,
+    unfinished, switchTo,
+    /** Changes with each switch: key what holds typed text by it, so nothing typed moves to another project. */
+    form,
     error, clearError: () => setError(null), change, finish, ensureDraft,
   };
 }
