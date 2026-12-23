@@ -290,9 +290,24 @@ function waiting(tasks: TaskRow[], now: number, stage: BoardStage, phase: string
  */
 function startedAway(tasks: TaskRow[], now: number): Words | null {
   const since = (t: TaskRow) => t.phase_since ?? t.stage_since;
-  const reasons = tasks.filter((t) => ['building', 'tests', 'review', 'merging'].includes(t.stage) && (t.loop_state === 'running' || t.loop_state === 'stopping') && !t.assignee_owner)
-    .sort((a, b) => since(a) - since(b)).map((t) => awayWhy(t, now));
-  return reasons.every(Boolean) ? reasons[0] ?? null : null;
+  return longestAway(startedWork(tasks).sort((a, b) => since(a) - since(b)).map((t) => awayWhy(t, now)));
+}
+
+/** The started work of loops that run or are stopping, but for what the owner keeps. */
+const startedWork = (tasks: TaskRow[]): TaskRow[] =>
+  tasks.filter((t) => ['building', 'tests', 'review', 'merging'].includes(t.stage) && (t.loop_state === 'running' || t.loop_state === 'stopping') && !t.assignee_owner);
+
+/** The first of these reasons (the longest wait's) when every one of them is there; else null. */
+const longestAway = (reasons: (Words | null)[]): Words | null => reasons.every(Boolean) ? reasons[0] ?? null : null;
+
+/**
+ * Why tasks that wait to be split stand still when all of them, in projects where a loop runs, wait for a computer that is
+ * away: what splitWhy says of the one that has waited longest. Such a task is held, so it is not among the board's tasks.
+ */
+function splitAway(db: DatabaseSync, now: number, project: string | null): Words | null {
+  const held = db.prepare(`${TASK_COLUMNS} WHERE t.stage='held' AND (? IS NULL OR t.project_id=?) ORDER BY t.stage_since, t.id`)
+    .all(project, project) as unknown as TaskRow[];
+  return longestAway(held.filter((t) => t.others_run && splitNotBegun(db, t.id)).map((t) => splitWhy(db, t, now)));
 }
 
 /**
@@ -320,7 +335,12 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
   if (next) return awayWhy(next, now) ?? waitOf(next);
   // Only new features are ready while the Build loop does not run: "nothing is ready" would not be true.
   const features = tasks.some((t) => t.stage === 'ready' && t.loop_state !== 'running' && t.others_run && !t.assignee_owner);
-  return startedAway(tasks, now) ?? say(features ? 'waiting_build_loop' : 'idle_nothing_ready');
+  const started = startedAway(tasks, now);
+  if (started) return started;
+  if (features) return say('waiting_build_loop');
+  // Started work that does not wait for an away computer is not explained by a split that waits for one.
+  const unsplit = startedWork(tasks).length ? null : splitAway(db, now, project);
+  return unsplit ?? say('idle_nothing_ready');
 }
 
 /**
