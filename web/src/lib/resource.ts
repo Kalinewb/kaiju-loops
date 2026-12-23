@@ -107,5 +107,12 @@ function oldestShownRead(): number | null {
 }
 export const useOldestShownRead = () => useSyncExternalStore(subscribe, oldestShownRead, () => null);
 
+/** Whether a read that belongs to the screen now is still running. A read of a screen that was left does not count. */
+function shownReadRunning(): boolean {
+  for (const e of entries.values()) if (e.views > 0 && e.loading) return true;
+  return false;
+}
+export const useShownReadRunning = () => useSyncExternalStore(subscribe, shownReadRunning, () => false);
+
 /** For tests: forget everything that was read. */
 export function clearResources() { entries.clear(); emit(); }
