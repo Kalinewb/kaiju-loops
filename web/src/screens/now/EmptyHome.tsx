@@ -6,7 +6,7 @@ import { EmptyState } from '../../components/EmptyState.tsx';
 import { bothWords, req } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useOnce } from '../../lib/ui.ts';
-import { Refusal } from './Refusal.tsx';
+import { Refusal } from '../../components/Refusal.tsx';
 
 export function EmptyHome({ onAccepted }: {
   /** The server has accepted the fill: this screen is about to leave the page. */

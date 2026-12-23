@@ -3,17 +3,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProviderEntry } from '../../../../shared/providers.ts';
 import { Button } from '../../components/Button.tsx';
-import { Said } from '../../components/Words.tsx';
+import { Refusal } from '../../components/Refusal.tsx';
 import { bothWords, recorded } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { field } from './field.ts';
-import { AddressHint, mistake } from './provider-form.tsx';
+import { AddressHint, mistake, type Reply } from './provider-form.tsx';
 
 // A long provider name wraps inside its button on a narrow screen.
 const long = 'max-w-full py-2 [overflow-wrap:anywhere]';
-
-type Reply = { note: { plain: string } };
 
 export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => void }) {
   const [open, setOpen] = useState(false);
@@ -21,7 +19,6 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
   const [address, setAddress] = useState('');
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
-  const [refused, setRefused] = useState(0);
   // What the form was filled with, so only what the person changed is sent.
   const filled = useRef({ name: '', address: '' });
   const sending = useRef(false);
@@ -29,20 +26,17 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
   const rootRef = useRef<HTMLDivElement>(null);
   const openRef = useRef<HTMLButtonElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
-  const alertRef = useRef<HTMLParagraphElement>(null);
   const wasOpen = useRef(false);
   useEffect(() => {
     if (open) nameRef.current?.focus();
     else if (wasOpen.current) openRef.current?.focus();
     wasOpen.current = open;
   }, [open]);
-  useEffect(() => { if (refused > 0) alertRef.current?.focus(); }, [refused]);
   // A removed provider takes this row with it, so the keyboard moves to the heading of the list.
   useEffect(() => {
     const heading = rootRef.current?.closest('section')?.querySelector('h2');
     return () => { if (removing.current) heading?.focus(); };
   }, []);
-  const refuse = (why: ReturnType<typeof bothWords>) => { setRefusal(why); setRefused((n) => n + 1); };
   const path = `/providers/${encodeURIComponent(p.id)}`;
 
   function openForm() {
@@ -62,7 +56,7 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
       return true;
     } catch (x) {
       sending.current = false;
-      refuse(bothWords(x));
+      setRefusal(bothWords(x));
       return false;
     } finally { setBusy(false); }
   }
@@ -70,7 +64,7 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
   async function save() {
     if (sending.current) return;
     const now = { name: name.trim(), address: address.trim() };
-    if (!now.name || !now.address) { refuse(mistake('Give it a name and an address.')); return; }
+    if (!now.name || !now.address) { setRefusal(mistake('Give it a name and an address.')); return; }
     const body: { name?: string; base_url?: string } = {};
     if (now.name !== filled.current.name) body.name = now.name;
     if (now.address !== filled.current.address) body.base_url = now.address;
@@ -102,7 +96,7 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
             <input id={`${id}-address`} type="url" aria-describedby={`${id}-hint`} value={address} onChange={(e) => setAddress(e.target.value)} className={field} />
             <AddressHint id={`${id}-hint`} />
           </div>
-          {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad"><Said {...refusal} /></p>}
+          <Refusal words={refusal} />
           {p.hasKey && <p>Removing it also removes its key. Undo brings it back without the key.</p>}
           {/* Always there while the form is open, so that a screen reader hears the line arrive. */}
           <p role="status">{keyMoves ? 'When you save, its saved key is sent to the new address from then on.' : ''}</p>

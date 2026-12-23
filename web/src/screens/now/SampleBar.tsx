@@ -7,7 +7,7 @@ import { bothWords, req } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
 import { useOnce } from '../../lib/ui.ts';
-import { Refusal } from './Refusal.tsx';
+import { Refusal } from '../../components/Refusal.tsx';
 
 const TOPICS = ['tasks', 'loops'] as const;
 

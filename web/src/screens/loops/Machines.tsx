@@ -7,7 +7,8 @@ import { SLOT_MAX, SLOT_REFUSAL_CODE, isSlotCount } from '../../../../shared/mac
 import type { JoinCodeAnswer, MachineEntry, MachinesAnswer } from '../../../../shared/machines.ts';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
-import { Said, Words } from '../../components/Words.tsx';
+import { Refusal } from '../../components/Refusal.tsx';
+import { Words } from '../../components/Words.tsx';
 import { bothWords, recorded, req } from '../../lib/api.ts';
 import { words } from '../../../../shared/words.ts';
 import { useResource } from '../../lib/resource.ts';
@@ -22,13 +23,10 @@ export function Machines() {
   const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
   const [runOut, setRunOut] = useState(false);
   const list = machines.data?.machines ?? [];
-  // Keyboard place: a fresh code goes to the line (its onFocus selects it for copying), a refusal goes to its line.
+  // Keyboard place: a fresh code goes to the line (its onFocus selects it for copying).
   const commandRef = useRef<HTMLInputElement>(null);
-  const alertRef = useRef<HTMLParagraphElement>(null);
   const [codes, setCodes] = useState(0);
-  const [refusals, setRefusals] = useState(0);
   useEffect(() => { if (codes > 0) commandRef.current?.focus(); }, [codes]);
-  useEffect(() => { if (refusals > 0) alertRef.current?.focus(); }, [refusals]);
 
   // One timer for the time the code has left; a fresh code or leaving the screen clears it. A code already past its
   // time shows the run-out sentence at once.
@@ -44,7 +42,7 @@ export function Machines() {
   async function add() {
     setBusy(true); setRefusal(null);
     try { setJoin(await req<JoinCodeAnswer>('POST', '/machines/join-code', {})); setCodes((n) => n + 1); }
-    catch (x) { setJoin(null); setRefusal(bothWords(x)); setRefusals((n) => n + 1); }
+    catch (x) { setJoin(null); setRefusal(bothWords(x)); }
     finally { setBusy(false); }
   }
   return (
@@ -60,7 +58,7 @@ export function Machines() {
         </ul>
       )}
       <div><Button disabled={busy} onClick={() => void add()}>Add a machine</Button></div>
-      {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad"><Said {...refusal} /></p>}
+      <Refusal words={refusal} />
       {join && (
         <div className="space-y-2">
           {!runOut && <p>{join.note}</p>}
@@ -83,7 +81,7 @@ async function copy(command: string) {
 function CommandLine({ inputRef, label, command, canCopy }: { inputRef: Ref<HTMLInputElement>; label: string; command: string; canCopy: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <input ref={inputRef} readOnly aria-label={label} value={command} className="mono min-h-target min-w-0 flex-1" onFocus={(e) => e.currentTarget.select()} />
+      <input ref={inputRef} readOnly aria-label={label} value={command} className={`mono ${field} min-w-0 flex-1`} onFocus={(e) => e.currentTarget.select()} />
       {canCopy && <Button onClick={() => void copy(command)}>Copy</Button>}
     </div>
   );
@@ -98,19 +96,16 @@ function Outdated({ name, said }: { name: string; said: NonNullable<MachineEntry
   // A ref, not state: a second press must be seen before the page draws again.
   const asking = useRef(false);
   const lineRef = useRef<HTMLInputElement>(null);
-  const alertRef = useRef<HTMLParagraphElement>(null);
-  // Keyboard place: the line when one arrives, the refusal when it is refused.
+  // Keyboard place: the line when one arrives.
   const [lines, setLines] = useState(0);
-  const [refusals, setRefusals] = useState(0);
   useEffect(() => { if (lines > 0) lineRef.current?.focus(); }, [lines]);
-  useEffect(() => { if (refusals > 0) alertRef.current?.focus(); }, [refusals]);
 
   async function show() {
     if (asking.current) return;
     asking.current = true;
     setRefusal(null);
     try { setLine((await req<JoinCodeAnswer>('POST', '/machines/join-code', {})).command); setLines((n) => n + 1); }
-    catch (x) { setLine(null); setRefusal(bothWords(x)); setRefusals((n) => n + 1); }
+    catch (x) { setLine(null); setRefusal(bothWords(x)); }
     finally { asking.current = false; }
   }
 
@@ -118,7 +113,7 @@ function Outdated({ name, said }: { name: string; said: NonNullable<MachineEntry
     <div className="space-y-2">
       <Words t={said} />
       <div><Button aria-label={`Show the update line for ${name}`} onClick={() => void show()}>Show the update line</Button></div>
-      {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad"><Said {...refusal} /></p>}
+      <Refusal words={refusal} />
       {line !== null && (
         <div className="space-y-2">
           <p>{words('machine_update_note', { machineName: name }).plain}</p>
@@ -140,21 +135,17 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
   const [tests, setTests] = useState(String(m.testSlots));
   const [saving, setSaving] = useState(false);
   const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
-  // Keyboard place: opening goes to the name, closing goes back to Change, a refusal goes to its line.
+  // Keyboard place: opening goes to the name, closing goes back to Change.
   const nameRef = useRef<HTMLInputElement>(null);
   const changeRef = useRef<HTMLButtonElement>(null);
-  const alertRef = useRef<HTMLParagraphElement>(null);
   const wasOpen = useRef(false);
-  const [refused, setRefused] = useState(0);
   useEffect(() => {
     if (open) nameRef.current?.focus();
     else if (wasOpen.current) changeRef.current?.focus();
     wasOpen.current = open;
   }, [open]);
-  useEffect(() => { if (refused > 0) alertRef.current?.focus(); }, [refused]);
-  const refuse = (said: ReturnType<typeof bothWords>) => { setRefusal(said); setRefused((n) => n + 1); };
   // A mistake found here, before anything is sent, has one sentence.
-  const mistake = (code: string) => { const { plain } = words(code); refuse({ plain, tech: plain }); };
+  const mistake = (code: string) => { const { plain } = words(code); setRefusal({ plain, tech: plain }); };
 
   function openForm() { setName(m.name); setTasks(String(m.engineerSlots)); setTests(String(m.testSlots)); setRefusal(null); setOpen(true); }
   const num = (v: string) => (v.trim() === '' ? NaN : Number(v));
@@ -175,7 +166,7 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
       if (changeId) offerUndo(`${trimmed || m.name} saved.`, () => undoChange(changeId));
       else toast('Nothing was changed.');
       reload();
-    } catch (x) { refuse(bothWords(x)); }
+    } catch (x) { setRefusal(bothWords(x)); }
     finally { setSaving(false); }
   }
 
@@ -202,7 +193,7 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
             <label htmlFor={`machine-tests-${m.id}`}>Test runs at once</label>
             <input id={`machine-tests-${m.id}`} type="number" min={0} max={SLOT_MAX} value={tests} onChange={(e) => setTests(e.target.value)} className={field} />
           </div>
-          {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad"><Said {...refusal} /></p>}
+          <Refusal words={refusal} />
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="filled" disabled={saving} onClick={(e) => { e.preventDefault(); void save(); }}>Save</Button>
             <Button onClick={() => { setOpen(false); setRefusal(null); }}>Cancel</Button>
