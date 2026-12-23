@@ -364,7 +364,8 @@ export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: n
  * An attempt is over without a merge: its commits are kept under refs/attempts/<task>/<time> (when it made any), then
  * its merge marker, worktree and branch are removed. With `unfinished` (its log), an attempt that was still being built
  * has what is not committed committed first, so that it is kept too; when that does not work, the log says so and the
- * rest goes on.
+ * rest goes on. Work is removed only once git has said whether there is something to keep: when it cannot answer (a clone
+ * it cannot read), this throws a GitError and the worktree, the branch and the merge marker all stay.
  */
 export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, unfinished?: (text: string) => void): Promise<string | null> {
   const repo = home.repoDir(p);
@@ -375,7 +376,12 @@ export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, 
     if (unfinished && existsSync(buildMark(home, p, taskId, n))) {
       try { await commitUnfinished(dir, branch, taskId); } catch (e) { unfinished(`the uncommitted work could not be kept: ${(e as Error).message}\n`); }
     }
-    const head = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { allowFail: true });
+    // The clone is named: when git cannot read it, it must not answer from a repository around the runner's folder.
+    const inside = join(repo, '.git');
+    const ask = [`--git-dir=${existsSync(inside) ? inside : repo}`, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`];
+    const head = await git(repo, ask, { allowFail: true });
+    // Ending with 1 is git saying that there is no such branch. Any other failure is no answer at all.
+    if (head.code !== 0 && head.code !== 1) throw new GitError(`git rev-parse failed: ${head.err.trim() || (head.code === null ? 'it did not start or was stopped' : `exit ${head.code}`)}`, ask, head.err);
     if (head.code === 0 && head.out) {
       const base = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${p.main_branch}`], { allowFail: true });
       if (base.out !== head.out) {
