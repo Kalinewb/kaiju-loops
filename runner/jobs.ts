@@ -168,6 +168,16 @@ const limitOf = (res: RoleResult) => (res.limit ? { window: res.limit.window, ..
 /** How a run can end when it was cut off before the engineer was done: its unfinished work is worth keeping. */
 const CUT_OFF: readonly BuildResult['outcome'][] = ['limit', 'timeout', 'budget', 'aborted'];
 
+/**
+ * Discards the attempt and never throws: the job already has its result, or its own error, and a fault while clearing
+ * away must not take its place. With `unfinished`, as for discardAttempt.
+ */
+async function discard(env: JobEnv, ref: ProjectRef, p: BuildPayload | ChecksPayload | ReviewPayload | MergePayload, unfinished?: (text: string) => void): Promise<void> {
+  try { await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now(), unfinished); } catch (e) {
+    env.log(`what this attempt left on the computer could not be cleared away: ${(e as Error).message.replace(/[\r\n\u2028\u2029]+/g, ' ')}\n`);
+  }
+}
+
 export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResult> {
   const chosen = pick(env, p.role);
   if (typeof chosen === 'string') return { outcome: 'env_failed', files_changed: [], detail: chosen };
@@ -175,11 +185,19 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
   if (!chosen.adapter.capabilities.edits) return { outcome: 'env_failed', files_changed: [], detail: `The "${chosen.adapter.kind}" provider can only read, so it cannot build this task.` };
   const ref = project(p);
   const wt = await createWorktree(env.home, ref, p.task.id, p.attempt.n);
+  try { return await buildIn(env, p, chosen, ref, wt); } catch (e) {
+    await discard(env, ref, p);
+    throw e;
+  }
+}
+
+/** The build in its new worktree. What it throws, runBuild answers by discarding the attempt. */
+async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: ProviderAdapter; model: string }, ref: ProjectRef, wt: Awaited<ReturnType<typeof createWorktree>>): Promise<BuildResult> {
   env.log(`worktree ${p.attempt.branch} from ${wt.baseSha.slice(0, 12)}\n`);
   // Before the engineer starts: it may not install packages itself.
   const notInstalled = p.install ? await installPackages({ ...env, building: true }, wt.dir, ref.main_branch, p.install) : null;
   if (notInstalled) {
-    await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+    await discard(env, ref, p);
     return { outcome: 'env_failed', files_changed: [], detail: notInstalled };
   }
   // From here on what is in the files is this attempt's own work, also when this runner is killed.
@@ -215,7 +233,7 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
     else result = { outcome: 'ok', head_sha: head, base_sha: wt.baseSha, files_changed: await changedFiles(wt.dir, wt.baseSha, head) };
   }
   if (result.outcome === 'ok') markBuilt(env.home, ref, p.task.id, p.attempt.n);
-  else await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now(), CUT_OFF.includes(result.outcome) ? env.log : undefined);
+  else await discard(env, ref, p, CUT_OFF.includes(result.outcome) ? env.log : undefined);
   return resumed ? { ...result, resumed } : result;
 }
 
@@ -280,7 +298,7 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
   if (p.head_sha && head !== p.head_sha) return { outcome: 'could_not_run', detail: 'The files on this machine are not the change that was built, so the tests were not run.' };
   const refused = await refuseByRules(env, p, wt.dir, head);
   if (refused) {
-    await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+    await discard(env, ref, p);
     return refused;
   }
   // After the rules, which refuse a changed file that was not committed, and before anything runs on the files.
@@ -292,13 +310,13 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
     const detail = `The files that nobody committed could not be removed, so the tests were not run: ${(e as Error).message}`.slice(0, 1000);
     env.log(`${detail}\n`);
     // What stopped the removal can stop this one too; the reason must still reach the server.
-    await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now()).catch((left: Error) => env.log(`${left.message}\n`));
+    await discard(env, ref, p);
     return { outcome: 'could_not_run', detail };
   }
   if (stray) env.log(`${stray}\n`);
   const notInstalled = p.install ? await installPackages(env, wt.dir, ref.main_branch, p.install) : null;
   if (notInstalled) {
-    await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+    await discard(env, ref, p);
     return { outcome: 'could_not_run', detail: notInstalled };
   }
   const tree = (await git(wt.dir, ['rev-parse', 'HEAD^{tree}'])).out;
@@ -326,7 +344,7 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
     const { output_tail } = result.failed;
     result = { ...result, failed: { ...result.failed, output_tail: `${output_tail}${output_tail && !output_tail.endsWith('\n') ? '\n' : ''}${stray}` } };
   }
-  if (result.outcome !== 'passed') await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+  if (result.outcome !== 'passed') await discard(env, ref, p);
   return result;
 }
 
@@ -389,7 +407,7 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
   if (diff.length > MAX_DIFF) {
     const rest = await withoutLockFiles(wt.dir, base, p.head_sha);
     if (!rest || rest.diff.length > MAX_DIFF) {
-      await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+      await discard(env, ref, p);
       return tooBig(diff.length);
     }
     diff = rest.diff;
@@ -418,14 +436,14 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
   }
   // Only a refusal throws the change away. After a limit, a failure or a stop it is kept, and the server has the same commit
   // reviewed again; an attempt the server ends instead is cleared away at a heartbeat (runner/index.ts).
-  if (result.verdict && !result.verdict.pass) await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+  if (result.verdict && !result.verdict.pass) await discard(env, ref, p);
   return result;
 }
 
 export async function runMerge(env: JobEnv, p: MergePayload): Promise<MergeResult> {
   const install = p.install;
   const result = await mergeAttempt(env.home, p, env.log, checkSandbox(env, install), install ? (dir) => installPackages(env, dir, p.project.main_branch, install) : undefined, env.hide);
-  if (result.outcome !== 'merged') await discardAttempt(env.home, project(p), p.task.id, p.attempt.n, env.now());
+  if (result.outcome !== 'merged') await discard(env, project(p), p);
   return result;
 }
 
