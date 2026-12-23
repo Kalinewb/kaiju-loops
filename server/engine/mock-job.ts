@@ -134,7 +134,9 @@ function outcomeOf(job: JobRow, title: string): Outcome {
   const earlier = earlierOf(job).filter((e) => !again.has(e.text));
   return {
     ...at('done'), added, ...(earlier.length && { earlier }),
-    page: lockedMock({ title, mock, removed: added.filter((a) => a.kept === false).map((a) => a.part) }),
+    page: lockedMock({
+      title, mock, removed: added.filter((a) => a.kept === false).map((a) => a.part), kept: added.filter((a) => a.kept === true).map((a) => a.part),
+    }),
     screens: mock.screens.map(({ id, title: name }) => ({ id, title: name })),
   };
 }

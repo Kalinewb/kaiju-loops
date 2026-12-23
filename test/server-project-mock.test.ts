@@ -35,7 +35,7 @@ const MOCK = {
 };
 const GOOD: JobResult = { outcome: 'ok', answer: { mock: MOCK } };
 const SCREENS = [{ id: 'list', title: 'Recipes' }, { id: 'add', title: 'Add a recipe' }];
-const page = (removed: string[] = []) => lockedMock({ title: SUMMARY.name, mock: MOCK, removed });
+const page = (removed: string[] = [], kept: string[] = []) => lockedMock({ title: SUMMARY.name, mock: MOCK, removed, kept });
 const added = (timer: boolean | null = null, share: boolean | null = null) => [{ ...MOCK.added[0], kept: timer }, { ...MOCK.added[1], kept: share }];
 /** Something a model or a machine wrote: it may show in a technical text, never in a plain one. */
 const THEIRS = 'zebra-text /srv/secret';
@@ -257,14 +257,14 @@ test('Keep and Remove change the page, have one undo line each, and are undone b
 
   const kept = await w.keep('share', true);
   assert.deepEqual(kept.json.note, words('mock_part_kept', { part: 'share' }));
-  assert.deepEqual(await now(), [added(false, true), page(['timer'])]);
+  assert.deepEqual(await now(), [added(false, true), page(['timer'], ['share'])]);
 
   // Keeping what was removed brings it back.
   const back = await w.keep('timer', true);
-  assert.deepEqual(await now(), [added(true, true), page()]);
+  assert.deepEqual(await now(), [added(true, true), page([], ['timer', 'share'])]);
   const cleared = await w.keep('timer', null);
   assert.deepEqual(cleared.json.note, words('mock_part_cleared', { part: 'timer' }));
-  assert.deepEqual(await now(), [added(null, true), page()]);
+  assert.deepEqual(await now(), [added(null, true), page([], ['share'])]);
   assert.equal(w.changes(), lines + 4);
 
   const told = topics.length;
@@ -275,19 +275,19 @@ test('Keep and Remove change the page, have one undo line each, and are undone b
   assert.equal(topics.length, told);
 
   assert.equal((await w.undo(cleared.headers.get('x-change-id')!)).status, 200);
-  assert.deepEqual(await now(), [added(true, true), page()]);
+  assert.deepEqual(await now(), [added(true, true), page([], ['timer', 'share'])]);
   const undone = await w.undo(back.headers.get('x-change-id')!);
   assert.equal(undone.status, 200, JSON.stringify(undone.json));
-  assert.deepEqual(await now(), [added(false, true), page(['timer'])]);
+  assert.deepEqual(await now(), [added(false, true), page(['timer'], ['share'])]);
   assert.equal(topics.at(-1), 'loops');
   // Undo of the Undo.
   assert.equal((await w.undo(undone.json.changeId)).status, 200);
-  assert.deepEqual(await now(), [added(true, true), page()]);
+  assert.deepEqual(await now(), [added(true, true), page([], ['timer', 'share'])]);
   assertRefused(await w.undo(removal), 409, 'undo_changed_since', { table: 'start_mock' });
 
   // A choice on one part is undone without touching the choice on another.
   assert.equal((await w.undo(kept.headers.get('x-change-id')!)).status, 200);
-  assert.deepEqual(await now(), [added(true, null), page()]);
+  assert.deepEqual(await now(), [added(true, null), page([], ['timer'])]);
 });
 
 test('every refusal has its status, code and both wordings, and changes nothing', async (t) => {

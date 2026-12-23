@@ -1,8 +1,11 @@
 // "Try the mock" on Add a project (PRODUCT.md "From idea to a working app", step 3): the chosen look as screens to click
 // through, in a locked frame, and Keep or Remove for each thing the AI added. The owner sees the idea working before anything
 // is built (UX: Peak-End Rule), and what is left to decide stays marked until they do (Zeigarnik Effect). A wait says what it
-// is (Doherty), and a choice is saved at once with Undo (Flow).
+// is (Doherty), and a choice is saved at once with Undo (Flow). After a choice on a part the frame opens on its screen, so
+// the change is seen where the owner was looking.
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { openedAt } from '../../../../shared/locked-mock.ts';
 import { MOCK_MAX_SECONDS } from '../../../../shared/mock.ts';
 import type { MockState } from '../../../../shared/mock.ts';
 import { Button } from '../../components/Button.tsx';
@@ -14,14 +17,17 @@ import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
+import { costLine } from './ChooseLook.tsx';
 
 /** What POST /api/projects/:id/mock/parts answers (server/routes/project-mock.ts). */
 interface Chosen { changeId: string | null; note: { tech: string; plain: string } }
-/** A refused press: `at` is the added part whose button it was, or null for the button that makes the mock. */
+/** A refused press: `at` is the key of the row whose button it was, or null for the button that makes the mock. */
 interface Refused { at: string | null; why: ReturnType<typeof bothWords> }
 
 const PRESSED = 'underline decoration-2 underline-offset-8';
 const CHOICES = [[true, 'Keep'], [false, 'Remove']] as const;
+/** The key of an entry of earlier mocks. No part id holds a ":", so it never meets the key of an added part. */
+const earlierKey = (n: number) => `earlier:${n}`;
 
 /**
  * The server sends the mock as a whole page, and LockedFrame takes what is inside one: the last styles of its head and what
@@ -31,6 +37,25 @@ const CHOICES = [[true, 'Keep'], [false, 'Remove']] as const;
 function partOf(page: string): { html: string; css: string } {
   const found = /<style>([^<]*)<\/style>\n<\/head>\n<body>\n([\s\S]*)\n<\/body>\n<\/html>$/.exec(page);
   return found ? { css: found[1]!, html: found[2]! } : { html: page, css: '' };
+}
+
+/** One thing the owner keeps or removes, in either list. `choose` gets null when the pressed button is pressed again. */
+function ChoiceRow({ text, screen, kept, choose, refusal }: {
+  text: string; screen?: ReactNode; kept: boolean | null; choose: (kept: boolean | null) => void; refusal: ReactNode;
+}) {
+  return (
+    <li className="box space-y-2 p-3">
+      <p className="[overflow-wrap:anywhere]">{text}</p>
+      {screen}
+      <div className="flex flex-wrap items-center gap-2">
+        {CHOICES.map(([value, label]) => (
+          <Button key={label} aria-label={`${label}: ${text}`} aria-pressed={kept === value} className={kept === value ? PRESSED : undefined}
+            onClick={() => choose(kept === value ? null : value)}>{label}</Button>
+        ))}
+      </div>
+      {refusal}
+    </li>
+  );
 }
 
 export function TryMock({ draftId }: { draftId: string }) {
@@ -43,10 +68,20 @@ export function TryMock({ draftId }: { draftId: string }) {
   const [sent, setSent] = useState<{ mock: MockState; over: MockState | undefined } | null>(null);
   const latest = useRef(read.data);
   latest.current = read.data;
+  // The screen the frame opens on, for the mock whose screens are `of`. Choices change only that mock's styles.
+  const [opened, setOpened] = useState<{ screen: string; of: string } | null>(null);
+  const screensNow = useRef<string | undefined>(undefined);
+  const openOn = (screen: string | undefined) => {
+    if (screen !== undefined && screensNow.current !== undefined) setOpened({ screen, of: screensNow.current });
+  };
 
   const mock = sent && sent.over === read.data ? sent.mock : read.data;
   const state = mock?.state;
   const canMake = mock?.can_make;
+  const shown = state === 'done' && mock!.page !== null ? partOf(mock!.page) : null;
+  screensNow.current = shown?.html;
+  // Another mock opens on its first screen, also when this one comes back later.
+  useEffect(() => { if (opened && opened.of !== shown?.html) setOpened(null); }, [opened, shown?.html]);
 
   const heading = useRef<HTMLHeadingElement>(null);
   const alertLine = useRef<HTMLParagraphElement>(null);
@@ -91,18 +126,20 @@ export function TryMock({ draftId }: { draftId: string }) {
     }
   });
 
-  const choose = (part: string, kept: boolean | null) => once(async () => {
+  // Saves one choice. `at` is the key of the pressed row, and `after` runs once it is saved and again after its Undo.
+  const save = (at: string, body: { part: string } | { earlier: number }, kept: boolean | null, after?: () => void) => once(async () => {
     setRefused(null);
     keep(() => heading.current);
     try {
-      const done = await req<Chosen>('POST', `${path}/parts`, { part, kept });
+      const done = await req<Chosen>('POST', `${path}/parts`, { ...body, kept });
+      after?.();
       const said = advanced ? done.note.tech : done.note.plain;
       const { changeId } = done;
-      if (changeId) offerUndo(said, () => undoChange(changeId));
+      if (changeId) offerUndo(said, async () => { await undoChange(changeId); after?.(); });
       else toast(said);
       markStale('loops'); // the frame and the pressed button, at once
     } catch (x) {
-      setRefused({ at: part, why: bothWords(x) });
+      setRefused({ at, why: bothWords(x) });
       read.reload();
     }
   });
@@ -112,7 +149,8 @@ export function TryMock({ draftId }: { draftId: string }) {
 
   const offered = mock?.can_make ? state : undefined;
   const added = offered === 'done' ? mock!.added : [];
-  const inRow = added.some((a) => a.part === refused?.at);
+  const earlier = offered === 'done' ? mock!.earlier ?? [] : [];
+  const inRow = added.some((a) => a.part === refused?.at) || earlier.some((e) => earlierKey(e.n) === refused?.at);
   const refusal = refused && <p ref={alertLine} role="alert" tabIndex={-1} className="text-bad"><Said {...refused.why} /></p>;
 
   return (
@@ -148,11 +186,14 @@ export function TryMock({ draftId }: { draftId: string }) {
           <Button onClick={make}>Try again</Button>
         </div>
       )}
-      {offered === 'done' && mock!.page !== null && (
+      {offered === 'failed' && mock!.cost_usd > 0 && <p>{costLine(mock!.cost_usd)}</p>}
+      {offered === 'done' && shown && (
         <div className="space-y-2">
-          <LockedFrame title="Mock of your idea" {...partOf(mock!.page)} className="h-[640px] w-full" />
+          <LockedFrame title="Mock of your idea" css={shown.css} html={opened?.of === shown.html ? openedAt(shown.html, opened.screen) : shown.html}
+            className="h-[640px] w-full" />
           <p className="text-sm text-mut">Click through it. Nothing here is real yet.</p>
           <Button onClick={make}>Make it again</Button>
+          <p>{costLine(mock!.cost_usd)}</p>
         </div>
       )}
       {!inRow && refusal}
@@ -161,21 +202,25 @@ export function TryMock({ draftId }: { draftId: string }) {
           <h3 className="font-medium">You didn't ask for this</h3>
           <ul className="space-y-2">
             {added.map(({ screen, part, text, kept }) => (
-              <li key={part} className="box space-y-2 p-3">
-                <p className="[overflow-wrap:anywhere]">{text}</p>
-                <p className="text-sm text-mut [overflow-wrap:anywhere]">Screen: {mock!.screens.find((s) => s.id === screen)?.title}</p>
-                <div className="flex flex-wrap items-center gap-2">
-                  {CHOICES.map(([value, label]) => (
-                    <Button key={label} aria-label={`${label}: ${text}`} aria-pressed={kept === value} className={kept === value ? PRESSED : undefined}
-                      onClick={() => choose(part, kept === value ? null : value)}>{label}</Button>
-                  ))}
-                </div>
-                {refused?.at === part && refusal}
-              </li>
+              <ChoiceRow key={part} text={text} kept={kept} refusal={refused?.at === part && refusal}
+                screen={<p className="text-sm text-mut [overflow-wrap:anywhere]">Screen: {mock!.screens.find((s) => s.id === screen)?.title}</p>}
+                choose={(next) => save(part, { part }, next, () => openOn(screen))} />
             ))}
           </ul>
         </div>
       ))}
+      {earlier.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="font-medium">What you chose before</h3>
+          <p className="text-sm text-mut">A change here shows after you press "Make it again".</p>
+          <ul className="space-y-2">
+            {earlier.map(({ n, text, kept }) => (
+              <ChoiceRow key={earlierKey(n)} text={text} kept={kept} refusal={refused?.at === earlierKey(n) && refusal}
+                choose={(next) => save(earlierKey(n), { earlier: n }, next)} />
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

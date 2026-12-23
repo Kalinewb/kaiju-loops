@@ -142,7 +142,7 @@ const DRAWN_AROUND = ['html', 'body', '.vm-nav', '.vm-nav label', 'input.vm-go']
  * Our own styles. They stand before the model's and in a layer of their own, so that what is marked `!important` here wins
  * over anything the model writes. The rest the look may restyle.
  */
-function ownCss({ screens, added }: Mock, removed: ReadonlySet<string>): string {
+function ownCss({ screens, added }: Mock, removed: ReadonlySet<string>, kept: ReadonlySet<string>): string {
   return [
     '@layer vm-own{',
     // Out of sight but not hidden, so that the keyboard reaches it: the arrow keys then move between the screens.
@@ -165,21 +165,26 @@ function ownCss({ screens, added }: Mock, removed: ReadonlySet<string>): string 
         `${input}:focus-visible~${label}{outline:3px solid currentColor!important}`,
       ];
     }),
-    ...added.map(({ part }) => removed.has(part)
-      ? `[id="${part}"]{display:none!important}`
-      : `[id="${part}"]{outline:2px dashed currentColor!important;outline-offset:2px}`),
+    // The outline marks what is still to be decided, so a kept part has none from us.
+    ...added.flatMap(({ part }) => {
+      if (removed.has(part)) return [`[id="${part}"]{display:none!important}`];
+      return kept.has(part) ? [] : [`[id="${part}"]{outline:2px dashed currentColor!important;outline-offset:2px}`];
+    }),
     '}',
   ].join('\n');
 }
 
 /**
- * The whole page of a mock, under the same policy and check as any locked page. The parts in `removed` are not shown and the
- * other added parts are outlined. Throws when the mock is not ok or a removed part is not among the added ones.
+ * The whole page of a mock, under the same policy and check as any locked page. The parts in `removed` are not shown, those
+ * in `kept` are left as the look draws them, and the other added parts are outlined. Throws when the mock is not ok or a
+ * removed or kept part is not among the added ones.
  */
-export function lockedMock({ title, mock, removed }: { title: string; mock: Mock; removed: readonly string[] }): string {
+export function lockedMock({ title, mock, removed, kept = [] }: { title: string; mock: Mock; removed: readonly string[]; kept?: readonly string[] }): string {
   const checked = checkMock(mock);
   if (!checked.ok) throw new Error(`locked page refused: ${checked.why}`);
-  if (!removed.every((part) => mock.added.some((a) => a.part === part))) throw new Error('locked page refused: mock: a removed part that was not added');
+  const isAdded = (part: string) => mock.added.some((a) => a.part === part);
+  if (!removed.every(isAdded)) throw new Error('locked page refused: mock: a removed part that was not added');
+  if (!kept.every(isAdded)) throw new Error('locked page refused: mock: a kept part that was not added');
   const html = [
     ...mock.screens.map((s, i) => `<input type="radio" class="vm-go" name="vm-go" id="${OPENS}${s.id}" aria-label="${escaped(s.title)}"${i === 0 ? ' checked' : ''}>`),
     '<nav class="vm-nav" aria-label="Screens">',
@@ -187,5 +192,17 @@ export function lockedMock({ title, mock, removed }: { title: string; mock: Mock
     '</nav>',
     ...mock.screens.map((s) => `<section class="vm-screen" id="vm-screen-${s.id}" aria-label="${escaped(s.title)}">\n${s.html}\n</section>`),
   ].join('\n');
-  return lockedDocument({ title, html, css: `${ownCss(mock, new Set(removed))}\n${mock.css}` });
+  return lockedDocument({ title, html, css: `${ownCss(mock, new Set(removed), new Set(kept))}\n${mock.css}` });
+}
+
+/** One of our own radio inputs as lockedMock writes it. The model cannot write one: "vm-" is refused in its screens. */
+const OUR_INPUT = /(<input type="radio" class="vm-go" name="vm-go" id="vm-go-([a-z0-9-]+)" aria-label="[^"]*")(?: checked)?>/g;
+
+/**
+ * What stands inside the body of a mock's page, opened on `screen` instead: only the `checked` of our own radio inputs
+ * moves. A screen the page does not have changes nothing.
+ */
+export function openedAt(html: string, screen: string): string {
+  if (![...html.matchAll(OUR_INPUT)].some((found) => found[2] === screen)) return html;
+  return html.replace(OUR_INPUT, (_, input: string, id: string) => `${input}${id === screen ? ' checked' : ''}>`);
 }

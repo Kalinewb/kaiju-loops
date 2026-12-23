@@ -8,7 +8,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import type { TestContext } from 'node:test';
 import { byText, createElement, dialogs, find, json, mount, press, props } from './helpers/web-harness.ts';
 import type { Mounted, Node_ } from './helpers/web-harness.ts';
-import { lockedMock } from '../shared/locked-mock.ts';
+import { lockedMock, openedAt } from '../shared/locked-mock.ts';
 import type { Mock } from '../shared/locked-mock.ts';
 import type { MockState } from '../shared/mock.ts';
 
@@ -259,7 +259,7 @@ for (const [mode, key, other, open] of [['simple', 'plain', 'tech', 'Show techni
     assert.deepEqual(posts(m), [[`${PATH}/parts`, { part: 'stars', kept: false }]]);
     assert.deepEqual(pressed(m, STARS), ['false', 'true']);
     assert.deepEqual(pressed(m, SHARE), ['false', 'false']);
-    assert.equal(srcdoc(), pageOf('Mock of your idea', MOCK, { stars: false }), 'the frame shows the page the server now gives');
+    assert.equal(srcdoc(), openedAt(pageOf('Mock of your idea', MOCK, { stars: false }), 'add'), 'the frame shows the page the server now gives');
     assert.ok(focused(m) === remove, 'the keyboard stays on the pressed button');
     assert.ok(m.view().includes(saved()));
     assert.ok(byText(m.box, 'button', 'Undo'));
