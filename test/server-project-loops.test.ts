@@ -80,8 +80,10 @@ test('the list has the Build loop first, with job, wake rule, limits, people and
   s.db.prepare('UPDATE loops SET sort=-1 WHERE id=?').run(check.id);
   const r = await s.call('GET', `/api/projects/${p}/loops`);
   assert.equal(r.status, 200);
-  assert.deepEqual(r.json.loops.map((l: any) => l.id), [p, check.id, care.id]);
-  const [build, second, third] = r.json.loops;
+  // The team's own checking loops stand between: they were made with the team, before 'Look after'.
+  assert.deepEqual(r.json.loops.map((l: any) => l.name), ['Build', 'Weekly check', 'Checks every 5 merges', 'Checks when ideas run low', 'Look after']);
+  const [build, second, , , third] = r.json.loops;
+  assert.deepEqual([build.id, second.id, third.id], [p, check.id, care.id]);
   assert.deepEqual([build.name, build.job, build.wakes, build.wakes_arg, build.state], ['Build', 'build', 'always', null, 'setting_up']);
   assert.equal(build.reason.code, 'loop_stopped_ready');
   assert.ok(build.people.some((x: any) => x.name === 'Lead' && x.template === 'lead' && x.working));
@@ -102,7 +104,7 @@ test('a running loop says what reasonOf says, and that its computer is away', as
   const started = await s.start(care.id);
   assert.deepEqual([started.json.state, started.json.reason.code], ['running', 'loop_running']);
   s.db.prepare("UPDATE machines SET state='asleep'").run();
-  assert.equal((await s.list(p))[1].reason.code, 'loop_machine_away');
+  assert.equal((await s.list(p)).find((l) => l.id === care.id).reason.code, 'loop_machine_away');
 });
 
 test('the old loops addresses still show and move only the Build loop', async (t) => {
@@ -127,7 +129,7 @@ test('an added loop is stopped, keeps its people, and Undo takes it away and bri
   assert.equal(s.stored().lines.filter((l) => l.id === s.change(r)).length, 1);
   const id = r.json.id as string;
   const row = s.loopRow(id);
-  assert.deepEqual([row.state, row.sort, row.reserve_pct, row.engineers_max, row.goal, row.week_share], ['stopped', 1, 20, 2, 'steady', 50]);
+  assert.deepEqual([row.state, row.sort, row.reserve_pct, row.engineers_max, row.goal, row.week_share], ['stopped', 3, 20, 2, 'steady', 50]);
   assert.ok(row.state_reason_code && row.state_reason_tech && row.state_reason_plain);
   const members = s.people(id);
   assert.deepEqual(members.map((m) => [m.template, m.count]), [['engineer', 2], ['reviewer', 1]]);
@@ -508,7 +510,8 @@ test('finishing a setup still gives the Build loop its team when another loop al
   const p = await s.project('Later', { ready: false });
   await s.made(p, { people: [{ template: 'engineer', count: 1 }] });
   assert.equal((await s.call('POST', `/api/projects/${p}/finish`)).status, 200);
-  const [build, care] = await s.list(p);
+  const loops = await s.list(p);
+  const [build, care] = ['build', 'maintain'].map((job) => loops.find((l) => l.job === job));
   assert.ok(build.people.some((x: any) => x.template === 'lead'));
   assert.equal(care.people.length, 1);
 });
@@ -519,7 +522,7 @@ test('a loop of another project is not reached through the wrong project’s add
   const b = await s.project('Beta', { machine: null, ready: false });
   s.db.prepare("UPDATE projects SET setup_state='ready' WHERE id=?").run(b);
   const theirs = await s.made(b);
-  assert.deepEqual((await s.list(a)).map((l) => l.id), [a]);
+  assert.deepEqual((await s.list(a)).filter((l) => l.job !== 'check' || l.project_id !== a).map((l) => l.id), [a]);
   // The project is the stored row's: Alpha's computer does not let Beta's loop start, and nothing in a request names one.
   await s.refused(() => s.start(theirs.id), 400, 'loops_no_machine');
   await s.refused(() => s.patch(theirs.id, { project_id: a }), 400, 'loop_unknown_field');

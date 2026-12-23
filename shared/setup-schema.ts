@@ -48,8 +48,6 @@ export interface SetupField {
   advanced: boolean;
   /** Shown only while another field has one of these values. */
   showIf?: { key: string; in: readonly (string | number | boolean)[] };
-  /** Its value means something else under each choice in `showIf` (merges, minutes), so a new choice starts it from the default. */
-  perChoice?: boolean;
   /** Emptying it stores null. */
   nullable?: boolean;
   /** What the blank choice of a list is called. */
@@ -147,9 +145,9 @@ const loop: KindSchema = {
 const person: KindSchema = {
   steps: [
     { id: 'job', title: 'The job' }, { id: 'name', title: 'The name' }, { id: 'may', title: 'What they may do' },
-    { id: 'runs', title: 'When they run' }, { id: 'model', title: 'Their model' }, { id: 'spend', title: 'Their share' },
+    { id: 'model', title: 'Their model' }, { id: 'spend', title: 'Their share' },
   ],
-  sections: [{ id: 'job', title: 'Job' }, { id: 'work', title: 'What they may do, and when' }, { id: 'model', title: 'Model and spend' }],
+  sections: [{ id: 'job', title: 'Job' }, { id: 'work', title: 'What they may do' }, { id: 'model', title: 'Model and spend' }],
   fields: [
     field('template', 'select', 'Start from', 'A ready-made job you can then change.', 'custom', 'job', 'job', { options: TEMPLATES }),
     field('job_line', 'textarea', 'What should this person do?', 'One or two sentences in your own words.', '', 'job', 'job',
@@ -162,16 +160,7 @@ const person: KindSchema = {
     field('may', 'radio', 'May', 'What this person is allowed to do.', 'read', 'may', 'work', {
       options: options([['read', 'Read and report'], ['tasks', 'Open tasks'], ['code', 'Change code']]),
     }),
-    field('runs', 'select', 'Runs', 'When this person starts work.', 'on_ask', 'runs', 'work', {
-      // {runs_arg} is filled in with that field's number.
-      options: options([
-        ['every_change', 'On every change'], ['every_n_merges', 'After every {runs_arg} merges'], ['daily', 'Daily'], ['on_ask', 'When I ask'],
-        ['always', 'Always'], ['every_minutes', 'Every few minutes'], ['queue_low', 'When the queue runs low'], ['ideas_low', 'When ideas run low'],
-      ]),
-    }),
-    field('runs_arg', 'number', 'How many between runs', 'The number of merges, or of minutes, from one run to the next.', 5, 'runs', 'work',
-      { validation: { required: true, min: 1, max: 10000 }, showIf: { key: 'runs', in: ['every_n_merges', 'every_minutes'] }, perChoice: true }),
-    field('working', 'checkbox', 'Working', 'Turn off to let this person rest. Nothing is lost.', true, 'runs', 'work'),
+    field('working', 'checkbox', 'Working', 'Turn off to let this person rest. Nothing is lost.', true, 'may', 'work'),
     field('model_tier', 'select', 'How strong a model', 'A stronger one handles harder work and costs more.', 'standard', 'model', 'model', {
       options: options([['small', 'Lighter'], ['standard', 'Standard'], ['strong', 'Stronger']]),
     }),

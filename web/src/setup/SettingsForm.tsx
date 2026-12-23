@@ -18,7 +18,7 @@ export function SettingsForm(props: SettingsProps) {
         return (
           <section key={section.id} aria-labelledby={`${id}-${section.id}`} className="box space-y-4 p-4">
             <h2 id={`${id}-${section.id}`} className="text-lg">{section.title}</h2>
-            <FieldList fields={own} all={fields} settings={settings} />
+            <FieldList fields={own} settings={settings} />
           </section>
         );
       })}

@@ -115,7 +115,10 @@ const REASON = ['state', 'state_reason_code', 'state_reason_tech', 'state_reason
  */
 function readLoop(db: DatabaseSync, id: string, recorded?: Row | null): Row | null {
   const cols = recorded && !('started_at' in recorded) ? [...REASON] : [...REASON, 'started_at'];
-  return (db.prepare(`SELECT ${cols.join(', ')} FROM loops WHERE id=?`).get(id) as Row | undefined) ?? null;
+  const row = (db.prepare(`SELECT ${cols.join(', ')} FROM loops WHERE id=?`).get(id) as Row | undefined) ?? null;
+  // A first Start of Build also started the team's checking loops: the line holds them under `team`.
+  const team = recorded?.team as Record<string, Row> | undefined;
+  return row && team ? { ...row, team: Object.fromEntries(Object.entries(team).map(([other, was]) => [other, readLoop(db, other, was)])) } : row;
 }
 /** Puts the row back; the start time only when the row carries it, so an older line leaves it as it is. */
 function writeLoop(db: DatabaseSync, id: string, row: Row | null): void {
@@ -124,6 +127,7 @@ function writeLoop(db: DatabaseSync, id: string, row: Row | null): void {
   const cols: string[] = [...REASON, ...('started_at' in row ? ['started_at'] : [])];
   db.prepare(`UPDATE loops SET ${cols.map((c) => `${c}=?`).join(', ')} WHERE id=?`)
     .run(...cols.map((c) => (row[c] ?? null) as string | number | null), id);
+  for (const [other, was] of Object.entries((row.team ?? {}) as Record<string, Row>)) writeLoop(db, other, was);
   // Put back to 'stopping' after its last started task ended: no task is left to move it on, so it is stopped now.
   settleStoppingLoop(db, loop.project_id);
 }
@@ -151,9 +155,17 @@ export function moveLoop(db: DatabaseSync, now: number, loopId: string, ask: 'ru
   const w = to === 'running' ? words('loop_running', capacity(loop))
     : to === 'stopping' ? words('loop_stopping') : words('loop_stopped_owner');
   // Only a real move to 'running' (a Start that changed something) writes the start time; Stop leaves it as it was.
-  db.prepare(`UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template'${to === 'running' ? ', started_at=?' : ''} WHERE id=?`)
-    .run(to, w.code, w.tech, w.plain, ...(to === 'running' ? [now] : []), loopId);
-  return record(db, { ...by, table: 'loops', rowId: loopId, before, after: readLoop(db, loopId) });
+  const set = db.prepare(`UPDATE loops SET state=?, state_reason_code=?, state_reason_tech=?, state_reason_plain=?, state_reason_plain_by='template'${to === 'running' ? ', started_at=?' : ''} WHERE id=?`);
+  // The checking loops the team came with have never run either, so the first Start of Build starts them too. From then on
+  // each is paused and started on its own.
+  const team = to === 'running' && before.state === 'setting_up' && loopId === loop.project_id
+    ? (db.prepare("SELECT id FROM loops WHERE project_id=? AND of_team=1 AND state='setting_up' ORDER BY sort, id").all(loopId) as { id: string }[]).map((l) => l.id)
+    : [];
+  const sides = () => Object.fromEntries(team.map((id) => [id, readLoop(db, id)]));
+  const was = team.length ? { ...before, team: sides() } : before;
+  for (const id of [loopId, ...team]) set.run(to, w.code, w.tech, w.plain, ...(to === 'running' ? [now] : []), id);
+  const after = readLoop(db, loopId)!;
+  return record(db, { ...by, table: 'loops', rowId: loopId, before: was, after: team.length ? { ...after, team: sides() } : after });
 }
 
 export function loopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publish' | 'now'>): void {

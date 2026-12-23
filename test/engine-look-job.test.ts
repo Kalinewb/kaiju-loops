@@ -1,4 +1,4 @@
-// Auditors, testers and the feature designer of a running loop are given a look job when their schedule says so, and what they
+// Auditors, testers and the feature designer of a team are given a look job when their checking loop wakes them, and what they
 // report becomes tasks or ideas. Driven directly with a fixed clock, like the lead and the goals jobs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import { expireLeases } from '../server/engine/leases.ts';
 import { LOOK_JOBS, dueLookers, openLookJobs } from '../server/engine/look-job.ts';
 import { finishWork, storeEvents } from '../server/engine/report.ts';
 import { FINDINGS_SCHEMA } from '../server/engine/roles/findings.ts';
-import { addPeopleOfPreset } from '../server/engine/team.ts';
+import { addPeopleOfPreset, intoCheckLoops, placePerson } from '../server/engine/team.ts';
 import { PERSON_TEMPLATES } from '../shared/presets.ts';
 import type { ClaimedJob, FinishRequest, JobPayload, LookPayload } from '../shared/runner-api.ts';
 import { addTask, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
@@ -30,7 +30,8 @@ interface PersonOver { id?: string; may?: string; runs?: string; runs_arg?: numb
 
 /**
  * A running loop on one machine whose only task, N-1, is merged before anyone looked (`ready` leaves it ready). Unless
- * `engineers` is false, one working engineer may change code. People are added with `person`.
+ * `engineers` is false, one working engineer may change code. People are added with `person`; one who only looks around
+ * goes into the team's checking loop for their rule, as the app puts them there.
  */
 function world(o: { ready?: boolean; engineers?: boolean; engineersMax?: number } = {}) {
   const s = setup(); const c = clock(); const ctx = makeCtx(s.db, c);
@@ -49,6 +50,7 @@ function world(o: { ready?: boolean; engineers?: boolean; engineersMax?: number 
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, 'p1', template, t.name, t.job_line, t.instructions, over.may ?? t.may, over.runs ?? t.runs,
         over.runs_arg === undefined ? t.runs_arg ?? null : over.runs_arg, over.working ?? 1, over.provider ?? 'v1', t.model_tier, t.effort);
+    placePerson(s.db, id);
     return id;
   };
   if (o.engineers !== false) person('engineer');
@@ -263,6 +265,7 @@ test('the Audit only team looks daily without any merge, one at a time', (t) => 
   const w = world({ engineers: false }); t.after(w.s.close);
   w.s.db.prepare("UPDATE tasks SET stage='dropped', merged_at=NULL").run();
   addPeopleOfPreset(w.s.db, 'p1', 'audit-only');
+  intoCheckLoops(w.s.db, 'p1');
   const names = () => Object.fromEntries(all<any>(w.s.db, 'SELECT id, template FROM people').map((p) => [p.id, p.template]));
   const asked: string[] = [];
   const round = () => {
@@ -342,6 +345,8 @@ test('an answer that made something does not hold the next run back', (t) => {
 test('a ready task is claimed before a look job', (t) => {
   const w = world({ ready: true }); t.after(w.s.close);
   w.person('performance-auditor');
+  // Their loop has only just started, so they have not waited too long (a checking loop's person goes first after 12 hours).
+  w.s.db.prepare("UPDATE loops SET started_at=? WHERE job='check'").run(w.c.now);
   assert.equal(w.due().length, 1);
   assert.equal(must(w.claim()).payload.kind, 'build');
   look(w.claim());
@@ -357,22 +362,21 @@ test('one look job at a time for a project, also with two claims in a row', (t) 
   assert.equal(w.lookJobs().length, 1);
 });
 
-test('an open look job counts against "Engineers at most", and none starts while every engineer is busy', (t) => {
+test("an open look job takes a slot of the machine, but no engineer of the Build loop", (t) => {
   const w = world({ engineersMax: 1 }); t.after(w.s.close);
   w.person('performance-auditor');
   const job = must(w.claim());
   assert.equal(busyEngineers(w.s.db, 'p1', new Set()), 1);
   assert.equal(busyEngineers(w.s.db, 'p1', new Set(), 'look'), 0);
   addTask(w.s.db, 'N-2', 2);
-  assert.equal(w.claim(), null);
-  assert.equal(one<any>(w.s.db, "SELECT cause_code FROM phases WHERE task_id='N-2' AND ended_at IS NULL").cause_code, 'waiting_slot');
+  assert.equal(must(w.claim()).payload.kind, 'build', 'the one engineer of the Build loop is free');
   w.finish(job, EMPTY);
-  assert.equal(must(w.claim()).payload.kind, 'build');
 
   const busy = world({ engineersMax: 1 }); t.after(busy.s.close);
   busy.person('performance-auditor');
   addTask(busy.s.db, 'N-2', 2, { stage: 'building' });
-  assert.equal(busy.claim(), null);
+  busy.s.db.prepare('UPDATE machines SET engineer_slots=1').run();
+  assert.equal(busy.claim(), null, 'every slot of the machine is taken');
 });
 
 test('no look job for a stopped loop, a paused person, a sample project or a job that gets its work another way', (t) => {

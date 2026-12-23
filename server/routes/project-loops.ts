@@ -4,6 +4,8 @@
 // Start and stop are those of server/routes/loops.ts. Every change writes one undo line and tells the open screens.
 //
 // The team of a loop is given as jobs with a count. Nobody is deleted by a change: a job the list does not name rests.
+// Somebody who only looks around works in a loop that checks, so no other loop takes such a person. A team's checking loop
+// that was left with nobody (by an Undo) is not listed: there is nothing in it to start or pause.
 // Removing a loop takes its people with it, except those a task, a rule or past work names: they move to the Build loop
 // and rest. Its tasks, attempts and history stay. Undo brings back the loop and its people with the same ids.
 import { randomUUID } from 'node:crypto';
@@ -21,7 +23,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { addPersonFromTemplate } from '../engine/team.ts';
+import { addPersonFromTemplate, looksAround } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
@@ -174,6 +176,14 @@ function setTeam(db: DatabaseSync, projectId: string, loopId: string, team: Team
   return { before, after };
 }
 
+/** Refuses, inside the change's transaction, a loop that does not check and has a working person who only looks around. */
+function refuseIdleLookers(db: DatabaseSync, projectId: string, loopId: string, job: LoopJob): void {
+  if (job === 'check') return;
+  const rows = db.prepare('SELECT may, template FROM people WHERE project_id=?1 AND coalesce(loop_id, project_id)=?2 AND working=1')
+    .all(projectId, loopId) as { may: string; template: string }[];
+  if (rows.some(looksAround)) throw no('loop_people_need_check');
+}
+
 // ---------- Undo ----------
 
 /** Its own undo table name: a start or a stop of any loop is a line of the 'loops' table (server/routes/loops.ts). */
@@ -248,7 +258,7 @@ function remove(db: DatabaseSync, loop: StoredLoop): { before: Snapshot; after: 
 
 // ---------- the routes ----------
 
-type ViewRow = StoredLoop & Parameters<typeof currentReason>[1];
+type ViewRow = StoredLoop & Parameters<typeof currentReason>[1] & { of_team: number };
 
 const SELECT = `SELECT l.*, p.setup_state, m.name AS machine, m.engineer_slots, m.state AS machine_state, m.last_seen_at AS machine_seen_at,
   l.state_reason_code AS code, l.state_reason_tech AS tech, l.state_reason_plain AS plain
@@ -279,7 +289,8 @@ export function projectLoopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' 
   app.get('/api/projects/:project/loops', (c) => {
     const project = projectOf(db, c.req.param('project'));
     const rows = db.prepare(`${SELECT} WHERE l.project_id=? ORDER BY l.id=l.project_id DESC, l.sort, l.rowid`).all(project) as unknown as ViewRow[];
-    return c.json({ loops: rows.map((r) => entry(ctx, r)) } satisfies ProjectLoopsAnswer);
+    const loops = rows.map((r) => ({ team: r.of_team, loop: entry(ctx, r) })).filter((r) => !r.team || r.loop.people.length).map((r) => r.loop);
+    return c.json({ loops } satisfies ProjectLoopsAnswer);
   });
 
   app.post('/api/projects/:project/loops', limit, async (c) => {
@@ -298,6 +309,7 @@ export function projectLoopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' 
         VALUES (?,?,?,'stopped',?,?,?,'template',${EDITABLE.map(() => '?').join(',')})`)
         .run(id, project, sort, w.code, w.tech, w.plain, ...EDITABLE.map((k) => values[k]));
       const members = (people ?? []).map((m) => addPerson(db, project, id, m));
+      refuseIdleLookers(db, project, id, values.job);
       const none: Team = Object.fromEntries(members.map((m) => [m, null]));
       return record(db, {
         ...by(c), table: UNDO_TABLE, rowId: id,
@@ -320,6 +332,7 @@ export function projectLoopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' 
       db.prepare(`UPDATE loops SET ${EDITABLE.map((k) => `${k}=?`).join(', ')} WHERE id=?`).run(...EDITABLE.map((k) => values[k]), id);
       const after = pick(rowOf(db, id)!, EDITABLE);
       const team = people ? setTeam(db, loop.project_id, id, people) : { before: {}, after: {} };
+      if (people || values.job !== loop.job) refuseIdleLookers(db, loop.project_id, id, values.job);
       // Sending what is already stored changes nothing, so it leaves no line to undo.
       if (JSON.stringify(before) === JSON.stringify(after) && !Object.keys(team.after).length) return null;
       return record(db, {

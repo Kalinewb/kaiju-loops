@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FINDINGS_SCHEMA, applyFindings, buildFindingsPrompt, findingsGoTo } from '../server/engine/roles/findings.ts';
 import { undo } from '../server/changes.ts';
+import { placePerson } from '../server/engine/team.ts';
 import { PERSON_TEMPLATES } from '../shared/presets.ts';
 import { FINDINGS_CODES, words } from '../shared/words.ts';
 import type { StreamMessage } from '../shared/api.ts';
@@ -21,6 +22,7 @@ function world() {
     const id = `who-${template}`;
     s.db.prepare('INSERT INTO people (id, project_id, template, name, job_line, may, runs) VALUES (?,?,?,?,?,?,?)')
       .run(id, 'p1', template, t.name, t.job_line, over.may ?? t.may, over.runs ?? t.runs);
+    placePerson(s.db, id);
     return id;
   };
   const seen: StreamMessage[] = [];
@@ -94,9 +96,9 @@ test('each template gives the right kind of row, source and kind', (t) => {
 });
 
 test('a person who may only read, or who proposes when ideas run low, gives ideas', (t) => {
-  assert.equal(findingsGoTo({ may: 'read', runs: 'daily' }), 'ideas');
-  assert.equal(findingsGoTo({ may: 'tasks', runs: 'ideas_low' }), 'ideas');
-  assert.equal(findingsGoTo({ may: 'tasks', runs: 'daily' }), 'tasks');
+  assert.equal(findingsGoTo({ may: 'read', wakes: 'daily' }), 'ideas');
+  assert.equal(findingsGoTo({ may: 'tasks', wakes: 'ideas_low' }), 'ideas');
+  assert.equal(findingsGoTo({ may: 'tasks', wakes: 'daily' }), 'tasks');
   const w = world(); t.after(w.s.close);
   w.apply(w.person('qa-tester', { may: 'read' }), answer(finding('Crash on save')));
   assert.deepEqual([w.rows().tasks.length, w.rows().ideas.length], [0, 1]);

@@ -973,6 +973,7 @@ const T = {
   loop_wakes_arg_unused: { tech: () => 'loop refused: wakes_arg sent for a wakes rule that takes no number', plain: () => 'A number only applies when the loop wakes after some merges or minutes. Nothing was changed.' },
   loop_bad_reserve: { tech: () => 'loop refused: reserve_pct is not a whole number from 0 to 50', plain: () => 'Keep from 0 to 50 percent of the usage for this loop. Nothing was changed.' },
   loop_build_reserve: { tech: () => 'loop refused: reserve_pct cannot be set on the build loop', plain: () => 'Usage is kept for the other loops, not for Build. Set it on another loop. Nothing was changed.' },
+  loop_people_need_check: { tech: () => 'loop refused: a person who only looks around needs a check loop', plain: () => 'Someone who only looks around belongs in a loop that looks around and reports. Nothing was changed.' },
   loop_remove_build: { tech: () => 'loop removal refused: it is the build loop', plain: () => 'Every project keeps its Build loop. Pause it instead. Nothing was removed.' },
   loop_remove_running: { tech: () => 'loop removal refused: the loop is running or stopping', plain: () => 'Pause this loop first, and remove it once it has stopped. Nothing was removed.' },
   insights_bad_since: { tech: () => 'insights refused: since is not a whole number of milliseconds, or is later than now', plain: () => 'VibMngr could not tell where to start counting. Choose a start again. If a program asked, it must send the start as a whole number of milliseconds, not later than now.' },
@@ -1195,7 +1196,7 @@ const T = {
     tech: (p) => `planning from the goals failed ${count(p.n) ?? 'several'} time(s) in a row, resting: ${text(p.detail, 'no detail given')}`,
     plain: (p) => `Planning from the goals failed ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it rests. It is tried again when a goal changes, when a task is merged, or after a day.`,
   },
-  // ---------- what scheduled people report (server/engine/roles/findings.ts) ----------
+  // ---------- what the people who look around report (server/engine/roles/findings.ts) ----------
   // tech: n, left_out, detail.  plain: who (the person's name), n. Nothing the model wrote is repeated.
   findings_tasks: {
     tech: (p) => `findings answer: ${count(p.n) ?? 0} task(s) made, ${count(p.left_out) ?? 0} left out`,
@@ -1316,7 +1317,7 @@ export const HINT_REFUSAL_CODES = ['hint_no_text', 'hint_too_long', 'refusal_tas
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly WordCode[];
 
 /** The reasons the routes for a project's loops refuse (a refused limit or team carries the schema's own code, not one of these). */
-export const PROJECT_LOOP_REFUSAL_CODES = ['loop_gone', 'loop_unknown_field', 'loop_body_too_big', 'loop_no_name', 'loop_name_long', 'loop_bad_job', 'loop_second_build', 'loop_build_job_fixed', 'loop_job_running', 'loop_bad_wakes', 'loop_check_needs_moment', 'loop_only_always', 'loop_bad_wakes_arg', 'loop_wakes_arg_unused', 'loop_bad_reserve', 'loop_build_reserve', 'loop_remove_build', 'loop_remove_running'] as const satisfies readonly WordCode[];
+export const PROJECT_LOOP_REFUSAL_CODES = ['loop_gone', 'loop_unknown_field', 'loop_body_too_big', 'loop_no_name', 'loop_name_long', 'loop_bad_job', 'loop_second_build', 'loop_build_job_fixed', 'loop_job_running', 'loop_bad_wakes', 'loop_check_needs_moment', 'loop_only_always', 'loop_bad_wakes_arg', 'loop_wakes_arg_unused', 'loop_bad_reserve', 'loop_build_reserve', 'loop_remove_build', 'loop_remove_running', 'loop_people_need_check'] as const satisfies readonly WordCode[];
 
 /** The four reasons the Insights and Now routes refuse what was asked. */
 export const INSIGHTS_NOW_REFUSAL_CODES = ['insights_bad_since', 'insights_project_gone', 'insights_bad_zone', 'now_bad_since'] as const satisfies readonly WordCode[];
@@ -1354,5 +1355,5 @@ export const PRESET_REFUSAL_CODES = ['preset_name_taken', 'preset_nobody', 'pres
 /** The three things an answer about the goals can come to. */
 export const GOALS_CODES = ['pm_goals_made', 'pm_goals_none', 'pm_goals_refused'] as const satisfies readonly WordCode[];
 
-/** What an answer of a scheduled person can come to, and why its Undo can be refused. */
+/** What an answer of a person who looks around can come to, and why its Undo can be refused. */
 export const FINDINGS_CODES = ['findings_tasks', 'findings_ideas', 'findings_none', 'findings_refused', 'findings_work_started'] as const satisfies readonly WordCode[];

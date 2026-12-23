@@ -2,13 +2,14 @@
 // `working` rests. Every change is one line in the undo log, so one Undo takes it back, and the open screens are told.
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
+import { PERSON_TEMPLATES } from '../../shared/presets.ts';
 import { defaultsOf, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, Problem, SettingsChange } from '../../shared/setup-schema.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row, Undoable } from '../changes.ts';
 import { transaction } from '../db.ts';
 import { readSampleMarker } from '../engine/sample-projects.ts';
-import { insertPerson } from '../engine/team.ts';
+import { insertPerson, placePerson } from '../engine/team.ts';
 import type { PersonRow } from '../engine/team.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
@@ -27,11 +28,24 @@ export interface PersonView {
 
 /** The keys of the schema and the columns they are stored in. */
 const COLUMN_OF: Record<string, string> = {
-  template: 'template', job_line: 'job_line', instructions: 'instructions', name: 'name', count: 'count', may: 'may', runs: 'runs',
-  runs_arg: 'runs_arg', working: 'working', model_tier: 'model_tier', provider_id: 'provider_id', model_id: 'model_id',
+  template: 'template', job_line: 'job_line', instructions: 'instructions', name: 'name', count: 'count', may: 'may',
+  working: 'working', model_tier: 'model_tier', provider_id: 'provider_id', model_id: 'model_id',
   effort: 'effort', spend_share: 'spend_share',
 };
-const COLUMNS = ['project_id', 'loop_id', 'sort', ...Object.values(COLUMN_OF)];
+// `runs` and `runs_arg` are stored but are no settings: they come with the ready-made job (scheduleOf).
+const COLUMNS = ['project_id', 'loop_id', 'sort', ...Object.values(COLUMN_OF), 'runs', 'runs_arg'];
+
+/**
+ * How this job gets work, as stored with the person: the lead and the product manager are asked by it, and somebody who
+ * only looks around joins the checking loop for it (engine/team.ts). A job of the owner's own looks daily.
+ */
+function scheduleOf(template: string): { runs: string; runs_arg: number | null } {
+  const t = Object.hasOwn(PERSON_TEMPLATES, template) ? PERSON_TEMPLATES[template] : undefined;
+  return { runs: t?.runs ?? 'daily', runs_arg: t?.runs_arg ?? null };
+}
+
+/** A change of one of these settings can put a person in another loop. */
+const PLACING = ['template', 'may', 'working'];
 
 /** The person's stored row. An undo line recorded before `loop_id` was part of it is read in that same shape, so it still undoes. */
 const readPerson = (db: DatabaseSync, id: string, recorded?: Row | null): Row | null => {
@@ -67,9 +81,10 @@ function writePerson(db: DatabaseSync, id: string, row: Row | null, moves: boole
 }
 
 /**
- * How Undo reads and writes one person; a preset change takes its people back with it too. Adding and changing a person
- * never moves them to another loop, so which loop they are in now is no reason to refuse, and they stay in it. A person who
- * is brought back returns to the loop they were in.
+ * How Undo reads and writes one person; a preset change takes its people back with it too. Which loop they are in now is no
+ * reason to refuse, and they stay in it, unless what is put back belongs elsewhere: a line from before people without a
+ * schedule moved can make somebody look around again, and then they join a checking loop (placePerson). A person who is
+ * brought back returns to the loop they were in.
  */
 export const personUndo: Undoable = {
   topic: 'loops',
@@ -78,7 +93,10 @@ export const personUndo: Undoable = {
     if (row && recorded && 'loop_id' in recorded) row.loop_id = recorded.loop_id;
     return row;
   },
-  write: (db, id, row) => writePerson(db, id, row, false),
+  write(db, id, row) {
+    writePerson(db, id, row, false);
+    if (row) placePerson(db, id);
+  },
 };
 registerUndoable('people', personUndo);
 
@@ -87,6 +105,8 @@ export const personInLoopUndo: Pick<Undoable, 'read' | 'write'> = {
   read: readPerson,
   write: (db, id, row) => writePerson(db, id, row, true),
 };
+/** A change of a person that also moved them to the loop their work belongs to: Undo moves them back. */
+registerUndoable('people_moved', { topic: 'loops', ...personInLoopUndo });
 
 /** Whether the provider's stored model list names exactly this model. No provider, and a list that cannot be read, name nothing. */
 function namesModel(db: DatabaseSync, providerId: unknown, model: unknown): boolean {
@@ -157,7 +177,8 @@ export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
     if (!whole.ok) refused(whole.errors);
     return change(c, () => {
       const row = Object.fromEntries(Object.keys(COLUMN_OF).map((k) => [COLUMN_OF[k], stored(k, whole.change[k])])) as unknown as PersonRow;
-      const id = insertPerson(db, project, row);
+      const id = insertPerson(db, project, { ...row, ...scheduleOf(row.template) });
+      placePerson(db, id);
       const changeId = record(db, { ...by(c), table: 'people', rowId: id, before: null, after: readPerson(db, id) });
       return { person: viewOf(db, id), changeId };
     }, 201);
@@ -174,12 +195,15 @@ export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
       if (!before) throw refusal(404, 'refusal_person_gone');
       const next: Row = { ...before };
       for (const [k, v] of Object.entries(given)) next[COLUMN_OF[k]] = stored(k, v);
+      // Another ready-made job brings its own way to get work: somebody who becomes the lead is asked as the lead is.
+      if (next.template !== before.template && Object.hasOwn(PERSON_TEMPLATES, next.template as string)) Object.assign(next, scheduleOf(next.template as string));
       // An exact model belongs to the provider it was chosen for: another provider is not asked for it unless it lists it.
       if (next.provider_id !== before.provider_id && !('model_id' in given) && !namesModel(db, next.provider_id, next.model_id)) next.model_id = null;
       // Sending what is already stored changes nothing, so it leaves no line to undo.
       if (COLUMNS.every((k) => next[k] === before[k])) return { person: viewOf(db, id), changeId: null };
       db.prepare(`UPDATE people SET ${COLUMNS.map((k) => `${k}=?`).join(', ')} WHERE id=?`).run(...COLUMNS.map((k) => next[k] as SQLInputValue), id);
-      const changeId = record(db, { ...by(c), table: 'people', rowId: id, before, after: readPerson(db, id) });
+      const moved = PLACING.some((k) => k in given) && placePerson(db, id);
+      const changeId = record(db, { ...by(c), table: moved ? 'people_moved' : 'people', rowId: id, before, after: readPerson(db, id) });
       return { person: viewOf(db, id), changeId };
     });
   });

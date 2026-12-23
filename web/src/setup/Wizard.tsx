@@ -95,7 +95,7 @@ export function Wizard({ onDone, ...props }: SettingsProps & { onDone: () => unk
       </div>
       {/* Keyed by step, so "More settings" opened on one step is not open on the next. */}
       <div key={step.id} className="space-y-4">
-        <FieldList fields={own} all={fields} settings={byHand} />
+        <FieldList fields={own} settings={byHand} />
       </div>
       {press === 'refused' && (
         <p role="alert" className="text-sm text-bad">That could not be saved. Check the connection, make the change again and press {last ? 'Finish' : 'Next'}.</p>

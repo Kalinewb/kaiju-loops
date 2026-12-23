@@ -16,9 +16,9 @@ const person = (o: Record<string, unknown>) => ({
   providerId: null, modelTier: 'standard', modelId: null, effort: 'medium', spendShare: 5, count: 1, working: true, sort: 1, ...o,
 });
 const PEOPLE = [
-  person({ id: 'a1', name: 'Reviewer', jobLine: 'Reads every change before it merges.', runs: 'every_change', modelTier: 'strong', modelId: 'opus-test-model', spendShare: 10, sort: 1 }),
+  person({ id: 'a1', template: 'reviewer', name: 'Reviewer', jobLine: 'Reads every change before it merges.', runs: 'every_change', modelTier: 'strong', modelId: 'opus-test-model', spendShare: 10, sort: 1 }),
   person({ id: 'a2', name: 'Engineer', jobLine: 'Builds one task each.', runs: 'every_n_merges', runsArg: 5, count: 6, sort: 2 }),
-  person({ id: 'a3', name: 'Lead', jobLine: 'Decides who works on what.', modelTier: 'small', spendShare: 2, count: 1, sort: 3 }),
+  person({ id: 'a3', template: 'lead', name: 'Lead', jobLine: 'Decides who works on what.', runs: 'every_minutes', runsArg: 10, modelTier: 'small', spendShare: 2, count: 1, sort: 3 }),
 ];
 const RULES = [{ id: 'r1', sort: 1, labelPlain: 'Database changes → Engineer on Opus', labelTech: 'area:db → opus' }];
 const PEOPLE_URL = '/api/projects/p1/people';
@@ -47,8 +47,11 @@ test('the cards come in the server order with name, job line and the schema labe
   const at = PEOPLE.map((p) => v.indexOf(p.jobLine));
   assert.ok(at.every((x) => x >= 0) && at[0] < at[1] && at[1] < at[2], 'in order');
   assert.ok(v.includes('Reads every change before it merges.'));
-  for (const word of ['Stronger', 'Lighter', 'Standard', 'On every change', 'After every 5 merges', '10%', '2%', '5%', 'Who is in this loop']) assert.ok(v.includes(word), word);
+  for (const word of ['Stronger', 'Lighter', 'Standard', 'On every change', 'Every few minutes', '10%', '2%', '5%', 'Who is in this loop']) assert.ok(v.includes(word), word);
   assert.ok(v.includes('Who gets what'));
+  // When the engineer works is their loop's to say: only the reviewer's and the lead's cards say when they run.
+  assert.equal(v.includes('After every 5 merges'), false);
+  assert.equal(v.split('Runs').length, 3);
 });
 
 test('a count above 1 shows x6, a count of 1 shows none', async (t) => {

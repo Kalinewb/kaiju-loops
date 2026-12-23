@@ -11,6 +11,9 @@ import { FieldList, useSettings } from '../../setup/fields.tsx';
 // The template chosen is kept in the draft, but is not a field to fill in: the chips are how it is chosen.
 const FIELDS = SETUP.person.fields.filter((f) => f.key !== 'template');
 const ALL = SETUP.person.fields;
+/** A ready-made job's values for the settings the form has. When they work is not one: their loop decides that. */
+const fromTemplate = (id: string, over: SettingsChange = {}): SettingsChange =>
+  Object.fromEntries(Object.entries(personFromTemplate(id, over)).filter(([key]) => ALL.some((f) => f.key === key)));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function Form({ draft, choices, onTemplate, onAdd, onClose }: {
@@ -58,7 +61,7 @@ function Form({ draft, choices, onTemplate, onAdd, onClose }: {
           ))}
         </div>
       </div>
-      <FieldList fields={FIELDS} all={ALL} settings={settings} />
+      <FieldList fields={FIELDS} settings={settings} />
       {problem && <p role="alert" className="text-sm text-bad">{problem}</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="filled" disabled={busy} onClick={(e) => { e.preventDefault(); void add(); }}>Add this person</Button>
@@ -81,12 +84,12 @@ export function AddPerson({ choices, onAdd }: {
 
   // A template sets the whole form. What the person changed since the last start is kept; a template value is not.
   function applyTemplate(id: string) {
-    const was = { ...defaultsOf('person'), ...(last.current ? personFromTemplate(last.current) : {}) };
+    const was = { ...defaultsOf('person'), ...(last.current ? fromTemplate(last.current) : {}) };
     const kept: SettingsChange = {};
     for (const f of FIELDS) {
       if (Object.hasOwn(draft.current, f.key) && !same(draft.current[f.key], was[f.key])) kept[f.key] = draft.current[f.key];
     }
-    draft.current = { ...defaultsOf('person'), ...personFromTemplate(id, kept) };
+    draft.current = { ...defaultsOf('person'), ...fromTemplate(id, kept) };
     last.current = id;
     setKey((n) => n + 1);
   }

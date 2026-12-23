@@ -46,7 +46,7 @@ test('the form is closed until the dashed card is pressed', async (t) => {
   assert.ok(button(m, 'Security auditor'));
 });
 
-test('a template chip fills name, job line, may and runs from personFromTemplate', async (t) => {
+test('a template chip fills name, job line and may from personFromTemplate, and asks nothing about when they run', async (t) => {
   const m = await loop(t);
   await open(m);
   await chip(m, 'Security auditor');
@@ -55,16 +55,15 @@ test('a template chip fills name, job line, may and runs from personFromTemplate
   assert.ok(textareaWith(m, String(want.job_line)), 'job line');
   const checked = (v: string) => find(m.box, (n) => n.nodeName === 'INPUT' && props(n).value === v && props(n).checked === true);
   assert.ok(checked(String(want.may)), 'may');
-  assert.ok(m.view().includes('On every change') || find(m.box, (n) => n.nodeName === 'SELECT' && props(n).value === want.runs), 'runs');
+  assert.doesNotMatch(m.view(), /On every change|When this person starts work/);
 });
 
-test('a template that runs every_n_merges also fills runs_arg', async (t) => {
+test('a template that runs after some merges asks for no number', async (t) => {
   const m = await loop(t);
   await open(m);
   await chip(m, 'QA tester');
-  const want = personFromTemplate('qa-tester');
-  assert.equal(want.runs, 'every_n_merges');
-  assert.ok(find(m.box, (n) => n.nodeName === 'INPUT' && props(n).value === String(want.runs_arg)), 'runs_arg');
+  assert.equal(personFromTemplate('qa-tester').runs, 'every_n_merges');
+  assert.doesNotMatch(m.view(), /between runs|After every/);
 });
 
 test('an empty name is refused beside the field and nothing is sent', async (t) => {
@@ -87,8 +86,9 @@ test('Add this person sends one POST with the draft, offers Undo, and closes the
   await m.settle();
   const sent = posts(m);
   assert.equal(sent.length, 1);
-  const want = personFromTemplate('security-auditor');
+  const { runs: _runs, ...want } = personFromTemplate('security-auditor');
   for (const [k, v] of Object.entries(want)) assert.deepEqual(sent[0].body[k], v, k);
+  assert.deepEqual(['runs', 'runs_arg'].filter((k) => Object.hasOwn(sent[0].body, k)), [], 'when they run is not sent');
   assert.equal(button(m, 'Add this person'), undefined, 'the form closed');
   assert.ok(button(m, 'Add a person'));
   await press(button(m, 'Undo'));

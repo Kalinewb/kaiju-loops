@@ -96,7 +96,7 @@ test('filling gives three projects, each with the people, areas, rules and goals
 
   assert.deepEqual({ ...one<object>(db, "SELECT name, state FROM machines WHERE id='sample-machine'") }, { name: 'Sample machine', state: 'ready' });
   const projects = all<Record<string, string>>(db, `SELECT p.id, p.name, p.stage, p.setup_state, p.main_branch, p.machine_id, p.key, l.preset_id, l.state
-    FROM projects p JOIN loops l ON l.project_id=p.id ORDER BY p.created_at DESC`);
+    FROM projects p JOIN loops l ON l.id=p.id ORDER BY p.created_at DESC`);
   assert.deepEqual(projects.map((p) => [p.name, p.stage, p.preset_id, p.state]), [
     ['Northwind Shop', 'development', 'product-team', 'running'],
     ['Ledger API', 'maintained', 'maintenance-team', 'stopped'],

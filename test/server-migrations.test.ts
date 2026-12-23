@@ -33,6 +33,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   11: '43411753c0720962e569189bf4376f4569f275b18852732813021d7a886d8ac6',
   12: '78f45b07f848f63c066e3222c0e105f3b5e6f22771e152c5f734604e6dd4a561',
   13: '1e64fc684047623bc50a1109050b7ccf36ab4d30b1f2ce0220b0859d060dca66',
+  14: '42adccc8d1d62bbf53f45cdff942c04bfad06095850d70ed3f6ed3cd53fa5edd',
 };
 
 /** What the case for version 12 wrote, to compare with after the upgrade. */
@@ -154,7 +155,7 @@ const UPGRADES: Record<number, UpgradeCase> = {
         batch_merges: 7, batch_age_s: 100, max_attempts: 4,
         state_reason_code: 'started', state_reason_tech: 'started by the owner', state_reason_plain: 'You started it.', state_reason_plain_by: 'template',
         stuck_failures: null, stuck_hours: null, started_at: null,
-        id: 'p1', name: 'Build', job: 'build', wakes: 'always', wakes_arg: null, reserve_pct: 0, sort: 0,
+        id: 'p1', name: 'Build', job: 'build', wakes: 'always', wakes_arg: null, reserve_pct: 0, sort: 0, of_team: 0,
       });
       // Version 5: the four pace modes can be stored, and any other word is still refused.
       for (const goal of ['five_hour', 'week', 'half', 'full', 'steady', 'fast']) {
@@ -194,7 +195,7 @@ const UPGRADES: Record<number, UpgradeCase> = {
         batch_merges: 7, batch_age_s: 100, max_attempts: 4,
         state_reason_code: 'stopped', state_reason_tech: 'stopped by the owner', state_reason_plain: 'You stopped it.', state_reason_plain_by: 'template',
         stuck_failures: null, stuck_hours: null, started_at: null,
-        id: 'p1', name: 'Build', job: 'build', wakes: 'always', wakes_arg: null, reserve_pct: 0, sort: 0,
+        id: 'p1', name: 'Build', job: 'build', wakes: 'always', wakes_arg: null, reserve_pct: 0, sort: 0, of_team: 0,
       });
       // Version 6: both limits can be set to whole numbers, and can be emptied again.
       db.exec("UPDATE loops SET stuck_failures = 3, stuck_hours = 12 WHERE project_id='p1'");
@@ -415,6 +416,25 @@ const UPGRADES: Record<number, UpgradeCase> = {
       }
       assert.deepEqual(db.prepare('SELECT loop_id FROM people ORDER BY id').all().map((r) => r.loop_id), ['p1', 'l2', 'p2', null, null, null]);
       assert.deepEqual(db.prepare('SELECT loop_id FROM attempts ORDER BY id').all().map((r) => r.loop_id), ['p1', 'l2', 'p2', null, null, null]);
+    },
+  },
+  13: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000);
+        INSERT INTO loops (id, project_id, state, goal, week_share, started_at) VALUES ('p1', 'p1', 'running', 'fast', 40, 1000);
+        INSERT INTO people (id, project_id, template, name, may, runs, runs_arg, loop_id)
+          VALUES ('pe1', 'p1', 'engineer', 'Ada', 'code', 'always', NULL, 'p1'),
+                 ('pe2', 'p1', 'performance-auditor', 'Bo', 'tasks', 'daily', NULL, NULL);
+      `);
+    },
+    check(db) {
+      const loop = db.prepare("SELECT * FROM loops WHERE job='check'").get()!;
+      assert.deepEqual([loop.name, loop.wakes, loop.of_team, loop.state, loop.goal, loop.week_share, loop.started_at, loop.reserve_pct],
+        ['Daily checks', 'daily', 1, 'running', 'fast', 40, 1000, 0]);
+      assert.deepEqual(db.prepare('SELECT id, loop_id, runs FROM people ORDER BY id').all().map((r) => ({ ...r })),
+        [{ id: 'pe1', loop_id: 'p1', runs: 'always' }, { id: 'pe2', loop_id: loop.id, runs: 'daily' }]);
     },
   },
 };

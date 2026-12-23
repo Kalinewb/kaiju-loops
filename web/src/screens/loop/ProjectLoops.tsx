@@ -115,9 +115,12 @@ const MOMENTS: { wakes: LoopWakes; title: string }[] = [
 /** The project has its own lead and product manager, so no added loop gets one. */
 const PROJECTS_OWN = ['lead', 'product-manager', 'custom'];
 
-/** The ready-made people a loop with this job can use. A checking loop only wakes people who read or file tasks. */
+/**
+ * The ready-made people a loop with this job can use. A checking loop only wakes people who read or file tasks, and such
+ * people work in no other loop.
+ */
 const peopleFor = (job: NewJob) => Object.entries(PERSON_TEMPLATES).filter(([id, t]) =>
-  !PROJECTS_OWN.includes(id) && (job === 'maintain' || (t.may !== 'code' && id !== 'reviewer')));
+  !PROJECTS_OWN.includes(id) && (job === 'maintain' ? t.may === 'code' || id === 'reviewer' : t.may !== 'code' && id !== 'reviewer'));
 
 const LIMITS = SETUP.loop.fields.filter((f) => ['goal', 'week_share', 'engineers_max'].includes(f.key));
 
@@ -207,7 +210,7 @@ function AddForm({ project, loops, ready, onClose }: { project: string; loops: r
       {at === 'limits' && (
         <div className="space-y-4">
           <h3 className="text-lg font-medium">How much may it use?</h3>
-          <FieldList fields={limits} all={SETUP.loop.fields} settings={settings} />
+          <FieldList fields={limits} settings={settings} />
         </div>
       )}
       {problem && <p role="alert" className="text-sm text-bad">{problem}</p>}

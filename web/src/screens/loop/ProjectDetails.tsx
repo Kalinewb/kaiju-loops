@@ -39,7 +39,7 @@ function Fields({ project, values, choices, reload }: { project: string; values:
   const settings = useSettings({ kind: 'project', values, choices, onChange: change });
   // A chosen machine can be swapped for another, but not taken away: without one the loop has nowhere to work.
   const fields = values.machine_id ? FIELDS.map((f) => (f.key === 'machine_id' ? { ...f, nullable: false } : f)) : FIELDS;
-  return <FieldList fields={fields} all={ALL} settings={settings} />;
+  return <FieldList fields={fields} settings={settings} />;
 }
 
 export function ProjectDetails({ project }: { project: string }) {

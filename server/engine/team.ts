@@ -1,10 +1,17 @@
 // The people of a preset (docs/UX.md, "Presets carry the complexity"): a project gets its team when its setup is
 // finished, and choosing another preset afterwards changes the team (`swapTeam`). Nobody is deleted: a job the new preset
 // does not have rests. `addPersonFromTemplate` is the one function that adds a person from a ready-made job.
+//
+// Somebody who only looks around (an auditor, a tester, a designer) works in a checking loop, never in a loop that builds
+// (docs/PRODUCT.md, "Projects and loops": people have no schedule of their own). The team's own checking loops are marked
+// `of_team`: they belong to the team a preset gives, beside the Build loop. `intoCheckLoops` and `placePerson` put people
+// there; migration 14 did the same, once, for the people of older data.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { BUILTIN_PRESETS, PERSON_TEMPLATES, personFromTemplate } from '../../shared/presets.ts';
 import { defaultsOf, TEAM_MAX, type TeamMember } from '../../shared/setup-schema.ts';
+import { words } from '../../shared/words.ts';
+import { PM_TEMPLATES } from './roles/split.ts';
 
 /** The preset a loop without a chosen team starts from. */
 export const DEFAULT_PRESET_ID = 'product-team';
@@ -83,14 +90,101 @@ function countsOf(members: TeamMember[]): Map<string, number> {
   return counts;
 }
 
+/** These jobs have their own way to get work, so no checking loop takes them. */
+export const OWN_WAY: readonly string[] = ['engineer', 'reviewer', 'lead', ...PM_TEMPLATES];
+
+/** Does this person only look around: may read or add tasks, and has no other way to get work? */
+export const looksAround = (p: { may: string; template: string }): boolean => (p.may === 'read' || p.may === 'tasks') && !OWN_WAY.includes(p.template);
+
+/** The checking loop that a person's stored rule (`runs`, `runs_arg`) asks for: when it wakes, and what it is called. */
+export function checkRuleOf(runs: string, runsArg: number | null): { wakes: string; wakes_arg: number | null; name: string } {
+  const n = (usual: number) => (runsArg !== null && runsArg >= 1 ? runsArg : usual);
+  switch (runs) {
+    case 'every_change': return { wakes: runs, wakes_arg: null, name: 'Checks on every change' };
+    case 'every_n_merges': return { wakes: runs, wakes_arg: n(5), name: n(5) === 1 ? 'Checks after every merge' : `Checks every ${n(5)} merges` };
+    case 'every_minutes': return { wakes: runs, wakes_arg: n(10), name: n(10) === 1 ? 'Checks every minute' : `Checks every ${n(10)} minutes` };
+    case 'daily': return { wakes: runs, wakes_arg: null, name: 'Daily checks' };
+    case 'queue_low': return { wakes: runs, wakes_arg: null, name: 'Checks when work runs low' };
+    case 'ideas_low': return { wakes: runs, wakes_arg: null, name: 'Checks when ideas run low' };
+    // 'always' too: such a person was never woken by themselves.
+    default: return { wakes: 'on_ask', wakes_arg: null, name: 'Checks when you ask' };
+  }
+}
+
+/** What a team's checking loop takes from the Build loop when it is made. */
+const TAKEN = ['state', 'goal', 'week_share', 'started_at', 'state_reason_code', 'state_reason_tech', 'state_reason_plain', 'state_reason_plain_by'] as const;
+type BuildLoop = Record<(typeof TAKEN)[number], string | number | null>;
+
 /**
- * The SQL condition for the people of a project's Build loop (`?1` is the project's id): those with no loop or with its
- * id. A preset is the Build loop's team, so the people of the project's other loops are never read or changed here.
+ * The id of the team's checking loop with this rule, made when there is none. A loop that is made, or that was left with
+ * nobody, takes the Build loop's state, goal, share of the week and start time. A check has nothing to finish, so a
+ * stopping Build loop gives a stopped one.
  */
-const OF_BUILD = 'project_id=?1 AND coalesce(loop_id, project_id)=?1';
+function teamLoop(db: DatabaseSync, projectId: string, build: BuildLoop, rule: ReturnType<typeof checkRuleOf>): string {
+  const found = db.prepare(`SELECT l.id, EXISTS (SELECT 1 FROM people p WHERE p.loop_id=l.id) AS used FROM loops l
+    WHERE l.project_id=? AND l.of_team=1 AND l.job='check' AND l.wakes=? AND l.wakes_arg IS ? ORDER BY l.sort, l.id LIMIT 1`)
+    .get(projectId, rule.wakes, rule.wakes_arg) as { id: string; used: number } | undefined;
+  if (found?.used) return found.id;
+  const from: BuildLoop = { ...build };
+  if (from.state === 'stopping') {
+    from.state = 'stopped';
+    if (from.state_reason_code !== 'loop_finished') {
+      const w = words('loop_stopped_owner');
+      Object.assign(from, { state_reason_code: w.code, state_reason_tech: w.tech, state_reason_plain: w.plain, state_reason_plain_by: 'template' });
+    }
+  }
+  const values = TAKEN.map((c) => from[c]);
+  if (found) {
+    db.prepare(`UPDATE loops SET ${TAKEN.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, found.id);
+    return found.id;
+  }
+  const id = randomUUID();
+  const { sort } = db.prepare('SELECT coalesce(max(sort), 0) + 1 AS sort FROM loops WHERE project_id=?').get(projectId) as { sort: number };
+  db.prepare(`INSERT INTO loops (id, project_id, name, job, wakes, wakes_arg, of_team, sort, ${TAKEN.join(', ')})
+    VALUES (?,?,?,'check',?,?,1,?,${TAKEN.map(() => '?').join(',')})`)
+    .run(id, projectId, rule.name, rule.wakes, rule.wakes_arg, sort, ...values);
+  return id;
+}
+
+/**
+ * Puts one person in the loop their work belongs to. Somebody who only looks around and is in no checking loop joins the
+ * team's checking loop for their stored rule. Somebody in a team's checking loop who no longer only looks around goes back
+ * to the Build loop. Everyone else stays, and so does everyone in a project without a Build loop. True when they moved.
+ */
+export function placePerson(db: DatabaseSync, personId: string): boolean {
+  const p = db.prepare(`SELECT p.project_id, p.template, p.may, p.runs, p.runs_arg, l.job, l.of_team FROM people p
+    LEFT JOIN loops l ON l.id = coalesce(p.loop_id, p.project_id) WHERE p.id=?`).get(personId) as
+    { project_id: string; template: string; may: string; runs: string; runs_arg: number | null; job: string | null; of_team: number | null } | undefined;
+  if (!p) return false;
+  const build = db.prepare(`SELECT ${TAKEN.join(', ')} FROM loops WHERE id=?`).get(p.project_id) as BuildLoop | undefined;
+  if (!build) return false;
+  let loopId: string;
+  if (!looksAround(p)) {
+    if (p.of_team !== 1) return false;
+    loopId = p.project_id;
+  } else {
+    if (p.job === 'check') return false;
+    loopId = teamLoop(db, p.project_id, build, checkRuleOf(p.runs, p.runs_arg));
+  }
+  db.prepare('UPDATE people SET loop_id=? WHERE id=?').run(loopId, personId);
+  return true;
+}
+
+/** `placePerson` for everyone of a project, in the team's order. */
+export function intoCheckLoops(db: DatabaseSync, projectId: string): void {
+  const people = db.prepare('SELECT id FROM people WHERE project_id=? ORDER BY sort, rowid').all(projectId) as { id: string }[];
+  for (const p of people) placePerson(db, p.id);
+}
+
+/**
+ * The SQL condition for the people of a project's team (`?1` is the project's id): those of the Build loop (with no loop or
+ * with its id) and of the team's checking loops. A preset is this team, so the people of the project's other loops are
+ * never read or changed here.
+ */
+const OF_TEAM = 'project_id=?1 AND (coalesce(loop_id, project_id)=?1 OR loop_id IN (SELECT id FROM loops WHERE project_id=?1 AND of_team=1))';
 
 const engineersWorking = (db: DatabaseSync, projectId: string): number =>
-  (db.prepare(`SELECT coalesce(sum(count), 0) AS n FROM people WHERE ${OF_BUILD} AND template='engineer' AND working=1`).get(projectId) as { n: number }).n;
+  (db.prepare(`SELECT coalesce(sum(count), 0) AS n FROM people WHERE ${OF_TEAM} AND template='engineer' AND working=1`).get(projectId) as { n: number }).n;
 
 /** A person an earlier change of preset put to rest: the count they rested with, and the preset that was left then. */
 export interface Rested { count: number; presetId: string | null }
@@ -115,7 +209,7 @@ export function swapTeam(db: DatabaseSync, projectId: string, fromPresetId: stri
   const was = countsOf(membersOf(db, fromPresetId));
   const will = countsOf(members);
   const engineersBefore = engineersWorking(db, projectId);
-  const people = db.prepare(`SELECT id, template, working, count FROM people WHERE ${OF_BUILD} ORDER BY sort, rowid`)
+  const people = db.prepare(`SELECT id, template, working, count FROM people WHERE ${OF_TEAM} ORDER BY sort, rowid`)
     .all(projectId) as { id: string; template: string; working: number; count: number }[];
   const countUntouched = (p: (typeof people)[number]): boolean => {
     if (was.has(p.template)) return p.count === was.get(p.template);
@@ -133,6 +227,7 @@ export function swapTeam(db: DatabaseSync, projectId: string, fromPresetId: stri
     if (have.length === 1 && countUntouched(have[0])) db.prepare('UPDATE people SET count=? WHERE id=?').run(count, have[0].id);
   }
   for (const p of people) if (was.has(p.template) && !will.has(p.template)) db.prepare('UPDATE people SET working=0 WHERE id=?').run(p.id);
+  intoCheckLoops(db, projectId);
 
   const engineers = engineersWorking(db, projectId);
   if (!followTeam || engineers === 0) return;
@@ -152,12 +247,12 @@ export function addPeopleOfPreset(db: DatabaseSync, projectId: string, presetId:
 }
 
 /**
- * Gives a project's Build loop its team when it has none: the loop's preset, or the built-in "Product team" (whose id is then stored
- * on the loop). The loop then lets all of the team's engineers work. A Build loop that already has people gets nobody
- * added and keeps its number.
+ * Gives a project its team when it has none: the Build loop's preset, or the built-in "Product team" (whose id is then stored
+ * on the loop). The loop then lets all of the team's engineers work, and those who only look around are in the team's
+ * checking loops. A project that already has a team gets nobody added and keeps its number.
  */
 export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
-  if (db.prepare(`SELECT 1 FROM people WHERE ${OF_BUILD}`).get(projectId)) return;
+  if (db.prepare(`SELECT 1 FROM people WHERE ${OF_TEAM}`).get(projectId)) return;
   const loop = db.prepare('SELECT preset_id FROM loops WHERE id=?').get(projectId) as { preset_id: string | null } | undefined;
   let presetId = loop?.preset_id ?? null;
   if (presetId === null) {
@@ -169,6 +264,7 @@ export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
     db.prepare('UPDATE loops SET preset_id=? WHERE id=?').run(presetId, projectId);
   }
   addPeopleOfPreset(db, projectId, presetId);
+  intoCheckLoops(db, projectId);
   letEveryEngineerWork(db, projectId);
 }
 
@@ -177,7 +273,7 @@ export function giveTeamIfNone(db: DatabaseSync, projectId: string): void {
  * is kept; so is the number for a team without engineers, because triage and lead work use the same limit.
  */
 function letEveryEngineerWork(db: DatabaseSync, projectId: string): void {
-  const { n } = db.prepare(`SELECT coalesce(sum(count), 0) AS n FROM people WHERE ${OF_BUILD} AND template='engineer'`).get(projectId) as { n: number };
+  const { n } = db.prepare(`SELECT coalesce(sum(count), 0) AS n FROM people WHERE ${OF_TEAM} AND template='engineer'`).get(projectId) as { n: number };
   if (n === 0) return;
   db.prepare('UPDATE loops SET engineers_max=? WHERE id=? AND engineers_max=?')
     .run(Math.min(n, TEAM_MAX), projectId, defaultsOf('loop').engineers_max as number);

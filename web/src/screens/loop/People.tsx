@@ -32,17 +32,35 @@ export const RESTING_NOTE = 'Resting. Nothing is lost; turn Working on to bring 
 
 const FIELDS = SETUP.person.fields;
 /** The words of one choice come from the schema, so they live in one place. */
-function wordOf(key: string, value: unknown, arg?: number | null): string {
+function wordOf(key: string, value: unknown): string {
   const options: readonly Option[] = FIELDS.find((f) => f.key === key)?.options ?? [];
   const label = options.find((o) => o.value === value)?.label;
   if (label === undefined) return key === 'spend_share' ? `${value}%` : String(value);
-  return label.replace('{runs_arg}', String(arg ?? ''));
+  return label;
+}
+
+/**
+ * The lead, the reviewer and the product manager have their own ways to get work, and their cards say when they run. When
+ * everyone else works is their loop's to say.
+ */
+const OWN_WAY = ['lead', 'reviewer', 'product-manager'];
+function runsWords(runs: string, n: number | null): string {
+  switch (runs) {
+    case 'every_change': return 'On every change';
+    case 'every_n_merges': return `After every ${n ?? 5} merges`;
+    case 'every_minutes': return 'Every few minutes';
+    case 'daily': return 'Daily';
+    case 'queue_low': return 'When the queue runs low';
+    case 'ideas_low': return 'When ideas run low';
+    case 'always': return 'Always';
+    default: return 'When I ask';
+  }
 }
 
 /** The stored person under the keys of the settings model. */
 export const valuesOf = (p: PersonRow): Record<string, unknown> => ({
   template: p.template, job_line: p.jobLine, instructions: p.instructions, name: p.name, count: p.count, may: p.may,
-  runs: p.runs, runs_arg: p.runsArg, working: p.working, model_tier: p.modelTier, provider_id: p.providerId,
+  working: p.working, model_tier: p.modelTier, provider_id: p.providerId,
   model_id: p.modelId, effort: p.effort, spend_share: p.spendShare,
 });
 
@@ -88,7 +106,7 @@ export function People({ rows, choices, onChange }: {
                   <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm text-mut">
                     <dt>Model</dt>
                     <dd>{modelLine(p.providerId, p.modelTier, choices)}{advanced && p.modelId && <span className="mono ml-2">{p.modelId}</span>}</dd>
-                    <dt>Runs</dt><dd>{wordOf('runs', p.runs, p.runsArg)}</dd>
+                    {OWN_WAY.includes(p.template) && <><dt>Runs</dt><dd>{runsWords(p.runs, p.runsArg)}</dd></>}
                     <dt>Share of the spend</dt><dd>{wordOf('spend_share', p.spendShare)}</dd>
                   </dl>
                   {!working && <p><span className="box px-2 py-1 text-sm font-medium">Resting</span></p>}

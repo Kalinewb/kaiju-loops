@@ -113,15 +113,7 @@ export function useSettings({ kind, values, choices, onChange }: SettingsProps) 
     // A stored null shows the default, so typing that default still has to be saved.
     const unsaved = !store.sent.has(key) && values[key] === null && !field.nullable;
     if (unsaved || !same(next, value(field))) {
-      const change: SettingsChange = { [key]: next };
-      // A value that belongs to the old choice (merges are not minutes) starts again, and is sent with the new one.
-      for (const other of SETUP[kind].fields) {
-        if (!other.perChoice || other.showIf?.key !== key || !other.showIf.in.includes(next as string)) continue;
-        change[other.key] = other.default;
-        store.typed.delete(other.key);
-        store.errors.delete(other.key);
-      }
-      send(change);
+      send({ [key]: next });
     }
     redraw();
     return true;
@@ -174,19 +166,7 @@ export function useSettings({ kind, values, choices, onChange }: SettingsProps) 
 
 export type Settings = ReturnType<typeof useSettings>;
 
-/**
- * An option's words, with another field's number filled in where it asks for one: the stored number for the chosen
- * option, and for any other the number that choosing it would give.
- */
-function optionLabel(option: Option, settings: Settings, field: SetupField, fields: readonly SetupField[]): string {
-  const chosen = settings.value(field) === option.value;
-  return option.label.replace(/\{(\w+)\}/g, (_, key: string) => {
-    const other = fields.find((f) => f.key === key)!;
-    return String(chosen ? settings.value(other) : other.default);
-  });
-}
-
-function ChoiceControl({ field, settings, fields, error }: ControlProps) {
+function ChoiceControl({ field, settings, error }: ControlProps) {
   const name = useId();
   const note = `${name}-note`;
   const current = settings.value(field);
@@ -198,13 +178,13 @@ function ChoiceControl({ field, settings, fields, error }: ControlProps) {
       {options.length === 0 && <p className="text-mut">Nothing to choose yet.</p>}
       <div className={field.input === 'cards' ? 'grid gap-3 wide:grid-cols-2' : 'flex flex-wrap gap-x-6'}>
         {options.map((o) => (field.input === 'cards' ? (
-          <SelectCard key={o.value} name={name} value={String(o.value)} checked={current === o.value} title={optionLabel(o, settings, field, fields)} onSelect={() => settings.choose(field, o.value)}>
+          <SelectCard key={o.value} name={name} value={String(o.value)} checked={current === o.value} title={o.label} onSelect={() => settings.choose(field, o.value)}>
             {o.help}
           </SelectCard>
         ) : (
           <label key={o.value} className="flex min-h-target cursor-pointer items-center gap-2">
             <input type="radio" name={name} value={String(o.value)} checked={current === o.value} onChange={() => settings.choose(field, o.value)} />
-            {optionLabel(o, settings, field, fields)}
+            {o.label}
           </label>
         )))}
       </div>
@@ -247,9 +227,9 @@ function TeamControl({ field, settings, error }: ControlProps) {
   );
 }
 
-interface ControlProps { field: SetupField; settings: Settings; fields: readonly SetupField[]; error: string | undefined }
+interface ControlProps { field: SetupField; settings: Settings; error: string | undefined }
 
-function SelectControl({ field, settings, fields, error }: ControlProps) {
+function SelectControl({ field, settings, error }: ControlProps) {
   const current = settings.value(field);
   const listed = (field.optionsFrom ? settings.choices?.[field.optionsFrom] : field.options) ?? [];
   const blank = current === null || current === '';
@@ -264,7 +244,7 @@ function SelectControl({ field, settings, fields, error }: ControlProps) {
           onChange={(e) => { const found = listed.find((o) => String(o.value) === e.target.value); settings.choose(field, found ? found.value : e.target.value); }}>
           {(blank || field.nullable) && <option value="">{field.empty ?? 'Choose one'}</option>}
           {extra && <option value={String(extra.value)}>{extra.label}</option>}
-          {listed.map((o) => <option key={o.value} value={String(o.value)}>{optionLabel(o, settings, field, fields)}</option>)}
+          {listed.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
         </select>
       )}
     </Field>
@@ -309,10 +289,10 @@ function CheckboxControl({ field, settings, error }: ControlProps) {
   );
 }
 
-export function FieldControl({ field, settings, fields }: { field: SetupField; settings: Settings; fields: readonly SetupField[] }) {
+export function FieldControl({ field, settings }: { field: SetupField; settings: Settings }) {
   const simple = useMode() === 'simple';
   const problem = settings.error(field);
-  const p = { field, settings, fields, error: problem && (simple ? problem.plain : problem.tech) };
+  const p = { field, settings, error: problem && (simple ? problem.plain : problem.tech) };
   switch (field.input) {
     case 'cards': case 'radio': return <ChoiceControl {...p} />;
     case 'team': return <TeamControl {...p} />;
@@ -324,12 +304,12 @@ export function FieldControl({ field, settings, fields }: { field: SetupField; s
 
 /**
  * The fields of one step or section. In Simple mode the advanced ones wait behind "More settings"; one with something
- * wrong is never hidden. `all` is every field of the kind, for options that name another field's value.
+ * wrong is never hidden.
  */
-export function FieldList({ fields, all, settings }: { fields: readonly SetupField[]; all: readonly SetupField[]; settings: Settings }) {
+export function FieldList({ fields, settings }: { fields: readonly SetupField[]; settings: Settings }) {
   const simple = useMode() === 'simple';
   const [asked, setAsked] = useState(false);
-  const draw = (f: SetupField) => <FieldControl key={f.key} field={f} settings={settings} fields={all} />;
+  const draw = (f: SetupField) => <FieldControl key={f.key} field={f} settings={settings} />;
   const visible = fields.filter((f) => settings.shown(f));
   if (!simple) return <>{visible.map(draw)}</>;
   const more = visible.filter((f) => f.advanced);

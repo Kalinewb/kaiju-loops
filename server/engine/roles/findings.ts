@@ -1,4 +1,4 @@
-// The people who work on a schedule: auditors, testers and the feature designer (docs/design/screens.md, "People"). Here
+// The people who look around: auditors, testers and the feature designer (docs/design/screens.md, "People"). Here
 // are the shape of their structured answer, the prompt for one of them, and what an answer may make. The answer is model
 // output: its form is checked in full before anything is written. A task it makes still goes through triage, and an
 // idea waits for the owner or the product manager. The job itself is made and ended in engine/look-job.ts.
@@ -56,14 +56,17 @@ export const FINDINGS_SCHEMA = object({
 const ENTRY_FIELDS = ['title', 'description', 'where', 'severity'];
 const TESTERS = ['qa-tester', 'compatibility-tester', 'flaky-test-hunter'];
 
-/** Where a person's findings go: one who may only read, or who proposes when ideas run low, gives ideas; the others give tasks. */
-export function findingsGoTo(person: { may: string; runs: string }): 'ideas' | 'tasks' {
-  return person.may === 'read' || person.runs === 'ideas_low' ? 'ideas' : 'tasks';
+/**
+ * Where a person's findings go: one who may only read, or whose loop wakes when ideas run low, gives ideas; the others give
+ * tasks. `wakes` is the rule of the person's loop.
+ */
+export function findingsGoTo(person: { may: string; wakes: string | null }): 'ideas' | 'tasks' {
+  return person.may === 'read' || person.wakes === 'ideas_low' ? 'ideas' : 'tasks';
 }
 
-interface Person { id: string; project_id: string; template: string; name: string; job_line: string; may: string; runs: string }
-const personById = (db: DatabaseSync, id: string) =>
-  db.prepare('SELECT id, project_id, template, name, job_line, may, runs FROM people WHERE id=?').get(id) as Person | undefined;
+interface Person { id: string; project_id: string; template: string; name: string; job_line: string; may: string; wakes: string | null }
+const personById = (db: DatabaseSync, id: string) => db.prepare(`SELECT p.id, p.project_id, p.template, p.name, p.job_line, p.may, l.wakes
+  FROM people p LEFT JOIN loops l ON l.id = p.loop_id WHERE p.id=?`).get(id) as Person | undefined;
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** Two titles are the same finding when their beginnings differ only in case and white space. A title that was cut ends in '…'. */
@@ -88,7 +91,7 @@ const finishedTitles = (db: DatabaseSync, projectId: string): string[] =>
 // ---------- the prompt ----------
 
 /**
- * What one scheduled person is asked. `since` is when they last looked (0 for never). null when there is no such person.
+ * What one person who looks around is asked. `since` is when they last looked (0 for never). null when there is no such person.
  * Text that others wrote goes in as JSON, so none of it can pass for part of the instructions.
  */
 export function buildFindingsPrompt(db: DatabaseSync, personId: string, since: number): string | null {

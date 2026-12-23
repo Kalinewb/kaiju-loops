@@ -13,7 +13,9 @@ test('templates: exactly the ids the schema offers, except custom', () => {
 test('templates: a person made from each one passes the schema, with a number only where the schedule needs one', () => {
   for (const id of offered) {
     const change = personFromTemplate(id);
-    const checked = validateChange('person', change);
+    // Everything but when the job runs is a setting of a person.
+    const { runs: _runs, runs_arg: _arg, ...settings } = change;
+    const checked = validateChange('person', settings);
     assert.ok(checked.ok, `${id}: ${JSON.stringify(checked)}`);
     const needs = change.runs === 'every_n_merges' || change.runs === 'every_minutes';
     assert.equal('runs_arg' in change, needs, id);
@@ -24,7 +26,8 @@ test('templates: a person made from each one passes the schema, with a number on
   const over = personFromTemplate('engineer', { name: 'Ada', runs: 'every_minutes' });
   assert.equal(over.name, 'Ada');
   assert.equal(over.runs_arg, 10);
-  assert.ok(validateChange('person', over).ok);
+  const { runs: _runs, runs_arg: _arg, ...asked } = over;
+  assert.ok(validateChange('person', asked).ok);
   assert.equal('runs_arg' in personFromTemplate('qa-tester', { runs: 'daily' }), false);
   assert.throws(() => personFromTemplate('nobody'));
 });

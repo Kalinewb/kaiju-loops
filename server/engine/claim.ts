@@ -593,34 +593,24 @@ function takeGoals(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
 }
 
 /**
- * Gives an auditor, tester or designer on this machine their look-around when their time has come (look-job.ts), as a job that
- * takes an engineer slot. One is open for a project at a time. A person whose provider is held by a usage limit or by the pace
- * of their loop is passed over.
- *
- * The people of a running checking loop look whether or not the Build loop runs. Their limits are their loop's pace and the
- * machine's slots: its engineer count is not asked. Everyone else looks only while the Build loop runs, and not while its
- * engineers are all busy.
+ * Gives an auditor, tester or designer on this machine their look-around when their checking loop wakes them (look-job.ts),
+ * as a job that takes a slot of the machine. One is open for a project at a time. A person whose provider is held by a usage
+ * limit or by the pace of their loop is passed over. The checking loop runs whether or not the Build loop does. Its limits
+ * are its own pace and the machine's slots: its engineer count is not asked.
  *
  * This comes after every other engineer job, so it never takes a place from building work, except with `overdueOnly`: then
- * only a person of a checking loop who has waited too long is taken, and the caller asks before it starts a new build.
+ * only a person who has waited too long is taken, and the caller asks before it starts a new build.
  */
 function takeLook(ctx: EngineContext, machine: MachineRow, holds: ProviderHold[], held: Set<string>, overdueOnly = false): JobRow | null {
   const { db } = ctx;
   const projects = db.prepare('SELECT id FROM projects WHERE machine_id=? ORDER BY key').all(machine.id) as { id: string }[];
   for (const { id } of projects) {
-    const loops = loopsOf(db, id);
-    const own = projectLoop(loops);
-    const build = own?.job === 'build' ? own : null;
-    const checks = loops.filter((l) => l.job === 'check' && l.state === 'running');
-    if (!checks.length && (overdueOnly || !build)) continue;
-    if (openLookJobs(db, id) > 0) continue;
+    const checks = loopsOf(db, id).filter((l) => l.job === 'check' && l.state === 'running');
+    if (!checks.length || openLookJobs(db, id) > 0) continue;
     for (const person of dueLookers(db, id, ctx.now())) {
-      if (overdueOnly && !person.check?.overdue) continue;
-      const { check } = person;
-      const loop = check ? checks.find((l) => l.id === check.loop) : build;
-      if (!loop) continue;
-      const full = check ? busyEngineers(db, id, held, 'look') >= machine.engineer_slots : noEngineer(ctx, loop, machine, held, 'look');
-      if (full) continue;
+      if (overdueOnly && !person.check.overdue) continue;
+      const loop = checks.find((l) => l.id === person.check.loop);
+      if (!loop || busyEngineers(db, id, held, 'look') >= machine.engineer_slots) continue;
       const provider = providerOfWork(db, person.id, person.role.provider_kind);
       if (providerHold(holds, provider) || paceHold(ctx, loop.id, provider)) continue;
       const job = startLookJob(ctx, id, person, machine.id);

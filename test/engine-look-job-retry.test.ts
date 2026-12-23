@@ -7,6 +7,7 @@ import { createJob, leaseJob } from '../server/engine/jobs.ts';
 import { expireLeases } from '../server/engine/leases.ts';
 import { LOOK_JOBS, dueLookers } from '../server/engine/look-job.ts';
 import { finishWork } from '../server/engine/report.ts';
+import { placePerson } from '../server/engine/team.ts';
 import { ENV_FAILED_CAP } from '../shared/flow.ts';
 import { PERSON_TEMPLATES } from '../shared/presets.ts';
 import type { ClaimedJob, FinishRequest, LookPayload } from '../shared/runner-api.ts';
@@ -46,6 +47,7 @@ function world() {
       VALUES (?,?,?,?,?,?,?,?,?,1,'v1',?,?)`)
       .run(id, over.project ?? 'p1', template, t.name, t.job_line, t.instructions, t.may, over.runs ?? t.runs,
         over.runs_arg === undefined ? t.runs_arg ?? null : over.runs_arg, t.model_tier, t.effort);
+    placePerson(s.db, id);
     return id;
   };
   person('engineer');
@@ -119,10 +121,11 @@ test('after some merges: too few since the last answer is not due, however long 
   w.merge(); w.merge(); w.merge();
   w.run('answer');
   w.merge(); w.merge();
-  // A run made while the person still ran more often.
-  w.s.db.prepare('UPDATE people SET runs_arg=2 WHERE id=?').run(id);
+  // A run made while their loop still woke more often.
+  const often = (n: number) => w.s.db.prepare('UPDATE loops SET wakes_arg=? WHERE id=(SELECT loop_id FROM people WHERE id=?)').run(n, id);
+  often(2);
   w.run('env_failed');
-  w.s.db.prepare('UPDATE people SET runs_arg=3 WHERE id=?').run(id);
+  often(3);
   w.c.tick(2 * DAY);
   assert.deepEqual(w.due(), []);
 });

@@ -95,13 +95,12 @@ const SCRIPTS: Record<SetupKind, { run: (m: Screen, step: () => Promise<void>) =
       await type(m, 'Start from', 'security-auditor'); await fill(m, 'What should this person do?', 'Check every change.'); await step();
       await fill(m, 'Name', 'Sec'); await step();
       await radio(m, 'May', 'tasks'); await step();
-      await type(m, 'Runs', 'every_n_merges'); await fill(m, 'How many between runs', '8'); await step();
       await type(m, 'How strong a model', 'strong'); await type(m, 'AI provider', 'p1'); await step();
       await type(m, 'Share of the spend', '10'); await step();
     },
     expected: [
       { template: 'security-auditor' }, { job_line: 'Check every change.' }, { name: 'Sec' }, { may: 'tasks' },
-      { runs: 'every_n_merges', runs_arg: 5 }, { runs_arg: 8 }, { model_tier: 'strong' }, { provider_id: 'p1' }, { spend_share: 10 },
+      { model_tier: 'strong' }, { provider_id: 'p1' }, { spend_share: 10 },
     ],
   },
   preset: {
@@ -202,65 +201,26 @@ test('a field shows only while it applies, and a number in a choice follows its 
   await radio(m, 'What matters most for this loop?', 'fast');
   assert.ok(has(m.box, 'Finish by'));
   assert.equal(has(m.box, 'Share of the week it may use'), false);
-
-  const p = await screen(t, 'page', 'person', { values: { runs: 'every_n_merges' } });
-  assert.match(p.view(), /After every 5 merges/);
-  await fill(p, 'How many between runs', '9');
-  assert.match(p.view(), /After every 9 merges/);
 });
 
 test('a stored null shows the default, which can then be saved', async (t) => {
   for (const view of ['page', 'wizard'] as const) {
-    const m = await screen(t, view, 'person', { values: { job_line: 'Check.', name: 'Sec', runs: 'always', runs_arg: null } });
-    if (view === 'wizard') for (let i = 0; i < 3; i++) await next(m);
-    assert.match(m.view(), /After every 5 merges/, view);
+    const m = await screen(t, view, 'person', { values: { job_line: 'Check.', name: 'Sec', count: null } });
+    if (view === 'wizard') await next(m);
+    assert.equal(props(control(m.box, 'How many of them')).value, '1', view);
     assert.doesNotMatch(m.view(), /null/, view);
-    await type(m, 'Runs', 'every_n_merges');
-    assert.equal(props(control(m.box, 'How many between runs')).value, '5', view);
-    assert.deepEqual(m.sent, [{ runs: 'every_n_merges', runs_arg: 5 }], view);
+    await fill(m, 'How many of them', '1');
+    assert.deepEqual(m.sent, [{ count: 1 }], `${view}: typing the number that is shown saves it`);
   }
-  const chosen = await screen(t, 'page', 'person', { values: { runs: 'every_n_merges', runs_arg: null } });
-  assert.equal(props(control(chosen.box, 'How many between runs')).value, '5');
-  await fill(chosen, 'How many between runs', '5');
-  assert.deepEqual(chosen.sent, [{ runs_arg: 5 }], 'typing the number that is shown saves it');
 });
 
-test('a number of minutes is never read as a number of merges', async (t) => {
-  const values = { runs: 'every_minutes', runs_arg: 30 };
-  const m = await screen(t, 'page', 'person', { values });
-  assert.match(m.view(), /After every 5 merges/);
-  assert.doesNotMatch(m.view(), /After every 30 merges/);
-  await type(m, 'Runs', 'every_n_merges');
-  assert.deepEqual(m.sent, [{ runs: 'every_n_merges', runs_arg: 5 }]);
-  assert.equal(props(control(m.box, 'How many between runs')).value, '5');
-
-  const failed = await screen(t, 'page', 'person', { values, answer: () => Promise.resolve(false) });
-  await type(failed, 'Runs', 'every_n_merges');
-  await failed.settle();
-  assert.equal(props(control(failed.box, 'Runs')).value, 'every_minutes');
-  assert.equal(props(control(failed.box, 'How many between runs')).value, '30', 'both halves come back');
-});
-
-test('a number of merges is never read as a number of minutes, whatever was stored', async (t) => {
+test('the person form asks nothing about when they run, and a stored rule is not shown', async (t) => {
   for (const view of ['page', 'wizard'] as const) {
-    for (const stored of [{ runs: 'every_n_merges', runs_arg: 100 }, { runs: 'every_n_merges', runs_arg: 1 }, { runs: 'every_n_merges', runs_arg: null }, { runs: 'always', runs_arg: 100 }]) {
-      const at = `${view} ${JSON.stringify(stored)}`;
-      const m = await screen(t, view, 'person', { values: { job_line: 'Check.', name: 'Sec', ...stored } });
-      if (view === 'wizard') for (let i = 0; i < 3; i++) await next(m);
-      await type(m, 'Runs', 'every_minutes');
-      assert.deepEqual(m.sent, [{ runs: 'every_minutes', runs_arg: 5 }], at);
-      assert.equal(props(control(m.box, 'How many between runs')).value, '5', at);
-    }
+    const m = await screen(t, view, 'person', { values: { job_line: 'Check.', name: 'Sec', runs: 'every_n_merges', runs_arg: 8 } });
+    if (view === 'wizard') for (let i = 0; i < 2; i++) await next(m);
+    assert.doesNotMatch(m.view(), /Runs|between runs|When they run|every 8/i, view);
+    assert.deepEqual(m.sent, [], view);
   }
-  // Half-typed merges do not turn into minutes either.
-  const typing = await screen(t, 'page', 'person', { values: { runs: 'every_n_merges', runs_arg: 100 } });
-  await type(typing, 'How many between runs', '80');
-  await type(typing, 'Runs', 'every_minutes');
-  assert.equal(props(control(typing.box, 'How many between runs')).value, '5');
-  // A choice without a number sends only itself.
-  const daily = await screen(t, 'page', 'person', { values: { runs: 'every_n_merges', runs_arg: 100 } });
-  await type(daily, 'Runs', 'daily');
-  assert.deepEqual(daily.sent, [{ runs: 'daily' }]);
 });
 
 test('changing the goal and back keeps the day and the share that were set', async (t) => {
@@ -350,13 +310,7 @@ test('schema: every field is placed, every step asks something without "More set
       assert.ok(sections.some((s) => s.id === f.section), `${kind}.${f.key}: section`);
       assert.ok(f.label && f.help, `${kind}.${f.key}: words`);
       if (f.showIf) assert.ok(fields.some((x) => x.key === f.showIf!.key), `${kind}.${f.key}: showIf`);
-      if (f.perChoice) assert.ok(f.showIf, `${kind}.${f.key}: perChoice needs the choice in showIf`);
-      for (const o of f.options ?? []) {
-        for (const [, named] of o.label.matchAll(/\{(\w+)\}/g)) {
-          const number = fields.find((x) => x.key === named);
-          assert.ok(number?.perChoice && number.showIf?.key === f.key && number.showIf.in.includes(o.value), `${kind}.${f.key}: {${named}} is a number of that choice`);
-        }
-      }
+      for (const o of f.options ?? []) assert.doesNotMatch(o.label, /\{\w+\}/, `${kind}.${f.key}: no words wait for a number`);
       const words = [f.label, f.help, f.empty, ...(f.options ?? []).flatMap((o) => [o.label, o.help])].join(' ');
       assert.doesNotMatch(words, /\b(oracle|gate|lane|runner)\b/i, `${kind}.${f.key}`);
       // A default nobody has to type over is one the check accepts.
@@ -369,8 +323,7 @@ test('schema: every field is placed, every step asks something without "More set
   const finish = SETUP.loop.fields.find((f) => f.key === 'finish_by')!;
   assert.equal(isShown('loop', finish, {}), false);
   assert.equal(isShown('loop', finish, { goal: 'fast' }), true);
-  const arg = SETUP.person.fields.find((f) => f.key === 'runs_arg')!;
-  assert.equal(valueOf(arg, { runs_arg: null }), 5);
+  assert.equal(SETUP.person.fields.some((f) => f.key === 'runs' || f.key === 'runs_arg'), false);
   const release = SETUP.project.fields.find((f) => f.key === 'release_branch')!;
   assert.equal(valueOf(release, { release_branch: null }), null);
 });

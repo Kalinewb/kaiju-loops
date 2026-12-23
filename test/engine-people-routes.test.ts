@@ -48,7 +48,7 @@ test('add with only a name, job and template fills the schema defaults and appen
   assert.ok(first.headers.get('x-change-id'));
   const d = defaultsOf('person');
   assert.deepEqual(first.json, {
-    id: first.json.id, template: 'engineer', name: 'Ada', jobLine: 'Builds things', instructions: d.instructions, may: d.may, runs: d.runs, runsArg: d.runs_arg,
+    id: first.json.id, template: 'engineer', name: 'Ada', jobLine: 'Builds things', instructions: d.instructions, may: d.may, runs: 'always', runsArg: null,
     providerId: null, modelTier: d.model_tier, modelId: null, effort: d.effort, spendShare: d.spend_share, count: d.count, working: true, sort: 1,
   });
   const second = await s.add({ name: 'Bo', spend_share: 10, working: false, provider_id: 'v1' });

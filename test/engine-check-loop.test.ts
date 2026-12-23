@@ -6,6 +6,7 @@ import { claimWork } from '../server/engine/claim.ts';
 import { createJob } from '../server/engine/jobs.ts';
 import { LOOK_JOBS, LOOK_OVERDUE_MS, dueLookers } from '../server/engine/look-job.ts';
 import { finishWork } from '../server/engine/report.ts';
+import { placePerson } from '../server/engine/team.ts';
 import { PERSON_TEMPLATES } from '../shared/presets.ts';
 import type { ClaimedJob, FinishRequest, JobPayload } from '../shared/runner-api.ts';
 import { addTask, all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
@@ -218,19 +219,18 @@ test('a usage limit and a failed run are asked again as for anyone who looks on 
   assert.deepEqual(daily.due(), [id]);
 });
 
-test('a scheduled person of the Build loop is due as before, beside a checking loop', (t) => {
+test("the team's own checking loop looks as the Build loop's people did, and goes on when it is paused", (t) => {
   const w = world({ wakes: 'on_ask' }); t.after(w.s.close);
-  const id = w.person('security-auditor', { loop: null });
-  w.c.tick(DAY);
-  assert.deepEqual(w.due(), [], 'nothing merged');
+  const id = w.person('security-auditor', { loop: null, runs: 'daily' });
+  assert.equal(placePerson(w.s.db, id), true);
+  w.look(id);
+  w.c.tick(2 * DAY);
+  assert.deepEqual(w.due(), [], 'nothing merged since the last look');
   w.merge();
   w.look(id);
   w.c.tick(2 * DAY);
-  assert.deepEqual(w.due(), [], 'nothing since');
-  w.merge();
-  assert.deepEqual(w.due(), [id]);
   w.setLoop('p1', 'stopped');
-  assert.equal(w.claim(), null, 'their schedule still waits for the Build loop');
+  w.look(id);
 });
 
 test('a person who may change code gets no look job', (t) => {

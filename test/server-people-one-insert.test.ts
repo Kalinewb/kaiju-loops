@@ -54,7 +54,7 @@ test('insertPerson called twice appends: the second sort is the first plus one, 
 
 test('a person added by the route and one made from the same template store the same values where both fill them alike', async (t) => {
   const { s, a, b } = await twoProjects(t);
-  const posted = await s.call('POST', `/api/projects/${a}/people`, { template: 'engineer', name: 'Ada', job_line: 'Build.', instructions: 'Do it.', may: 'code', runs: 'always' });
+  const posted = await s.call('POST', `/api/projects/${a}/people`, { template: 'engineer', name: 'Ada', job_line: 'Build.', instructions: 'Do it.', may: 'code' });
   assert.equal(posted.status, 201);
   const viaRoute = rowOf(s.db, posted.json.id);
   const viaTemplate = rowOf(s.db, addPersonFromTemplate(s.db, b, 'engineer')!);

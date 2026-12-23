@@ -280,7 +280,7 @@ export interface PlainPayload {
   max_usd: number | null;
 }
 /**
- * A look-around: a person with a schedule reads the main line and answers with a list. It has no task of its own. An AI that
+ * A look-around: a person of a checking loop reads the main line and answers with a list. It has no task of its own. An AI that
  * cannot open files is given file text in the prompt by the runner.
  */
 export interface LookPayload {
