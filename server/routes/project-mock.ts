@@ -11,6 +11,7 @@ import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { currentMockJob, makeMockJob, projectMock, readPartChoice, writePartChoice } from '../engine/mock-job.ts';
 import type { MockJobMade } from '../engine/mock-job.ts';
+import { refuseUndoAfterSetup } from '../engine/setup-undo.ts';
 import { hasExactly } from '../engine/roles/start.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
@@ -46,7 +47,10 @@ const rowParts = (rowId: string) => rowId.split(':') as [string, string];
 registerUndoable('start_mock', {
   topic: 'loops',
   read: (db, rowId) => readPartChoice(db, ...rowParts(rowId)),
-  write: (db, rowId, row) => writePartChoice(db, ...rowParts(rowId), row!.kept as boolean | null),
+  write(db, rowId, row) {
+    refuseUndoAfterSetup(db, rowParts(rowId)[0], 'mock_project_ready');
+    writePartChoice(db, ...rowParts(rowId), row!.kept as boolean | null);
+  },
 });
 
 /** Keeps the owner's choice on one part, with one undo line. The same choice again writes none. Call in a transaction. */

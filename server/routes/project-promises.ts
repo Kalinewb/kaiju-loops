@@ -14,6 +14,7 @@ import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext, Outbox } from '../engine/context.ts';
 import { MAX_LINES, MAX_LINE_TEXT, finishedList, linesOf, makePromisesJob, nextPlace, projectPromises, sameText, writeLine } from '../engine/promises-job.ts';
 import type { PromisesJobMade, StoredLine } from '../engine/promises-job.ts';
+import { refuseUndoAfterSetup } from '../engine/setup-undo.ts';
 import { hasExactly } from '../engine/roles/start.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
@@ -79,6 +80,7 @@ registerUndoable('start_promise', {
   },
   write(db, rowId, row) {
     const [jobId, lineId] = rowParts(rowId);
+    refuseUndoAfterSetup(db, jobId, 'promises_project_ready');
     const line = row!.line as Omit<StoredLine, 'id'> | null;
     if (line) {
       const lines = linesOf(db, jobId)!;

@@ -19,6 +19,7 @@ import { hasExactly, isObj } from '../engine/roles/start.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
+import { refuseUndoAfterSetup } from '../engine/setup-undo.ts';
 
 /** The reasons asking for screens, or choosing one, is refused. A project that is not there is `refusal_project_gone`. */
 export const PROJECT_LOOKS_REFUSAL_CODES = [
@@ -68,7 +69,14 @@ function stillSettingUp(db: DatabaseSync, id: string): void {
 }
 
 // The row is a looks job; its Undo puts back the choice kept in it, and is refused when the job is gone.
-registerUndoable('start_look', { topic: 'loops', read: readChoice, write: (db, jobId, row) => writeChoice(db, jobId, row!.chosen as number | null) });
+registerUndoable('start_look', {
+  topic: 'loops',
+  read: readChoice,
+  write(db, jobId, row) {
+    refuseUndoAfterSetup(db, jobId, 'looks_project_ready');
+    writeChoice(db, jobId, row!.chosen as number | null);
+  },
+});
 
 /** Keeps the owner's choice, with one undo line. Choosing what is chosen already writes none. Call in a transaction. */
 function choose(db: DatabaseSync, projectId: string, look: number | null, by: { actor: string; via: string }) {
