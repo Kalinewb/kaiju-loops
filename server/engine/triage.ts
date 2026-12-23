@@ -6,8 +6,9 @@
 //  - a refused or unusable answer writes only an open waiting phase with its cause, and after TRIAGE_MAX_REFUSED of them in
 //    a row no job is made for the task until the task is changed (its `updated_at` moves);
 //  - a usage limit or a failure of the machine is not refused, and the next try waits (a limit: the reset time, or the
-//    provider's 15 minutes of hold.ts when none was given; a failure of the machine: 5 minutes); but after
-//    ENV_FAILED_CAP failures of the machine in a row no job is made for the task until it is changed either.
+//    provider's 15 minutes of hold.ts when none was given, and only while the product manager works with the provider it
+//    was hit on; a failure of the machine: 5 minutes); but after ENV_FAILED_CAP failures of the machine in a row no job is
+//    made for the task until it is changed either.
 // A paused project's ideas are still shaped (shapesWhilePaused), at most PAUSED_SHAPINGS_MAX runs in PAUSED_WINDOW_MS:
 // such a job says `while_paused` in its stored payload, so that they can be counted.
 import type { DatabaseSync } from 'node:sqlite';
@@ -18,8 +19,8 @@ import { record } from '../changes.ts';
 import { getTask, setPhase } from './apply.ts';
 import type { TaskRow } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { limitHold, retryHold } from './hold.ts';
-import type { Hold } from './hold.ts';
+import { limitHold, limitedJobHold, providerHold, providerOfWork, retryHold } from './hold.ts';
+import type { EndedLimitedJob, Hold } from './hold.ts';
 import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import { latestEndedJob, machineFailedInRow as sharedMachineFailedInRow, openJobs } from './machine-failed.ts';
@@ -30,6 +31,7 @@ import { PM_KIND_SCHEMA, PM_SCHEMA, asksKind, buildTriagePrompt, applyTriage, tr
 import type { TriageText } from './roles/pm.ts';
 import { PM_TEMPLATES } from './roles/split.ts';
 import { readSampleMarker } from './sample-projects.ts';
+import { WAITING_PM } from './waiting.ts';
 
 /** After this many refused or unusable answers in a row a task gets no more triage jobs until it is changed. */
 export const TRIAGE_MAX_REFUSED = 3;
@@ -98,22 +100,28 @@ export function machineFailedInRow(db: DatabaseSync, taskId: string): number {
 
 
 /**
- * Until when new triage work waits, and what to show meanwhile. A usage limit holds the whole project (its product manager
- * has one provider) until the reset time, or for the provider's 15 minutes (LIMIT_FALLBACK_MS) when none was given. A
- * failure of the machine holds the task that was running for 5 minutes (RETRY_AFTER_MS). A lost lease holds nothing.
+ * Until when new triage work waits, and what to show meanwhile. A usage limit holds the whole project until the reset time,
+ * or for the provider's 15 minutes (LIMIT_FALLBACK_MS) when none was given, but only while its product manager works with
+ * the provider the limit was hit on (providerHold of hold.ts): moved to another, triage goes on at once, and moved back,
+ * the limit holds again. A failure of the machine holds the task that was running for 5 minutes (RETRY_AFTER_MS), whoever
+ * the product manager works with. A lost lease holds nothing.
  */
 export function triageHold(db: DatabaseSync, task: { id: string; project_id: string }, now: number): Hold | undefined {
+  // Every limit of the project is read: the newest ones may be of a provider the product manager has since left.
+  const limited = (db.prepare(`SELECT id AS job_id, json_extract(payload,'$.role.provider_kind') AS kind, json_extract(payload,'$.person_id') AS person_id,
+      json_extract(payload,'$.provider_id') AS provider_id, ended_at, json_extract(result,'$.limit.resets_at') AS resets_at, json_extract(result,'$.limit.window') AS window
+    FROM jobs WHERE project_id=? AND ${TRIAGE_JOBS} AND state='done' AND json_extract(result,'$.outcome')='limit' ORDER BY ended_at DESC, rowid DESC`)
+    .all(task.project_id) as unknown as EndedLimitedJob[])
+    .filter((l) => limitHold(l.ended_at, l.resets_at, l.window).until > now);
   let hold: Hold | undefined;
-  const later = (h: Hold) => { if (h.until > now && (!hold || h.until > hold.until)) hold = h; };
-  const limits = db.prepare(`SELECT ended_at, json_extract(result,'$.limit.resets_at') AS resets_at, json_extract(result,'$.limit.window') AS window FROM jobs
-    WHERE project_id=? AND ${TRIAGE_JOBS} AND state='done' AND json_extract(result,'$.outcome')='limit' ORDER BY ended_at DESC, rowid DESC LIMIT 5`)
-    .all(task.project_id) as { ended_at: number; resets_at: number | null; window: string | null }[];
-  for (const l of limits) {
-    later(limitHold(l.ended_at, l.resets_at, l.window));
+  if (limited.length) {
+    const pm = pmPerson(db, task.project_id);
+    hold = providerHold(limited.map((l) => limitedJobHold(db, l)), providerOfWork(db, pm.id, pm.role.provider_kind));
   }
   const last = latestEndedJob(db, task.id, TRIAGE_JOBS);
   if (last && last.ended_at !== null && (last.state === 'failed' || (last.state === 'done' && last.outcome === 'env_failed'))) {
-    later(retryHold(last.ended_at));
+    const rest = retryHold(last.ended_at);
+    if (rest.until > now && (!hold || rest.until > hold.until)) hold = rest;
   }
   return hold;
 }
@@ -212,8 +220,9 @@ export function finishTriage(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
       if (setPhase(db, task, stopped, now)) ob.add('tasks', key);
       return;
     }
-    const hold = triageHold(db, task, now);
-    if (hold && setPhase(db, task, hold.phase, now)) ob.add('tasks', key);
+    // No hold after a limit: the product manager was moved off that provider while the run was under way.
+    const wait = triageHold(db, task, now)?.phase ?? (result?.outcome === 'limit' ? WAITING_PM : undefined);
+    if (wait && setPhase(db, task, wait, now)) ob.add('tasks', key);
     return;
   }
 

@@ -75,6 +75,15 @@ function limitedHold(db: DatabaseSync, kind: string | null, providerId: string |
   return limitHold(job.ended_at, job.resets_at, job.window, named?.name);
 }
 
+/** An ended job that hit a limit, with what its result says about it. */
+export interface EndedLimitedJob extends LimitedJob { ended_at: number; resets_at: number | null; window: string | null }
+
+/** The hold a limited job leaves, and the provider it is on (limitedProvider). It may be over already. */
+export function limitedJobHold(db: DatabaseSync, job: EndedLimitedJob): ProviderHold {
+  const providerId = limitedProvider(db, job);
+  return { provider: job.kind, providerId, ...limitedHold(db, job.kind, providerId, job) };
+}
+
 /**
  * The providers this machine may not use at `now`: for each, the limit that lifts last. A command-line provider is signed
  * in on each machine, so only this machine's limits count. An OpenAI-compatible provider has one address and key for the
@@ -87,16 +96,15 @@ export function providerHolds(db: DatabaseSync, machineId: string, now: number):
     FROM jobs j LEFT JOIN attempts a ON a.id = j.attempt_id
     WHERE j.state='done' AND (j.machine_id=? OR json_extract(j.payload,'$.role.provider_kind')='openai-compat') AND j.kind IN ('build','review','role')
       AND json_extract(j.result,'$.outcome')='limit' ORDER BY j.ended_at, j.id`)
-    .all(machineId) as unknown as (LimitedJob & { machine_id: string | null; ended_at: number; resets_at: number | null; window: string | null })[];
+    .all(machineId) as unknown as (EndedLimitedJob & { machine_id: string | null })[];
   const holds = new Map<string, ProviderHold>();
   for (const r of rows) {
     if (limitHold(r.ended_at, r.resets_at, r.window).until <= now) continue;
-    const providerId = limitedProvider(db, r);
+    const limit = limitedJobHold(db, r);
     // With no known provider there is nothing to say the limit reaches past the machine that hit it.
-    if (providerId === null && r.machine_id !== machineId) continue;
-    const limit = limitedHold(db, r.kind, providerId, r);
-    const key = JSON.stringify([r.kind, providerId]);
-    holds.set(key, later(holds.get(key), { provider: r.kind, providerId, ...limit })!);
+    if (limit.providerId === null && r.machine_id !== machineId) continue;
+    const key = JSON.stringify([limit.provider, limit.providerId]);
+    holds.set(key, later(holds.get(key), limit)!);
   }
   return [...holds.values()];
 }

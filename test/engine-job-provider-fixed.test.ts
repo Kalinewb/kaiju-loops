@@ -131,6 +131,7 @@ test('a triage job that runs while the product manager is moved keeps its run, f
   assert.deepEqual(w.samples(), [{ used_pct: 100, provider_id: 'pv-a' }]);
   assert.deepEqual(w.holds(), [['openai-compat', 'pv-a', RESET]]);
   w.task(2, 'eng');
+  assert.equal(taskOf(w.claim()), 'N-1');
   assert.equal(taskOf(w.claim()), 'N-2');
 });
 
