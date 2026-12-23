@@ -3,19 +3,21 @@
 // is built (UX: Peak-End Rule), and what is left to decide stays marked until they do (Zeigarnik Effect). A wait says what it
 // is (Doherty), and a choice is saved at once with Undo (Flow). After a choice on a part the frame opens on its screen, so
 // the change is seen where the owner was looking.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { openedAt } from '../../../../shared/locked-mock.ts';
 import { MOCK_MAX_SECONDS } from '../../../../shared/mock.ts';
 import type { MockState } from '../../../../shared/mock.ts';
 import { Button } from '../../components/Button.tsx';
 import { LockedFrame } from '../../components/LockedFrame.tsx';
+import { offWhile, Saving } from '../../components/Saving.tsx';
 import { Said, Words } from '../../components/Words.tsx';
 import { bothWords, req } from '../../lib/api.ts';
+import { useHandOver } from '../../lib/hand-over.ts';
 import { useMode } from '../../lib/mode.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
-import { useOnce } from '../../lib/ui.ts';
+import { cx, useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { costLine } from './ChooseLook.tsx';
 
@@ -40,8 +42,9 @@ function partOf(page: string): { html: string; css: string } {
 }
 
 /** One thing the owner keeps or removes, in either list. `choose` gets null when the pressed button is pressed again. */
-function ChoiceRow({ text, screen, kept, choose, refusal }: {
+function ChoiceRow({ text, screen, kept, choose, refusal, sends }: {
   text: string; screen?: ReactNode; kept: boolean | null; choose: (kept: boolean | null) => void; refusal: ReactNode;
+  sends: ReturnType<typeof offWhile>;
 }) {
   return (
     <li className="box space-y-2 p-3">
@@ -49,7 +52,7 @@ function ChoiceRow({ text, screen, kept, choose, refusal }: {
       {screen}
       <div className="flex flex-wrap items-center gap-2">
         {CHOICES.map(([value, label]) => (
-          <Button key={label} aria-label={`${label}: ${text}`} aria-pressed={kept === value} className={kept === value ? PRESSED : undefined}
+          <Button key={label} {...sends} aria-label={`${label}: ${text}`} aria-pressed={kept === value} className={cx(sends.className, kept === value && PRESSED)}
             onClick={() => choose(kept === value ? null : value)}>{label}</Button>
         ))}
       </div>
@@ -62,7 +65,9 @@ export function TryMock({ draftId }: { draftId: string }) {
   const path = `/projects/${encodeURIComponent(draftId)}/mock`;
   const read = useResource<MockState>(`/api${path}`, ['loops', 'machines']);
   const advanced = useMode() === 'advanced';
-  const [, once] = useOnce();
+  const [busy, once] = useOnce(); // one request at a time: the buttons that send one are off while it is on its way
+  const savingId = useId();
+  const sends = offWhile(busy, savingId);
   const [refused, setRefused] = useState<Refused | null>(null);
   // What the last request for a mock was answered with, shown until it has been read again.
   const [sent, setSent] = useState<{ mock: MockState; over: MockState | undefined } | null>(null);
@@ -86,16 +91,7 @@ export function TryMock({ draftId }: { draftId: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const alertLine = useRef<HTMLParagraphElement>(null);
 
-  // What has the keyboard may be taken off the page by an answer, so the keyboard is then handed on.
-  const held = useRef<{ node: Element; to: () => HTMLElement | null } | null>(null);
-  const keep = (to: () => HTMLElement | null) => { held.current = document.activeElement ? { node: document.activeElement, to } : null; };
-  useEffect(() => {
-    const h = held.current;
-    if (!h || h.node.isConnected) return;
-    held.current = null;
-    const at = document.activeElement;
-    if (!at || at === document.body || at === h.node) h.to()?.focus();
-  });
+  const keep = useHandOver();
   // A refusal takes the keyboard. It keeps it if the line moves because what was refused is no longer there.
   useEffect(() => {
     if (!refused) return;
@@ -165,7 +161,7 @@ export function TryMock({ draftId }: { draftId: string }) {
   const added = offered === 'done' ? mock!.added : [];
   const earlier = offered === 'done' ? mock!.earlier ?? [] : [];
   const inRow = added.some((a) => a.part === refused?.at) || earlier.some((e) => earlierKey(e.n) === refused?.at);
-  const backButton = mock?.back && <Button onClick={goBack}>Go back to the last mock</Button>;
+  const backButton = mock?.back && <Button {...sends} onClick={goBack}>Go back to the last mock</Button>;
   const refusal = refused && <p ref={alertLine} role="alert" tabIndex={-1} className="text-bad"><Said {...refused.why} /></p>;
 
   return (
@@ -180,13 +176,13 @@ export function TryMock({ draftId }: { draftId: string }) {
       {offered === 'none' && (
         <div className="space-y-2">
           <p>See your idea as screens you can click. Nothing is built or started.</p>
-          <Button onClick={make}>Make the mock</Button>
+          <Button {...sends} onClick={make}>Make the mock</Button>
         </div>
       )}
       {offered === 'waiting' && (
         <div className="flex flex-wrap items-center gap-3">
           <div role="status">{mock!.wait && <Words t={mock!.wait} />}</div>
-          <Button onClick={make}>Ask again</Button>
+          <Button {...sends} onClick={make}>Ask again</Button>
           {backButton}
         </div>
       )}
@@ -200,7 +196,7 @@ export function TryMock({ draftId }: { draftId: string }) {
         <div className="space-y-2">
           <div role="status">{mock!.failure && <Words t={mock!.failure} />}</div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={make}>Try again</Button>
+            <Button {...sends} onClick={make}>Try again</Button>
             {backButton}
           </div>
         </div>
@@ -211,7 +207,7 @@ export function TryMock({ draftId }: { draftId: string }) {
           <LockedFrame title="Mock of your idea" css={shown.css} html={opened?.of === shown.html ? openedAt(shown.html, opened.screen) : shown.html}
             className="h-[640px] w-full" />
           <p className="text-sm text-mut">Click through it. Nothing here is real yet.</p>
-          <Button onClick={make}>Make it again</Button>
+          <Button {...sends} onClick={make}>Make it again</Button>
           <p>{costLine(mock!.cost_usd, mock!.cost_partial)}</p>
         </div>
       )}
@@ -221,7 +217,7 @@ export function TryMock({ draftId }: { draftId: string }) {
           <h3 className="font-medium">You didn't ask for this</h3>
           <ul className="space-y-2">
             {added.map(({ screen, part, text, kept }) => (
-              <ChoiceRow key={part} text={text} kept={kept} refusal={refused?.at === part && refusal}
+              <ChoiceRow key={part} sends={sends} text={text} kept={kept} refusal={refused?.at === part && refusal}
                 screen={<p className="text-sm text-mut [overflow-wrap:anywhere]">Screen: {mock!.screens.find((s) => s.id === screen)?.title}</p>}
                 choose={(next) => save(part, { part }, next, () => openOn(screen))} />
             ))}
@@ -234,12 +230,13 @@ export function TryMock({ draftId }: { draftId: string }) {
           <p className="text-sm text-mut">A change here shows after you press "Make it again".</p>
           <ul className="space-y-2">
             {earlier.map(({ n, text, kept }) => (
-              <ChoiceRow key={earlierKey(n)} text={text} kept={kept} refusal={refused?.at === earlierKey(n) && refusal}
+              <ChoiceRow key={earlierKey(n)} sends={sends} text={text} kept={kept} refusal={refused?.at === earlierKey(n) && refusal}
                 choose={(next) => save(earlierKey(n), { earlier: n }, next)} />
             ))}
           </ul>
         </div>
       )}
+      {busy && <Saving id={savingId} />}
     </section>
   );
 }

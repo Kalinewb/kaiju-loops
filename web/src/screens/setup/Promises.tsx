@@ -8,8 +8,10 @@ import type { Looks } from '../../../../shared/looks.ts';
 import type { PromiseLine, PromiseState } from '../../../../shared/promise-list.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
+import { offWhile, Saving } from '../../components/Saving.tsx';
 import { Said, Words } from '../../components/Words.tsx';
 import { bothWords, req } from '../../lib/api.ts';
+import { useHandOver } from '../../lib/hand-over.ts';
 import { useMode } from '../../lib/mode.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
@@ -29,9 +31,6 @@ const LISTS = [
 ] as const;
 
 const INPUT = 'w-full min-h-target rounded-ui border border-field bg-panel px-3 py-2';
-
-/** The look of a button that is off. It is not `disabled`, which would drop the keyboard. */
-const OFF = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50';
 
 const onKeys = (enter: () => void, escape?: () => void) => (e: KeyboardEvent) => {
   if (e.key === 'Enter' && !e.nativeEvent?.isComposing) { e.preventDefault(); enter(); }
@@ -63,23 +62,14 @@ export function Promises({ draftId }: { draftId: string }) {
   const state = list?.state;
   const reasonId = useId();
   const savingId = useId();
-  const sends = { 'aria-disabled': busy || undefined, 'aria-describedby': busy ? savingId : undefined, className: OFF };
+  const sends = offWhile(busy, savingId);
 
   const heading = useRef<HTMLHeadingElement>(null);
   const alertLine = useRef<HTMLParagraphElement>(null);
   const places = useRef(new Map<string, HTMLElement>());
   const place = (key: string) => (node: HTMLElement | null) => { if (node) places.current.set(key, node); else places.current.delete(key); };
 
-  // What has the keyboard may be taken off the page by an answer, so the keyboard is then handed on.
-  const held = useRef<{ node: Element; to: () => HTMLElement | null } | null>(null);
-  const keep = (to: () => HTMLElement | null) => { held.current = document.activeElement ? { node: document.activeElement, to } : null; };
-  useEffect(() => {
-    const h = held.current;
-    if (!h || h.node.isConnected) return;
-    held.current = null;
-    const at = document.activeElement;
-    if (!at || at === document.body || at === h.node) h.to()?.focus();
-  });
+  const keep = useHandOver();
   useEffect(() => { goTo?.to.map((key) => places.current.get(key)).find(Boolean)?.focus(); }, [goTo]);
   // A refusal takes the keyboard. It keeps it if the line moves because what was refused is no longer there.
   useEffect(() => {
@@ -286,8 +276,7 @@ export function Promises({ draftId }: { draftId: string }) {
         </div>
       )}
       {!placed && refusal}
-      {/* Held in view (above the phone's bar), so it is seen beside whichever button was pressed. */}
-      {busy && <p id={savingId} role="status" className="sticky bottom-[calc(var(--spacing-bar)+0.5rem)] w-fit rounded-ui border border-line bg-panel px-3 py-1 text-sm text-mut wide:bottom-2">Saving…</p>}
+      {busy && <Saving id={savingId} />}
     </section>
   );
 }

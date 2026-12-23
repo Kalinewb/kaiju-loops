@@ -2,7 +2,7 @@
 // summary, to like, dislike, draw again or choose. Nothing is drawn until the owner asks, and nothing is built. Three, not
 // ten (UX: Hick's Law), each with its picture first and the same two marks people know (Jakob's Law). A wait says what it
 // is (Doherty), and choosing, or taking the choice back, is saved at once with Undo (Flow).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import { usd } from '../../../../shared/insights.ts';
 import { LOOKS_MAX_SECONDS, MAX_LOOK_NOTE } from '../../../../shared/looks.ts';
@@ -10,8 +10,10 @@ import type { Looks } from '../../../../shared/looks.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { LockedFrame } from '../../components/LockedFrame.tsx';
+import { offWhile, Saving } from '../../components/Saving.tsx';
 import { Said, Words } from '../../components/Words.tsx';
 import { bothWords, req } from '../../lib/api.ts';
+import { useHandOver } from '../../lib/hand-over.ts';
 import { useMode } from '../../lib/mode.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
@@ -50,7 +52,9 @@ export function ChooseLook({ draftId }: { draftId: string }) {
   const path = `/projects/${encodeURIComponent(draftId)}/looks`;
   const read = useResource<Looks>(`/api${path}`, ['loops', 'machines']);
   const advanced = useMode() === 'advanced';
-  const [, once] = useOnce();
+  const [busy, once] = useOnce(); // one request at a time: the buttons that send one are off while it is on its way
+  const savingId = useId();
+  const sends = offWhile(busy, savingId);
   const [refused, setRefused] = useState<Refused | null>(null);
   // What the last request for screens was answered with, shown until they have been read again.
   const [sent, setSent] = useState<{ looks: Looks; over: Looks | undefined } | null>(null);
@@ -71,16 +75,7 @@ export function ChooseLook({ draftId }: { draftId: string }) {
   const alertLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (refused?.at === 'back') alertLine.current?.focus(); }, [refused]);
 
-  // A pressed button that the answer takes off the page would take the keyboard with it, so it is handed on.
-  const pressed = useRef<{ button: Element; to: () => HTMLElement | null } | null>(null);
-  const keep = (to: () => HTMLElement | null) => { pressed.current = document.activeElement ? { button: document.activeElement, to } : null; };
-  useEffect(() => {
-    const p = pressed.current;
-    if (!p || p.button.isConnected) return;
-    pressed.current = null;
-    const at = document.activeElement;
-    if (!at || at === document.body || at === p.button) p.to()?.focus();
-  });
+  const keep = useHandOver();
 
   // When a drawing that was waited for has ended, what was refused during the wait is no longer true. Screens that arrived
   // get the keyboard, but not out of a field. Screens that were already there when the page opened move nothing.
@@ -92,15 +87,19 @@ export function ChooseLook({ draftId }: { draftId: string }) {
     setRefused(null);
     if (state === 'done' && !typing()) heading.current?.focus();
   }, [state]);
+  // Why nothing could be drawn is old news once it can be again.
+  const canDraw = looks?.can_draw;
+  useEffect(() => { if (canDraw) setRefused(null); }, [canDraw]);
 
   const draw = (body: Partial<Opinion>) => once(async () => {
     setRefused(null);
     keep(() => heading.current);
+    const typed = note;
     try {
       const reply = await req<Looks>('POST', path, body);
       waited.current = true;
       setSent({ looks: reply, over: latest.current });
-      setNote('');
+      setNote((now) => (now === typed ? '' : now)); // what was typed during the wait stays
       setMarked({ of: '', marks: [] });
     } catch (x) {
       setRefused({ at: 'draw', why: bothWords(x) });
@@ -122,7 +121,7 @@ export function ChooseLook({ draftId }: { draftId: string }) {
       read.reload();
     }
   });
-  const backButton = looks?.back && <Button onClick={goBack}>Go back to the last examples</Button>;
+  const backButton = looks?.back && <Button {...sends} onClick={goBack}>Go back to the last examples</Button>;
 
   // `look` is the card's place to choose it, or null to take the choice back; `to` gets the keyboard from the button.
   const choose = (place: number, look: number | null, to: () => HTMLElement | null) => once(async () => {
@@ -148,8 +147,8 @@ export function ChooseLook({ draftId }: { draftId: string }) {
   };
   const places = (as: Mark) => looks!.looks.flatMap((_, i) => (marks[i] === as ? [i] : []));
 
-  // The server takes no request here, so nothing is offered.
-  if (looks && !looks.can_draw && looks.state === 'none') return null;
+  // The server takes no request here, so nothing is offered. A refused press is still said.
+  if (looks && !looks.can_draw && looks.state === 'none' && !refused) return null;
 
   // A card's refusal is shown in the card; when the cards are gone it is still said.
   const inCard = state === 'done' && typeof refused?.at === 'number';
@@ -163,16 +162,16 @@ export function ChooseLook({ draftId }: { draftId: string }) {
           <Button onClick={read.reload}>Load again</Button>
         </div>
       )}
-      {state === 'none' && (
+      {state === 'none' && looks!.can_draw && (
         <div className="space-y-2">
           <p>See three example screens for your idea. Nothing is built or started.</p>
-          <Button onClick={() => draw({})}>Draw three examples</Button>
+          <Button {...sends} onClick={() => draw({})}>Draw three examples</Button>
         </div>
       )}
       {state === 'waiting' && (
         <div className="flex flex-wrap items-center gap-3">
           <div role="status">{looks!.wait && <Words t={looks!.wait} />}</div>
-          <Button onClick={() => draw({})}>Ask again</Button>
+          <Button {...sends} onClick={() => draw({})}>Ask again</Button>
           {backButton}
         </div>
       )}
@@ -186,7 +185,7 @@ export function ChooseLook({ draftId }: { draftId: string }) {
         <div className="space-y-2">
           <div role="status">{looks!.failure && <Words t={looks!.failure} />}</div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={() => draw({})}>Try again</Button>
+            <Button {...sends} onClick={() => draw({})}>Try again</Button>
             {backButton}
           </div>
         </div>
@@ -206,8 +205,8 @@ export function ChooseLook({ draftId }: { draftId: string }) {
                   ))}
                   {looks!.chosen === i
                     ? <p ref={chosenMark} tabIndex={-1} className="flex min-h-target items-center px-4 font-semibold">Chosen</p>
-                    : <Button ref={(el) => { chooseButtons.current[i] = el; }} aria-label={`Choose this look: ${name}`} onClick={() => choose(i, i, () => chosenMark.current)}>Choose this look</Button>}
-                  {looks!.chosen === i && <Button aria-label={`Take back: ${name}`} onClick={() => choose(i, null, () => chooseButtons.current[i] ?? null)}>Take back</Button>}
+                    : <Button {...sends} ref={(el) => { chooseButtons.current[i] = el; }} aria-label={`Choose this look: ${name}`} onClick={() => choose(i, i, () => chosenMark.current)}>Choose this look</Button>}
+                  {looks!.chosen === i && <Button {...sends} aria-label={`Take back: ${name}`} onClick={() => choose(i, null, () => chooseButtons.current[i] ?? null)}>Take back</Button>}
                 </div>
                 {inCard && refused!.at === i && <Refusal why={refused!.why} />}
               </li>
@@ -217,13 +216,14 @@ export function ChooseLook({ draftId }: { draftId: string }) {
           <Field label="What should be different?" hint={`Optional, at most ${MAX_LOOK_NOTE} characters.`}>
             {(c) => <textarea {...c} rows={2} maxLength={MAX_LOOK_NOTE} className="min-h-target w-full rounded-ui border border-field bg-panel px-3 py-2" value={note} onChange={(e) => setNote(e.target.value)} />}
           </Field>
-          <Button onClick={() => draw({ opinion: { liked: places('liked'), disliked: places('disliked'), note } })}>Draw three others</Button>
+          <Button {...sends} onClick={() => draw({ opinion: { liked: places('liked'), disliked: places('disliked'), note } })}>Draw three others</Button>
         </>
       )}
       {refused && !inCard && <Refusal why={refused.why} line={refused.at === 'back' ? alertLine : undefined} />}
       {/* A drawing that failed may have been paid for, and Try again pays again. */}
       {(state === 'done' || (state === 'failed' && looks!.cost_usd > 0)) && <p>{costLine(looks!.cost_usd, looks!.cost_partial)}</p>}
       {(state === 'done' || state === 'failed') && looks!.cost_usd > 0 && !looks!.cost_partial && <p>This covers every drawing so far.</p>}
+      {busy && <Saving id={savingId} />}
     </section>
   );
 }
