@@ -54,10 +54,10 @@ test('at 100% without a reset time the sentence is short', async (t) => {
   assert.equal(region(m)!.textContent, 'The week is used up.');
 });
 
-test('at 100% with a reset time in the past the sentence is short', async (t) => {
+test('at 100% with a reset time in the past there is no sentence', async (t) => {
   const m = await open(t);
   await answer(m, week(100, Date.now() - 60_000));
-  assert.equal(region(m)!.textContent, 'The week is used up.');
+  assert.equal(region(m)!.textContent, '');
 });
 
 test('the 5-hour window at 100% draws no sentence', async (t) => {

@@ -1,11 +1,55 @@
 // For "a reset time passes while the page is open": read the figures again and draw once more, so a reset text,
 // "used up" sentence or goal line that is no longer true goes away. Shared by the top bar and the Loop page.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-export function useRedrawAt(times: readonly (number | null | undefined)[], reload: () => void): void {
+/** How long after a read that did not work it is tried again, when the page is not looked at sooner. */
+const AGAIN_MS = 60_000;
+
+/** `reload` gives back whether the read worked. */
+export function useRedrawAt(times: readonly (number | null | undefined)[], reload: () => Promise<boolean>): void {
   const [, setTick] = useState(0);
+  // Asks for the read that a passed reset calls for.
+  const read = useRef<(reset: number) => void>(() => {});
   // The effect depends on the numbers, not on the array, so a new array with the same values does not restart the timer.
   const key = times.map((x) => (typeof x === 'number' ? x : '')).join(',');
+
+  // The reads. This is apart from the timer below, so new figures do not forget a read that is under way or still owed.
+  useEffect(() => {
+    let gone = false;
+    let busy = false;
+    let failed = false;
+    let began = 0;
+    let newest = 0; // the latest reset that asked for a read
+    let id: ReturnType<typeof setTimeout> | undefined;
+    async function go() {
+      clearTimeout(id);
+      busy = true;
+      failed = false;
+      began = Date.now();
+      const worked = await reload();
+      if (gone) return;
+      busy = false;
+      if (!worked) {
+        failed = true;
+        id = setTimeout(go, AGAIN_MS);
+      } else if (newest > began) void go(); // a reset passed while this read was under way
+    }
+    read.current = (reset) => {
+      newest = Math.max(newest, reset);
+      if (!busy) void go();
+    };
+    const retry = () => { if (failed && !busy) void go(); };
+    const shown = () => { if (document.visibilityState === 'visible') retry(); };
+    document.addEventListener('visibilitychange', shown);
+    window.addEventListener('focus', retry);
+    return () => {
+      gone = true;
+      clearTimeout(id);
+      document.removeEventListener('visibilitychange', shown);
+      window.removeEventListener('focus', retry);
+    };
+  }, [reload]);
+
   useEffect(() => {
     const resets = key.split(',').filter((x) => x !== '').map(Number).sort((a, b) => a - b);
     const after = (t: number) => resets.find((r) => r > t);
@@ -23,8 +67,9 @@ export function useRedrawAt(times: readonly (number | null | undefined)[], reloa
       if (waiting === undefined) return;
       const now = Date.now();
       if (now >= waiting) {
+        const passed = resets.filter((r) => r <= now).at(-1)!;
         waiting = after(now);
-        reload();
+        read.current(passed);
         setTick((n) => n + 1);
       }
       if (waiting === undefined) clearTimeout(id);

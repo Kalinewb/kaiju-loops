@@ -9,7 +9,8 @@ import { useResource } from '../lib/resource.ts';
 // Under the meters, one calm sentence when the week is used up. The polite live region is always drawn (empty until then),
 // so a screen reader announces the sentence when its text appears. The reset text comes from the same helper as the meters.
 export function usedUpSentence(usedPct: number, resetsAt: number | null, now: number): string {
-  if (!(usedPct >= 100)) return '';
+  // A reset that has passed began a new week, so the old figure says nothing about this one.
+  if (!(usedPct >= 100) || (resetsAt !== null && resetsAt <= now)) return '';
   const reset = resetLine(resetsAt, now);
   return reset ? `The week is used up. Work starts again ${reset.replace(/^resets /, '')}.` : 'The week is used up.';
 }
