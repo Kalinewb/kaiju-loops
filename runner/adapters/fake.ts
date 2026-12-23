@@ -32,6 +32,8 @@ export interface FakeScript {
   looks?: Record<string, unknown>;
   /** What a mock run says. Without it, it answers with a mock of two screens that passes the server's check. */
   mock?: Record<string, unknown>;
+  /** The answer of the promises job; two lists that pass the check when not given. */
+  promises?: Record<string, unknown>;
   /** What a look-around says. Without it, it answers with an empty list. */
   look?: Record<string, unknown>;
   /** What a reading of a project says. Without it, it answers with a setup that passes the server's check. */
@@ -46,7 +48,7 @@ export interface FakeScript {
   /** Wait this long before answering. */
   delayMs?: number;
 }
-interface Scripts { build?: FakeScript; review?: FakeScript; triage?: FakeScript; split?: FakeScript; lead?: FakeScript; goals?: FakeScript; start?: FakeScript; looks?: FakeScript; mock?: FakeScript; plain?: FakeScript; look?: FakeScript; read?: FakeScript }
+interface Scripts { build?: FakeScript; review?: FakeScript; triage?: FakeScript; split?: FakeScript; lead?: FakeScript; goals?: FakeScript; start?: FakeScript; looks?: FakeScript; mock?: FakeScript; promises?: FakeScript; plain?: FakeScript; look?: FakeScript; read?: FakeScript }
 
 const MARK = 'FAKE-SCRIPT:';
 const DEFAULT_USAGE: Usage = { tokensIn: 1200, tokensOut: 340, tokensCache: 80, costUsd: 0.0123, costEstimated: false };
@@ -105,6 +107,12 @@ function isMock(schema: unknown): boolean {
   return !!props && typeof props === 'object' && Object.keys(props).join() === 'mock';
 }
 
+/** The promises' schema's only property is `promises`. */
+function isPromises(schema: unknown): boolean {
+  const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  return !!props && typeof props === 'object' && Object.keys(props).join() === 'promises';
+}
+
 /** The plain-words schema's only property is `plain`. */
 function isPlain(schema: unknown): boolean {
   const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
@@ -129,6 +137,13 @@ const DEFAULT_MOCK = {
       { id: 'add', title: 'Add a task', html: '<main><h1>Add a task</h1><input type="text" aria-label="What to do"><p id="reminder">Remind me in the morning</p><label for="vm-go-today">Save</label></main>' },
     ],
     added: [{ screen: 'add', part: 'reminder', text: 'A reminder in the morning.' }],
+  },
+};
+
+const DEFAULT_PROMISES = {
+  promises: {
+    promises: ['You can see the tasks for today in one list.', 'You can add a task with a few words.', 'A task you marked as done stays done.'],
+    not_included: ['Other people cannot see your tasks.'],
   },
 };
 
@@ -164,8 +179,8 @@ export function readScript(run: Pick<RoleRun, 'env' | 'prompt' | 'output'>): Fak
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { problem: 'The fake script must be a JSON object.' };
   const both = parsed as Scripts & FakeScript;
   const title = (run.output?.schema as { title?: string } | undefined)?.title;
-  const role: 'build' | 'review' | 'triage' | 'split' | 'lead' | 'goals' | 'start' | 'looks' | 'mock' | 'plain' | 'look' | 'read' = isMock(run.output?.schema) ? 'mock' : isLooks(run.output?.schema) ? 'looks' : isRead(run.output?.schema) ? 'read' : isGoals(run.output?.schema) ? 'goals' : isLook(run.output?.schema) ? 'look' : isPlain(run.output?.schema) ? 'plain' : isStart(run.output?.schema) ? 'start' : isLead(run.output?.schema) ? 'lead' : isTriage(run.output?.schema) ? 'triage' : isSplit(run.output?.schema) ? 'split' : title === 'review' ? 'review' : 'build';
-  if (!both.build && !both.review) return both; // one script; its `triage`, `split`, `lead`, `goals`, `start`, `looks`, `mock`, `plain`, `look` and `read` fields are the answers
+  const role: 'build' | 'review' | 'triage' | 'split' | 'lead' | 'goals' | 'start' | 'looks' | 'mock' | 'promises' | 'plain' | 'look' | 'read' = isPromises(run.output?.schema) ? 'promises' : isMock(run.output?.schema) ? 'mock' : isLooks(run.output?.schema) ? 'looks' : isRead(run.output?.schema) ? 'read' : isGoals(run.output?.schema) ? 'goals' : isLook(run.output?.schema) ? 'look' : isPlain(run.output?.schema) ? 'plain' : isStart(run.output?.schema) ? 'start' : isLead(run.output?.schema) ? 'lead' : isTriage(run.output?.schema) ? 'triage' : isSplit(run.output?.schema) ? 'split' : title === 'review' ? 'review' : 'build';
+  if (!both.build && !both.review) return both; // one script; its `triage`, `split`, `lead`, `goals`, `start`, `looks`, `mock`, `promises`, `plain`, `look` and `read` fields are the answers
   if (role === 'lead') { // the `lead` key is a script of its own, or the answer itself
     const ld = both.lead as (FakeScript & { updates?: unknown }) | undefined;
     return (ld && typeof ld === 'object' ? ('updates' in ld ? { lead: ld as Record<string, unknown> } : ld) : {}) as FakeScript;
@@ -198,6 +213,14 @@ export function readScript(run: Pick<RoleRun, 'env' | 'prompt' | 'output'>): Fak
     // A script's `mock` is the whole answer, which has a `mock` of its own; the answer's `mock` holds the screens and has none.
     const inner = mk.mock as { mock?: unknown } | null | undefined;
     return ('mock' in mk && !(typeof inner === 'object' && inner !== null && 'mock' in inner) ? { mock: mk as Record<string, unknown> } : mk) as FakeScript;
+  }
+  if (role === 'promises') { // the `promises` key is a script of its own, or the answer itself
+    const pr = both.promises as (FakeScript & { promises?: unknown }) | undefined;
+    if (!pr || typeof pr !== 'object') return {};
+    // A script's `promises` is the whole answer, which has a `promises` of its own; the answer's also has `not_included`.
+    const inner = pr.promises as object | null | undefined;
+    const wrapped = typeof inner === 'object' && inner !== null && 'promises' in inner && !('not_included' in inner);
+    return ('promises' in pr && !wrapped ? { promises: pr as Record<string, unknown> } : pr) as FakeScript;
   }
   if (role === 'plain') { // the `plain` key is a script of its own, or the answer itself
     const pl = both.plain as (FakeScript & { plain?: unknown }) | undefined;
@@ -292,6 +315,12 @@ export const fakeAdapter: ProviderAdapter = {
       const structured = structuredClone(script.mock ?? DEFAULT_MOCK); // a fresh copy: a caller may change it
       r.log('fake mock: answered\n');
       return done('ok', { text: script.text ?? 'A mock of two screens.', structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
+    }
+
+    if (isPromises(r.output?.schema)) {
+      const structured = structuredClone(script.promises ?? DEFAULT_PROMISES); // a fresh copy: a caller may change it
+      r.log('fake promises: answered\n');
+      return done('ok', { text: script.text ?? 'The promises.', structured, limitsSeen: [{ window: 'five_hour', usedPct: 12 }] }, usage);
     }
 
     if (isStart(r.output?.schema)) {
