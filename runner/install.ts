@@ -23,12 +23,12 @@
 // files for git, does not stop the work: what it left is removed and the job log says so. This is the limit: when the change
 // adds package files, the install on its files has to work, and as soon as the main line holds one, every failure stops.
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { InstallSpec } from '../shared/runner-api.ts';
 import { isPackageFile } from '../shared/package-files.ts';
 import { runChecks } from './checks.ts';
-import { changedFiles, git } from './git.ts';
+import { changedFiles, git, openFolders, removeInPlace } from './git.ts';
 import type { RunnerHome } from './git.ts';
 import { installSandbox } from './run-sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
@@ -59,12 +59,9 @@ const BIG = 64 * 1024 * 1024;
 
 const markerPath = async (dir: string) => join((await git(dir, ['rev-parse', '--absolute-git-dir'])).out, MARKER);
 
-/** Removes whatever is in the marker's place, never what a link there leads to. */
-const removeMarker = (marker: string) => rmSync(marker, { recursive: true, force: true });
-
 /** Puts `text` in the marker's place, only ever as a new file. */
 function writeMarker(marker: string, text: string): void {
-  removeMarker(marker);
+  removeInPlace(marker);
   writeFileSync(marker, text, { flag: 'wx' });
 }
 
@@ -106,11 +103,16 @@ const sameFiles = (dir: string, commit: string) => git(dir, ['-c', 'submodule.re
 
 /**
  * Leaves the worktree with the files of `commit` and nothing else (its HEAD stays). Without an index git clean takes every
- * file for one nobody committed. With one it would skip a folder listed as a submodule, and whatever lies in it.
+ * file for one nobody committed. With one it would skip a folder listed as a submodule, and whatever lies in it. A lock
+ * of the index that a killed git command left goes with it.
  */
 async function onlyCommitted(dir: string, commit: string): Promise<void> {
-  rmSync((await git(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])).out, { recursive: true, force: true });
-  await git(dir, ['clean', '-ffdxq']);
+  const index = (await git(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])).out;
+  removeInPlace(index);
+  removeInPlace(`${index}.lock`);
+  const clean = () => git(dir, ['clean', '-ffdxq']);
+  // git cannot empty a read-only folder.
+  await clean().catch(() => { openFolders(dir); return clean(); });
   await sameFiles(dir, commit);
 }
 
@@ -124,7 +126,8 @@ async function runOn(env: InstallEnv, dir: string, head: string, commit: string,
     if (result.outcome !== 'passed') {
       const why = result.outcome === 'failed' ? `"${install.cmd}" ended with exit ${result.failed?.exit ?? 'unknown'}` : result.detail ?? 'the command could not run';
       const output = runs[0]?.output.slice(-OUTPUT_CHARS) ?? '';
-      return `The project's packages could not be installed: ${why.slice(0, 600)}.${output ? ` The end of its output:\n${output}` : ''}`;
+      // Some reasons end with a full stop of their own.
+      return `The project's packages could not be installed: ${why.slice(0, 600).replace(/\.+$/, '')}.${output ? ` The end of its output:\n${output}` : ''}`;
     }
     const left = await leftForGit(dir);
     if (left.length) {
@@ -156,7 +159,7 @@ export async function installPackages(env: InstallEnv, dir: string, mainBranch: 
 
     const run = async (commit: string): Promise<string | null> => {
       // Gone first: an install that stops half way must not count as done.
-      removeMarker(marker);
+      removeInPlace(marker);
       const failed = await runOn(env, dir, head, commit, install);
       if (!failed) {
         const key = await installedKey(dir, commit, install.cmd);

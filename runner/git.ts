@@ -4,8 +4,8 @@
 //   worktrees/<project>/<task>-a<n>/      one attempt's files
 // The runner only ever reads the user's git config; it never writes it (a clone's own config is the runner's to write). Commits it makes itself use the author and
 // committer from the environment (GIT_AUTHOR_NAME and friends), with a plain default when none is set.
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { exec, gitEnv, serial } from './process.ts';
 
 export { gitEnv };
@@ -39,6 +39,39 @@ export class RunnerHome {
 }
 
 export const branchFor = (taskId: string, n: number) => `loop/${taskId}-a${n}`;
+
+/** Removes whatever is in this place: a file, a link (never what it leads to), a pipe or a folder. */
+export const removeInPlace = (path: string) => rmSync(path, { recursive: true, force: true });
+
+/**
+ * Removes the locks a killed git command can leave for one attempt: index.lock and HEAD.lock in the worktree's own git
+ * folder, and the lock of the attempt's branch in the clone. No other lock is touched. Only for when nothing else uses the
+ * worktree. A worktree git cannot read is left as it is: the next git command says why.
+ */
+export async function removeKilledLocks(dir: string, branch: string): Promise<void> {
+  const found = await git(dir, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], { allowFail: true });
+  if (found.code !== 0) return;
+  const [own, clone] = found.out.split('\n').map((path) => realpathSync(path));
+  removeInPlace(join(own, 'index.lock'));
+  removeInPlace(join(own, 'HEAD.lock'));
+  const lock = join(clone, 'refs', 'heads', `${branch}.lock`);
+  // An engineer may write the clone's refs. A folder on the way that was made a link would lead to another lock.
+  if (existsSync(dirname(lock)) && realpathSync(dirname(lock)) === dirname(lock)) removeInPlace(lock);
+}
+
+/**
+ * Gives the owner read, write and enter rights on `folder` and on every real folder inside it, so that what is in them can
+ * be removed: some package tools make folders read-only. Follows no link and changes no file. What cannot be changed is
+ * passed over: the removal that comes next says why it did not work.
+ */
+export function openFolders(folder: string): void {
+  try {
+    const found = lstatSync(folder);
+    if (!found.isDirectory()) return;
+    if ((found.mode & 0o700) !== 0o700) chmodSync(folder, (found.mode & 0o7777) | 0o700);
+    for (const entry of readdirSync(folder, { withFileTypes: true })) if (entry.isDirectory()) openFolders(join(folder, entry.name));
+  } catch { /* see above */ }
+}
 
 /** The marker a merge sets in the clone while it works on an attempt (see mergeAttempt); it must not outlive the attempt. */
 export const mergeMarkRef = (taskId: string, n: number) => `refs/merging/${branchFor(taskId, n)}`;
@@ -101,8 +134,12 @@ export function ensureWorktree(home: RunnerHome, p: ProjectRef, taskId: string, 
 
 async function removeWorktree(repo: string, dir: string, branch: string) {
   if (existsSync(dir)) {
-    const r = await git(repo, ['worktree', 'remove', '--force', dir], { allowFail: true });
-    if (r.code !== 0) rmSync(dir, { recursive: true, force: true });
+    const remove = async () => {
+      const r = await git(repo, ['worktree', 'remove', '--force', dir], { allowFail: true });
+      if (r.code !== 0) rmSync(dir, { recursive: true, force: true });
+    };
+    // A read-only folder with files in it stops both ways of removing.
+    await remove().catch(() => { openFolders(dir); return remove(); });
   }
   await git(repo, ['worktree', 'prune']);
   await git(repo, ['branch', '-D', branch], { allowFail: true });

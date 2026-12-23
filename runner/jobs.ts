@@ -9,7 +9,7 @@ import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
-import { RunnerHome, changedFiles, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, safeName } from './git.ts';
+import { RunnerHome, changedFiles, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, removeKilledLocks, safeName } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { installAgain, installPackages } from './install.ts';
@@ -172,7 +172,10 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
   const res = await runRole(env, 'build', chosen.adapter, {
     cwd: wt.dir, system: systemText(ENGINEER, p.instructions), prompt: buildPrompt(p), model: chosen.model, effort: p.role.effort,
     access: { mode: 'write', writable: [wt.dir], tools: ['read', 'edit', 'shell'], network: false }, output: { schema: BUILD_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
-  });
+  })
+    // However the run ended, and before any other git command: nothing else uses the worktree now, so a lock that is there
+    // was left by a git command of the run that was killed, and it would stop the git commands to come.
+    .finally(() => removeKilledLocks(wt.dir, wt.branch));
   // Before anything else reads the worktree: what the run left as installed is not trusted.
   if (p.install) await installAgain(wt.dir);
 
