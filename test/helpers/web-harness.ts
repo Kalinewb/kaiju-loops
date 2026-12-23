@@ -1,6 +1,7 @@
 // A helper for web screen tests, not a test. The lifted fake page (fake-page.ts) grown just enough to run the real app:
 // events on window and document, focus, localStorage, a window width, an EventSource and a fetch that answers from a table.
 import './web-loader.ts';
+import './node-assert.ts';
 import { act, createElement } from 'react';
 import type { ReactElement } from 'react';
 import type { TestContext } from 'node:test';
@@ -95,8 +96,7 @@ const NOTHING_YET: NowAnswer = { projects: 0, since: 0, cards: [], red: [], move
 
 export const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
-// Never hand a page node to assert.equal or deepEqual: when it fails, Node prints both sides, and a node drags its page and
-// React's whole tree behind it. That took 20 GB and had the machine kill the terminal. Compare with assert.ok(a === b, 'why').
+// A failed assertion on a page node stays short: node-assert.ts, loaded above, sees to it.
 export const props = (n: any) => n[Object.keys(n).find((k) => k.startsWith('__reactProps'))!];
 export const text = (n: Node_) => n.textContent;
 export const find = (box: Node_, what: (n: Node_) => boolean) => (box.all() as Node_[]).find(what);
