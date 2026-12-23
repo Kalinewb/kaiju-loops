@@ -400,19 +400,46 @@ const sourceLines = (files: string[]) => ['', 'These generated lock files change
 interface LeftOut { path: string; line: string; binary: boolean }
 
 /**
- * What a reviewer that cannot open files is told about each lock file left out. `unread` says that at least one could not
- * be read at all: git counts it as binary, or what it adds is too long to read whole.
+ * The most characters that the listed places of all lock files of one review take together. The limit on the diff does not
+ * count them. One file with 40 places of ordinary length fits whole.
  */
-async function readSources(dir: string, base: string, head: string, files: LeftOut[]): Promise<{ lines: string[]; unread: boolean }> {
-  const lines: string[] = [];
+export const LOCK_PLACES_TEXT_MAX = 20_000;
+
+/**
+ * How many of each file's place lines fit into `room`. The files take turns, one place each, so a file with many places
+ * leaves room for the others. A file's places are taken in their order and whole; the first that does not fit ends its turns.
+ */
+function placesThatFit(files: string[][], room: number): number[] {
+  const taken = files.map(() => 0);
+  let open = files.map((_, i) => i);
+  while (open.length) {
+    open = open.filter((i) => {
+      const line = files[i]![taken[i]!];
+      if (line === undefined || line.length + 1 > room) return false;
+      room -= line.length + 1;
+      taken[i]! += 1;
+      return true;
+    });
+  }
+  return taken;
+}
+
+/**
+ * What a reviewer that cannot open files is told about each lock file left out. `unread` says that at least one could not
+ * be read at all: git counts it as binary, or what it adds is too long to read whole. `cut` says that the limit for all
+ * files together left places out.
+ */
+async function readSources(dir: string, base: string, head: string, files: LeftOut[]): Promise<{ lines: string[]; unread: boolean; cut: boolean }> {
+  const found: { heading: string[]; places: string[]; leftOut: number }[] = [];
   let unread = false;
   for (const file of files) {
-    lines.push(file.line);
+    const own = { heading: [file.line], places: [] as string[], leftOut: 0 };
+    found.push(own);
     // One more than the limit: of a longer output only the end is kept, so a full one is not the whole.
     const raw = file.binary ? null : (await git(dir, ['diff', '--text', '--no-ext-diff', '--no-textconv', '--no-renames', '--unified=0', base, head, '--', `:(literal)${file.path}`], { maxBytes: READ_DIFF_BYTES + 1 })).raw;
     if (raw === null || raw.length > READ_DIFF_BYTES) {
       unread = true;
-      lines.push('  - This file could not be read at all.');
+      own.heading.push('  - This file could not be read at all.');
       continue;
     }
     const added: string[] = [];
@@ -423,16 +450,22 @@ async function readSources(dir: string, base: string, head: string, files: LeftO
       else if (inHunk && line.startsWith('+')) added.push(line.slice(1));
     }
     const { places, leftOut } = lockSources(added);
-    if (!places.length) lines.push('  - No address was found in the lines it adds.');
-    for (const p of places) lines.push(`  - ${quoted(p.place)}, named by ${p.lines} line(s), the first: ${quoted(p.first)}`);
-    if (leftOut) lines.push(`  - ${leftOut} more place(s) are not listed.`);
+    if (!places.length) own.heading.push('  - No address was found in the lines it adds.');
+    own.places = places.map((p) => `  - ${quoted(p.place)}, named by ${p.lines} line(s), the first: ${quoted(p.first)}`);
+    own.leftOut = leftOut;
   }
-  return { lines, unread };
+  const fit = placesThatFit(found.map((f) => f.places), LOCK_PLACES_TEXT_MAX);
+  const lines = found.flatMap((f, i) => {
+    const more = f.places.length - fit[i]! + f.leftOut;
+    return [...f.heading, ...f.places.slice(0, fit[i]), ...(more ? [`  - ${more} more place(s) are not listed.`] : [])];
+  });
+  return { lines, unread, cut: found.some((f, i) => fit[i]! < f.places.length) };
 }
 
 /** What the record of a review says when its lock files were not read in full. */
-function sourcesSummary(summary: string, unread: boolean, hide?: readonly string[]): string {
+function sourcesSummary(summary: string, { unread, cut }: { unread: boolean; cut: boolean }, hide?: readonly string[]): string {
   const whole = ['The lock files were too big to read in full, so only the places they get packages from were checked.',
+    ...(cut ? ['Not all places were listed, because there were too many.'] : []),
     ...(unread ? ['One or more of them could not be read.'] : []), summary].join(' ').trim();
   return hiddenCut(whole, hide, SUMMARY_MAX);
 }
@@ -477,7 +510,7 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
   let diff = (await git(wt.dir, ['diff', `${base}`, p.head_sha], { maxBytes: READ_DIFF_BYTES })).out;
   let lockFiles: string[] = [];
   // Set when the reviewer is told only the places that the lock files name.
-  let sources: { unread: boolean } | null = null;
+  let sources: { unread: boolean; cut: boolean } | null = null;
   if (diff.length > MAX_DIFF) {
     const rest = await withoutLockFiles(wt.dir, base, p.head_sha);
     if (!rest || rest.diff.length > MAX_DIFF) {
@@ -511,7 +544,7 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
       const findings = v.findings.filter((f) => f && typeof f.text === 'string' && (f.severity === 'blocking' || f.severity === 'follow_up'));
       const blocking = findings.filter((f) => f.severity === 'blocking').length;
       result = { outcome: 'ok', verdict: { pass: v.pass && blocking === 0, blocking, findings, summary: typeof v.summary === 'string' ? v.summary : '' } };
-      if (sources) result.verdict!.summary = sourcesSummary(result.verdict!.summary, sources.unread, env.hide);
+      if (sources) result.verdict!.summary = sourcesSummary(result.verdict!.summary, sources, env.hide);
     }
   }
   // Only a refusal throws the change away. After a limit, a failure or a stop it is kept, and the server has the same commit
