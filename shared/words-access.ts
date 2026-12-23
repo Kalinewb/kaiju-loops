@@ -56,6 +56,11 @@ export const ACCESS_WORDS_2 = {
   },
   // The reason a loop carries afterwards.
   loop_stopped_copy: { tech: () => 'stopped: a safety copy was put back', plain: () => 'Stopped, because a safety copy was put back. Look at the tasks, then start it.' },
+  // The line in a project's history afterwards. tech: copy, kept (file names, no folder).
+  history_copy_back: {
+    tech: (p) => `safety copy ${text(p.copy, '(name unknown)')} put back; the data from just before was kept as ${text(p.kept, '(name unknown)')}`,
+    plain: () => 'A safety copy was put back, so what changed after it was made is not here any more. The data from just before was kept as a safety copy, under Account.',
+  },
   // ---------- sample data (server/routes/sample.ts); tech: n (projects), count (tasks).  plain: the same numbers ----------
   sample_present: { tech: () => 'fill refused: the sample_data marker is already there (409)', plain: () => 'Sample data is already there, so nothing was added.' },
   sample_owner_only: { tech: () => 'sample data refused: the token is not a full token (403)', plain: () => 'Only you, or an access token for "Everything", can add or remove sample data. Nothing was changed.' },

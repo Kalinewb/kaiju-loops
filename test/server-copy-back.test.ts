@@ -45,6 +45,13 @@ function snapshot(db: DatabaseSync, skip: string[] = []): Record<string, unknown
   return out;
 }
 
+/** The snapshot after a restore without the lines that say so, which the copy cannot hold; p1 has exactly one of them. */
+function withoutRestoreLine(shot: Record<string, unknown[]>): Record<string, unknown[]> {
+  const events = shot.events as { project_id: string; text_code: string | null }[];
+  assert.equal(events.filter((e) => e.text_code === 'history_copy_back' && e.project_id === 'p1').length, 1);
+  return { ...shot, events: events.filter((e) => e.text_code !== 'history_copy_back') };
+}
+
 const copyNow = (w: World) => safetyCopy(w.db, w.dir);
 const keptPath = (w: World, name: string) => join(w.dir, 'manual-copies', name);
 const copies = (w: World) => (existsSync(join(w.dir, 'manual-copies')) ? readdirSync(join(w.dir, 'manual-copies')) : []);
@@ -110,7 +117,7 @@ test('every replaced table gets exactly the rows of the copy, in the same order'
   w.db.exec('DELETE FROM later; DELETE FROM task_deps');
 
   const done = putCopyBack(w.ctx, file);
-  assert.deepEqual(snapshot(w.db, KEPT_NOW), then);
+  assert.deepEqual(withoutRestoreLine(snapshot(w.db, KEPT_NOW)), then);
   assert.equal(done.stopped, 0);
   assert.equal(done.note.code, 'copy_back_done');
   assert.equal(done.note.plain, 'The safety copy was put back.');
@@ -129,9 +136,9 @@ test('the data of just before is kept in a copy, and putting that one back bring
 
   const { kept } = putCopyBack(w.ctx, file);
   assert.ok(copies(w).includes(kept));
-  assert.deepEqual(snapshot(w.db, KEPT_NOW), then);
+  assert.deepEqual(withoutRestoreLine(snapshot(w.db, KEPT_NOW)), then);
   putCopyBack(w.ctx, keptPath(w, kept));
-  assert.deepEqual(snapshot(w.db, KEPT_NOW), changed);
+  assert.deepEqual(withoutRestoreLine(snapshot(w.db, KEPT_NOW)), changed);
   sound(w.db);
 });
 

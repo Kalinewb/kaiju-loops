@@ -15,6 +15,7 @@ import { expireLeases } from './engine/leases.ts';
 import { LIVE_FOLDER, stopLiveSample } from './engine/sample-live.ts';
 import { readSampleMarker, sampleMachines } from './engine/sample-projects.ts';
 import type { SampleMarker } from './engine/sample-projects.ts';
+import { systemEvent } from './engine/system-event.ts';
 import { HttpError } from './http/errors.ts';
 import { refusal } from './http/refusal.ts';
 
@@ -136,6 +137,17 @@ function stopWork(db: DatabaseSync): number {
   return Number(stopped.changes);
 }
 
+/**
+ * Says in the history of each real project that a copy was put back: the history is the copy's now, so nothing else there
+ * would explain why newer tasks are gone. Call inside the transaction that replaced the rows.
+ */
+function recordRestore(db: DatabaseSync, at: number, names: { copy: string; kept: string }): void {
+  const sample = JSON.stringify(readSampleMarker(db)?.projects ?? []);
+  const projects = db.prepare('SELECT id FROM projects WHERE id NOT IN (SELECT value FROM json_each(?))').all(sample) as { id: string }[];
+  const text = words('history_copy_back', names);
+  for (const { id } of projects) systemEvent(db, { at, projectId: id, taskId: null, kind: 'loop', text, data: {} });
+}
+
 /** Ends the jobs stopWork marked, the usual way: the sweep knows them by their lease_until 0 and says a copy was put back. */
 function endJobs(ctx: EngineContext): void {
   expireLeases({ ...ctx, publish: () => {} });
@@ -152,7 +164,7 @@ function dropDeadSampleKey({ db, dataDir }: EngineContext): void {
 }
 
 /** Attaches the prepared file and takes its rows, all or nothing. Returns how many loops were stopped. */
-function takeRows(db: DatabaseSync, path: string): number {
+function takeRows(db: DatabaseSync, path: string, at: number, names: { copy: string; kept: string }): number {
   // Has no effect inside a transaction, so before it: rows are replaced table by table, and checked at the end.
   db.exec('PRAGMA foreign_keys = OFF');
   let attached = false;
@@ -162,6 +174,7 @@ function takeRows(db: DatabaseSync, path: string): number {
     return transaction(db, () => {
       replaceRows(db);
       const stopped = stopWork(db);
+      recordRestore(db, at, names);
       const broken = db.prepare('PRAGMA main.foreign_key_check').all() as { table: string }[];
       if (broken.length) throw new Error(`the copy's rows break a foreign key in ${[...new Set(broken.map((b) => b.table))].join(', ')}`);
       return stopped;
@@ -200,7 +213,7 @@ export function putCopyBack(ctx: EngineContext, file: string): CopyBack {
     kept = basename(safetyCopy(db, dataDir, 'restore'));
     const live = stopLiveSample(db);
     try {
-      stopped = takeRows(db, restoring);
+      stopped = takeRows(db, restoring, ctx.now(), { copy: basename(file), kept });
       dropDeadSampleKey(ctx);
     } finally {
       live.resume();
