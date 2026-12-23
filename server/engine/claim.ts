@@ -52,7 +52,7 @@ import { startPlainJob } from './plain-job.ts';
 import { hasWorkLoop, loopsOf, projectLoopOf, runningProjects } from './project-loops.ts';
 import type { EngineLoop } from './project-loops.ts';
 import { reviewRoleNow } from './payload.ts';
-import { nextSplitTask, openSplitJobs, startSplitJob } from './split.ts';
+import { nextSplitTask, openSplitJobs, splitHold, splitWaiting, splitWaitingTasks, startSplitJob } from './split.ts';
 import { PAUSED_SHAPINGS_MAX, nextTriageTask, openTriageJobs, pausedShapings, personOfTemplate, pmPerson, shapesWhilePaused, startTriageJob } from './triage.ts';
 import { queuedChecks } from './queue.ts';
 import { queuedLooks } from './looks-job.ts';
@@ -448,23 +448,40 @@ function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: 
 }
 
 /**
+ * Writes on each task of the project that waits for a split what holds it: the longer of the hold of the product manager's
+ * provider (`hold`) and the task's own rest after a failure of the machine. With neither, a task that still shows a limit, a
+ * pace wait or a rest waits for its split again, so that no wait names a time that has passed. Nothing is written when the
+ * text is the same.
+ */
+function showSplitWaits(ctx: EngineContext, ob: Outbox, projectId: string, hold: Hold | undefined): void {
+  const { db } = ctx;
+  const now = ctx.now();
+  for (const task of splitWaitingTasks(db, projectId)) {
+    const spec = longer(hold, splitHold(db, task, now))?.phase ?? splitWaiting(task.attempts_count);
+    if (setPhase(db, task, spec, now)) ob.add('tasks', (db.prepare('SELECT key FROM projects WHERE id=?').get(projectId) as { key: string }).key);
+  }
+}
+
+/**
  * Gives the oldest task that used up its tries to the product manager to be split, as a job that takes an engineer slot. The
  * rules are triage's: a project with a running loop on this machine, not while the project has a split job open, while its engineers are all
- * busy, or while the product manager's provider is held by a usage limit or by the pace.
+ * busy, or while the product manager's provider is held by a usage limit or by the pace. The waiting tasks of every such
+ * project say what holds them, also when no job can be given.
  */
 function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
   const { db } = ctx;
+  let job: JobRow | null = null;
   for (const loop of runningProjects(db, machine.id)) {
-    if (openSplitJobs(db, loop.project_id) > 0) continue;
     const pm = pmPerson(db, loop.project_id);
     const provider = providerOfWork(db, pm.id, pm.role.provider_kind);
-    if (providerHold(holds, provider) || paceHold(ctx, loop.id, provider)) continue;
-    if (noEngineer(ctx, loop, machine, held, 'split')) continue;
+    const hold = longer(providerHold(holds, provider), paceHold(ctx, loop.id, provider));
+    // Before anything that passes the project over, so that no old text is left standing.
+    showSplitWaits(ctx, ob, loop.project_id, hold);
+    if (job || hold || openSplitJobs(db, loop.project_id) > 0 || noEngineer(ctx, loop, machine, held, 'split')) continue;
     const task = nextSplitTask(db, loop.project_id, ctx.now());
-    const job = task && startSplitJob(ctx, ob, task, machine.id);
-    if (job) return job;
+    if (task) job = startSplitJob(ctx, ob, task, machine.id);
   }
-  return null;
+  return job;
 }
 
 /**

@@ -3,8 +3,9 @@
 // that job. A usable answer cuts the task into smaller ones in one transaction; anything else asks the owner, with the
 // same question the cap asks. Built like triage.ts: nothing is stored beyond the jobs, phases and tasks that exist.
 //
-//  - a task waits for a split while it is held, has no parent and its open wait is `split_waiting`, or the limit or retry
-//    wait that follows a split job that could not run;
+//  - a task waits for a split while it is held, has no parent and its open wait is `split_waiting`, or what holds the split
+//    just now: a usage limit, the loop's pace (also the share it leaves to another loop) or the rest after a failure of the
+//    machine. claim.ts writes these on each waiting task, and takes them away again, when a machine asks for work;
 //  - at most one split job is open for a project, and a task is split at most once (roles/split.ts `canSplit`);
 //  - a usage limit or a failure of the machine is not a try: it writes a wait, and the split is asked for again later.
 //
@@ -33,14 +34,18 @@ import { SPLIT_JOBS, SPLIT_SCHEMA, buildSplitPrompt, readSplit } from './roles/s
 import type { SplitChild, SplitRefusalCode } from './roles/split.ts';
 import { PM_MAX_SECONDS, PM_MAX_USD, pmPerson } from './triage.ts';
 
-/** The waits a task shows while it waits for its split: the split itself, a limit, a retry after a failure of the machine. */
-const WAITS = "'split_waiting','waiting_limit','waiting_retry'";
+/**
+ * The waits a task shows while it waits for its split: the split itself, a usage limit, a pace wait (also for the share kept
+ * for another loop) and a retry after a failure of the machine. A wait that is missing here would leave its task stuck.
+ */
+const WAITS = "'split_waiting','waiting_limit','waiting_pace','waiting_reserve','waiting_retry'";
 /** The most characters of a part's title that the history line shows. */
 const SHOWN_TITLE = 60;
 
 type Done = { result: RoleJobResult } | { error: string };
 
-const splitWaiting = (n: number): PhaseSpec => ({ phase: 'held', cause: { code: 'split_waiting', params: { n } } });
+/** The wait of a task for which nothing holds the split. `n` is its number of counted attempts. */
+export const splitWaiting = (n: number): PhaseSpec => ({ phase: 'held', cause: { code: 'split_waiting', params: { n } } });
 
 /** How many split jobs of the project are open (queued, or leased to a machine). */
 export function openSplitJobs(db: DatabaseSync, projectId: string): number {
@@ -73,16 +78,25 @@ export function splitHold(db: DatabaseSync, task: { id: string }, now: number): 
   return hold.until > now ? hold : undefined;
 }
 
+/**
+ * Every task of the project that waits for a split job to be made, oldest first: not those the owner keeps, and not those
+ * whose split job is open.
+ */
+export function splitWaitingTasks(db: DatabaseSync, projectId: string): TaskRow[] {
+  return db.prepare(`SELECT t.* FROM tasks t WHERE t.project_id=? AND t.stage='held' AND t.parent_id IS NULL AND t.assignee_owner=0
+    AND EXISTS (SELECT 1 FROM phases p WHERE p.task_id=t.id AND p.ended_at IS NULL AND p.cause_code IN (${WAITS}))
+    AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.task_id=t.id AND ${SPLIT_JOBS} AND jobs.state IN ('queued','leased'))
+    ORDER BY t.stage_since, t.seq, t.id`).all(projectId) as TaskRow[];
+}
+
 /** The oldest task of the project that waits for a split and may be given to the product manager now. */
 export function nextSplitTask(db: DatabaseSync, projectId: string, now: number): TaskRow | undefined {
-  const tasks = db.prepare(`SELECT t.* FROM tasks t WHERE t.project_id=? AND t.stage='held' AND t.parent_id IS NULL AND t.assignee_owner=0
-    AND EXISTS (SELECT 1 FROM phases p WHERE p.task_id=t.id AND p.ended_at IS NULL AND p.cause_code IN (${WAITS})) ORDER BY t.stage_since, t.seq, t.id`).all(projectId) as TaskRow[];
-  return tasks.find((t) => splitMachineFailedInRow(db, t.id) < ENV_FAILED_CAP && !splitHold(db, t, now));
+  return splitWaitingTasks(db, projectId).find((t) => splitMachineFailedInRow(db, t.id) < ENV_FAILED_CAP && !splitHold(db, t, now));
 }
 
 /**
- * Makes the split job of a task and leases it to the machine at once. The wait the task showed (a limit, a retry) ends with
- * it: the split is under way. Returns null when the task has no such wait any more.
+ * Makes the split job of a task and leases it to the machine at once. The wait the task showed (a limit, a pace wait, a
+ * retry) ends with it: the split is under way. Returns null when the task has no such wait any more.
  */
 export function startSplitJob(ctx: EngineContext, ob: Outbox, task: TaskRow, machineId: string): JobRow | null {
   const { db } = ctx;
