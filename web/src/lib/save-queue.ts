@@ -11,11 +11,17 @@ export type AfterRefusal = 'show_stored' | 'keep_later';
 // A queue holds a choice that is not yet read back: from the first choice until the answer has been read after the last
 // accepted save (or, with nothing accepted, until the last save is refused).
 interface Queue {
-  // The newest choice: built on by every later one, so the last save holds all. Saves go one after another. A refused
-  // save sets it back to null (under 'keep_later' only when it was the last), and then `accepted` shows, or the stored value.
+  // The newest choice as it is shown: every later one is shown built on it. Saves go one after another. Under
+  // 'show_stored' each save is made again when its turn comes, so it may differ from what was shown when the choice was
+  // made; the newest one then shows what is sent. A refused save sets this back to null (under 'keep_later' only when it
+  // was the last), and then `accepted` shows, or the stored value.
   newest: unknown;
+  // How many choices were made, to know whether one is still the newest.
+  made: number;
   // The last value the server accepted, until a read begun after that save has worked. Null: none.
   accepted: unknown;
+  // The same value, kept after it was read back: a choice made before it was accepted is still built on it.
+  latest: unknown;
   // How many saves the server accepted: a read that was asked for before the latest one says nothing about it.
   accepts: number;
   pending: number;
@@ -39,8 +45,13 @@ export function clearSaveQueues() { queues.clear(); changed(); }
  * `stored` is the value in the answer read last (undefined until there is one), and `reload` reads that answer again,
  * also when the screen is gone, and resolves once it has, with false when that failed. `onNextGoodRead` calls back after
  * the next read begun from then on that works, so a failed read is not the end of the wait. `value` is what to show.
- * `save` takes the new value, made from the one shown, and what sends it; a `send` that throws is told to the person and
- * the value goes back as `afterRefusal` says: to the last one the server accepted, else to the stored one.
+ * `save` takes `next`, which makes the new value from the one before, and what sends it. What `next` makes from the value
+ * shown is shown at once. Under 'show_stored' the choices build on each other, so what is sent is made again when its
+ * turn comes: `next` on the last value the server accepted since the choice was made, or, when there is none, on the one
+ * known when it was made (the last accepted, else the stored one), never on one still on its way. `next` therefore runs
+ * twice and must only depend on the value given. Under 'keep_later' the value shown is the one sent. A `send` that
+ * throws is told to the person and the value goes back as `afterRefusal` says: to the last one the server accepted, else
+ * to the stored one.
  */
 export function useSaveQueue<T>(key: string, stored: T | undefined, reload: () => void | Promise<boolean | void>, afterRefusal: AfterRefusal, onNextGoodRead?: (heard: () => void) => void) {
   useSyncExternalStore(subscribe, count, count);
@@ -48,10 +59,13 @@ export function useSaveQueue<T>(key: string, stored: T | undefined, reload: () =
 
   // Only call once there is a stored value: a choice is made from what is on the screen.
   const save = (next: (base: T) => T, send: (value: T) => Promise<void>) => {
-    const queue: Queue = queues.get(key) ?? { newest: null, accepted: null, accepts: 0, pending: 0, unread: false, last: Promise.resolve() };
+    const queue: Queue = queues.get(key) ?? { newest: null, made: 0, accepted: null, latest: null, accepts: 0, pending: 0, unread: false, last: Promise.resolve() };
     queues.set(key, queue);
     const value = next((queue.newest as T | null) ?? (queue.accepted as T | null) ?? stored!);
     queue.newest = value;
+    const mine = ++queue.made;
+    const known = (queue.accepted as T | null) ?? stored!;
+    const acceptsThen = queue.accepts;
     queue.pending++;
     const forgotten = () => queues.get(key) !== queue;
     // A read asked for when `accepts` saves had been accepted has worked: the stored value holds them all.
@@ -64,9 +78,15 @@ export function useSaveQueue<T>(key: string, stored: T | undefined, reload: () =
     queue.last = queue.last.then(async () => {
       if (forgotten()) return;
       try {
-        await send(value);
+        let sent = value;
+        if (afterRefusal === 'show_stored') {
+          sent = next(queue.accepts > acceptsThen ? (queue.latest as T) : known);
+          // Not when a later choice was made, or a refusal has taken this one off the screen.
+          if (queue.made === mine && queue.newest !== null) { queue.newest = sent; changed(); }
+        }
+        await send(sent);
         if (forgotten()) return;
-        queue.accepted = value;
+        queue.accepted = queue.latest = sent;
         queue.unread = false;
         const accepts = ++queue.accepts;
         onNextGoodRead?.(() => readBack(accepts));
