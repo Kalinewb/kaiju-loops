@@ -37,7 +37,7 @@ export const LOOPS_WORDS_1 = {
     tech: (p) => `stopping · machine asleep${since(p.since)}`,
     plain: (p) => {
       const name = text(p.machineName, '');
-      return `Stopping, but its computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. The tasks it has started go on when it is back. Press Stop again to stop it now.`;
+      return `Stopping, but its computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. The tasks it has started go on when it is back. You can also stop it now.`;
     },
   },
   // A running loop of a sample project that no computer ever works on.

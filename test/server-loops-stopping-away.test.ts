@@ -36,7 +36,7 @@ function assertAway(loop: any, heard: number) {
   assert.equal(loop.state, 'stopping');
   assert.equal(loop.reason.code, 'loop_stopping_away');
   assert.equal(loop.reason.tech, `stopping · machine asleep since ${timeOfDay(heard)}`);
-  assert.equal(loop.reason.plain, `Stopping, but its computer "Laptop" has not answered since ${timeOfDay(heard)}. The tasks it has started go on when it is back. Press Stop again to stop it now.`);
+  assert.equal(loop.reason.plain, `Stopping, but its computer "Laptop" has not answered since ${timeOfDay(heard)}. The tasks it has started go on when it is back. You can also stop it now.`);
   assert.equal('ramp' in loop, false);
 }
 
@@ -74,6 +74,6 @@ test('an offline machine, and another project\'s asleep machine, change nothing'
 
 test('the words are whole sentences with no name and no time', () => {
   const w = words('loop_stopping_away');
-  assert.equal(w.plain, 'Stopping, but its computer has not answered. The tasks it has started go on when it is back. Press Stop again to stop it now.');
+  assert.equal(w.plain, 'Stopping, but its computer has not answered. The tasks it has started go on when it is back. You can also stop it now.');
   assert.equal(w.tech, 'stopping · machine asleep');
 });
