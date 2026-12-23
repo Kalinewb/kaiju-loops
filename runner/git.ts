@@ -54,6 +54,9 @@ export async function gitList(cwd: string, args: string[], o: { env?: Record<str
 /** A file name as a log line or a sentence writes it: one with a line break must not pass for a line of its own. */
 export const shownPath = (path: string) => (/[\x00-\x1f]/.test(path) ? JSON.stringify(path) : path);
 
+/** Words of git's or the system's, for a place that takes one line. */
+const oneLine = (text: string) => text.replace(/[\r\n\u2028\u2029]+/g, ' ');
+
 export interface ProjectRef { id: string; key: string; repo_url: string | null; main_branch: string }
 
 export class RunnerHome {
@@ -132,7 +135,7 @@ export async function removeCheckout(repo: string, dir: string, log: (text: stri
     await removeCheckoutFolder(repo, dir);
     await git(repo, ['worktree', 'prune'], { allowFail: true });
   } catch (e) {
-    log(`the temporary copy of the project could not be removed and stays at ${dir}: ${(e as Error).message.replace(/[\r\n\u2028\u2029]+/g, ' ')}\n`);
+    log(`the temporary copy of the project could not be removed and stays at ${dir}: ${oneLine((e as Error).message)}\n`);
   }
 }
 
@@ -278,11 +281,39 @@ function submodulesIn(entries: string[]): string[] {
   return paths;
 }
 
+/** Is something other than a folder in this place? Where that cannot be looked up, the answer is yes. */
+function fileThere(path: string): boolean {
+  try { return !lstatSync(path).isDirectory(); } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code !== 'ENOENT' && code !== 'ENOTDIR';
+  }
+}
+
+/**
+ * Which commit does `ref` name in the clone at `repo`? The commit, or null when the ref really is not there. git ends
+ * with 1 for a ref that is not there, and also for one whose file is empty or garbled (as a disk fault leaves it), so
+ * then the ref's file is looked for. git's warning does not decide, because git translates its texts. Throws a GitError
+ * when the ref is there and cannot be read, and when git gives no answer at all.
+ */
+async function refCommit(repo: string, ref: string): Promise<string | null> {
+  // The clone is named: when git cannot read it, it must not answer from a repository around the runner's folder.
+  const inside = join(repo, '.git');
+  const clone = existsSync(inside) ? inside : repo;
+  const ask = [`--git-dir=${clone}`, 'rev-parse', '--verify', '--quiet', ref];
+  const found = await git(repo, ask, { allowFail: true });
+  if (found.code === 0 && found.out) return found.out;
+  const there = found.code === 1 && fileThere(join(clone, ref));
+  if (found.code === 1 && !there) return null;
+  const said = oneLine(found.err.trim());
+  const why = there ? `${ref} is there but cannot be read${said && ` (${said})`}` : said || (found.code === null ? 'it did not start or was stopped' : `exit ${found.code}`);
+  throw new GitError(`git rev-parse failed: ${why}`, ask, found.err);
+}
+
 /**
  * Commits what an attempt's worktree holds that no commit does, as 'Unfinished work on <task>', and leaves the attempt's
  * branch on it. Files that .gitignore names stay out, and so does what changed in a submodule. No hook runs and nothing is
  * signed. Only for when nothing else uses the worktree. Throws, before anything is added, when a list of its files has
- * `listBytes` characters or more.
+ * `listBytes` characters or more, and, before the branch is written, when git cannot read the branch (refCommit).
  */
 export async function commitUnfinished(dir: string, branch: string, taskId: string, listBytes = MANY_BYTES): Promise<void> {
   if (!existsSync(join(dir, '.git'))) return;
@@ -299,7 +330,8 @@ export async function commitUnfinished(dir: string, branch: string, taskId: stri
   await run(['add', '-A', '--', '.', ...[...submodules, ...added.filter((path) => leftOut(dir, path))].map((path) => `:(exclude,literal)${path}`)]);
   const tree = (await run(['write-tree'])).out;
   const ref = `refs/heads/${branch}`;
-  const tip = (await run(['rev-parse', '--verify', '--quiet', ref], { allowFail: true })).out;
+  // A damaged branch file must not pass for no branch: writing over it would lose the commits it named.
+  const tip = (await refCommit((await run(['rev-parse', '--path-format=absolute', '--git-common-dir'])).out, ref)) ?? '';
   // An engineer that left the branch: its commits stay reachable as a second parent.
   const aside = tip !== '' && (await run(['merge-base', '--is-ancestor', tip, head], { allowFail: true })).code !== 0;
   let commit = head;
@@ -328,24 +360,28 @@ export const markBuilt = (home: RunnerHome, p: { key: string }, taskId: string, 
 
 /**
  * The work that attempt `n` of a task kept on this machine, when it is not older than it is kept for. Null when that
- * attempt kept nothing here.
+ * attempt kept nothing here. Throws a GitError when git cannot read whether it did.
  */
 async function keptWork(repo: string, taskId: string, n: number, now: number): Promise<string | null> {
-  const marked = await git(repo, ['rev-parse', '--verify', '--quiet', unfinishedRef(taskId, n)], { allowFail: true });
-  if (marked.code !== 0) return null;
-  const refs = (await git(repo, ['for-each-ref', '--points-at', marked.out, '--format=%(refname)', `refs/attempts/${taskId}/`])).out.split('\n').filter(Boolean);
-  return refs.some((ref) => now - Number(ref.split('/').pop()) <= KEEP_ATTEMPTS_MS) ? marked.out : null;
+  const marked = await refCommit(repo, unfinishedRef(taskId, n));
+  if (!marked) return null;
+  const refs = (await git(repo, ['for-each-ref', '--points-at', marked, '--format=%(refname)', `refs/attempts/${taskId}/`])).out.split('\n').filter(Boolean);
+  return refs.some((ref) => now - Number(ref.split('/').pop()) <= KEEP_ATTEMPTS_MS) ? marked : null;
 }
 
 /**
  * Puts the work that the attempt before `n` kept on top of the main line in the new worktree of attempt `n`, as changes
- * that are not committed. Returns whether it did; when not, the worktree is as it was and the log says why.
+ * that are not committed. Returns whether it did; when not, the worktree is as it was and the log says why, also when
+ * git could not read whether there is such work. It does not throw for that: the build goes on.
  */
 export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, log: (text: string) => void): Promise<boolean> {
   const repo = home.repoDir(p), dir = home.worktreeDir(p, taskId, n);
   const clean = (why: string) => { log(`${why}, so this attempt starts clean\n`); return false; };
   return serial(repo, async () => {
-    const kept = await keptWork(repo, taskId, n - 1, now);
+    let kept: string | null;
+    try { kept = await keptWork(repo, taskId, n - 1, now); } catch (e) {
+      return clean(`git could not read whether the last attempt left unfinished work (${oneLine((e as Error).message)})`);
+    }
     if (!kept) return clean('no unfinished work of the last attempt is kept on this machine');
     // merge-tree works out the result without touching any file, so a conflict leaves nothing behind.
     const merged = await git(dir, [...QUIET, 'merge-tree', '--write-tree', '--no-messages', 'HEAD', kept], { allowFail: true, maxBytes: MANY_BYTES });
@@ -365,7 +401,7 @@ export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: n
  * its merge marker, worktree and branch are removed. With `unfinished` (its log), an attempt that was still being built
  * has what is not committed committed first, so that it is kept too; when that does not work, the log says so and the
  * rest goes on. Work is removed only once git has said whether there is something to keep: when it cannot answer (a clone
- * it cannot read), this throws a GitError and the worktree, the branch and the merge marker all stay.
+ * or a branch file it cannot read), this throws a GitError and the worktree, the branch and the merge marker all stay.
  */
 export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, unfinished?: (text: string) => void): Promise<string | null> {
   const repo = home.repoDir(p);
@@ -376,20 +412,15 @@ export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, 
     if (unfinished && existsSync(buildMark(home, p, taskId, n))) {
       try { await commitUnfinished(dir, branch, taskId); } catch (e) { unfinished(`the uncommitted work could not be kept: ${(e as Error).message}\n`); }
     }
-    // The clone is named: when git cannot read it, it must not answer from a repository around the runner's folder.
-    const inside = join(repo, '.git');
-    const ask = [`--git-dir=${existsSync(inside) ? inside : repo}`, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`];
-    const head = await git(repo, ask, { allowFail: true });
-    // Ending with 1 is git saying that there is no such branch. Any other failure is no answer at all.
-    if (head.code !== 0 && head.code !== 1) throw new GitError(`git rev-parse failed: ${head.err.trim() || (head.code === null ? 'it did not start or was stopped' : `exit ${head.code}`)}`, ask, head.err);
-    if (head.code === 0 && head.out) {
+    const head = await refCommit(repo, `refs/heads/${branch}`);
+    if (head) {
       const base = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${p.main_branch}`], { allowFail: true });
-      if (base.out !== head.out) {
+      if (base.out !== head) {
         let at = now;
         while ((await git(repo, ['rev-parse', '--verify', '--quiet', `refs/attempts/${taskId}/${at}`], { allowFail: true })).code === 0) at++;
         kept = `refs/attempts/${taskId}/${at}`;
-        await git(repo, ['update-ref', kept, head.out]);
-        await git(repo, ['update-ref', '--no-deref', unfinishedRef(taskId, n), head.out]);
+        await git(repo, ['update-ref', kept, head]);
+        await git(repo, ['update-ref', '--no-deref', unfinishedRef(taskId, n), head]);
       }
     }
     // A marker that outlives its attempt would let a later, different commit of the same name skip the changed-files check.
