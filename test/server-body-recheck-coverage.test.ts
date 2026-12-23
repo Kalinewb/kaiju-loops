@@ -123,6 +123,17 @@ function seedMock(s: Server): void {
   doneJob(s, 'made', { role_name: 'mock', talk_job: 'talk', looks_job: 'drawn', look: 0, kept: [], removed: [], choices: {} }, { mock });
 }
 
+/** As `seedMock`, with the added thing kept and a list of promises written from that mock. */
+function seedPromises(s: Server): void {
+  seedMock(s);
+  s.db.prepare(`UPDATE jobs SET payload=json_set(payload,'$.choices.add-part',json('true')) WHERE id='made'`).run();
+  const promises = ['You can add a recipe.', 'You can see your recipes.', 'You can remove a recipe.'];
+  doneJob(s, 'listed', { role_name: 'promises', mock_job: 'made', choices: { 'add-part': true }, carried: [] }, { promises: { promises, not_included: [] } });
+}
+/** The owner's sentences in the list; empty while the owner has changed nothing. */
+const listTexts = (s: Server) => texts(s, `SELECT json_extract(line.value,'$.text') AS v FROM jobs, json_each(jobs.payload,'$.lines') AS line
+  WHERE jobs.id='listed' AND json_extract(line.value,'$.by')='owner' ORDER BY line.key`);
+
 function doneJob(s: Server, id: string, payload: object, answer: object): void {
   s.db.prepare("INSERT INTO jobs (id, kind, project_id, payload, state, created_at, result) VALUES (?,'role','d1',?,'done',1,?)")
     .run(id, JSON.stringify(payload), JSON.stringify({ outcome: 'ok', answer }));
@@ -156,6 +167,27 @@ const routes = [
     seed: seedMock,
     state: (s: Server) => texts(s, "SELECT coalesce(json_extract(payload,'$.choices.add-part'), 'none') AS v FROM jobs WHERE id='made'"),
     unchanged: 'none', changed: '0',
+  },
+  {
+    // Asking for the promises queues a job and writes no undo line.
+    name: 'POST /api/projects/:id/promises', method: 'POST', path: '/api/projects/d1/promises', body: {}, ok: 200,
+    seed: (s: Server) => { seedPromises(s); s.db.prepare("DELETE FROM jobs WHERE id='listed'").run(); },
+    state: (s: Server) => texts(s, "SELECT count(*) AS v FROM jobs WHERE json_extract(payload,'$.role_name')='promises'"),
+    unchanged: '0', changed: '1',
+    undoLinesPerChange: 0,
+  },
+  {
+    name: 'POST /api/projects/:id/promises/lines', method: 'POST', path: '/api/projects/d1/promises/lines',
+    body: { kind: 'promise', text: 'You can print a recipe.' }, ok: 200,
+    seed: seedPromises, state: listTexts,
+    unchanged: '', changed: 'You can print a recipe.',
+  },
+  {
+    // The id of the first line of a list is the first 8 characters of its job's id, then its kind and number.
+    name: 'PATCH /api/projects/:id/promises/lines/:line', method: 'PATCH', path: '/api/projects/d1/promises/lines/listed-p1',
+    body: { text: 'You can add your own recipe.' }, ok: 200,
+    seed: seedPromises, state: listTexts,
+    unchanged: '', changed: 'You can add your own recipe.',
   },
   {
     name: 'POST /api/projects/:project/plan-items', method: 'POST', path: '/api/projects/p1/plan-items',

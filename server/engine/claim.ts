@@ -56,6 +56,7 @@ import { PAUSED_SHAPINGS_MAX, nextTriageTask, openTriageJobs, pausedShapings, pe
 import { queuedChecks } from './queue.ts';
 import { queuedLooks } from './looks-job.ts';
 import { queuedMock } from './mock-job.ts';
+import { queuedPromises } from './promises-job.ts';
 import { READ_JOBS } from './read-job.ts';
 import { START_JOBS, START_SETTING_UP, moveStartJob } from './start-job.ts';
 import { storedList } from './stored-list.ts';
@@ -67,15 +68,15 @@ type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; f
 interface HandedProvider { id: string; kind: string; base_url: string | null }
 
 /**
- * The AI provider a build, review, triage, split, lead, goals, look-around, start, read, looks, mock or plain-words job is run with: the provider
+ * The AI provider a build, review, triage, split, lead, goals, look-around, start, read, looks, mock, promises or plain-words job is run with: the provider
  * of the person the job is for, when it is the kind the job names. A review, triage, split, lead, goals or look-around job names
- * that person in its payload; a start, read, looks, mock or plain-words job names the provider itself; a build, and a review queued before
+ * that person in its payload; a start, read, looks, mock, promises or plain-words job names the provider itself; a build, and a review queued before
  * reviews named one, is for the task's assigned person. Other jobs, and a job whose provider is not known, give undefined.
  */
 function providerOfJob(db: DatabaseSync, job: JobRow, payload: JobPayload): HandedProvider | undefined {
   if (payload.kind === 'checks' || payload.kind === 'merge' || payload.kind === 'batch' || payload.kind === 'bisect' || payload.kind === 'deploy' || !payload.role.provider_kind) return undefined;
   const sql = `SELECT v.id, v.kind, v.base_url FROM people p JOIN providers v ON v.id = p.provider_id`;
-  const provider = (payload.kind === 'role' && (payload.role_name === 'start' || payload.role_name === 'read' || payload.role_name === 'looks' || payload.role_name === 'mock' || payload.role_name === 'plain')
+  const provider = (payload.kind === 'role' && (payload.role_name === 'start' || payload.role_name === 'read' || payload.role_name === 'looks' || payload.role_name === 'mock' || payload.role_name === 'promises' || payload.role_name === 'plain')
     ? db.prepare('SELECT id, kind, base_url FROM providers WHERE id=?').get(payload.provider_id)
     : payload.kind === 'role' || (payload.kind === 'review' && payload.person_id !== undefined)
     ? payload.person_id ? db.prepare(`${sql} WHERE p.id=?`).get(payload.person_id) : undefined
@@ -270,6 +271,12 @@ function takeLooks(ctx: EngineContext, ob: Outbox, machineId: string): JobRow | 
 /** The oldest queued mock for this machine (mock-job.ts), on the terms of example screens. */
 function takeMock(ctx: EngineContext, ob: Outbox, machineId: string): JobRow | null {
   const id = queuedMock(ctx.db, machineId);
+  return id ? handOut(ctx, ob, id) : null;
+}
+
+/** The oldest queued writing of the promises for this machine (promises-job.ts), on the terms of example screens. */
+function takePromises(ctx: EngineContext, ob: Outbox, machineId: string): JobRow | null {
+  const id = queuedPromises(ctx.db, machineId);
   return id ? handOut(ctx, ob, id) : null;
 }
 
@@ -654,7 +661,7 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
-      job = takeStart(ctx, ob, machineId) ?? takeRead(ctx, ob, machineId) ?? takeLooks(ctx, ob, machineId) ?? takeMock(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held, true) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held)
+      job = takeStart(ctx, ob, machineId) ?? takeRead(ctx, ob, machineId) ?? takeLooks(ctx, ob, machineId) ?? takeMock(ctx, ob, machineId) ?? takePromises(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held, true) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held)
         ?? startPlainJob(ctx, machineId, (loopId, work) => !!(providerHold(holds, work) ?? paceHold(ctx, loopId, work)));
     }
     // No engineer can start: the stored slots are used up (the owner lowered them) or the runner itself reports none free. The

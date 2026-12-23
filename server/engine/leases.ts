@@ -2,7 +2,7 @@
 // `lost`, which does not count against the task, and the task waits as "asleep" with the cause in both wordings.
 // A machine with no job holds no lease, so the sweep also shows as asleep any ready or running machine that has sent no
 // heartbeat for a whole lease. Its next heartbeat makes it ready again. Sample machines have no one to send one.
-// A lost start talk, read, looks or mock job also tells the open screens to read it again ('loops'), so they show that it failed. A
+// A lost start talk, read, looks, mock or promises job also tells the open screens to read it again ('loops'), so they show that it failed. A
 // lost plain-words job leaves its text as it was, marked 'fallback' (plain-job.ts).
 // The sweep also ends a fast loop whose Finish-by date has come (finish-by.ts), so the date holds when no computer asks for
 // work. It does so after the lost jobs, so a task whose computer went away is back in 'ready' and does not keep its loop
@@ -27,7 +27,7 @@ export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow
     const lost = expireJobs(db, at);
     for (const job of lost) {
       const role = job.kind === 'role' ? (JSON.parse(job.payload) as { role_name?: string }).role_name : undefined;
-      if (role === 'start' || role === 'read' || role === 'looks' || role === 'mock') ob.add('loops');
+      if (role === 'start' || role === 'read' || role === 'looks' || role === 'mock' || role === 'promises') ob.add('loops');
       else if (role === 'plain') finishPlainJob(ctx, ob, job, { error: 'lease lost' });
       const machine = job.machine_id ? db.prepare('SELECT id, name, last_seen_at FROM machines WHERE id=?').get(job.machine_id) as { id: string; name: string; last_seen_at: number | null } | undefined : undefined;
       if (machine) {
