@@ -121,12 +121,12 @@ test('the order is install, build, install when needed, checks', async (t) => {
   assert.deepEqual(w.written(), ['install v1', 'build', 'install v2', 'check v2']);
 });
 
-test('a change that leaves the packages alone is installed once, and the checks use what the build installed', async (t) => {
+test('a change that leaves the packages alone is installed again after the build, and the checks use that', async (t) => {
   const w = world(t);
   const env = withEngineer(w, engineer({ 'src/mine.txt': 'mine\n' }, () => w.note('build')));
   const built = await runBuild(env, w.build());
   assert.deepEqual(await runChecksJob(env, w.checks(built.head_sha!)), { outcome: 'passed' });
-  assert.deepEqual(w.written(), ['install v1', 'build', 'check v1']);
+  assert.deepEqual(w.written(), ['install v1', 'build', 'install v1', 'check v1']);
 });
 
 test('a changed lock file installs again on the changed files, the job log says so, and the next run in that worktree does not', async (t) => {
@@ -168,7 +168,7 @@ test('the recheck before a merge installs the main line\'s newer packages', asyn
   pushCommit(w.remote.remote, { 'package-lock.json': 'v2\n', 'src/theirs.txt': 'theirs\n' }, 'newer work');
   const merged = await runMerge(env, w.merge(built.head_sha!));
   assert.equal(merged.outcome, 'merged', w.lines.join(''));
-  assert.deepEqual(w.written(), ['install v1', 'check v1', 'install v2', 'check v2']);
+  assert.deepEqual(w.written(), ['install v1', 'install v1', 'check v1', 'install v2', 'check v2']);
 });
 
 test('the whole-suite run and the bisect install in their own copies before the tests', async (t) => {

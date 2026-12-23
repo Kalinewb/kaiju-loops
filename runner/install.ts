@@ -13,6 +13,11 @@
 // mark in it could keep a file from being reset. The engineer may write the whole git folder of the worktree, so the
 // marker of what is installed is read only when it is a small ordinary file.
 //
+// After a build the packages are installed again, also when the change leaves the package files alone: the runner writes a
+// note over the marker (installAgain). The engineer can write both the marker and the packages folder. It could leave the
+// marker a finished install would leave, or a package it added by hand and did not record, and the tests would pass here
+// and fail for everybody else. The price is one more install for an attempt that leaves the packages alone.
+//
 // A project may have the command before it has any package file, and the task that adds the first one must be built. So
 // while the main line holds no package file (shared/package-files.ts), an install on its files that fails, or that leaves
 // files for git, does not stop the work: what it left is removed and the job log says so. This is the limit: when the change
@@ -38,14 +43,38 @@ export interface InstallEnv {
   signal?: AbortSignal;
 }
 
-/** Kept in the worktree's own git folder, so it goes when the worktree goes and no check can write it. A build can. */
+/**
+ * Kept in the worktree's own git folder, so it goes when the worktree goes and no check can write it. A build can, so the
+ * runner writes over it after every build (installAgain).
+ */
 const MARKER = 'vibmngr-installed';
+/** What the marker says after a build. A key is 64 hex digits, so this is never one. */
+const INSTALL_AGAIN = 'install again';
 /** The marker holds 64 characters. Something bigger was not written here. */
 const MARKER_BYTES = 200;
 /** How much of the output and how many file names a failure carries, within the result's limit of 4,000 characters. */
 const OUTPUT_CHARS = 3000;
 const NAMES_SHOWN = 20;
 const BIG = 64 * 1024 * 1024;
+
+const markerPath = async (dir: string) => join((await git(dir, ['rev-parse', '--absolute-git-dir'])).out, MARKER);
+
+/** Removes whatever is in the marker's place, never what a link there leads to. */
+const removeMarker = (marker: string) => rmSync(marker, { recursive: true, force: true });
+
+/** Puts `text` in the marker's place, only ever as a new file. */
+function writeMarker(marker: string, text: string): void {
+  removeMarker(marker);
+  writeFileSync(marker, text, { flag: 'wx' });
+}
+
+/**
+ * Notes that the packages of the worktree at `dir` have to be installed again, whatever is in the marker's place. Throws
+ * when it cannot, so that nothing goes on with a marker the engineer may have written.
+ */
+export async function installAgain(dir: string): Promise<void> {
+  writeMarker(await markerPath(dir), INSTALL_AGAIN);
+}
 
 /** What the marker says was installed, or null. A link is not followed, and a named pipe, which would block, is not opened. */
 function readMarker(marker: string): string | null {
@@ -116,7 +145,7 @@ async function runOn(env: InstallEnv, dir: string, head: string, commit: string,
  */
 export async function installPackages(env: InstallEnv, dir: string, mainBranch: string, install: InstallSpec): Promise<string | null> {
   try {
-    const marker = join((await git(dir, ['rev-parse', '--absolute-git-dir'])).out, MARKER);
+    const marker = await markerPath(dir);
     const head = (await git(dir, ['rev-parse', 'HEAD'])).out;
     const done = readMarker(marker);
     const wanted = await installedKey(dir, head, install.cmd);
@@ -124,17 +153,15 @@ export async function installPackages(env: InstallEnv, dir: string, mainBranch: 
     const base = (await git(dir, ['merge-base', head, `refs/remotes/origin/${mainBranch}`])).out;
     const touched = (await changedFiles(dir, base, head)).filter(isPackageFile);
     const mainHasNone = !(await packageEntries(dir, base)).length;
-    const removeMarker = () => rmSync(marker, { recursive: true, force: true });
 
     const run = async (commit: string): Promise<string | null> => {
       // Gone first: an install that stops half way must not count as done.
-      removeMarker();
+      removeMarker(marker);
       const failed = await runOn(env, dir, head, commit, install);
       if (!failed) {
         const key = await installedKey(dir, commit, install.cmd);
-        // Again, and only as a new file: without a sandbox the command could have put something in its place.
-        removeMarker();
-        writeFileSync(marker, key, { flag: 'wx' });
+        // Removed again first: without a sandbox the command could have put something in its place.
+        writeMarker(marker, key);
         return null;
       }
       // A job that was stopped stays stopped.

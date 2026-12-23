@@ -12,7 +12,7 @@ import { runChecks } from './checks.ts';
 import { RunnerHome, changedFiles, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, safeName } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
-import { installPackages } from './install.ts';
+import { installAgain, installPackages } from './install.ts';
 import { runBatchJob } from './batch.ts';
 import { runBisectJob } from './bisect-job.ts';
 import { runDeployJob } from './deploy-job.ts';
@@ -173,6 +173,8 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
     cwd: wt.dir, system: systemText(ENGINEER, p.instructions), prompt: buildPrompt(p), model: chosen.model, effort: p.role.effort,
     access: { mode: 'write', writable: [wt.dir], tools: ['read', 'edit', 'shell'], network: false }, output: { schema: BUILD_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
   });
+  // Before anything else reads the worktree: what the run left as installed is not trusted.
+  if (p.install) await installAgain(wt.dir);
 
   let result: BuildResult;
   if (res.state === 'limit') result = { outcome: 'limit', files_changed: [], limit: limitOf(res), detail: res.limit?.tech };
