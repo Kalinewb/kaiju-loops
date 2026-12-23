@@ -8,15 +8,15 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { LOOKS_MAX_SECONDS } from '../../shared/looks.ts';
 import type { Looks } from '../../shared/looks.ts';
-import type { LooksOpinion, LooksPayload, RoleJobResult } from '../../shared/runner-api.ts';
-import { timeOfDay } from '../../shared/time-of-day.ts';
+import type { LooksOpinion, LooksPayload } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
-import type { WordCode, WordParams } from '../../shared/words.ts';
+import type { WordCode } from '../../shared/words.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { limitHold } from './hold.ts';
 import { createJob, getJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { LOOKS_SCHEMA, looksPrompt, readLooks } from './roles/looks.ts';
+import { setupOutcome } from './setup-outcome.ts';
+import type { SetupCodes } from './setup-outcome.ts';
 import { START_JOBS, START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
 import type { WaitCodes } from './start-job.ts';
 
@@ -99,26 +99,20 @@ type Outcome = Pick<Looks, 'state' | 'looks' | 'chosen' | 'failure'>;
 
 const at = (state: Looks['state']): Outcome => ({ state, looks: [], chosen: null, failure: null });
 
-function failed(code: WordCode, params: WordParams = {}): Outcome {
-  const { tech, plain } = words(code, params);
+function failed(code: WordCode): Outcome {
+  const { tech, plain } = words(code);
   return { ...at('failed'), failure: { code, tech, plain } };
 }
 
+const LOOKS_CODES: SetupCodes = { lost: 'looks_lost', job: 'looks_failed', limit: 'looks_limit', machine: 'looks_machine', other: 'looks_failed' };
+
 /** What has become of one drawing. A model's answer is checked here, each time it is read. */
 function outcomeOf(job: JobRow): Outcome {
-  if (job.state === 'queued') return at('waiting');
-  if (job.state === 'leased') return at('drawing');
-  if (job.state === 'lost') return failed('looks_lost');
-  const result = (job.result ? JSON.parse(job.result) : {}) as Partial<RoleJobResult> & { error?: string };
-  const detail = (result.error ?? result.detail)?.slice(0, 500);
-  if (job.state === 'failed') return failed('looks_failed', { detail });
-  if (result.outcome === 'limit') {
-    const { until } = limitHold(job.ended_at!, result.limit?.resets_at ?? null, result.limit?.window ?? null);
-    return failed('looks_limit', { window: result.limit?.window, until: timeOfDay(until) });
-  }
-  if (result.outcome === 'env_failed') return failed('looks_machine', { detail });
-  if (result.outcome !== 'ok') return failed('looks_failed', { detail });
-  const answer = readLooks(result.answer);
+  const seen = setupOutcome(job, LOOKS_CODES);
+  if (seen.at === 'queued') return at('waiting');
+  if (seen.at === 'leased') return at('drawing');
+  if (seen.at === 'failed') return { ...at('failed'), failure: seen.failure };
+  const answer = readLooks(seen.answer);
   if (!answer.ok) return failed(answer.code);
   return { ...at('done'), looks: answer.looks, chosen: stored(job).chosen ?? null };
 }

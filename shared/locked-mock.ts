@@ -1,5 +1,5 @@
 // "Try the mock" (docs/PRODUCT.md "From idea to a working app", step 3), the checked half: up to five example screens that
-// can be clicked through, made into one locked page. Nothing calls this yet: the server's job and the screen come later.
+// can be clicked through, made into one locked page. server/engine/mock-job.ts builds the page with it.
 //
 // A model writes the screens, so they are never trusted and, as in locked-page.ts, refused and never repaired. It is clicked
 // without scripts: our own code writes one radio input per screen in front of the screens, and css that shows only the

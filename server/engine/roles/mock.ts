@@ -1,5 +1,5 @@
 // "Try the mock" (docs/PRODUCT.md "From idea to a working app", step 3), the machine's half: what a model is asked, the form
-// it answers in, and how the answer is read. Nothing calls this yet: the server's job and the screen come later. The answer
+// it answers in, and how the answer is read. server/engine/mock-job.ts asks and reads with it. The answer
 // is model output and never trusted: only the schema's keys are read, the mock is checked (shared/locked-mock.ts), and a
 // refusal is one fixed plain sentence that never repeats anything the model wrote. No database, job or route here.
 import {

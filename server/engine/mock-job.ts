@@ -10,18 +10,18 @@ import type { MockAdded } from '../../shared/locked-mock.ts';
 import type { Looks } from '../../shared/looks.ts';
 import { MOCK_MAX_SECONDS } from '../../shared/mock.ts';
 import type { MockState } from '../../shared/mock.ts';
-import type { MockPayload, RoleJobResult } from '../../shared/runner-api.ts';
-import { timeOfDay } from '../../shared/time-of-day.ts';
+import type { MockPayload } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
-import type { WordCode, WordParams } from '../../shared/words.ts';
+import type { WordCode } from '../../shared/words.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { limitHold } from './hold.ts';
 import { createJob, getJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { NOT_SET_ASIDE, backMark, currentLooksJob, goBack, jobBefore, projectLooks } from './looks-job.ts';
 import type { Before, WentBack } from './looks-job.ts';
 import { modelFor } from './payload.ts';
 import { MOCK_SCHEMA, mockPrompt, readMock } from './roles/mock.ts';
+import { setupOutcome } from './setup-outcome.ts';
+import type { SetupCodes } from './setup-outcome.ts';
 import { START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
 import type { WaitCodes } from './start-job.ts';
 
@@ -105,26 +105,20 @@ type Outcome = Pick<MockState, 'state' | 'page' | 'screens' | 'added' | 'earlier
 
 const at = (state: MockState['state']): Outcome => ({ state, page: null, screens: [], added: [], failure: null });
 
-function failed(code: WordCode, params: WordParams = {}): Outcome {
-  const { tech, plain } = words(code, params);
+function failed(code: WordCode): Outcome {
+  const { tech, plain } = words(code);
   return { ...at('failed'), failure: { code, tech, plain } };
 }
 
+const MOCK_CODES: SetupCodes = { lost: 'mock_lost', job: 'mock_failed', limit: 'mock_limit', machine: 'mock_machine', other: 'mock_failed' };
+
 /** What has become of one mock. A model's answer is checked here, each time it is read. `title` names the page. */
 function outcomeOf(job: JobRow, title: string): Outcome {
-  if (job.state === 'queued') return at('waiting');
-  if (job.state === 'leased') return at('making');
-  if (job.state === 'lost') return failed('mock_lost');
-  const result = (job.result ? JSON.parse(job.result) : {}) as Partial<RoleJobResult> & { error?: string };
-  const detail = (result.error ?? result.detail)?.slice(0, 500);
-  if (job.state === 'failed') return failed('mock_failed', { detail });
-  if (result.outcome === 'limit') {
-    const { until } = limitHold(job.ended_at!, result.limit?.resets_at ?? null, result.limit?.window ?? null);
-    return failed('mock_limit', { window: result.limit?.window, until: timeOfDay(until) });
-  }
-  if (result.outcome === 'env_failed') return failed('mock_machine', { detail });
-  if (result.outcome !== 'ok') return failed('mock_failed', { detail });
-  const answer = readMock(result.answer);
+  const seen = setupOutcome(job, MOCK_CODES);
+  if (seen.at === 'queued') return at('waiting');
+  if (seen.at === 'leased') return at('making');
+  if (seen.at === 'failed') return { ...at('failed'), failure: seen.failure };
+  const answer = readMock(seen.answer);
   if (!answer.ok) return failed(answer.code);
   const { mock } = answer;
   const choices = choicesOf(job);
