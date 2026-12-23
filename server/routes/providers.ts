@@ -1,6 +1,7 @@
 // GET /api/providers: the AI providers the server knows, how each connects, whether it is connected and how many people
 // use it. A command-line provider is connected when a machine has it ready; an openai-compat one when it has an address
-// and a saved key. The route looks only at whether a key exists in the secrets file and never sends it. The address shown
+// and a saved key; without a listed model it says so, and a keys file that cannot be used is named as the reason. The
+// route looks only at whether a key exists in the secrets file and never sends it. The address shown
 // for an openai-compat provider is cut to scheme, host and path, so a key in the address cannot reach the screen.
 // PUT and DELETE /api/providers/:id/key: the owner (or a full token) saves or removes an openai-compat provider's key in
 // the secrets file. No answer holds the key. No changes row is written: an Undo would have to keep the key in the
@@ -20,7 +21,8 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { KeyFileError, providerKey, removeProviderKey, saveProviderKey } from '../engine/keys.ts';
+import { KeyFileError, keyFileProblem, providerKey, removeProviderKey, saveProviderKey } from '../engine/keys.ts';
+import { modelFor } from '../engine/payload.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
@@ -148,27 +150,32 @@ function howText(kind: string, baseUrl: string | null): string {
 
 export function providerRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.get('/api/providers', (c) => {
-    const rows = ctx.db.prepare(`SELECT v.id, v.kind, v.name, v.base_url,
+    const rows = ctx.db.prepare(`SELECT v.id, v.kind, v.name, v.base_url, v.models,
       (SELECT COUNT(*) FROM machine_providers m WHERE m.provider_id = v.id AND m.ok = 1) AS machines,
       (SELECT COUNT(*) FROM people p WHERE p.provider_id = v.id) AS used_by,
       (SELECT m.note_tech FROM machine_providers m WHERE m.provider_id = v.id AND (m.note_tech IS NOT NULL OR m.note_plain IS NOT NULL)
         ORDER BY m.checked_at DESC, m.machine_id LIMIT 1) AS note_tech,
       (SELECT m.note_plain FROM machine_providers m WHERE m.provider_id = v.id AND (m.note_tech IS NOT NULL OR m.note_plain IS NOT NULL)
         ORDER BY m.checked_at DESC, m.machine_id LIMIT 1) AS note_plain
-      FROM providers v`).all() as { id: string; kind: string; name: string; base_url: string | null; machines: number; used_by: number; note_tech: string | null; note_plain: string | null }[];
+      FROM providers v`).all() as { id: string; kind: string; name: string; base_url: string | null; models: string | null; machines: number; used_by: number; note_tech: string | null; note_plain: string | null }[];
     const providers: ProviderEntry[] = rows.map((r) => {
       // No machine checks an openai-compat provider with its key, so what the machines report says nothing about it.
       const keyed = r.kind === 'openai-compat';
-      const hasKey = keyed && providerKey(ctx.dataDir, r.id) !== undefined;
+      const problem = keyed ? keyFileProblem(ctx.dataDir, r.id) : undefined;
+      const hasKey = keyed && !problem && providerKey(ctx.dataDir, r.id) !== undefined;
       const connected = keyed ? hasKey && !!r.base_url?.trim() : r.machines > 0;
       const hasNote = !keyed && !connected && (r.note_tech !== null || r.note_plain !== null);
+      // Any strength will do: modelFor takes the nearest listed one.
+      const keyedCode = problem ? `provider_list_keys_${problem}` : !connected ? 'provider_needs_key'
+        : modelFor(r.kind, r.models, 'standard') === undefined ? 'provider_needs_model' : 'provider_key_ready';
       const status = keyed
-        ? words(connected ? 'provider_key_ready' : 'provider_needs_key')
+        ? words(keyedCode)
         : connected ? words('provider_connected', { machines: r.machines }) : words('provider_not_connected');
       return {
         id: r.id, kind: r.kind, name: r.name, how: howText(r.kind, r.base_url), connected, machines: r.machines, usedBy: r.used_by,
         hasKey, status,
-        note: hasNote ? { tech: r.note_tech ?? r.note_plain ?? '', plain: r.note_plain ?? r.note_tech ?? '' } : null,
+        // A technical note alone is never shown as the plain one.
+        note: hasNote ? { tech: r.note_tech ?? r.note_plain ?? '', plain: r.note_plain ?? words('provider_check_failed').plain } : null,
       };
     });
     providers.sort((a, b) => Number(b.connected) - Number(a.connected) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

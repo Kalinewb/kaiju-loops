@@ -17,12 +17,13 @@ export function usage(usedBy: number, people: number): string {
 }
 
 function Row({ p, people, reload }: { p: ProviderEntry; people: number; reload: () => void }) {
+  const needsModel = p.status.code === 'provider_needs_model';
   return (
     <li className="space-y-1">
       <p className="font-medium">{p.name}</p>
       <p className="text-mut">{p.how}</p>
       <div className="flex flex-wrap items-start gap-2">
-        <Chip tone={p.connected ? 'ok' : 'warn'}>{p.connected ? 'Connected' : 'Not connected'}</Chip>
+        <Chip tone={p.connected && !needsModel ? 'ok' : 'warn'}>{needsModel ? 'Needs a model' : p.connected ? 'Connected' : 'Not connected'}</Chip>
         <Words t={p.status} />
       </div>
       {p.note && <div className="text-mut"><Words t={p.note} /></div>}

@@ -62,6 +62,17 @@ function readForChange(path: string): SecretsFile | undefined {
   return parsed as SecretsFile;
 }
 
+/** Why the saved keys cannot be used for this provider: the file cannot be read, or it (or this provider's entry) is not in the documented shape. Undefined when there is no such problem, also when there is no file. */
+export function keyFileProblem(dataDir: string, providerId: string): 'unreadable' | 'damaged' | undefined {
+  try {
+    const providers = readForChange(join(dataDir, SECRETS_FILE))?.providers;
+    if (providers && Object.hasOwn(providers, providerId) && !isPlain(providers[providerId])) return 'damaged';
+    return undefined;
+  } catch (e) {
+    return e instanceof KeyFileError && e.reason === 'damaged' ? 'damaged' : 'unreadable';
+  }
+}
+
 function setOwn(target: Record<string, unknown>, name: string, value: unknown): void {
   Object.defineProperty(target, name, { value, enumerable: true, writable: true, configurable: true }); // also safe for an id like "__proto__"
 }

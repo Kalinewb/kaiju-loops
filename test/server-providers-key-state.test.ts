@@ -17,6 +17,7 @@ async function world(t: TestContext) {
   const add = s.db.prepare('INSERT INTO providers (id, kind, name, base_url, created_at) VALUES (?,?,?,?,0)');
   const check = s.db.prepare('INSERT INTO machine_providers (machine_id, provider_id, ok, checked_at, note_tech, note_plain) VALUES (?,?,?,1,?,?)');
   add.run('api', 'openai-compat', 'Local', 'http://127.0.0.1:11434/v1');
+  s.db.prepare('UPDATE providers SET models=? WHERE id=?').run('[{"id":"m1","tier":"standard","label":"m1"}]', 'api');
   check.run('m1', 'api', 0, 'base_url is missing or not valid', NOTE);
   const get = async (id: string) => {
     const r = await s.call('GET', '/api/providers');
