@@ -297,17 +297,30 @@ function startedAway(tasks: TaskRow[], now: number): Words | null {
 const startedWork = (tasks: TaskRow[]): TaskRow[] =>
   tasks.filter((t) => ['building', 'tests', 'review', 'merging'].includes(t.stage) && (t.loop_state === 'running' || t.loop_state === 'stopping') && !t.assignee_owner);
 
-/** The first of these reasons (the longest wait's) when every one of them is there; else null. */
+/** The first of these reasons when every one of them is there; else null. */
 const longestAway = (reasons: (Words | null)[]): Words | null => reasons.every(Boolean) ? reasons[0] ?? null : null;
 
+/** The recorded waits that say what holds the product manager's work. Any other one is an ordinary wait, or stopped work. */
+const HELD_UP = ['waiting_limit', 'waiting_pace', 'waiting_reserve', 'waiting_retry'];
+
 /**
- * Why tasks that wait to be split stand still when all of them, in projects where a loop runs, wait for a computer that is
- * away: what splitWhy says of the one that has waited longest. Such a task is held, so it is not among the board's tasks.
+ * Why tasks that wait to be shaped or split stand still, when every one of them is held up by a computer that is away
+ * (what splitWhy and awayWhy say of it) or by a recorded wait of HELD_UP: that of one whose computer answers, else of the
+ * one that has waited longest. Null when there is none, or when any of them is not held up. These are the splits not begun
+ * in projects where a loop runs, and the tasks in triage of a running loop, not kept by the owner, that the product manager
+ * has no job for. Neither is among the board's tasks.
  */
-function splitAway(db: DatabaseSync, now: number, project: string | null): Words | null {
-  const held = db.prepare(`${TASK_COLUMNS} WHERE t.stage='held' AND (? IS NULL OR t.project_id=?) ORDER BY t.stage_since, t.id`)
-    .all(project, project) as unknown as TaskRow[];
-  return longestAway(held.filter((t) => t.others_run && splitNotBegun(db, t.id)).map((t) => splitWhy(db, t, now)));
+function shapingWhy(db: DatabaseSync, now: number, project: string | null): Words | null {
+  const rows = db.prepare(`${TASK_COLUMNS} WHERE (t.stage='held' OR (t.stage='triage' AND t.assignee_owner=0
+      AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.task_id=t.id AND ${TRIAGE_JOBS} AND jobs.state IN ('queued','leased'))))
+      AND (? IS NULL OR t.project_id=?) ORDER BY t.stage_since, t.id`).all(project, project) as unknown as TaskRow[];
+  const candidates = rows.filter((t) => t.stage === 'triage' ? t.loop_state === 'running' : t.others_run && splitNotBegun(db, t.id));
+  const reasons = candidates.map((t) => ({
+    answers: t.machine_state !== 'asleep',
+    why: (t.stage === 'triage' ? awayWhy(t, now) : splitWhy(db, t, now)) ?? (HELD_UP.includes(t.cause_code ?? '') ? causeOf(t) : null),
+  }));
+  // The sort keeps the order by time within each of the two.
+  return longestAway(reasons.sort((a, b) => Number(b.answers) - Number(a.answers)).map((r) => r.why));
 }
 
 /**
@@ -338,9 +351,9 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
   const started = startedAway(tasks, now);
   if (started) return started;
   if (features) return say('waiting_build_loop');
-  // Started work that does not wait for an away computer is not explained by a split that waits for one.
-  const unsplit = startedWork(tasks).length ? null : splitAway(db, now, project);
-  return unsplit ?? say('idle_nothing_ready');
+  // Started work that does not wait for an away computer is not explained by what holds shaping or a split.
+  const unshaped = startedWork(tasks).length ? null : shapingWhy(db, now, project);
+  return unshaped ?? say('idle_nothing_ready');
 }
 
 /**
