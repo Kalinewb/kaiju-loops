@@ -65,6 +65,18 @@ test("a UUID after another piece, and names of models, stay readable before a '?
   }
 });
 
+test("in a part without '=' the pieces after a '?' are still judged, and so is a piece that holds a '?'", () => {
+  for (const [route, key] of [
+    [`#/login?next/key/${UUID}`, UUID],
+    ['#/key/ab12-cd34-ef56?gh78-ij90-kl', 'ab12-cd34-ef56?gh78-ij90-kl'],
+    ['#/x/sk-ab12-cd34?ef56-gh78-ij90', 'sk-ab12-cd34?ef56-gh78-ij90'],
+  ] as const) {
+    const address = `${BASE}${route}`;
+    assert.equal(hidden(address, address), address.replace(key, '***'), route);
+    assert.equal(hidden(`no such key: ${key}.`, address), 'no such key: ***.', route);
+  }
+});
+
 test("without '://' none of these keys is looked for", () => {
   for (const route of [...UUID_ROUTES, ...RUN_ROUTES]) {
     assert.deepEqual(addressSecrets(`gateway.invalid/${route}`), [], route);
