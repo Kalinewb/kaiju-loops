@@ -7,7 +7,7 @@ export interface ConfirmState {
   can_confirm: boolean;
   /** 'not_ready' until the list of promises is written and still fits the mock. */
   state: 'not_ready' | 'ready' | 'confirmed';
-  /** Empty while the state is 'not_ready'. `there` once a confirmation has put it into the plan, also when it was changed or dropped since. */
+  /** Empty while the state is 'not_ready'. `there` when the plan holds an item of this kind and text, or once a confirmation has put it in, also when it was changed or dropped since. */
   items: { kind: PlanItemKind; text: string; asked_by: AskedBy; there: boolean }[];
   /** How many of the items are not there yet. */
   missing: number;

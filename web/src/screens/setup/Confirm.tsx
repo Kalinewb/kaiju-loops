@@ -110,7 +110,7 @@ export function Confirm({ draftId }: { draftId: string }) {
           <p><Words t={data.usage} /></p>
           {state === 'ready' && data.can_confirm && (
             <div className="space-y-2">
-              {added > 0 && <p>{data.missing === 1 ? '1 is new since you confirmed.' : `${data.missing} are new since you confirmed.`}</p>}
+              {added > 0 && <p>{data.missing === 1 ? '1 is not in your plan yet.' : `${data.missing} are not in your plan yet.`}</p>}
               <Button ref={button} onClick={confirm}>{added > 0 ? 'Add what is new' : 'Confirm the plan'}</Button>
             </div>
           )}

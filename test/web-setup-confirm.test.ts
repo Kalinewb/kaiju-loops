@@ -157,11 +157,11 @@ for (const [mode, key] of [['simple', 'plain'], ['advanced', 'tech']] as const) 
   test(`${mode}: with some items there already, it says how many are new`, async (t) => {
     const some = (there: number) => stateOf(ITEMS.map((i, n) => ({ ...i, there: n < there })));
     const m = await page(t, { mode, confirm: some(2) });
-    assert.ok(inside(m).includes('2 are new since you confirmed.'));
+    assert.ok(inside(m).includes('2 are not in your plan yet.'));
     assert.ok(button(m, 'Add what is new'));
     assert.ok(!button(m, 'Confirm the plan'));
     await m.becomes(some(3));
-    assert.ok(inside(m).includes('1 is new since you confirmed.'));
+    assert.ok(inside(m).includes('1 is not in your plan yet.'));
     await click(m, button(m, 'Add what is new'));
     assert.deepEqual(sends(m), [['POST', PATH, {}]]);
     assert.ok(inside(m).includes(DONE));

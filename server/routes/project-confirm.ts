@@ -1,8 +1,9 @@
 // Confirming the plan (docs/PRODUCT.md "From idea to a working app", step 5): the screens of the mock, the parts the owner
 // kept and the promises become plan items, with one undo line (server/engine/plan-items.ts). It is still the dry run: no
 // job, loop, task or repository is made. What was added is remembered in the newest promises job as `confirmed`; all the
-// promises jobs of the project are read for it, so writing the list again forgets nothing. An item is there while the plan
-// item it became exists, whatever that says now: Undo takes it out, and a reworded or dropped one is not added twice.
+// promises jobs of the project are read for it, so writing the list again forgets nothing. An item is there when the plan holds
+// one of its kind and text, whoever asked for it, or while the plan item an earlier confirmation made of it exists,
+// whatever that says now: Undo takes it out, and a typed, reworded or dropped one is not added twice.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import type { ConfirmState } from '../../shared/confirm.ts';
@@ -65,11 +66,15 @@ function planned(db: DatabaseSync, projectId: string, promises: PromiseState): P
   return [...once.values()];
 }
 
-/** The keys of what an earlier confirmation added and the plan still holds, in any state and with any text. */
+/**
+ * The keys of what is in the plan: every item it holds now, in any state and whoever asked for it, and what an earlier
+ * confirmation added that the plan still holds, also when it was reworded since.
+ */
 function inPlan(db: DatabaseSync, projectId: string): Set<string> {
   const rows = db.prepare(`SELECT json_extract(c.value,'$.kind') AS kind, json_extract(c.value,'$.text') AS text
     FROM (SELECT payload FROM jobs WHERE project_id=? AND ${PROMISES_JOBS}) AS j, json_each(j.payload,'$.confirmed') AS c
-    WHERE json_extract(c.value,'$.id') IN (SELECT id FROM plan_items WHERE project_id=?)`).all(projectId, projectId) as { kind: string; text: string }[];
+    WHERE json_extract(c.value,'$.id') IN (SELECT id FROM plan_items WHERE project_id=?)
+    UNION ALL SELECT kind, text FROM plan_items WHERE project_id=?`).all(projectId, projectId, projectId) as { kind: string; text: string }[];
   return new Set(rows.map(keyOf));
 }
 
