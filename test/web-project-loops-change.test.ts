@@ -19,7 +19,7 @@ const entry = (id: string, name: string, o: Partial<ProjectLoopEntry> = {}): Pro
   limits: { goal: 'steady', week_share: 50, engineers_max: 2, reserve_pct: 20 }, people: [], reason: why, ...o,
 });
 const BUILD = entry('p1', 'Build', { state: 'running' });
-const CARE = entry('loop-abc-1', 'Look after', { job: 'maintain', people: [person('engineer', 2), person('reviewer', 3)] });
+const CARE = entry('loop-abc-1', 'Look after', { job: 'maintain', people: [person('engineer', 2), person('translator', 3)] });
 const LOOK = entry('loop-abc-1', 'Look around', { job: 'check', wakes: 'daily', people: [person('qa-tester')] });
 
 async function reread(m: M) {
@@ -88,7 +88,7 @@ test('the form holds the stored name, moment, people and limits, also for a mome
 test('a maintenance loop shows its people and its number of engineers, and no moment', async (t) => {
   const { m } = await opened(t, CARE);
   const f = form(m);
-  assert.deepEqual(ticked(f).sort(), ['engineer', 'reviewer']);
+  assert.deepEqual(ticked(f).sort(), ['engineer', 'translator']);
   assert.equal(props(engineers(f)).value, '2');
   assert.equal(f.textContent.includes('When does it wake?'), false);
 });
@@ -136,7 +136,7 @@ test('unticking one of two people sends the whole list with the other\'s count',
   const { m } = await opened(t, CARE);
   await tick(form(m), 'engineer');
   await save(m);
-  assert.deepEqual(sent(m), [{ people: [{ template: 'reviewer', count: 3 }] }]);
+  assert.deepEqual(sent(m), [{ people: [{ template: 'translator', count: 3 }] }]);
 });
 
 test('more engineers sends the number and the whole list with the new count', async (t) => {
@@ -145,7 +145,7 @@ test('more engineers sends the number and the whole list with the new count', as
   await save(m);
   assert.equal(sent(m)[0].engineers_max, 4);
   assert.deepEqual(Object.keys(sent(m)[0]).sort(), ['engineers_max', 'people']);
-  assert.deepEqual(sent(m)[0].people.sort((a: any, b: any) => a.template.localeCompare(b.template)), [{ template: 'engineer', count: 4 }, { template: 'reviewer', count: 3 }]);
+  assert.deepEqual(sent(m)[0].people.sort((a: any, b: any) => a.template.localeCompare(b.template)), [{ template: 'engineer', count: 4 }, { template: 'translator', count: 3 }]);
 });
 
 test('a limit that the chosen goal hides is not sent', async (t) => {
@@ -159,16 +159,16 @@ test('a limit that the chosen goal hides is not sent', async (t) => {
 
 test('a working person the form does not offer is sent along, and one with a job of their own is named and not sent', async (t) => {
   const { m } = await opened(t, { ...CARE, people: [
-    person('engineer', 2), person('reviewer', 1, { working: false }), person('architect', 1), person('lead', 2),
+    person('engineer', 2), person('translator', 1, { working: false }), person('architect', 1), person('lead', 2),
     person('custom', 1, { id: 'x', name: 'Mara' }), person('custom', 1, { id: 'y', name: 'Sleeper', working: false }),
   ] });
   const f = form(m);
   assert.ok(f.textContent.includes('Staying in it, with a job of your own: Mara.'), f.textContent);
   assert.equal(f.textContent.includes('Sleeper'), false);
-  await tick(f, 'reviewer');
+  await tick(f, 'translator');
   await save(m);
   const people = sent(m)[0].people as { template: string; count: number }[];
-  assert.deepEqual(people.map((p) => `${p.template} ${p.count}`).sort(), ['architect 1', 'engineer 2', 'lead 2', 'reviewer 1']);
+  assert.deepEqual(people.map((p) => `${p.template} ${p.count}`).sort(), ['architect 1', 'engineer 2', 'lead 2', 'translator 1']);
 });
 
 test('nobody ticked says so and sends nothing', async (t) => {

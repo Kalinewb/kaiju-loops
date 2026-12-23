@@ -188,6 +188,7 @@ function AddForm({ project, loops, ready, onClose }: { project: string; loops: r
           <PeopleCards job={job} ticked={(id) => people.includes(id)} onToggle={toggle} />
         </Question>
       )}
+      {at === 'people' && job === 'maintain' && <p className="text-mut">Testers and auditors look around at a moment you choose. Add a loop that looks around for them.</p>}
       {at === 'limits' && (
         <div className="space-y-4">
           <h3 className="text-lg font-medium">How much may it use?</h3>

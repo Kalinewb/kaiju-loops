@@ -48,11 +48,12 @@ const same = (a: Moment, b: Moment) => a.wakes === b.wakes && a.n === b.n;
 const PROJECTS_OWN = ['lead', 'product-manager', 'custom'];
 
 /**
- * The ready-made people a loop with this job can use. A checking loop only wakes people who read or file tasks, and such
- * people work in no other loop.
+ * The ready-made people a loop with this job can use. A checking loop only wakes people who read or file tasks. A
+ * maintenance loop has no moment at which anybody looks around, so only people who may change code have anything to do in
+ * it: a tester or an auditor ticked there would never look.
  */
 const peopleFor = (job: NewJob) => Object.entries(PERSON_TEMPLATES).filter(([id, t]) =>
-  !PROJECTS_OWN.includes(id) && (job === 'maintain' ? t.may === 'code' || id === 'reviewer' : t.may !== 'code' && id !== 'reviewer'));
+  !PROJECTS_OWN.includes(id) && (job === 'maintain' ? t.may === 'code' : t.may !== 'code' && id !== 'reviewer'));
 
 const LIMITS = SETUP.loop.fields.filter((f) => ['goal', 'week_share', 'engineers_max'].includes(f.key));
 /** Engineers build, and a checking loop builds nothing. */
