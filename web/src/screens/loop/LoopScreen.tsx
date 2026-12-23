@@ -3,7 +3,7 @@
 // Add a person, Add a rule and Edit each open a form under their list (never a dialog); a save is one recorded change.
 import type { LoopsAnswer } from '../../../../shared/loops.ts';
 import type { SettingsChange, Choices } from '../../../../shared/setup-schema.ts';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { LoadState } from '../../components/LoadState.tsx';
 import { SampleNote } from '../../components/SampleNote.tsx';
@@ -143,28 +143,31 @@ export function LoopScreen() {
     <Page title={name ? `${name} · loop` : 'Loop'}>
       <SampleNote project={project} />
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
-      <ProjectLoops key={`loops-${project}`} project={project} ready={entry && entry.setup_state === 'ready'} />
-      <p className="text-mut">The sections below are for the Build loop. Some, like approvals and the project&apos;s details, count for every loop.</p>
-      <SetupViewSwitch />
-      <LoopSettings project={project} />
-      <MyPresets key={project} project={project} />
-      <StageRisk project={project} />
-      {(rules.error || !rows) && <LoadState what="the rules" error={rules.error} problem={rules.problem} onRetry={rules.reload} />}
-      {rows && <Rules rows={rows} onMove={move} onRemove={remove} onAdd={() => setForm('new')} onEdit={setForm} />}
-      {gone && <RuleFormGone onClose={() => setForm(null)} />}
-      {asked && !people.data && <RuleFormUnread editing={editing !== undefined} people={unread(people)} onClose={() => setForm(null)} />}
-      {asked && people.data && (
-        <RuleForm key={form} rule={editing} people={people.data.people} areas={areas.data ? areas.data.areas.map((a) => a.name) : unread(areas)}
-          onSave={(body) => saveRule(editing?.id ?? null, body)} onClose={() => setForm(null)} />
-      )}
-      <Approvals project={project} />
-      <Checks project={project} />
-      {(areas.error || !areas.data) && <LoadState what="the sensitive areas" error={areas.error} problem={areas.problem} onRetry={areas.reload} />}
-      {areas.data && <Areas rows={areas.data.areas} onRemove={removeArea} onAdd={addArea} />}
-      {(people.error || !people.data) && <LoadState what="the people" error={people.error} problem={people.problem} onRetry={people.reload} />}
-      {people.data && <People rows={people.data.people} choices={people.data.choices} onChange={change} />}
-      {people.data && <AddPerson choices={people.data.choices} onAdd={add} />}
-      <ProjectDetails key={`details-${project}`} project={project} />
+      {/* Another project starts all of this afresh: no typed text, open form or save in progress goes with it. */}
+      <Fragment key={project}>
+        <ProjectLoops project={project} ready={entry && entry.setup_state === 'ready'} />
+        <p className="text-mut">The sections below are for the Build loop. Some, like approvals and the project&apos;s details, count for every loop.</p>
+        <SetupViewSwitch />
+        <LoopSettings project={project} />
+        <MyPresets project={project} />
+        <StageRisk project={project} />
+        {(rules.error || !rows) && <LoadState what="the rules" error={rules.error} problem={rules.problem} onRetry={rules.reload} />}
+        {rows && <Rules rows={rows} onMove={move} onRemove={remove} onAdd={() => setForm('new')} onEdit={setForm} />}
+        {gone && <RuleFormGone onClose={() => setForm(null)} />}
+        {asked && !people.data && <RuleFormUnread editing={editing !== undefined} people={unread(people)} onClose={() => setForm(null)} />}
+        {asked && people.data && (
+          <RuleForm key={form} rule={editing} people={people.data.people} areas={areas.data ? areas.data.areas.map((a) => a.name) : unread(areas)}
+            onSave={(body) => saveRule(editing?.id ?? null, body)} onClose={() => setForm(null)} />
+        )}
+        <Approvals project={project} />
+        <Checks project={project} />
+        {(areas.error || !areas.data) && <LoadState what="the sensitive areas" error={areas.error} problem={areas.problem} onRetry={areas.reload} />}
+        {areas.data && <Areas rows={areas.data.areas} onRemove={removeArea} onAdd={addArea} />}
+        {(people.error || !people.data) && <LoadState what="the people" error={people.error} problem={people.problem} onRetry={people.reload} />}
+        {people.data && <People rows={people.data.people} choices={people.data.choices} onChange={change} />}
+        {people.data && <AddPerson choices={people.data.choices} onAdd={add} />}
+        <ProjectDetails project={project} />
+      </Fragment>
     </Page>
   );
 }

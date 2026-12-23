@@ -79,6 +79,7 @@ export function StageRisk({ project }: { project: string }) {
             ))}
           </div>
         </fieldset>
+        {saves.saving && <p role="status" className="text-sm text-mut">Saving…</p>}
         <table className="w-full border-collapse text-left text-sm">
           <caption className="sr-only">What each stage means for a change</caption>
           <thead>
