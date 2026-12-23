@@ -5,6 +5,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement, find, mount } from './web-harness.ts';
+import { screenSettler } from './settle.ts';
 import type { Node_ } from './web-harness.ts';
 import type { setup } from './server.ts';
 import { words } from '../../shared/words.ts';
@@ -58,8 +59,10 @@ export async function open(t: TestContext, s: ReturnType<typeof setup>, path: st
     asked.push(`${method} ${url} ${r.status}`);
     return new Response(JSON.stringify(r.json), { status: r.status });
   }) as typeof fetch;
+  // Made after the fetch above, so it counts these requests; the one from mount() does not see them.
+  const settle = screenSettler(m.box, { quietMs: 40 });
   await act(async () => { setMe({ user: { id: 'u', name: 'Owner' }, mode, setup: setUp }); show(); });
-  await m.settle();
+  await settle();
 
   /** Judges what is on screen now. */
   const check = (where: string) => {
@@ -81,5 +84,5 @@ export async function open(t: TestContext, s: ReturnType<typeof setup>, path: st
     assert.equal(BAD.exec(seen)?.[0], undefined, `${where}: technical text in "${seen.split('\n').find((l) => BAD.test(l))}"`);
     assert.doesNotMatch(seen, /\b[a-z]+(_[a-z]+)+\b/, `${where}: a word code`);
   };
-  return { ...m, check, asked };
+  return { ...m, settle, check, asked };
 }

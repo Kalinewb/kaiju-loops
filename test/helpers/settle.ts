@@ -20,13 +20,14 @@ export function screenSettler(screen: Screen, { quietMs = 100, limitMs = 15000, 
     return Promise.resolve(inner(...args)).finally(() => { waiting--; });
   }) as typeof fetch;
 
-  return () => act(async () => {
+  // Every look has its own act(), so the screen renders between looks and can start its next load.
+  return async () => {
     const begin = Date.now();
     let lastText = screen.textContent;
     let lastStarted = started;
     let quietSince = Date.now();
     for (;;) {
-      await new Promise<void>((done) => setTimeout(done, pollMs));
+      await act(async () => { await new Promise<void>((done) => setTimeout(done, pollMs)); });
       const now = Date.now();
       const text = screen.textContent;
       if (waiting > held() || started !== lastStarted || text !== lastText) {
@@ -36,7 +37,7 @@ export function screenSettler(screen: Screen, { quietMs = 100, limitMs = 15000, 
         throw new Error(`The screen did not settle within ${limitMs} ms: ${waiting} request(s) still waiting. Screen showed: ${text.slice(0, 300)}`);
       }
     }
-  });
+  };
 }
 
 /**
