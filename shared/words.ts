@@ -801,6 +801,7 @@ const T = {
   read_checks: { tech: () => 'setup read refused: checks is not 1 to 8 objects of exactly cmd and expect, with a one-line cmd of at most 500 characters and an expect of exit0 or contains:', plain: () => 'The reading of the project had checks that could not be used, so nothing was filled in.' },
   read_stage: { tech: () => 'setup read refused: stage is not prototype, development or maintained', plain: () => 'The reading of the project did not say how far along it is in a way that could be used, so nothing was filled in.' },
   read_areas: { tech: () => 'setup read refused: sensitive_areas is not at most 20 safe paths inside the repository', plain: () => 'The reading of the project listed sensitive files or folders that could not be used, so nothing was filled in.' },
+  read_install: { tech: () => 'setup read refused: install is not a string of at most 300 characters on one line without control characters', plain: () => 'The reading of the project had a way to install its packages that could not be used, so nothing was filled in.' },
   // ---------- reading a project's code for its setup (server/engine/read-job.ts, server/routes/project-read.ts) ----------
   // Why it was not asked for. No params.
   read_project_ready: { tech: () => 'project read refused: the project setup is already finished', plain: () => 'This project is already set up, so its code is not read for the setup. Nothing was changed.' },

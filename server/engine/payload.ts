@@ -33,6 +33,16 @@ export function readCheckConfig(json: string): { full: CheckSpec[]; timeout_s: n
 /** The longest install command that is kept. */
 export const MAX_INSTALL_CHARS = 300;
 
+/**
+ * A usable install command, trimmed: text on one line of at most MAX_INSTALL_CHARS characters without control characters.
+ * '' says there is none. Null for anything else.
+ */
+export function usableInstallCommand(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const cmd = value.trim();
+  return cmd.length <= MAX_INSTALL_CHARS && !/[\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/.test(cmd) ? cmd : null;
+}
+
 /** A project's install command as stored in its check_config, or '' when it has none or what is there is not one line. */
 export function readInstallCommand(json: string): string {
   let value: unknown;

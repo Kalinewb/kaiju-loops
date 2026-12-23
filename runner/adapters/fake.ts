@@ -152,7 +152,7 @@ const DEFAULT_READ = {
   how_to_test: 'No tests were looked for.',
   release: 'No way of releasing was looked for.',
   activity: 'The practice provider does not judge activity.',
-  checks: [{ cmd: 'true', expect: 'exit0' }], stage: 'development', sensitive_areas: [],
+  checks: [{ cmd: 'true', expect: 'exit0' }], stage: 'development', sensitive_areas: [], install: '',
 };
 
 const DEFAULT_SPLIT = {

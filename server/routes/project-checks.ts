@@ -8,7 +8,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { MAX_INSTALL_CHARS, readCheckConfig, readInstallCommand } from '../engine/payload.ts';
+import { readCheckConfig, readInstallCommand, usableInstallCommand } from '../engine/payload.ts';
 import type { Env } from '../http/guard.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
@@ -51,9 +51,8 @@ function checkList(value: unknown): CheckSpec[] {
 
 /** One line of at most 300 characters; '' takes the command away. */
 function installCommand(value: unknown): string {
-  if (typeof value !== 'string') throw refusal(400, 'install_bad');
-  const cmd = value.trim();
-  if (cmd.length > MAX_INSTALL_CHARS || /[\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/.test(cmd)) throw refusal(400, 'install_bad');
+  const cmd = usableInstallCommand(value);
+  if (cmd === null) throw refusal(400, 'install_bad');
   return cmd;
 }
 

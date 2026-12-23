@@ -6,6 +6,8 @@ import type { WordCode } from './words.ts';
 export interface ProjectFound {
   tools: string; how_to_test: string; release: string; activity: string;
   checks: CheckSpec[]; stage: ProjectStage; sensitive_areas: string[];
+  /** The one command that installs the project's packages; absent when none was found. */
+  install?: string;
 }
 
 export interface ProjectRead {

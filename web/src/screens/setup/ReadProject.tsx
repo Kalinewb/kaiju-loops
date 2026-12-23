@@ -2,6 +2,7 @@
 // reads the code; what it found is shown and each suggestion is used with one press (UX: Tesler's Law, nothing the code
 // already says is typed). A wait says what it is (Doherty Threshold). Nothing is read until the person asks.
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { ProjectFound, ProjectRead } from '../../../../shared/project-read.ts';
 import type { CheckSpec } from '../../../../shared/runner-api.ts';
 import { usd } from '../../../../shared/insights.ts';
@@ -36,7 +37,7 @@ function typing(): boolean {
 const lost = () => { const at = document.activeElement; return !at || at === document.body || !at.isConnected; };
 
 /** One suggestion: what it is, then the button that uses it, or "In use". */
-function Suggestion({ text, label, inUse, onUse }: { text: string; label: string; inUse: boolean; onUse: () => Promise<void> }) {
+function Suggestion({ text, label, inUse, onUse }: { text: ReactNode; label: string; inUse: boolean; onUse: () => Promise<void> }) {
   const [busy, once] = useOnce();
   const pressed = useRef(false);
   const used = useRef<HTMLSpanElement>(null);
@@ -59,18 +60,22 @@ function Suggestion({ text, label, inUse, onUse }: { text: string; label: string
 function Suggestions({ draftId, found, stage, onChange }: { draftId: string; found: ProjectFound; stage: unknown; onChange: (c: SettingsChange) => Promise<boolean> }) {
   const advanced = useMode() === 'advanced';
   const path = `/projects/${encodeURIComponent(draftId)}/checks`;
-  const checks = useResource<{ full: CheckSpec[] }>(`/api${path}`, ['loops']);
+  const checks = useResource<{ full: CheckSpec[]; install?: string }>(`/api${path}`, ['loops']);
   const [refused, setRefused] = useState<Both | null>(null);
-  const useTests = async () => {
-    setRefused(null);
+  const [installRefused, setInstallRefused] = useState<Both | null>(null);
+  /** Stores one suggestion in how the project is tested, and offers Undo. */
+  const store = async (body: { full: CheckSpec[] } | { install: string }, done: string, already: string, refuse: (r: Both | null) => void) => {
+    refuse(null);
     try {
-      const { reply, changeId } = await recorded<{ full?: CheckSpec[] } | null>('PATCH', path, { full: found.checks });
+      const { reply, changeId } = await recorded<object | null>('PATCH', path, body);
       if (!reply) throw new Error(BAD_ANSWER);
-      if (changeId) offerUndo('The project now uses these tests.', () => undoChange(changeId));
-      else toast('The project already uses these tests.');
+      if (changeId) offerUndo(done, () => undoChange(changeId));
+      else toast(already);
       markStale('loops'); // "In use", at once
-    } catch (x) { setRefused(bothWords(x)); }
+    } catch (x) { refuse(bothWords(x)); }
   };
+  const useTests = () => store({ full: found.checks }, 'The project now uses these tests.', 'The project already uses these tests.', setRefused);
+  const { install } = found;
   const count = found.checks.length;
   return (
     <div className="space-y-3">
@@ -86,6 +91,15 @@ function Suggestions({ draftId, found, stage, onChange }: { draftId: string; fou
             <li key={i}><span className="mono">{c.cmd}</span>{c.expect.startsWith('contains:') && <> must print <span className="mono">{c.expect.slice('contains:'.length)}</span></>}</li>
           ))}
         </ul>
+      )}
+      {install && (
+        <div className="space-y-1">
+          <Suggestion text={<Words plain="How its packages are installed: 1 command" tech={`How its packages are installed: ${install}`} />}
+            label="Use this command" inUse={checks.data?.install === install}
+            onUse={() => store({ install }, 'The project now installs its packages this way.', 'The project already installs its packages this way.', setInstallRefused)} />
+          <p className="text-sm text-mut">It runs with internet. The tests then run without.</p>
+          {installRefused && <p role="alert" className="text-bad"><Said {...installRefused} /></p>}
+        </div>
       )}
       {found.sensitive_areas.length > 0 && (
         <div>
