@@ -38,6 +38,15 @@ export function readSampleMarker(db: DatabaseSync): SampleMarker | null {
 export const sampleIsPresent = (db: DatabaseSync): boolean => readSampleMarker(db) !== null;
 
 /**
+ * Which ids are a sample machine's: the ones the marker lists (the live sample's joins like any machine and is known only
+ * from there), and any that starts with 'sample-'. Such a machine does no real work.
+ */
+export function sampleMachines(db: DatabaseSync): (id: string) => boolean {
+  const marked = new Set(readSampleMarker(db)?.machines);
+  return (id) => id.startsWith('sample-') || marked.has(id);
+}
+
+/**
  * Does the project stand still: a sample project on a sample machine that is not the live one (`liveMachine`, which
  * sample-live.ts adds to the marker), so that no computer ever works on it. One the owner moved to a real machine does not.
  */

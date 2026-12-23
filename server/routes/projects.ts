@@ -17,6 +17,7 @@ import { MOCK_JOBS } from '../engine/mock-job.ts';
 import { PROMISES_JOBS } from '../engine/promises-job.ts';
 import { dropStaleRead, READ_JOBS } from '../engine/read-job.ts';
 import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
+import { readSampleMarker, sampleMachines } from '../engine/sample-projects.ts';
 import { START_JOBS, startTalk } from '../engine/start-job.ts';
 import { addLookAfterLoop, giveTeamIfNone, loopsAreUntouched, teamIsUntouched } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
@@ -29,7 +30,11 @@ export interface ProjectValues {
   repo_url: string | null; main_branch: string; release_branch: string | null; name: string;
   machine_id: string | null; stage: string; owner_only_paths: string[];
 }
-export interface ProjectView { id: string; setup_state: 'setting_up' | 'ready'; values: ProjectValues }
+export interface ProjectView {
+  id: string; setup_state: 'setting_up' | 'ready'; values: ProjectValues;
+  /** The machines this project may run on, only when they are not the shared choices. */
+  machines?: Option[];
+}
 export interface ProjectList { projects: ProjectView[]; choices: { machines: Option[] } }
 
 /** What a project without a name is called until the owner names it. */
@@ -45,9 +50,10 @@ interface ProjectRow {
 
 const SELECT = 'SELECT id, key, name, repo_url, main_branch, release_branch, machine_id, stage, owner_only_paths, setup_state FROM projects';
 
-function view(p: ProjectRow): ProjectView {
+function view(db: DatabaseSync, p: ProjectRow): ProjectView {
+  const own = ownMachines(db, p);
   return {
-    id: p.id, setup_state: p.setup_state,
+    id: p.id, setup_state: p.setup_state, ...(own && { machines: own }),
     values: {
       repo_url: p.repo_url, main_branch: p.main_branch, release_branch: p.release_branch, name: p.name,
       machine_id: p.machine_id, stage: p.stage, owner_only_paths: JSON.parse(p.owner_only_paths) as string[],
@@ -61,8 +67,27 @@ function find(db: DatabaseSync, id: string): ProjectRow {
   return row;
 }
 
-const machines = (db: DatabaseSync): Option[] =>
+// A sample machine does only made-up work, so a real project is never offered one.
+
+const everyMachine = (db: DatabaseSync): (Option & { value: string })[] =>
   (db.prepare('SELECT id, name FROM machines ORDER BY name, id').all() as { id: string; name: string }[]).map((m) => ({ value: m.id, label: m.name }));
+
+/** The choices every real project shares: the machines that are not sample ones. */
+function realMachines(db: DatabaseSync) {
+  const sample = sampleMachines(db);
+  return everyMachine(db).filter((m) => !sample(m.value));
+}
+
+/**
+ * The project's own choices, when they differ from the shared ones: every machine for a sample project, and for a real
+ * one that is on a sample machine now, that one too, so the screen shows the truth until it is moved.
+ */
+function ownMachines(db: DatabaseSync, p: Pick<ProjectRow, 'id' | 'machine_id'>): ReturnType<typeof everyMachine> | undefined {
+  if (readSampleMarker(db)?.projects.includes(p.id)) return everyMachine(db);
+  const sample = sampleMachines(db);
+  if (!p.machine_id || !sample(p.machine_id)) return undefined;
+  return everyMachine(db).filter((m) => m.value === p.machine_id || !sample(m.value));
+}
 
 // ---------- the task key ----------
 
@@ -168,9 +193,17 @@ registerUndoable('projects', { topic: 'loops', read: readProject, write: writePr
 
 // ---------- the routes ----------
 
-/** Checks a change with the schema; a refusal answers with the code and wordings of its first problem. */
-function checked(db: DatabaseSync, body: unknown): SettingsChange {
-  const result = validateChange('project', body, { choices: { machines: machines(db) } });
+/**
+ * Checks a change with the schema; a refusal answers with the code and wordings of its first problem. `project` is the
+ * one that changes, null for a new one, which is a real project.
+ */
+function checked(db: DatabaseSync, body: unknown, project: ProjectRow | null): SettingsChange {
+  const choices = (project && ownMachines(db, project)) ?? realMachines(db);
+  const asked = (body as { machine_id?: unknown } | null)?.machine_id;
+  // A sample machine that is there but not offered gets its own reason; an unknown id is left to the schema.
+  if (typeof asked === 'string' && sampleMachines(db)(asked) && !choices.some((m) => m.value === asked)
+    && everyMachine(db).some((m) => m.value === asked)) throw refusal(400, 'project_sample_machine');
+  const result = validateChange('project', body, { choices: { machines: choices } });
   if (!result.ok) {
     const first = Object.values(result.errors)[0]; // the schema's own code and wordings, passed on as they are
     throw new HttpError(400, first.plain, { code: first.code, tech: first.tech });
@@ -196,7 +229,7 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
       ctx.publish({ topic: 'loops' });
       c.header('X-Change-Id', done.changeId);
     }
-    return c.json({ ...view(find(db, done.id)), ...(done.note && { note: done.note }) }, status);
+    return c.json({ ...view(db, find(db, done.id)), ...(done.note && { note: done.note }) }, status);
   }
 
   /** Writes the one undo line of a change to a project that exists. */
@@ -205,11 +238,11 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
 
   app.get('/api/projects', (c) => {
     const rows = db.prepare(`${SELECT} ORDER BY created_at DESC, rowid DESC`).all() as unknown as ProjectRow[];
-    return c.json({ projects: rows.map(view), choices: { machines: machines(db) } } satisfies ProjectList);
+    return c.json({ projects: rows.map((p) => view(db, p)), choices: { machines: realMachines(db) } } satisfies ProjectList);
   });
 
   app.post('/api/projects', async (c) => {
-    const given = checked(db, await optionalBody(c));
+    const given = checked(db, await optionalBody(c), null);
     const id = randomUUID();
     return change(c, () => {
       const name = typeof given.name === 'string' && given.name ? given.name : DRAFT_NAME;
@@ -223,8 +256,8 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
 
   app.patch('/api/projects/:id', async (c) => {
     const id = c.req.param('id');
-    find(db, id);
-    const given = checked(db, await jsonObject(c));
+    const project = find(db, id);
+    const given = checked(db, await jsonObject(c), project);
     return change(c, () => {
       const before = readProject(db, id)!;
       refuseMoveUnderWork(db, id, given);

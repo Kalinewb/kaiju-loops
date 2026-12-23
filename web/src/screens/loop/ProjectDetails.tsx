@@ -17,7 +17,7 @@ const ALL = SETUP.project.fields;
 const FIELDS = ALL.filter((f) => f.key !== 'stage');
 
 interface Projects {
-  projects: { id: string; setup_state: string; values: Record<string, unknown> }[];
+  projects: { id: string; setup_state: string; values: Record<string, unknown>; machines?: Choices['machines'] }[];
   choices: Choices;
 }
 
@@ -53,7 +53,7 @@ export function ProjectDetails({ project }: { project: string }) {
     <section aria-labelledby={heading} className="box space-y-4 p-4">
       <h2 id={heading} className="text-lg font-semibold">The project</h2>
       <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close the project details' : 'Change the project details'}</Button>
-      {open && <Fields project={project} values={found.values} choices={answer.data!.choices} reload={answer.reload} />}
+      {open && <Fields project={project} values={found.values} choices={found.machines ? { ...answer.data!.choices, machines: found.machines } : answer.data!.choices} reload={answer.reload} />}
     </section>
   );
 }

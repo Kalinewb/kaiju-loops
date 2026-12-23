@@ -18,7 +18,7 @@ import { providerKey } from './keys.ts';
 import { listedModel } from './payload.ts';
 import { MAX_ANSWER, MAX_IDEA, MAX_ROUNDS, START_SCHEMA, asksAssumptions, readStartAnswer, startPrompt } from './roles/start.ts';
 import type { StartRefusedLine, StartSummary } from './roles/start.ts';
-import { readSampleMarker } from './sample-projects.ts';
+import { sampleMachines } from './sample-projects.ts';
 import { setupOutcome } from './setup-outcome.ts';
 import type { SetupCodes } from './setup-outcome.ts';
 
@@ -54,14 +54,8 @@ export interface StartTalk {
 /** A job was queued, or none was because this is missing. */
 export type StartJobMade = { ok: true; jobId: string } | { ok: false; missing: 'machine' | 'provider' };
 
-/**
- * Which machines do no real work, so never get a talk: the ones the sample data adds by name, and the live sample's, which
- * joins like any machine and is known only from the sample marker.
- */
-export function sampleMachines(db: DatabaseSync): (id: string) => boolean {
-  const marked = new Set(readSampleMarker(db)?.machines);
-  return (id) => id.startsWith('sample-') || marked.has(id);
-}
+/** Which machines do no real work, so never get a talk. */
+export { sampleMachines };
 
 /**
  * The ready or running machines: the project's own first, then in the order they joined. A sample machine is never in the
