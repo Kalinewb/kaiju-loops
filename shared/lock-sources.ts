@@ -26,6 +26,15 @@ const SSH_SHORT = /(?<![\w.+/:@-])git@([\w.-]+):/gi;
 const SIGNED_SHORT = /(?<![\w.+%'`-])([\w.+%'`-]+)@((?:[\w-]+\.)+[a-z][\w-]*):(?=[^\s"'`<>\\/]{0,255}\/)/gi;
 /** "://" written with percent signs, as yarn writes the address of a private registry. */
 const ENCODED = /%3a%2f%2f/gi;
+/** One character written with percent signs: an ASCII code, or the bytes of one character of UTF-8. */
+const CODE = /%[0-7][\da-f]|%[cd][\da-f]%[89ab][\da-f]|%e[\da-f](?:%[89ab][\da-f]){2}|%f[0-7](?:%[89ab][\da-f]){3}/gi;
+/** Where the host part of an encoded address ends. */
+const ENCODED_PATH = /%2f|%3f|%23|[/?#]/gi;
+/**
+ * What follows an "@" in an encoded address, as far as it can be a host, which may be an IPv6 one in brackets. A host
+ * name is looked at only so far.
+ */
+const ENCODED_HOST = /%5b|\[|(?:(?!%(?:2f|3f|23|3a|40))[^/?#:@,;)}|'`]){0,256}/iy;
 /**
  * A line of go.sum or go.work.sum: module path, version, sum. It has no scheme, so the whole form is what tells it apart.
  * A host with ":" or "@" in it is not a module's, and could hold a sign-in.
@@ -48,6 +57,15 @@ const NOT_HOST = /^(?:v\d+|latest|next|main|master|head|beta|alpha|canary|nightl
 /** A host of numbers only, which may be anywhere on the internet. */
 const NUMBER_HOST = /^(?:0x[\da-f]*|\d+)$/i;
 
+/** Whether what stands before the first "/" of an address is a host by its form, and so no start of a sign-in part. */
+function isHost(name: string, scheme: string): boolean {
+  // With a dot, a ":" or only numbers it is a host, and so is "localhost". An address of a file may have no host at all.
+  return /[.:]/.test(name) || NUMBER_HOST.test(name) || name.toLowerCase() === 'localhost' || (!name && /file$/i.test(scheme));
+}
+
+/** Whether what follows an "@" is a host, and not a version or a file name in a path. */
+const isAfterSign = (host: string) => HOST.test(host) && !NOT_HOST.test(host);
+
 /**
  * Where the "@" stands that ends a sign-in name or token with one "/" in it, counted from the start of the address, or
  * -1. `first` is what stands before the "/". Naming the right host comes first: a token that cannot be told from a path
@@ -59,13 +77,12 @@ function slashedSign(line: string, start: number, first: string, scheme: string)
   let end = first.length;
   while (end > 0 && `'\``.includes(first[end - 1]!)) end -= 1;
   const name = first.slice(0, end);
-  // With a dot, a ":" or only numbers it is a host, and so is "localhost". An address of a file may have no host at all.
-  if (/[.:]/.test(name) || NUMBER_HOST.test(name) || name.toLowerCase() === 'localhost' || (!name && /file$/i.test(scheme))) return -1;
+  if (isHost(name, scheme)) return -1;
   SLASHED.lastIndex = start + first.length;
   const found = SLASHED.exec(line);
   if (!found) return -1;
   const host = found[1]!.split(/[,;)}|]/)[0]!.replace(/:\d*$/, '');
-  return HOST.test(host) && !NOT_HOST.test(host) ? first.length + found[0].indexOf('@') : -1;
+  return isAfterSign(host) ? first.length + found[0].indexOf('@') : -1;
 }
 
 /**
@@ -96,9 +113,42 @@ function hideValues(line: string): string {
 /** JSON may write any character as an escape; an address written that way is still the same address. */
 const unescaped = (line: string) => line.replace(/\\u00([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))).replace(/\\\//g, '/');
 
+/** A text with each code decoded on its own, so that one which cannot be decoded hides nothing else. */
+const decodedCodes = (text: string) => text.replace(CODE, (code) => {
+  try {
+    return decodeURIComponent(code);
+  } catch {
+    return code;
+  }
+});
+
+/**
+ * Where the "%40" or "@" stands that ends a sign-in part with a "/", "?" or "#" in it, in an encoded address whose host
+ * part begins at `from`, or -1. It is read before decoding, so that `me%3A12%2Fx%40host` is not taken for the port 12 and
+ * a path. An "@" right after a "/" begins a name in a path, such as `/@scope`, and ends nothing. Not covered, on purpose:
+ * a sign-in name with a dot before a ":" and digits, and a password that ends in "/". Neither can be told from a port with
+ * a path, and naming the right host comes first.
+ */
+function encodedSign(address: string, from: number, scheme: string): number {
+  ENCODED_PATH.lastIndex = from;
+  const path = ENCODED_PATH.exec(address)?.index;
+  if (path === undefined) return -1;
+  const first = decodedCodes(address.slice(from, path));
+  // With an "@" the sign-in part has already ended.
+  if (first.includes('@') || isHost(first.replace(/:\d*$/, ''), scheme)) return -1;
+  const sign = /%40|@/g;
+  sign.lastIndex = path;
+  for (let m = sign.exec(address); m; m = sign.exec(address)) {
+    if (/(?:%2f|\/)$/i.test(address.slice(m.index - 3, m.index))) continue;
+    ENCODED_HOST.lastIndex = m.index + m[0].length;
+    if (isAfterSign(decodedCodes(ENCODED_HOST.exec(address)![0]))) return m.index;
+  }
+  return -1;
+}
+
 /**
  * The line with each encoded address decoded, from its scheme to its end. What would end an address early, or start a new
- * line, stays encoded, so that all of a sign-in part is still found. A text that cannot be decoded stays as it is.
+ * line, stays encoded, so that all of a sign-in part is still found. A code that cannot be decoded stays as it is.
  */
 function decoded(line: string): string {
   const hard = /[\s"<>\\&#]/g;
@@ -125,13 +175,30 @@ function decoded(line: string): string {
     end.lastIndex = Math.max(m.index, signAt);
     const stop = end.exec(line)?.index ?? line.length;
     let text = line.slice(start, stop);
-    try {
-      text = decodeURIComponent(text).replace(/[\s\p{Cc}"'`<>\\]/gu, (c) => (c === "'" ? '%27' : encodeURIComponent(c)));
-    } catch { /* A broken code: shown as written. */ }
+    const from = scheme.length + m[0].length;
+    const sign = encodedSign(text, from, scheme);
+    if (sign >= 0) text = text.slice(0, from) + HIDDEN + text.slice(sign);
+    const plain = decodedCodes(text);
+    const rest = plain.slice(scheme.length + '://'.length);
+    // A "%" that begins no code, in what can only be a host: there is no host to name, so the text stays as written.
+    if (/[/?#@]/.test(rest) || !/%(?![\da-f]{2})/i.test(rest)) {
+      text = plain.replace(/[\s\p{Cc}"'`<>\\]/gu, (c) => (c === "'" ? '%27' : encodeURIComponent(c)));
+    }
     out += line.slice(copied, start) + text;
     copied = stop;
   }
   return out + line.slice(copied);
+}
+
+/**
+ * The host that begins a text, without what may close it, and no longer than a place can show. It is cut by a loop and
+ * before anything copies it, so that a very long line stays fast.
+ */
+function hostOf(text: string): string {
+  const host = text.split(/[,;)}|]/, 1)[0]!;
+  let end = host.length;
+  while (end > 0 && host[end - 1] === ':') end -= 1;
+  return host.slice(0, Math.min(end, LOCK_LINE_MAX)).toLowerCase();
 }
 
 /** The places a line names, and the line with the sign-in part of each one, and every secret value, replaced. */
@@ -145,6 +212,9 @@ function addresses(line: string): { places: string[]; shown: string } {
   // The last word looked at, and its last "@": many addresses in one long word are not each read to its end.
   let wordEnd = -1;
   let lastAt = -1;
+  // The host after the last far "@": many addresses reach the same one.
+  let farAt = -1;
+  let farHost = '';
   const at = (re: RegExp, from: number) => { re.lastIndex = from; return re.exec(line)![0]; };
   let shown = '';
   let copied = 0;
@@ -161,7 +231,8 @@ function addresses(line: string): { places: string[]; shown: string } {
     // a number. Not covered, on purpose: a password that begins with digits followed by "/", "?" or "#". It cannot be told
     // from a port with a path, and `http://localhost:4873/@scope/x.tgz` is the common address of a private registry.
     const next = line.slice(start + auth.length, start + auth.length + 2);
-    if (sign < 0 && (/:(?!\d*(?:$|[,;)}|]))[^\]]*$/.test(auth) || (/:\d*$/.test(auth) && /^['`][^\s,;)}\]|"<>\\]/.test(next)))) {
+    // Only what follows the last "]" is looked at for a port: one pattern for both is slow on a very long run of ":".
+    if (sign < 0 && (/:(?!\d*(?:$|[,;)}|]))/.test(auth.slice(auth.lastIndexOf(']') + 1)) || (/:\d*$/.test(auth) && /^['`][^\s,;)}\]|"<>\\]/.test(next)))) {
       if (start >= wordEnd) {
         const whole = at(word, start);
         wordEnd = start + whole.length;
@@ -180,10 +251,13 @@ function addresses(line: string): { places: string[]; shown: string } {
     }
     const further = past > sign;
     if (further) sign = past;
-    const user = sign < 0 ? '' : line.slice(start, start + sign);
-    const safe = sign < 0 ? '' : `${user === 'git' ? user : HIDDEN}@`;
-    const host = (further ? at(authority, start + sign + 1) : auth.slice(sign + 1)).split(/[,;)}|]/)[0]!.replace(/:+$/, '');
-    places.push(`${scheme.toLowerCase()}://${safe}${host.toLowerCase()}`);
+    // The sign-in part is not copied to compare it: many addresses can reach the same far "@".
+    const safe = sign < 0 ? '' : `${sign === 3 && line.startsWith('git', start) ? 'git' : HIDDEN}@`;
+    if (further && farAt !== start + sign) {
+      farAt = start + sign;
+      farHost = hostOf(at(authority, farAt + 1));
+    }
+    places.push(`${scheme.toLowerCase()}://${safe}${further ? farHost : hostOf(auth.slice(sign + 1))}`);
     if (sign >= 0 && start >= copied) {
       shown += line.slice(copied, start) + safe;
       copied = start + sign + 1;

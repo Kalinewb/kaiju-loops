@@ -111,3 +111,64 @@ test('very long lines are each judged within a second', () => {
     assert.ok(performance.now() - start < 1000, line.slice(0, 40));
   }
 });
+
+const encoded = (rest: string) => yarn(`https%3A%2F%2F${rest}`);
+
+test('in an encoded address a sign-in part with a "/", "?" or "#" ends at "%40", not at a port that looks so', () => {
+  for (const sign of [
+    'me%3A12%2Fx', 'me%3A12%3Fx', 'me%3A12%23x', 'me%3A12%2Fx%2Fz', 'me%3A%2Fx', 'me%3A12%2Fx%40y',
+    'me%3a12%2fx', 'ab%2Fcd%2Fef', 'ab%3Fcd',
+  ]) {
+    const line = encoded(`${sign}%40host.example.invalid%2Fa.tgz`);
+    assert.deepEqual(read(line).places, [{ place: 'https://***@host.example.invalid', lines: 1, first: 'resolution: "a@npm:1.0.0::__archiveUrl=https://***@host.example.invalid/a.tgz"' }], sign);
+  }
+  assert.deepEqual(names(encoded('me%3A12%2Fx%40localhost%3A4873%2Fa')), ['https://***@localhost:4873']);
+});
+
+test('in an encoded address a port and a path with an "@" keep their place and their line', () => {
+  for (const [rest, shown] of [
+    ['localhost%3A4873%2F%40scope%2Fx.tgz', 'localhost:4873/@scope/x.tgz'],
+    ['verdaccio%3A4873%2F%40socket.io%2Fx.tgz', 'verdaccio:4873/@socket.io/x.tgz'],
+    ['verdaccio%3A4873%2Fa%2Fb%401.2.3.tgz', 'verdaccio:4873/a/b@1.2.3.tgz'],
+    ['registry.example.invalid%3A8080%2Fa%2Fb%40other.example.invalid', 'registry.example.invalid:8080/a/b@other.example.invalid'],
+    ['10.0.0.1%3A80%2Fa%2Fb%40other.example.invalid', '10.0.0.1:80/a/b@other.example.invalid'],
+    ['%5B%3A%3A1%5D%3A80%2Fa%2Fb%40other.example.invalid', '[::1]:80/a/b@other.example.invalid'],
+  ] as const) {
+    const place = `https://${shown.slice(0, shown.indexOf('/'))}`;
+    assert.deepEqual(read(encoded(rest)).places, [{ place, lines: 1, first: `resolution: "a@npm:1.0.0::__archiveUrl=https://${shown}"` }], rest);
+  }
+});
+
+test('a code that cannot be decoded leaves the rest of the address decoded, the host named and the secrets hidden', () => {
+  for (const [rest, place] of [
+    ['host.example.invalid%2F%E9%2Fa.tgz', 'https://host.example.invalid'],
+    ['me%3Amade-up%40host.example.invalid%2F%E9', 'https://***@host.example.invalid'],
+    ['me%3Amade%E9up%40host.example.invalid%2Fa', 'https://***@host.example.invalid'],
+    ['me%3A12%2Fmade-up%40host.example.invalid%2F%C3', 'https://***@host.example.invalid'],
+    ['host.example.invalid%2F%ED%A0%80%3F_authToken%3Dmade-up', 'https://host.example.invalid'],
+    ['host.example.invalid%2F%ZZ%3Ftoken%3Dmade-up', 'https://host.example.invalid'],
+    ['me%3Amade-up%40a%ZZ', 'https://***@a%zz'],
+  ] as const) {
+    assert.deepEqual(names(encoded(rest)), [place], rest);
+    hidden(encoded(rest), 'made');
+  }
+  assert.equal(shownOf(encoded('host.example.invalid%2F%C3%A9%2F%E9')), 'resolution: "a@npm:1.0.0::__archiveUrl=https://host.example.invalid/é/%E9"');
+});
+
+test('many addresses that reach one far "@", and long runs of ":", are read within a second', () => {
+  const lines = [
+    `${"https://a:x'".repeat(20_000)}@host`,
+    `${'https://a:x/'.repeat(20_000)}@host`,
+    // A long host after the "@" must not be read and copied again for each "://".
+    `${"https://a:x'".repeat(20_000)}@${'h'.repeat(20_000)}`,
+    `${'https://a:x/'.repeat(20_000)}@${'h'.repeat(20_000)}`,
+    `https://a${':'.repeat(200_000)}b`,
+    `https://${':x'.repeat(100_000)}]`,
+    `https%3A%2F%2Fa%2F${'x%40'.repeat(100_000)}`,
+  ];
+  for (const line of lines) {
+    const start = performance.now();
+    read(line);
+    assert.ok(performance.now() - start < 1000, line.slice(0, 40));
+  }
+});
