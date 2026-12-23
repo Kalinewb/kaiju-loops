@@ -2,7 +2,8 @@
 // job with no task and no person, made as a drawing of example screens is (looks-job.ts). Nothing else is stored: what the
 // owner sees is read from the project's newest mock job, and what they keep or remove is kept in that job's payload. A job
 // names the looks job and the look it was made from, so a mock of another look counts as none and, while still waiting, is
-// not handed out. The page is built anew at each read, so nothing unchecked is ever sent.
+// not handed out. The page is built anew at each read, so nothing unchecked is ever sent. A job set aside by going back to
+// an earlier mock (looks-job.ts) is not read as the newest.
 import type { DatabaseSync } from 'node:sqlite';
 import { lockedMock } from '../../shared/locked-mock.ts';
 import type { MockAdded } from '../../shared/locked-mock.ts';
@@ -17,7 +18,8 @@ import type { EngineContext, Outbox } from './context.ts';
 import { limitHold } from './hold.ts';
 import { createJob, getJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
-import { currentLooksJob, projectLooks } from './looks-job.ts';
+import { NOT_SET_ASIDE, backMark, currentLooksJob, goBack, jobBefore, projectLooks } from './looks-job.ts';
+import type { Before, WentBack } from './looks-job.ts';
 import { modelFor } from './payload.ts';
 import { MOCK_SCHEMA, mockPrompt, readMock } from './roles/mock.ts';
 import { START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
@@ -36,12 +38,14 @@ const MOCK_WAITS: WaitCodes = { machine: 'mock_wait_machine', slots: 'mock_wait_
  * `talk_job` is the round of the start talk, `looks_job` and `look` the chosen look the mock was made from. `kept` and
  * `removed` are the added things of earlier mocks of that round, by their plain texts; `choices` is the owner's choice on
  * the parts of this mock. `earlier_choices` holds what the owner has chosen since on an entry of `kept` and `removed`, by
- * its place in the two put together; it is there from the first such choice on.
+ * its place in the two put together; it is there from the first such choice on. `set_aside` is there once the owner went
+ * back past this job.
  */
 type Stored = MockPayload & {
   talk_job: string; looks_job: string; look: number;
   kept: string[]; removed: string[]; choices: Record<string, boolean>;
   earlier_choices?: Record<string, boolean | null>;
+  set_aside?: true;
 };
 
 const stored = (job: JobRow): Stored => JSON.parse(job.payload) as Stored;
@@ -80,7 +84,7 @@ function chosenLook(db: DatabaseSync, projectId: string): Chosen | undefined {
 }
 
 const newestMockJob = (db: DatabaseSync, projectId: string): JobRow | undefined =>
-  db.prepare(`SELECT * FROM jobs WHERE project_id=? AND ${MOCK_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(projectId) as JobRow | undefined;
+  db.prepare(`SELECT * FROM jobs WHERE project_id=? AND ${MOCK_JOBS} AND ${NOT_SET_ASIDE} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(projectId) as JobRow | undefined;
 
 const isOf = (job: JobRow, chosen: Chosen | undefined) => !!chosen && stored(job).looks_job === chosen.looksJob && stored(job).look === chosen.index;
 
@@ -137,16 +141,27 @@ function outcomeOf(job: JobRow, title: string): Outcome {
 
 const titleOf = (db: DatabaseSync, projectId: string): string => startTalk(db, projectId).summary?.name ?? '';
 
+/** The finished mock of the look chosen now that the project's mock can go back to. */
+export function mockBefore(db: DatabaseSync, projectId: string): Before | undefined {
+  const before = jobBefore(db, projectId, MOCK_JOBS, (job) => outcomeOf(job, titleOf(db, projectId)).state);
+  return before && isOf(before.job, chosenLook(db, projectId)) ? before : undefined;
+}
+
+export const goBackToMock = (db: DatabaseSync, projectId: string): WentBack =>
+  goBack(db, projectId, MOCK_JOBS, () => mockBefore(db, projectId));
+
 /** Where the mock of a project stands, and what every mock has cost. */
 export function projectMock(db: DatabaseSync, projectId: string): MockState {
   const { usd } = db.prepare(`SELECT COALESCE(sum(cost_usd), 0) AS usd FROM model_runs WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${MOCK_JOBS})`)
     .get(projectId) as { usd: number };
   const project = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(projectId) as { setup_state: string } | undefined;
-  const can_make = project?.setup_state === 'setting_up' && !!chosenLook(db, projectId);
+  const settingUp = project?.setup_state === 'setting_up';
+  const can_make = settingUp && !!chosenLook(db, projectId);
   const job = currentMockJob(db, projectId);
   if (!job) return { can_make, ...at('none'), cost_usd: usd };
   const wait = job.state === 'queued' ? { wait: queuedWait(db, job, MOCK_WAITS) } : {};
-  return { can_make, ...outcomeOf(job, titleOf(db, projectId)), ...wait, cost_usd: usd };
+  const outcome = outcomeOf(job, titleOf(db, projectId));
+  return { can_make, ...outcome, ...wait, ...backMark(outcome.state, settingUp, () => mockBefore(db, projectId)), cost_usd: usd };
 }
 
 /**

@@ -18,6 +18,8 @@ export interface Looks {
   chosen: number | null;
   /** Why the screens have not been picked up yet; present only while the state is 'waiting'. */
   wait?: { code: WordCode; tech: string; plain: string };
+  /** There is a finished drawing from before to go back to; present only while the state is 'waiting' or 'failed'. */
+  back?: true;
   failure: { code: WordCode; tech: string; plain: string } | null;
   /** What every drawing for this project has cost together. */
   cost_usd: number;

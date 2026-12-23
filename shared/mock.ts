@@ -23,6 +23,8 @@ export interface MockState {
   earlier?: { n: number; text: string; kept: boolean | null }[];
   /** Why the mock has not been picked up yet; present only while the state is 'waiting'. */
   wait?: { code: WordCode; tech: string; plain: string };
+  /** There is a finished mock from before to go back to; present only while the state is 'waiting' or 'failed'. */
+  back?: true;
   failure: { code: WordCode; tech: string; plain: string } | null;
   /** What every mock for this project has cost together. */
   cost_usd: number;

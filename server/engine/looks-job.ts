@@ -3,6 +3,8 @@
 // else is stored: what the owner sees is read from the project's newest looks job, and the choice is kept in that job's
 // payload. A job names the round of the start talk it was drawn from, so screens for an older summary count as none and,
 // while still waiting, are not handed out. Asking again while one waits makes it anew; it never moves on its own.
+// While the newest job waits or has failed, the owner can go back to the finished one before it. The mock and the promises
+// go back in the same way, with the helpers here.
 import type { DatabaseSync } from 'node:sqlite';
 import { LOOKS_MAX_SECONDS } from '../../shared/looks.ts';
 import type { Looks } from '../../shared/looks.ts';
@@ -27,6 +29,50 @@ export const LOOKS_JOBS = "kind='role' AND json_extract(payload,'$.role_name')='
 
 const LOOKS_WAITS: WaitCodes = { machine: 'looks_wait_machine', slots: 'looks_wait_slots', pickup: 'looks_wait_pickup' };
 
+/** Leaves out the jobs that were set aside by going back. They ran, so they stay and their cost still counts. */
+export const NOT_SET_ASIDE = "json_extract(payload,'$.set_aside') IS NULL";
+
+/** A finished job that can be gone back to, and the jobs asked for after it, each of which waits or has failed. */
+export interface Before { job: JobRow; newer: JobRow[] }
+
+/**
+ * Walks the jobs of one kind from the newest, past those that wait or failed (lost ones too), to the first other one. That
+ * one is given when `stateOf` says it is 'done' and it is not the newest itself.
+ */
+export function jobBefore(db: DatabaseSync, projectId: string, jobs: string, stateOf: (job: JobRow) => string): Before | undefined {
+  const all = db.prepare(`SELECT * FROM jobs WHERE project_id=? AND ${jobs} AND ${NOT_SET_ASIDE} ORDER BY created_at DESC, rowid DESC`)
+    .all(projectId) as unknown as JobRow[];
+  const newer: JobRow[] = [];
+  for (const job of all) {
+    const state = stateOf(job);
+    if (state !== 'waiting' && state !== 'failed') return state === 'done' && newer.length ? { job, newer } : undefined;
+    newer.push(job);
+  }
+  return undefined;
+}
+
+/** `back` in what a step shows: only while it waits or failed, the project is being set up and there is an earlier one. */
+export const backMark = (state: string, settingUp: boolean, find: () => Before | undefined): { back?: true } =>
+  settingUp && (state === 'waiting' || state === 'failed') && find() ? { back: true } : {};
+
+/** What came of going back: it was done, or not because a computer works on that step or there is nothing to go back to. */
+export type WentBack = 'back' | 'running' | 'nothing';
+
+/**
+ * Makes the job that `find` gives the newest one again. Of the newer jobs those that wait are deleted, as asking again does,
+ * and those that ran are set aside. Call inside a transaction. The caller checks that the project is being set up.
+ */
+export function goBack(db: DatabaseSync, projectId: string, jobs: string, find: () => Before | undefined): WentBack {
+  if (db.prepare(`SELECT 1 FROM jobs WHERE project_id=? AND ${jobs} AND state='leased'`).get(projectId)) return 'running';
+  const before = find();
+  if (!before) return 'nothing';
+  for (const { id, state } of before.newer) {
+    if (state === 'queued') db.prepare('DELETE FROM jobs WHERE id=?').run(id);
+    else db.prepare("UPDATE jobs SET payload=json_set(payload,'$.set_aside',json('true')) WHERE id=?").run(id);
+  }
+  return 'back';
+}
+
 /** `talk_job` is the round of the start talk whose summary was drawn; `chosen` is the owner's choice. */
 type Stored = LooksPayload & { talk_job: string; chosen?: number | null };
 
@@ -36,9 +82,9 @@ const stored = (job: JobRow): Stored => JSON.parse(job.payload) as Stored;
 const newestRound = (db: DatabaseSync, projectId: string): string | undefined =>
   (db.prepare(`SELECT id FROM jobs WHERE project_id=? AND ${START_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(projectId) as { id: string } | undefined)?.id;
 
-/** The newest looks job of a project, unless it was drawn for an older round than the talk's newest one. */
+/** The newest looks job of a project that was not set aside, unless it was drawn for an older round than the talk's newest one. */
 export function currentLooksJob(db: DatabaseSync, projectId: string): JobRow | undefined {
-  const job = db.prepare(`SELECT * FROM jobs WHERE project_id=? AND ${LOOKS_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(projectId) as JobRow | undefined;
+  const job = db.prepare(`SELECT * FROM jobs WHERE project_id=? AND ${LOOKS_JOBS} AND ${NOT_SET_ASIDE} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(projectId) as JobRow | undefined;
   return job && stored(job).talk_job === newestRound(db, projectId) ? job : undefined;
 }
 
@@ -77,16 +123,27 @@ function outcomeOf(job: JobRow): Outcome {
   return { ...at('done'), looks: answer.looks, chosen: stored(job).chosen ?? null };
 }
 
+/** The finished drawing of the newest round that the project's screens can go back to. */
+export function looksBefore(db: DatabaseSync, projectId: string): Before | undefined {
+  const before = jobBefore(db, projectId, LOOKS_JOBS, (job) => outcomeOf(job).state);
+  return before && stored(before.job).talk_job === newestRound(db, projectId) ? before : undefined;
+}
+
+export const goBackToLooks = (db: DatabaseSync, projectId: string): WentBack =>
+  goBack(db, projectId, LOOKS_JOBS, () => looksBefore(db, projectId));
+
 /** Where the example screens of a project stand, and what every drawing has cost. */
 export function projectLooks(db: DatabaseSync, projectId: string): Looks {
   const { usd } = db.prepare(`SELECT COALESCE(sum(cost_usd), 0) AS usd FROM model_runs WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${LOOKS_JOBS})`)
     .get(projectId) as { usd: number };
   const project = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(projectId) as { setup_state: string } | undefined;
-  const can_draw = project?.setup_state === 'setting_up' && !!startTalk(db, projectId).summary;
+  const settingUp = project?.setup_state === 'setting_up';
+  const can_draw = settingUp && !!startTalk(db, projectId).summary;
   const job = currentLooksJob(db, projectId);
   if (!job) return { can_draw, ...at('none'), cost_usd: usd };
   const wait = job.state === 'queued' ? { wait: queuedWait(db, job, LOOKS_WAITS) } : {};
-  return { can_draw, ...outcomeOf(job), ...wait, cost_usd: usd };
+  const outcome = outcomeOf(job);
+  return { can_draw, ...outcome, ...wait, ...backMark(outcome.state, settingUp, () => looksBefore(db, projectId)), cost_usd: usd };
 }
 
 /** A job was queued, or none was: one already runs on a machine, or this is missing. */

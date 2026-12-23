@@ -1294,6 +1294,9 @@ const T = {
   promises_line_changed: { tech: () => 'promises line changed', plain: () => 'The sentence was changed.' },
   promises_line_removed: { tech: () => 'promises line removed', plain: () => 'The sentence was removed from the list.' },
   promises_line_same: { tech: () => 'promises line already reads that way: no change', plain: () => 'The sentence says that already, so nothing was changed.' },
+  // ---------- going back to the finished examples, mock or promises (server/routes/project-back.ts) ----------
+  // tech: none.  plain: none.
+  setup_nothing_before: { tech: () => 'going back refused: no earlier finished job fits what the project has now', plain: () => 'There is no earlier one to go back to. Nothing was changed.' },
   // ---------- confirming the plan (server/routes/project-confirm.ts) ----------
   // tech: n.  plain: n. No text of an item is put in.
   confirm_usage_unknown: { tech: () => 'no usage estimate: nothing has been built for this project', plain: () => 'Usage: not known yet.' },

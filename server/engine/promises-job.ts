@@ -3,6 +3,7 @@
 // newest promises job. Its lines come from the stored answer until the owner changes one; from then on they are kept in that
 // job's payload, so writing again never has to touch what an earlier job holds. A job names the mock and the choices it was
 // written from: when they differ, the lines stay and are marked outdated, and a job that still waits is not handed out.
+// A job set aside by going back to an earlier list (looks-job.ts) is not read as the newest.
 import type { DatabaseSync } from 'node:sqlite';
 import type { PromiseLine, PromiseState } from '../../shared/promise-list.ts';
 import type { PromisesPayload, RoleJobResult } from '../../shared/runner-api.ts';
@@ -13,6 +14,8 @@ import type { EngineContext, Outbox } from './context.ts';
 import { limitHold } from './hold.ts';
 import { createJob, getJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
+import { NOT_SET_ASIDE, backMark, goBack, jobBefore } from './looks-job.ts';
+import type { Before, WentBack } from './looks-job.ts';
 import { currentMockJob, earlierChanged, projectMock } from './mock-job.ts';
 import { PROMISES_SCHEMA, promisesPrompt, readPromises } from './roles/promises.ts';
 import { START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
@@ -37,11 +40,12 @@ export type StoredLine = PromiseLine & { place: number };
 /**
  * `mock_job` and `choices` are what the list is written from: the choices on that mock's parts, and each later change of what
  * earlier mocks left in the app. `carried` are the owner's own lines of the lists before.
- * `lines` and `next_place` are there from the owner's first change of this list.
+ * `lines` and `next_place` are there from the owner's first change of this list, and `set_aside` once the owner went back
+ * past this job.
  */
 type Stored = PromisesPayload & {
   mock_job: string; choices: Record<string, boolean>; carried: PromiseLine[];
-  lines?: StoredLine[]; next_place?: number;
+  lines?: StoredLine[]; next_place?: number; set_aside?: true;
 };
 
 const stored = (job: JobRow): Stored => JSON.parse(job.payload) as Stored;
@@ -53,7 +57,7 @@ export const comparedText = (text: string) => text.replace(/\s+/g, ' ').toLowerC
 export const sameText = (a: string, b: string) => comparedText(a) === comparedText(b);
 
 const newestJob = (db: DatabaseSync, projectId: string): JobRow | undefined =>
-  db.prepare(`SELECT * FROM jobs WHERE project_id=? AND ${PROMISES_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(projectId) as JobRow | undefined;
+  db.prepare(`SELECT * FROM jobs WHERE project_id=? AND ${PROMISES_JOBS} AND ${NOT_SET_ASIDE} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(projectId) as JobRow | undefined;
 
 /** The mock of a project as far as the list is concerned: whether it is done, what is undecided and what was chosen. */
 function mockNow(db: DatabaseSync, projectId: string) {
@@ -142,13 +146,21 @@ function ownLines(job: JobRow | undefined): PromiseLine[] {
   return lines.filter((l) => l.by === 'owner').map(({ place: _place, ...line }) => line);
 }
 
+/** The finished list that the project's promises can go back to. */
+export const promisesBefore = (db: DatabaseSync, projectId: string): Before | undefined =>
+  jobBefore(db, projectId, PROMISES_JOBS, (job) => outcomeOf(job).state);
+
+export const goBackToPromises = (db: DatabaseSync, projectId: string): WentBack =>
+  goBack(db, projectId, PROMISES_JOBS, () => promisesBefore(db, projectId));
+
 /** Where the list of a project stands, and what every writing of it has cost. */
 export function projectPromises(db: DatabaseSync, projectId: string): PromiseState {
   const { usd } = db.prepare(`SELECT COALESCE(sum(cost_usd), 0) AS usd FROM model_runs WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${PROMISES_JOBS})`)
     .get(projectId) as { usd: number };
   const project = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(projectId) as { setup_state: string } | undefined;
   const mock = mockNow(db, projectId);
-  const can_make = project?.setup_state === 'setting_up' && mock.jobId !== null && mock.undecided === 0;
+  const settingUp = project?.setup_state === 'setting_up';
+  const can_make = settingUp && mock.jobId !== null && mock.undecided === 0;
   const head = { can_make, undecided: mock.undecided };
   const job = newestJob(db, projectId);
   if (!job) return { ...head, ...at('none'), outdated: false, cost_usd: usd };
@@ -162,7 +174,8 @@ export function projectPromises(db: DatabaseSync, projectId: string): PromiseSta
       wait = { code: 'promises_wait_changed', tech, plain };
     } else wait = queuedWait(db, job, PROMISES_WAITS);
   }
-  return { ...head, state, lines: lines.map(({ place: _place, ...line }) => line), outdated, ...(wait && { wait }), failure, cost_usd: usd };
+  const back = backMark(state, settingUp, () => promisesBefore(db, projectId));
+  return { ...head, state, lines: lines.map(({ place: _place, ...line }) => line), outdated, ...(wait && { wait }), ...back, failure, cost_usd: usd };
 }
 
 /** A job was queued, or none was: this is missing or undecided, or one already runs on a machine. */

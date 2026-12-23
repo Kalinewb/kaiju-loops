@@ -23,6 +23,8 @@ export interface PromiseState {
   outdated: boolean;
   /** Why the list has not been picked up yet; present only while the state is 'waiting'. */
   wait?: { code: WordCode; tech: string; plain: string };
+  /** There is a finished list from before to go back to; present only while the state is 'waiting' or 'failed'. */
+  back?: true;
   failure: { code: WordCode; tech: string; plain: string } | null;
   /** What every writing of the list for this project has cost together. */
   cost_usd: number;
