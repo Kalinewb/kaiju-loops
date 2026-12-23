@@ -76,7 +76,7 @@ test('the form holds the stored name, moment, people and limits, also for a mome
   }));
   const f = form(m, 'Look around');
   assert.equal(props(nameBox(f)).value, 'Look around');
-  assert.deepEqual(chosen(f), ['Every 30 minutesSelected', 'Stay steadySelectedThe same amount of work every day. Never runs out before the week resets. Audits keep running.']);
+  assert.deepEqual(chosen(f), ['Every 30 minutesSelected', 'Stay steadySuggestedSelectedThe same amount of work every day. Never runs out before the week resets. Audits keep running.']);
   assert.ok(card(f, 'Once a day'));
   assert.deepEqual(ticked(f), ['security-auditor']);
   assert.equal(props(find(f, (n) => n.nodeName === 'SELECT')!).value, '25');

@@ -8,12 +8,12 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import { SETUP, isShown, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, SettingsChange } from '../../shared/setup-schema.ts';
-import { presetPeopleLine } from '../../shared/presets.ts';
+import { BUILTIN_PRESETS, presetPeopleLine } from '../../shared/presets.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { knownPeople, swapTeam } from '../engine/team.ts';
+import { DEFAULT_PRESET_ID, knownPeople, swapTeam } from '../engine/team.ts';
 import type { Rested } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
@@ -37,12 +37,21 @@ const FIELDS = ['preset_id', 'goal', 'finish_by', 'week_share', 'engineers_max',
 /** Its own undo table name: the loops table of server/routes/loops.ts undoes state, this one never does. */
 const UNDO_TABLE = 'loop_settings';
 
+/** Where a built-in team stands in the list. The owner's own come after all of them. */
+const place = (id: string): number => {
+  const at = BUILTIN_PRESETS.findIndex((p) => p.id === id);
+  return at < 0 ? BUILTIN_PRESETS.length : at;
+};
+
+/** The teams to choose from: the built-in ones in their own order, then the others by name. The usual one is marked. */
 const presets = (db: DatabaseSync): Option[] =>
-  (db.prepare('SELECT id, name, line, people FROM presets ORDER BY builtin DESC, name, id').all() as { id: string; name: string; line: string | null; people: string | null }[]).map((p) => {
-    const people = presetPeopleLine(knownPeople(p.people));
-    const help = [(p.line ?? '').trim(), people ? `People: ${people}.` : ''].filter(Boolean).join(' ');
-    return help ? { value: p.id, label: p.name, help } : { value: p.id, label: p.name };
-  });
+  (db.prepare('SELECT id, name, line, people FROM presets ORDER BY name, id').all() as { id: string; name: string; line: string | null; people: string | null }[])
+    .sort((a, b) => place(a.id) - place(b.id))
+    .map((p) => {
+      const people = presetPeopleLine(knownPeople(p.people));
+      const help = [(p.line ?? '').trim(), people ? `People: ${people}.` : ''].filter(Boolean).join(' ');
+      return { value: p.id, label: p.name, ...(help ? { help } : {}), ...(p.id === DEFAULT_PRESET_ID ? { suggested: true as const } : {}) };
+    });
 
 /** The ten stored values of a project's Build loop, or null when it has no loop. Another loop's id names none. */
 function readSettings(db: DatabaseSync, project: string): Row | null {

@@ -1,8 +1,9 @@
 // One control per input type of the settings model (shared/setup-schema.ts), and the state the wizard and the page
 // share, so the same input gives the same change from both. A change is applied at once: a choice when it is made, typed
 // text when the field is left or Enter is pressed. There is no Save button and no confirmation; the screen that shows
-// the form offers Undo. UX: chunking, and few choices at a time (Hick's Law: the rest waits behind "More settings").
-import { useId, useReducer, useRef, useState } from 'react';
+// the form offers Undo. UX: chunking, and few choices at a time (Hick's Law: the rest waits behind "More settings", and a
+// long list of cards shows three of them until "Show all").
+import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { SETUP, TEAM_MAX, isShown, validateChange, valueOf } from '../../../shared/setup-schema.ts';
 import type { Choices, Option, Problem, SettingValue, SettingsChange, SetupField, SetupKind, TeamMember } from '../../../shared/setup-schema.ts';
@@ -64,11 +65,26 @@ interface Store {
   pending: Set<Promise<void>>;
   /** Fields whose newest save failed, until somebody asks (`allSaved`). */
   failed: Set<string>;
+  /** The cards a folded list showed last, by field, and the fields whose lists were opened in full. */
+  three: Map<string, Option['value'][]>;
+  open: Set<string>;
+}
+
+/**
+ * The three cards of a folded list, in the list's own order: the suggested one, the chosen one, then the first others.
+ * What was shown before is kept while it still holds those two, so nothing moves when one of the three is chosen.
+ */
+function threeOf(options: readonly Option[], chosen: SettingValue, before: readonly Option['value'][] = []): Option[] {
+  const must = options.filter((o) => o.suggested || o.value === chosen);
+  const kept = options.filter((o) => before.includes(o.value));
+  if (kept.length === 3 && must.every((o) => kept.includes(o))) return kept;
+  const picked = [...must, ...options.filter((o) => !must.includes(o))].slice(0, 3);
+  return options.filter((o) => picked.includes(o));
 }
 
 export function useSettings({ kind, values, choices, onChange }: SettingsProps) {
   // A ref, not state: leaving a field and pressing Next arrive before the next draw, and must not send twice.
-  const store = useRef<Store>({ typed: new Map(), sent: new Map(), errors: new Map(), newest: new Map(), pending: new Set(), failed: new Set() }).current;
+  const store = useRef<Store>({ typed: new Map(), sent: new Map(), errors: new Map(), newest: new Map(), pending: new Set(), failed: new Set(), three: new Map(), open: new Set() }).current;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
 
   // Once the stored value moves (the save arrived, or Undo), it is what counts.
@@ -137,6 +153,14 @@ export function useSettings({ kind, values, choices, onChange }: SettingsProps) 
     typing: (field: SetupField) => store.typed.has(field.key),
     commit,
     choose: apply,
+    /** The cards of a long list that are drawn now: all of them once it was opened, three until then. */
+    cards(field: SetupField, options: readonly Option[]): readonly Option[] {
+      if (options.length <= 3 || store.open.has(field.key)) return options;
+      const three = threeOf(options, value(field), store.three.get(field.key));
+      store.three.set(field.key, three.map((o) => o.value));
+      return three;
+    },
+    showAll: (field: SetupField) => { store.open.add(field.key); redraw(); },
     /** Resolves once every save sent so far is answered; null when none is on its way. Then ask `allSaved`. */
     pending: (): Promise<unknown> | null => (store.pending.size ? Promise.all(store.pending) : null),
     /** False when a save failed since the last time this was asked, and no newer one of that field took its place. */
@@ -171,14 +195,26 @@ function ChoiceControl({ field, settings, error }: ControlProps) {
   const note = `${name}-note`;
   const current = settings.value(field);
   const options = (field.optionsFrom ? settings.choices?.[field.optionsFrom] : field.options) ?? [];
+  const cards = field.input === 'cards';
+  const shown = cards ? settings.cards(field, options) : options;
+  const list = useRef<HTMLDivElement>(null);
+  // After "Show all", the keyboard goes to the first card that was not there before: the button it stood on is gone.
+  const focusAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (focusAt.current === null) return;
+    list.current?.querySelectorAll('input')[focusAt.current]?.focus();
+    focusAt.current = null;
+  });
+  const showAll = () => { focusAt.current = options.findIndex((o) => !shown.includes(o)); settings.showAll(field); };
   return (
     <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0" aria-describedby={note}>
       <legend className="p-0 font-medium">{field.label}</legend>
       <p id={note} role={error ? 'alert' : undefined} className={error ? 'text-sm text-bad' : 'text-sm text-mut'}>{error ?? field.help}</p>
       {options.length === 0 && <p className="text-mut">Nothing to choose yet.</p>}
-      <div className={field.input === 'cards' ? 'grid gap-3 wide:grid-cols-2' : 'flex flex-wrap gap-x-6'}>
-        {options.map((o) => (field.input === 'cards' ? (
-          <SelectCard key={o.value} name={name} value={String(o.value)} checked={current === o.value} title={o.label} onSelect={() => settings.choose(field, o.value)}>
+      <div ref={list} className={cards ? 'grid gap-3 wide:grid-cols-2' : 'flex flex-wrap gap-x-6'}>
+        {shown.map((o) => (cards ? (
+          <SelectCard key={o.value} name={name} value={String(o.value)} checked={current === o.value} title={o.label}
+            mark={o.suggested && options.length > 3 ? 'Suggested' : undefined} onSelect={() => settings.choose(field, o.value)}>
             {o.help}
           </SelectCard>
         ) : (
@@ -188,6 +224,7 @@ function ChoiceControl({ field, settings, error }: ControlProps) {
           </label>
         )))}
       </div>
+      {shown.length < options.length && <Button variant="quiet" aria-label={`Show all: ${field.label}`} onClick={showAll}>Show all</Button>}
     </fieldset>
   );
 }

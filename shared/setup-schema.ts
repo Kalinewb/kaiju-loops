@@ -16,7 +16,8 @@ export type SettingValue = string | number | boolean | null | string[] | TeamMem
 export type SettingsChange = Record<string, SettingValue>;
 
 export type InputType = 'text' | 'textarea' | 'number' | 'date' | 'select' | 'cards' | 'radio' | 'checkbox' | 'list' | 'team';
-export interface Option { value: string | number; label: string; help?: string }
+/** `suggested` marks the usual one of a long list (docs/UX.md, "Choices"). */
+export interface Option { value: string | number; label: string; help?: string; suggested?: true }
 /** Choices only the server knows. The screen that shows the form hands them in. */
 export type ChoiceSource = 'presets' | 'machines' | 'providers';
 export type Choices = Partial<Record<ChoiceSource, readonly Option[]>>;
@@ -119,7 +120,7 @@ const loop: KindSchema = {
         ['week', 'Make the week last', 'Spreads the work evenly, so the weekly limit runs out just as it resets.'],
         ['half', 'Leave room for me', 'Uses at most half of every 5-hour limit. The other half stays yours.'],
         ['full', 'Full speed', 'No pacing. It waits only when a provider says its limit is reached.'],
-      ]),
+      ]).map((o) => (o.value === 'steady' ? { ...o, suggested: true as const } : o)),
     }),
     field('finish_by', 'date', 'Finish by', 'The day the work should be done.', null, 'goal', 'goal',
       { nullable: true, showIf: { key: 'goal', in: ['fast'] } }),

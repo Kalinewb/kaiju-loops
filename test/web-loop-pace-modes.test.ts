@@ -38,6 +38,7 @@ const radio = (m: M, value: string) => find(m.box, (n) => n.nodeName === 'INPUT'
 
 test('the four pace cards show beside "Finish fast" and "Stay steady"', async (t) => {
   const m = await loop(t);
+  await press(byText(m.box, 'button', 'Show all'));
   const view = m.view();
   for (const s of ['Finish fast', 'Stay steady', 'Use each 5-hour limit', 'Make the week last', 'Leave room for me', 'Full speed']) assert.ok(view.includes(s), s);
 });
@@ -45,6 +46,7 @@ test('the four pace cards show beside "Finish fast" and "Stay steady"', async (t
 test('choosing "Make the week last" sends one PATCH with only the goal and offers Undo', async (t) => {
   const m = await loop(t);
   m.net.on(`PATCH ${URL}`, () => new Response(JSON.stringify({ ...ANSWER, values: { ...ANSWER.values, goal: 'week' } }), { status: 200, headers: { 'x-change-id': 'c1' } }));
+  await press(byText(m.box, 'button', 'Show all'));
   await choose(radio(m, 'week'));
   await m.settle();
   assert.equal(patches(m).length, 1);
