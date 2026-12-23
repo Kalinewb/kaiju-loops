@@ -1232,7 +1232,7 @@ const T = {
   mock_no_provider: { tech: () => 'mock refused: the machine has no usable AI provider', plain: () => 'No AI provider is ready on your computer. Set one up, then try again. Nothing was spent.' },
   mock_not_done: { tech: () => 'mock refused: there is no finished mock to keep or remove parts of', plain: () => 'There is no mock to change right now. Nothing was changed.' },
   mock_no_part: { tech: () => 'mock refused: the mock lists no added part with that id', plain: () => 'That is not one of the things the mock added. Nothing was changed.' },
-  mock_bad_request: { tech: () => 'mock refused: the body is not {}, or { part, kept: true, false or null }', plain: () => 'That could not be read. Try again from the mock. Nothing was changed.' },
+  mock_bad_request: { tech: () => 'mock refused: the body is not {}, { part, kept: true, false or null } or { earlier, kept: true, false or null }', plain: () => 'That could not be read. Try again from the mock. Nothing was changed.' },
   // ---------- the owner's choice on a part of the mock (server/routes/project-mock.ts) ----------
   // tech: part.  plain: none. What the model wrote about the part is never put in.
   mock_part_kept: { tech: (p) => `mock part kept: ${text(p.part, 'no part given')}`, plain: () => 'You kept that in your app.' },

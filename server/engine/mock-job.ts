@@ -35,17 +35,28 @@ const MOCK_WAITS: WaitCodes = { machine: 'mock_wait_machine', slots: 'mock_wait_
 /**
  * `talk_job` is the round of the start talk, `looks_job` and `look` the chosen look the mock was made from. `kept` and
  * `removed` are the added things of earlier mocks of that round, by their plain texts; `choices` is the owner's choice on
- * the parts of this mock.
+ * the parts of this mock. `earlier_choices` holds what the owner has chosen since on an entry of `kept` and `removed`, by
+ * its place in the two put together; it is there from the first such choice on.
  */
 type Stored = MockPayload & {
   talk_job: string; looks_job: string; look: number;
   kept: string[]; removed: string[]; choices: Record<string, boolean>;
+  earlier_choices?: Record<string, boolean | null>;
 };
 
 const stored = (job: JobRow): Stored => JSON.parse(job.payload) as Stored;
 
 /** A part may be named like something every object has, so the choices are only ever read through a Map. */
 const choicesOf = (job: JobRow) => new Map(Object.entries(stored(job).choices));
+
+/**
+ * What this job was told was kept and then removed, each as the owner has it now. The job's two lists never change, so a
+ * place `n` in them always names the same thing.
+ */
+function earlierOf(job: JobRow): NonNullable<MockState['earlier']> {
+  const { kept, removed, earlier_choices: later = {} } = stored(job);
+  return [...kept, ...removed].map((text, n) => ({ n, text, kept: n in later ? later[n]! : n < kept.length }));
+}
 
 interface Chosen { looksJob: string; talkJob: string; index: number; look: Looks['looks'][number] }
 
@@ -76,7 +87,7 @@ export function queuedMock(db: DatabaseSync, machineId: string): string | undefi
   return queued.find((job) => isOf(job, chosenLook(db, job.project_id)))?.id;
 }
 
-type Outcome = Pick<MockState, 'state' | 'page' | 'screens' | 'added' | 'failure'>;
+type Outcome = Pick<MockState, 'state' | 'page' | 'screens' | 'added' | 'earlier' | 'failure'>;
 
 const at = (state: MockState['state']): Outcome => ({ state, page: null, screens: [], added: [], failure: null });
 
@@ -104,8 +115,11 @@ function outcomeOf(job: JobRow, title: string): Outcome {
   const { mock } = answer;
   const choices = choicesOf(job);
   const added = mock.added.map((a: MockAdded) => ({ ...a, kept: choices.get(a.part) ?? null }));
+  // What this mock lists as added again is decided on its row there.
+  const again = new Set(added.map((a) => a.text));
+  const earlier = earlierOf(job).filter((e) => !again.has(e.text));
   return {
-    ...at('done'), added,
+    ...at('done'), added, ...(earlier.length && { earlier }),
     page: lockedMock({ title, mock, removed: added.filter((a) => a.kept === false).map((a) => a.part) }),
     screens: mock.screens.map(({ id, title: name }) => ({ id, title: name })),
   };
@@ -126,14 +140,16 @@ export function projectMock(db: DatabaseSync, projectId: string): MockState {
 }
 
 /**
- * What the owner has kept and removed so far in this round of the start talk: what the newest mock job was told, and the
- * choices made on its own parts since.
+ * What the owner has kept and removed so far in this round of the start talk: what the newest mock job was told, as changed
+ * since, and the choices made on its own parts. A part listed again and not decided on keeps the earlier choice.
  */
 function soFar(db: DatabaseSync, projectId: string, talkJob: string): { kept: string[]; removed: string[] } {
   const job = newestMockJob(db, projectId);
   if (!job || stored(job).talk_job !== talkJob) return { kept: [], removed: [] };
-  const kept = new Set(stored(job).kept);
-  const removed = new Set(stored(job).removed);
+  const before = earlierOf(job);
+  const textsOf = (choice: boolean) => new Set(before.filter((e) => e.kept === choice).map((e) => e.text));
+  const kept = textsOf(true);
+  const removed = textsOf(false);
   for (const { text, kept: choice } of outcomeOf(job, titleOf(db, projectId)).added) {
     if (choice === null) continue;
     (choice ? removed : kept).delete(text);
@@ -191,4 +207,18 @@ export function writePartChoice(db: DatabaseSync, jobId: string, part: string, k
   const choices = choicesOf(job);
   if (kept === null) choices.delete(part); else choices.set(part, kept);
   db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify({ ...stored(job), choices: Object.fromEntries(choices) }), jobId);
+}
+
+/** The owner's choice on one entry of earlier mocks, or null when its mock is gone or a newer one was made. */
+export function readEarlierChoice(db: DatabaseSync, jobId: string, n: number): { kept: boolean | null } | null {
+  const job = getJob(db, jobId);
+  if (!job || newestMockJob(db, job.project_id)?.id !== jobId) return null;
+  const entry = earlierOf(job)[n];
+  return entry ? { kept: entry.kept } : null;
+}
+
+export function writeEarlierChoice(db: DatabaseSync, jobId: string, n: number, kept: boolean | null): void {
+  const job = getJob(db, jobId)!;
+  const payload: Stored = { ...stored(job), earlier_choices: { ...stored(job).earlier_choices, [n]: kept } };
+  db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify(payload), jobId);
 }

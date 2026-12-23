@@ -15,6 +15,12 @@ export interface MockState {
   screens: { id: string; title: string }[];
   /** What the mock added that was not asked for. `kept` is the owner's choice: null until they make one. */
   added: { screen: string; part: string; text: string; kept: boolean | null }[];
+  /**
+   * What the owner kept or removed in earlier mocks of this round that this mock does not list in `added` again. `n` names
+   * an entry for a later choice. `kept` is null once the owner has taken the choice back. Present only while the state is
+   * 'done' and there is such an entry.
+   */
+  earlier?: { n: number; text: string; kept: boolean | null }[];
   /** Why the mock has not been picked up yet; present only while the state is 'waiting'. */
   wait?: { code: WordCode; tech: string; plain: string };
   failure: { code: WordCode; tech: string; plain: string } | null;

@@ -7,13 +7,14 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import type { ConfirmState } from '../../shared/confirm.ts';
+import type { MockState } from '../../shared/mock.ts';
 import type { AskedBy, PlanItemKind } from '../../shared/plan.ts';
 import type { PromiseState } from '../../shared/promise-list.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode } from '../../shared/words.ts';
 import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { currentMockJob, projectMock } from '../engine/mock-job.ts';
+import { projectMock } from '../engine/mock-job.ts';
 import { addPlanItems } from '../engine/plan-items.ts';
 import { comparedText, finishedList, projectPromises, PROMISES_JOBS } from '../engine/promises-job.ts';
 import { hasExactly } from '../engine/roles/start.ts';
@@ -37,24 +38,19 @@ interface Planned { kind: PlanItemKind; text: string; asked_by: AskedBy }
 const keyOf = ({ kind, text }: { kind: string; text: string }) => `${kind}\n${comparedText(text.trim())}`;
 
 /**
- * The added parts the owner has kept. A mock made again draws the parts kept before without listing them as added
- * (server/engine/roles/mock.ts), so those come from what its job was told to keep. A part removed since is left out.
+ * The added parts the owner has kept: those of this mock, then those of earlier mocks that are still kept. A mock made again
+ * draws the latter without listing them as added (server/engine/roles/mock.ts).
  */
-function keptParts(db: DatabaseSync, projectId: string): string[] {
-  const job = currentMockJob(db, projectId);
-  const kept = new Set(job ? (JSON.parse(job.payload) as { kept: string[] }).kept : []);
-  for (const added of projectMock(db, projectId).added) {
-    if (added.kept === true) kept.add(added.text);
-    if (added.kept === false) kept.delete(added.text);
-  }
-  return [...kept];
+function keptParts({ added, earlier = [] }: MockState): string[] {
+  return [...added, ...earlier].filter((a) => a.kept === true).map((a) => a.text);
 }
 
 /** What the plan should hold, in its order, each once. */
 function planned(db: DatabaseSync, projectId: string, promises: PromiseState): Planned[] {
+  const mock = projectMock(db, projectId);
   const all: Planned[] = [
-    ...projectMock(db, projectId).screens.map((s): Planned => ({ kind: 'part', text: s.title, asked_by: 'owner' })),
-    ...keptParts(db, projectId).map((text): Planned => ({ kind: 'part', text, asked_by: 'ai' })),
+    ...mock.screens.map((s): Planned => ({ kind: 'part', text: s.title, asked_by: 'owner' })),
+    ...keptParts(mock).map((text): Planned => ({ kind: 'part', text, asked_by: 'ai' })),
     ...(['promise', 'not_included'] as const).flatMap((kind) =>
       promises.lines.filter((l) => l.kind === kind).map((l): Planned => ({ kind, text: l.text, asked_by: l.by }))),
   ];

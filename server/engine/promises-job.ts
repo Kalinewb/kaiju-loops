@@ -63,7 +63,7 @@ function mockNow(db: DatabaseSync, projectId: string) {
     jobId: done ? currentMockJob(db, projectId)!.id : null,
     undecided: mock.added.filter((a) => a.kept === null).length,
     choices,
-    kept: [...mock.screens.map((s) => s.title), ...mock.added.filter((a) => a.kept === true).map((a) => a.text)],
+    kept: [...mock.screens.map((s) => s.title), ...[...mock.added, ...(mock.earlier ?? [])].filter((a) => a.kept === true).map((a) => a.text)],
   };
 }
 
