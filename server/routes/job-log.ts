@@ -4,13 +4,13 @@
 // first and the path is built from the row's id. Only the tail is read from the disk, never the whole file.
 // The text was cleaned of secrets by the machine before it was sent; nothing is added to it and nothing is logged here.
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Hono } from 'hono';
 import { JOB_LOG_TAIL_BYTES } from '../../shared/job-log.ts';
 import type { JobLog } from '../../shared/job-log.ts';
 import { SAFE_ID } from '../../shared/runner-api.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { getJob } from '../engine/jobs.ts';
+import { jobLogFile } from '../engine/log-folder.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 
@@ -58,7 +58,7 @@ export function jobLogRoutes(app: Hono<Env>, ctx: EngineContext): void {
     const job = SAFE_ID.test(id) ? getJob(ctx.db, id) : undefined;
     if (!job) throw refusal(404, 'job_log_no_job');
     if (!ctx.dataDir) throw refusal(503, 'runner_log_no_place');
-    const { text, from, size } = readTail(join(ctx.dataDir, 'logs', job.id, 'job.log'));
+    const { text, from, size } = readTail(jobLogFile(ctx.dataDir, job.id));
     return c.json({ text, from, size, done: job.state !== 'queued' && job.state !== 'leased' } satisfies JobLog);
   });
 }

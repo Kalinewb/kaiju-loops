@@ -23,6 +23,7 @@ import type { StreamMessage } from '../../shared/api.ts';
 import { words } from '../../shared/words.ts';
 import { details, transaction } from '../db.ts';
 import { setPhase } from './apply.ts';
+import { jobLogFolder } from './log-folder.ts';
 import { createJoinCode, registerMachine, spendJoinCode } from './machines.ts';
 import { readSampleMarker, removeSampleTask, standsStill } from './sample-projects.ts';
 import type { SampleMarker } from './sample-projects.ts';
@@ -327,7 +328,7 @@ export function startLiveSample(o: LiveSampleOptions): LiveSample {
         addUsage(db, marker, now());
         return addIdea(db, marker, now());
       });
-      for (const job of added?.removedJobs ?? []) rmSync(join(dataDir, 'logs', job), { recursive: true, force: true });
+      for (const job of added?.removedJobs ?? []) rmSync(jobLogFolder(dataDir, job), { recursive: true, force: true });
       publish({ topic: 'events' }); // the moves feed and the meters
       if (added) for (const topic of ['plan', 'tasks', 'questions'] as const) publish({ topic, project: added.key });
     } catch (e) { report(e); }
@@ -473,7 +474,7 @@ export function stopLiveSample(db: DatabaseSync): { discard(): void; resume(): v
   const stopping = watching.map((w) => w.halt()).filter((p) => p !== null);
   const discard = () => {
     if (!dataDir) return;
-    for (const { id } of jobs) rmSync(join(dataDir, 'logs', id), { recursive: true, force: true });
+    for (const { id } of jobs) rmSync(jobLogFolder(dataDir, id), { recursive: true, force: true });
     if (marker?.liveFolder) deleteFolder(dataDir, marker.liveFolder);
   };
   return {

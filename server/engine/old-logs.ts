@@ -4,6 +4,7 @@ import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { SAFE_ID } from '../../shared/runner-api.ts';
+import { jobLogFolder, logsFolder } from './log-folder.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60_000;
 
@@ -28,13 +29,13 @@ function finishedLongAgo(job: LogJob, now: number): boolean {
 /** Removes the log folders that are old enough. Never throws: what goes wrong is written to the error output. */
 export function removeOldLogs(db: DatabaseSync, dataDir: string, now: number, remove: (path: string) => void = removeFolder): void {
   try {
-    const logs = join(dataDir, 'logs');
+    const logs = logsFolder(dataDir);
     // lstat, so that a link in place of the folder is not followed.
     if (!lstatSync(logs, { throwIfNoEntry: false })?.isDirectory()) return;
     const jobOf = db.prepare('SELECT j.state, j.ended_at, j.task_id, t.stage, t.stage_since FROM jobs j LEFT JOIN tasks t ON t.id = j.task_id WHERE j.id = ?');
     for (const name of readdirSync(logs)) {
       if (!SAFE_ID.test(name)) continue;
-      const path = join(logs, name);
+      const path = jobLogFolder(dataDir, name);
       try {
         if (!lstatSync(path).isDirectory()) continue;
         const job = jobOf.get(name) as LogJob | undefined;

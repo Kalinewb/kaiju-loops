@@ -1,6 +1,5 @@
 // What a runner reports about a job it holds: that it finished, the things that happened meanwhile, and its log.
 import { appendFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FlowEvent } from '../../shared/flow.ts';
 import { MAX_LOG_BYTES, MAX_LOG_CHUNK, SAFE_ID, parseEvent, parseResult } from '../../shared/runner-api.ts';
@@ -16,6 +15,7 @@ import { finishGoals } from './goals-job.ts';
 import { finishLead } from './lead-job.ts';
 import { finishLook } from './look-job.ts';
 import { finishJob, getJob } from './jobs.ts';
+import { jobLogFile, jobLogFolder } from './log-folder.ts';
 import { machineState } from './machines.ts';
 import type { JobRow } from './jobs.ts';
 import { finishPlainJob } from './plain-job.ts';
@@ -177,14 +177,13 @@ export function appendLog(ctx: EngineContext, machineId: string, jobId: string, 
   if (!ctx.dataDir) throw refusal(503, 'runner_log_no_place');
   if (!Number.isInteger(offset) || offset < 0) throw refusal(400, 'runner_log_bad_offset');
   if (body.length > MAX_LOG_CHUNK) throw refusal(413, 'runner_log_too_big');
-  const dir = join(ctx.dataDir, 'logs', job.id);
-  const file = join(dir, 'job.log');
+  const file = jobLogFile(ctx.dataDir, job.id);
   const size = existsSync(file) ? statSync(file).size : 0;
   if (offset > size) throw refusal(409, 'runner_log_gap', { size });
   const fresh = body.subarray(Math.min(size - offset, body.length));
   if (fresh.length === 0) return size;
   if (size + fresh.length > MAX_LOG_BYTES) throw refusal(413, 'runner_log_full', { size });
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(jobLogFolder(ctx.dataDir, job.id), { recursive: true });
   appendFileSync(file, fresh);
   return size + fresh.length;
 }
