@@ -49,7 +49,7 @@ export function StageRisk({ project }: { project: string }) {
   const answer = useResource<Projects>('/api/projects', ['loops']);
   const stored = answer.data?.projects.find((p) => p.id === project)?.values.stage as Stage | undefined;
   // A later choice that is still on its way stays shown when an earlier one is refused.
-  const saves = useSaveQueue(`stage:${project}`, stored, answer.reload, 'keep_later');
+  const saves = useSaveQueue(`stage:${project}`, stored, answer.reload, 'keep_later', answer.onNextGoodRead);
 
   if (!answer.data) return <LoadState what="the stage" error={answer.error} problem={answer.problem} onRetry={answer.reload} />;
   if (!stored) return null;

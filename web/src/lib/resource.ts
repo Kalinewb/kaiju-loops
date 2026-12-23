@@ -8,7 +8,7 @@ import { onStream } from './stream.ts';
 type Topic = StreamMessage['topic'];
 /** Both wordings of a failed read. */
 type Problem = ReturnType<typeof bothWords>;
-interface Entry { data?: unknown; error?: string; problem?: Problem; loaded: boolean; loading: boolean; stale: boolean; at: number; topics: Set<Topic>; views: number; seq: number; reading?: Promise<void>; snap: Snapshot<unknown> }
+interface Entry { data?: unknown; error?: string; problem?: Problem; loaded: boolean; loading: boolean; stale: boolean; at: number; topics: Set<Topic>; views: number; seq: number; reading?: Promise<boolean>; waiting: { after: number; heard: () => void }[]; snap: Snapshot<unknown> }
 export type ResourceState = 'loading' | 'error' | 'empty' | 'ready';
 export interface Snapshot<T> { state: ResourceState; data: T | undefined; error: string | null; problem: Problem | null; refreshing: boolean; updatedAt: number | null }
 
@@ -28,16 +28,16 @@ function snapshot(e: Entry): Snapshot<unknown> {
 }
 const entry = (url: string): Entry => {
   let e = entries.get(url);
-  if (!e) { e = { loaded: false, loading: false, stale: true, at: 0, topics: new Set(), views: 0, seq: 0, snap: { state: 'loading', data: undefined, error: null, problem: null, refreshing: false, updatedAt: null } }; entries.set(url, e); }
+  if (!e) { e = { loaded: false, loading: false, stale: true, at: 0, topics: new Set(), views: 0, seq: 0, waiting: [], snap: { state: 'loading', data: undefined, error: null, problem: null, refreshing: false, updatedAt: null } }; entries.set(url, e); }
   return e;
 };
 
-/** Resolves when the newest read of `url` has ended, also when this one was overtaken by it. */
-function load(url: string): Promise<void> {
+/** Resolves when the newest read of `url` has ended, also when this one was overtaken by it, with whether that read worked. */
+function load(url: string): Promise<boolean> {
   const e = entry(url);
   return (e.reading = read(url, e, ++e.seq));
 }
-async function read(url: string, e: Entry, mine: number): Promise<void> {
+async function read(url: string, e: Entry, mine: number): Promise<boolean> {
   e.loading = true; e.stale = false; emit();
   try { const data = await getUrl(url); if (mine === e.seq) { e.data = data; e.error = undefined; e.problem = undefined; e.loaded = true; e.at = Date.now(); } }
   catch (x) {
@@ -48,8 +48,19 @@ async function read(url: string, e: Entry, mine: number): Promise<void> {
       if (!e.loaded) e.data = undefined;
     }
   }
-  if (mine !== e.seq) return e.reading;
+  if (mine !== e.seq) return e.reading!;
   e.loading = false; snapshot(e); emit();
+  if (e.error !== undefined) return false;
+  const heard = e.waiting.filter((w) => mine > w.after);
+  e.waiting = e.waiting.filter((w) => mine <= w.after);
+  heard.forEach((w) => w.heard());
+  return true;
+}
+
+/** Calls `heard` once, when a read of `url` that begins from now on has worked, for whatever reason it was made. */
+function onNextGoodRead(url: string, heard: () => void) {
+  const e = entry(url);
+  e.waiting.push({ after: e.seq, heard });
 }
 
 /** Marks entries stale and reads the ones that are on screen again. `topic` omitted: every entry (after a drop, or "Update now"). */
@@ -67,7 +78,7 @@ onStream((m) => markStale(m?.topic));
 mutations.subs.add(() => markStale());
 
 /** Reads `url` (for example "/api/now") and keeps it up to date while `topics` are announced on the stream. `url` null: not asked yet. */
-export function useResource<T>(url: string | null, topics: readonly Topic[] = []): Snapshot<T> & { reload: () => Promise<void> } {
+export function useResource<T>(url: string | null, topics: readonly Topic[] = []): Snapshot<T> & { reload: () => Promise<boolean>; onNextGoodRead: (heard: () => void) => void } {
   const topicKey = topics.join(',');
   const snap = useSyncExternalStore(subscribe, () => (url ? snapshot(entry(url)) : IDLE), () => IDLE) as Snapshot<T>;
   useEffect(() => {
@@ -82,8 +93,9 @@ export function useResource<T>(url: string | null, topics: readonly Topic[] = []
     if ((e.stale || failedAway) && !e.loading) void load(url);
     return () => { e.views--; emit(); };
   }, [url, topicKey]);
-  const reload = useCallback(() => (url ? load(url) : Promise.resolve()), [url]);
-  return { ...snap, reload };
+  const reload = useCallback(() => (url ? load(url) : Promise.resolve(false)), [url]);
+  const nextGood = useCallback((heard: () => void) => { if (url) onNextGoodRead(url, heard); }, [url]);
+  return { ...snap, reload, onNextGoodRead: nextGood };
 }
 const IDLE: Snapshot<unknown> = { state: 'loading', data: undefined, error: null, problem: null, refreshing: false, updatedAt: null };
 
