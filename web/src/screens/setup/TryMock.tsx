@@ -21,7 +21,7 @@ import { costLine } from './ChooseLook.tsx';
 
 /** What POST /api/projects/:id/mock/parts answers (server/routes/project-mock.ts). */
 interface Chosen { changeId: string | null; note: { tech: string; plain: string } }
-/** A refused press: `at` is the key of the row whose button it was, or null for the button that makes the mock. */
+/** A refused press: `at` is the key of the row whose button it was, or null for the buttons that make the mock or go back. */
 interface Refused { at: string | null; why: ReturnType<typeof bothWords> }
 
 const PRESSED = 'underline decoration-2 underline-offset-8';
@@ -126,6 +126,20 @@ export function TryMock({ draftId }: { draftId: string }) {
     }
   });
 
+  // Back to the finished mock from before. Nothing new is made.
+  const goBack = () => once(async () => {
+    setRefused(null);
+    keep(() => heading.current);
+    try {
+      const reply = await req<MockState>('POST', `${path}/back`);
+      setSent({ mock: reply, over: latest.current });
+      markStale('loops'); // the promises come back too
+    } catch (x) {
+      setRefused({ at: null, why: bothWords(x) });
+      read.reload();
+    }
+  });
+
   // Saves one choice. `at` is the key of the pressed row, and `after` runs once it is saved and again after its Undo.
   const save = (at: string, body: { part: string } | { earlier: number }, kept: boolean | null, after?: () => void) => once(async () => {
     setRefused(null);
@@ -151,6 +165,7 @@ export function TryMock({ draftId }: { draftId: string }) {
   const added = offered === 'done' ? mock!.added : [];
   const earlier = offered === 'done' ? mock!.earlier ?? [] : [];
   const inRow = added.some((a) => a.part === refused?.at) || earlier.some((e) => earlierKey(e.n) === refused?.at);
+  const backButton = mock?.back && <Button onClick={goBack}>Go back to the last mock</Button>;
   const refusal = refused && <p ref={alertLine} role="alert" tabIndex={-1} className="text-bad"><Said {...refused.why} /></p>;
 
   return (
@@ -172,6 +187,7 @@ export function TryMock({ draftId }: { draftId: string }) {
         <div className="flex flex-wrap items-center gap-3">
           <div role="status">{mock!.wait && <Words t={mock!.wait} />}</div>
           <Button onClick={make}>Ask again</Button>
+          {backButton}
         </div>
       )}
       {offered === 'making' && (
@@ -183,7 +199,10 @@ export function TryMock({ draftId }: { draftId: string }) {
       {offered === 'failed' && (
         <div className="space-y-2">
           <div role="status">{mock!.failure && <Words t={mock!.failure} />}</div>
-          <Button onClick={make}>Try again</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={make}>Try again</Button>
+            {backButton}
+          </div>
         </div>
       )}
       {offered === 'failed' && mock!.cost_usd > 0 && <p>{costLine(mock!.cost_usd)}</p>}

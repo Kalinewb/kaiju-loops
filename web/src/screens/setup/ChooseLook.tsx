@@ -3,6 +3,7 @@
 // ten (UX: Hick's Law), each with its picture first and the same two marks people know (Jakob's Law). A wait says what it
 // is (Doherty), and choosing, or taking the choice back, is saved at once with Undo (Flow).
 import { useEffect, useRef, useState } from 'react';
+import type { Ref } from 'react';
 import { usd } from '../../../../shared/insights.ts';
 import { LOOKS_MAX_SECONDS, MAX_LOOK_NOTE } from '../../../../shared/looks.ts';
 import type { Looks } from '../../../../shared/looks.ts';
@@ -21,8 +22,8 @@ import { offerUndo, undoChange } from '../../lib/undo.ts';
 interface Chosen { changeId: string | null; note: { tech: string; plain: string } }
 type Opinion = { opinion: { liked: number[]; disliked: number[]; note: string } };
 type Mark = 'liked' | 'disliked';
-/** A refused press: `at` is the card whose button it was, or 'draw'. */
-interface Refused { at: number | 'draw'; why: ReturnType<typeof bothWords> }
+/** A refused press: `at` is the card whose button it was, 'draw', or 'back'. */
+interface Refused { at: number | 'draw' | 'back'; why: ReturnType<typeof bothWords> }
 
 const PRESSED = 'underline decoration-2 underline-offset-8';
 
@@ -36,7 +37,10 @@ function typing(): boolean {
   return at?.nodeName === 'INPUT' && !['checkbox', 'radio', 'range', 'button', 'submit'].includes(at.getAttribute('type') ?? 'text');
 }
 
-const Refusal = ({ why }: { why: Refused['why'] }) => <p role="alert" className="text-bad"><Said {...why} /></p>;
+/** `line` is given for a refusal that takes the keyboard. */
+const Refusal = ({ why, line }: { why: Refused['why']; line?: Ref<HTMLParagraphElement> }) => (
+  <p ref={line} role="alert" tabIndex={line ? -1 : undefined} className="text-bad"><Said {...why} /></p>
+);
 
 export function ChooseLook({ draftId }: { draftId: string }) {
   const path = `/projects/${encodeURIComponent(draftId)}/looks`;
@@ -60,6 +64,8 @@ export function ChooseLook({ draftId }: { draftId: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const chosenMark = useRef<HTMLParagraphElement>(null);
   const chooseButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const alertLine = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (refused?.at === 'back') alertLine.current?.focus(); }, [refused]);
 
   // A pressed button that the answer takes off the page would take the keyboard with it, so it is handed on.
   const pressed = useRef<{ button: Element; to: () => HTMLElement | null } | null>(null);
@@ -97,6 +103,22 @@ export function ChooseLook({ draftId }: { draftId: string }) {
       read.reload();
     }
   });
+
+  // Back to the finished examples from before. Nothing new is drawn.
+  const goBack = () => once(async () => {
+    setRefused(null);
+    keep(() => heading.current);
+    try {
+      const reply = await req<Looks>('POST', `${path}/back`);
+      waited.current = false; // these were not waited for, so the keyboard stays where the person has moved it
+      setSent({ looks: reply, over: latest.current });
+      markStale('loops'); // the mock and the promises come back too
+    } catch (x) {
+      setRefused({ at: 'back', why: bothWords(x) });
+      read.reload();
+    }
+  });
+  const backButton = looks?.back && <Button onClick={goBack}>Go back to the last examples</Button>;
 
   // `look` is the card's place to choose it, or null to take the choice back; `to` gets the keyboard from the button.
   const choose = (place: number, look: number | null, to: () => HTMLElement | null) => once(async () => {
@@ -147,6 +169,7 @@ export function ChooseLook({ draftId }: { draftId: string }) {
         <div className="flex flex-wrap items-center gap-3">
           <div role="status">{looks!.wait && <Words t={looks!.wait} />}</div>
           <Button onClick={() => draw({})}>Ask again</Button>
+          {backButton}
         </div>
       )}
       {state === 'drawing' && (
@@ -158,7 +181,10 @@ export function ChooseLook({ draftId }: { draftId: string }) {
       {state === 'failed' && (
         <div className="space-y-2">
           <div role="status">{looks!.failure && <Words t={looks!.failure} />}</div>
-          <Button onClick={() => draw({})}>Try again</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={() => draw({})}>Try again</Button>
+            {backButton}
+          </div>
         </div>
       )}
       {state === 'done' && (
@@ -190,7 +216,7 @@ export function ChooseLook({ draftId }: { draftId: string }) {
           <Button onClick={() => draw({ opinion: { liked: places('liked'), disliked: places('disliked'), note } })}>Draw three others</Button>
         </>
       )}
-      {refused && !inCard && <Refusal why={refused.why} />}
+      {refused && !inCard && <Refusal why={refused.why} line={refused.at === 'back' ? alertLine : undefined} />}
       {/* A drawing that failed may have been paid for, and Try again pays again. */}
       {(state === 'done' || (state === 'failed' && looks!.cost_usd > 0)) && <p>{costLine(looks!.cost_usd)}</p>}
       {(state === 'done' || state === 'failed') && looks!.cost_usd > 0 && <p>This covers every drawing so far.</p>}

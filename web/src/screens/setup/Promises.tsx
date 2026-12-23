@@ -20,7 +20,7 @@ import { costLine } from './ChooseLook.tsx';
 /** What the routes under /api/projects/:id/promises/lines answer (server/routes/project-promises.ts). */
 interface Changed { changeId: string | null; note: { tech: string; plain: string } }
 type Kind = PromiseLine['kind'];
-/** A refused press: `at` is 'write', 'add:<kind>' or 'line:<id>'. */
+/** A refused press: `at` is 'write' (also for going back), 'add:<kind>' or 'line:<id>'. */
 interface Refused { at: string; why: ReturnType<typeof bothWords> }
 
 const LISTS = [
@@ -109,6 +109,20 @@ export function Promises({ draftId }: { draftId: string }) {
     }
   });
 
+  // Back to the finished list from before. Nothing new is written, so an undecided part of the mock does not stop it.
+  const goBack = () => once(async () => {
+    setRefused(null);
+    keep(() => heading.current);
+    try {
+      const reply = await req<PromiseState>('POST', `${project}/promises/back`);
+      setSent({ list: reply, over: latest.current });
+      markStale('loops');
+    } catch (x) {
+      setRefused({ at: 'write', why: bothWords(x) });
+      read.reload();
+    }
+  });
+
   /** Sends one change of a line, says what changed with Undo, then does `done`. */
   const change = (at: string, method: 'POST' | 'PATCH' | 'DELETE', path: string, body: object | undefined, done: () => void) => once(async () => {
     setRefused(null);
@@ -163,13 +177,16 @@ export function Promises({ draftId }: { draftId: string }) {
   const placed = refused !== null && (refused.at === 'write' ? state !== undefined && state !== 'writing'
     : state === 'done' && (refused.at.startsWith('add:') || lines.some((l) => `line:${l.id}` === refused.at)));
 
-  /** A button that asks for the list. It is off, with the reason, while a part of the mock is undecided. */
-  const writeButton = (label: string, note?: ReactNode) => {
+  const backButton = list?.back && <Button {...sends} onClick={goBack}>Go back to the last list</Button>;
+
+  /** A button that asks for the list. It is off, with the reason, while a part of the mock is undecided. `other` stands beside it. */
+  const writeButton = (label: string, note?: ReactNode, other?: ReactNode) => {
     const why = list!.undecided > 0;
     return (
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-3">
           <Button disabled={why} {...(why ? { 'aria-describedby': reasonId } : sends)} onClick={write}>{label}</Button>
+          {other}
           {why && <span id={reasonId} className="text-sm text-mut">First choose Keep or Remove for every part above.</span>}
           {note}
         </div>
@@ -196,14 +213,14 @@ export function Promises({ draftId }: { draftId: string }) {
       {state === 'waiting' && (
         <div className="space-y-2">
           {list!.wait && <div role="status"><Words t={list!.wait} /></div>}
-          {writeButton('Ask again')}
+          {writeButton('Ask again', undefined, backButton)}
         </div>
       )}
       {state === 'writing' && <p role="status">Writing the promises</p>}
       {state === 'failed' && (
         <div className="space-y-2">
           <div role="status">{list!.failure && <Words t={list!.failure} />}</div>
-          {writeButton('Try again')}
+          {writeButton('Try again', undefined, backButton)}
         </div>
       )}
       {state === 'done' && (
