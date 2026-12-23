@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChecksResult } from '../shared/runner-api.ts';
 import { words } from '../shared/words.ts';
-import { cleanWorktree, git, gitList, removeOpening, shownPath } from './git.ts';
+import { cleanWorktree, git, gitList, openFolders, removeOpening, shownPath } from './git.ts';
 import { serial } from './process.ts';
 
 /** One move of the main line. A move that no task made (a release, an earlier revert) has no task id. */
@@ -97,8 +97,13 @@ async function contains(repo: string, tip: string, commit: string): Promise<bool
   return (await git(repo, ['merge-base', '--is-ancestor', commit, tip], { allowFail: true })).code === 0;
 }
 
+/**
+ * git cannot replace a file in a folder the suite left read-only, so only when the checkout failed the folders are opened
+ * (openFolders) and it is tried once more. A second failure is thrown.
+ */
 async function checkout(dir: string, sha: string) {
-  await git(dir, ['checkout', '-q', '-f', '--detach', sha]);
+  const move = () => git(dir, ['checkout', '-q', '-f', '--detach', sha]);
+  await move().catch(() => { openFolders(dir); return move(); });
   await cleanWorktree(dir, '-qfd');
 }
 
@@ -207,7 +212,15 @@ async function revert(dir: string, step: Step, task: string, input: BisectInput,
     const tip = (await git(repo, ['rev-parse', remoteMain])).out;
     if (!(await contains(repo, tip, red))) return end('main_rewritten', `${mainBranch} (${short(tip)}) no longer contains ${short(red)}: not reverting`);
     await checkout(dir, tip);
-    const r = await git(dir, ['revert', '--no-commit', whole], { allowFail: true });
+    const takeOut = () => git(dir, ['revert', '--no-commit', whole], { allowFail: true });
+    let r = await takeOut();
+    // The checkout works, and opens nothing, when no file in a read-only folder differs; the revert is then what cannot
+    // replace one. A real conflict fails the second time too.
+    if (r.code !== 0) {
+      openFolders(dir);
+      await checkout(dir, tip);
+      r = await takeOut();
+    }
     if (r.code !== 0) {
       const files = await gitList(dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U', '-z']).catch(() => []);
       return end('revert_conflict', `reverting ${task} on ${short(tip)} conflicts in ${files.map(shownPath).join(', ') || r.err.trim()}`);
