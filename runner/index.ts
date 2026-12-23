@@ -150,7 +150,7 @@ export class Runner {
   private stuck = new Set<string>();
   private active = new Map<string, Active>();
   private connected = false;
-  /** Where the server keeps its data, from the latest hello or claimed job. Hidden from every job, never written anywhere. */
+  /** Where the server keeps its data: the last usable folder from a hello or a claimed job. Hidden from every job, never written anywhere. */
   private serverData?: string;
   private stopped = false;
   private heartbeatTimer?: NodeJS.Timeout;
@@ -180,10 +180,15 @@ export class Runner {
     };
     const res = await this.client.hello(req);
     for (const id of res.discard) this.active.get(id)?.abort.abort();
-    this.serverData = serverDataFolder(res.data_folder);
+    this.keepServerData(res.data_folder);
     this.connected = true;
     this.startHeartbeat();
     await this.client.flush().catch(() => false);
+  }
+
+  /** For hello and claim alike: a usable folder replaces the known one. An older server sends none, and nothing unusable stops the hiding. */
+  private keepServerData(sent: unknown) {
+    this.serverData = serverDataFolder(sent) ?? this.serverData;
   }
 
   private startHeartbeat() {
@@ -269,8 +274,7 @@ export class Runner {
     if (room.free_engineer_slots + room.free_test_slots === 0) return null;
     const { job, data_folder } = await this.client.claim(room);
     if (!job) return null;
-    // Set before the job starts. An older server sends no folder, and an unusable one never stops the hiding.
-    this.serverData = serverDataFolder(data_folder) ?? this.serverData;
+    this.keepServerData(data_folder); // before the job starts
     return this.start(job);
   }
 
