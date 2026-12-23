@@ -16,13 +16,14 @@
 //
 // The environment of a run still holds secrets: the values of the run's variables, of the Claude variables whose names end
 // in _KEY, _TOKEN or _PASSPHRASE, and of the owner's own request headers, and the passwords in the addresses of the proxy
-// and Claude variables, are taken out of every line before it is logged or read.
+// and Claude variables, are taken out of every line before it is logged or read, and out of the error output before any of
+// it is cut off.
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { addressSecrets, hiddenForms, proxySecrets, redact, shortEnv } from '../process.ts';
+import { addressSecrets, hiddenForms, makeLogHider, proxySecrets, redact, shortEnv } from '../process.ts';
 import type { Placed } from '../sandbox.ts';
 import type { Access, LimitSeen, ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Spawner, Usage } from './types.ts';
 
@@ -263,12 +264,20 @@ interface Ended {
 /**
  * Reads a started process to its end, one line of output at a time, and ends it when the signal aborts or the time
  * runs out. It is started in its own process group, so that what it started ends with it.
+ *
+ * The `secrets` are taken out of the error output as it arrives, and only then is its start or its end cut off: a cut
+ * through a secret would leave a part of it that is no longer recognised.
  */
-function follow(child: ChildProcess, o: { seconds: number; graceMs: number; signal?: AbortSignal; onLine: (line: string) => void }): Promise<Ended> {
+function follow(child: ChildProcess, o: { seconds: number; graceMs: number; signal?: AbortSignal; secrets: string[]; onLine: (line: string) => void }): Promise<Ended> {
   return new Promise((done) => {
     let pending = '';
     let stderr = '';
     let stderrEnd = '';
+    const errors = makeLogHider(o.secrets);
+    const keepErrors = (text: string) => {
+      if (stderr.length < STDERR_KEPT) stderr += text;
+      stderrEnd = (stderrEnd + text).slice(-STDERR_END);
+    };
     let error: string | undefined;
     let stopped: Ended['stopped'];
     let finished = false;
@@ -300,6 +309,7 @@ function follow(child: ChildProcess, o: { seconds: number; graceMs: number; sign
       o.signal?.removeEventListener('abort', onAbort);
       if (stopped) signalAll('SIGKILL'); // whatever in the group did not end when asked
       if (pending) o.onLine(pending);
+      keepErrors(errors.flush());
       done({ code, error, stderr, stderrEnd, stopped });
     };
 
@@ -310,10 +320,7 @@ function follow(child: ChildProcess, o: { seconds: number; graceMs: number; sign
       for (const line of lines) o.onLine(line);
     });
     child.stderr?.setEncoding('utf8');
-    child.stderr?.on('data', (chunk: string) => {
-      if (stderr.length < STDERR_KEPT) stderr += chunk;
-      stderrEnd = (stderrEnd + chunk).slice(-STDERR_END);
-    });
+    child.stderr?.on('data', (chunk: string) => keepErrors(errors.push(chunk)));
     child.on('error', (e: NodeJS.ErrnoException) => {
       if (child.pid !== undefined) return; // a signal that could not be sent; the end still comes
       error = e.code ?? e.message;
@@ -329,13 +336,11 @@ function follow(child: ChildProcess, o: { seconds: number; graceMs: number; sign
 const firstLine = (text: string): string => text.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
 
 /**
- * Takes the value of every variable of a run, and every secret of the runner's Claude and proxy variables, out of a text,
- * also as it is written inside JSON.
+ * What is hidden for a run: the value of every variable of the run, and every secret of the runner's Claude and proxy
+ * variables, also as it is written inside JSON.
  */
-function hider(env: Record<string, string>): (text: string) => string {
-  const secrets = hiddenForms([...Object.values(env), ...claudeCodeSecrets(), ...proxySecrets()]);
-  return (text) => redact(text, secrets);
-}
+const secretsFor = (env: Record<string, string>): string[] =>
+  hiddenForms([...Object.values(env), ...claudeCodeSecrets(), ...proxySecrets()]);
 
 /** A line of the stream as a message. Blank and other lines are none. */
 function messageIn(line: string): Record<string, any> | undefined {
@@ -406,12 +411,13 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
   const graceMs = options.graceMs ?? GRACE_MS;
 
   async function check(env: Record<string, string>): Promise<{ ok: boolean; tech: string; plain: string }> {
-    const hide = hider(env);
+    const secrets = secretsFor(env);
+    const hide = (text: string) => redact(text, secrets);
     let version = '';
     let ended: Ended;
     try {
       const child = startCheck(command, ['--version'], { env: environmentWith(env), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
-      ended = await follow(child, { seconds: CHECK_SECONDS, graceMs, onLine: (line) => { version ||= line.trim(); } });
+      ended = await follow(child, { seconds: CHECK_SECONDS, graceMs, secrets, onLine: (line) => { version ||= line.trim(); } });
     } catch (e) {
       ended = { code: null, error: (e as NodeJS.ErrnoException).code ?? (e as Error).message, stderr: '' };
     }
@@ -429,7 +435,8 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
 
   async function run(r: RoleRun): Promise<RoleResult> {
     const started = performance.now();
-    const hide = hider(r.env);
+    const secrets = secretsFor(r.env);
+    const hide = (text: string) => redact(text, secrets);
     let result: Record<string, any> | undefined;
     const seen = new Map<LimitSeen['window'], LimitSeen>();
 
@@ -469,7 +476,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
         child.stdin?.end(r.prompt);
       }
       ended = await follow(child, {
-        seconds: r.budget.maxSeconds, graceMs, signal: r.signal,
+        seconds: r.budget.maxSeconds, graceMs, signal: r.signal, secrets,
         onLine: (raw) => {
           const line = hide(raw);
           r.log(`${line}\n`);

@@ -111,16 +111,59 @@ export function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Text with every secret value replaced, for logs and error messages. */
+/** A secret shorter than this is not hidden: it can be a piece of any word. */
+const SHORTEST_SECRET = 4;
+
+/** A stretch of a text that is hidden as one. `marked`: its '***' has been sent already. */
+interface Range { start: number; end: number; marked?: boolean }
+
+/**
+ * Where the secrets stand in a text, in order, with stretches that overlap merged into one (also a secret that overlaps
+ * itself, such as 'abcabc' in 'abcabcabc'). Stretches that only stand next to each other stay two. The first `marked`
+ * characters are part of a stretch that already has its '***', and what overlaps them joins it.
+ */
+function secretRanges(text: string, secrets: readonly string[], marked = 0): Range[] {
+  const found: Range[] = marked ? [{ start: 0, end: marked, marked: true }] : [];
+  for (const s of secrets) {
+    for (let at = text.indexOf(s); at >= 0; at = text.indexOf(s, at + 1)) found.push({ start: at, end: at + s.length });
+  }
+  // A marked stretch starts at 0 and is first in the list, and the sort keeps it first among those that start there.
+  found.sort((a, b) => a.start - b.start);
+  const merged: Range[] = [];
+  for (const r of found) {
+    const last = merged.at(-1);
+    if (last && r.start < last.end) last.end = Math.max(last.end, r.end);
+    else merged.push(r);
+  }
+  return merged;
+}
+
+/**
+ * The first `upTo` characters of a text with its secrets hidden. A stretch that begins before `upTo` and ends after it
+ * is hidden whole; `marked` says how many characters after `upTo` its '***' stands for.
+ */
+function hideUpTo(text: string, ranges: Range[], upTo: number): { out: string; marked: number } {
+  let out = '', done = 0;
+  for (const r of ranges) {
+    if (!r.marked && r.start >= upTo) break;
+    if (!r.marked) out += `${text.slice(done, r.start)}***`;
+    done = r.end;
+  }
+  return { out: out + text.slice(done, upTo), marked: Math.max(0, done - upTo) };
+}
+
+/**
+ * Text with every secret value replaced, for logs and error messages. Secrets that overlap are hidden as one '***',
+ * whatever order they are given in.
+ */
 export function redact(text: string, secrets: Iterable<string>): string {
-  let out = text;
-  for (const s of secrets) if (s.length >= 4) out = out.split(s).join('***');
-  return out;
+  const list = [...secrets].filter((s) => s.length >= SHORTEST_SECRET);
+  return hideUpTo(text, secretRanges(text, list), text.length).out;
 }
 
 /**
  * The texts to hide for these secrets: each as it is and as it stands inside a JSON text (a log line can be raw JSON),
- * the longest first, so that a secret that holds another one is hidden whole.
+ * the longest first.
  */
 export const hiddenForms = (secrets: Iterable<string>): string[] =>
   [...new Set([...secrets].flatMap((s) => [s, JSON.stringify(s).slice(1, -1)]))].sort((a, b) => b.length - a.length);
@@ -169,29 +212,36 @@ export const proxySecrets = (): string[] => PROXY_VARIABLES.flatMap((name) => ad
 export interface LogHider { push(piece: string): string; flush(): string }
 
 /**
- * A hider for a stream of log pieces. A secret that starts at the end of one piece and goes on in the next is still
+ * A hider for a stream of text pieces. A secret that starts at the end of one piece and goes on in the next is still
  * hidden: the end of a piece that could be the start of a secret (at most the longest secret's length minus 1) is held
- * back and joined to the next piece. Nothing is dropped and the order is kept; `flush` returns what is still held.
+ * back, as it was written, and joined to the next piece. Where a secret that is already whole reaches into that end, its
+ * '***' is sent at once and the hider remembers how much of what it holds that stands for. Nothing else is dropped and
+ * the order is kept; `flush` returns what is still held.
  */
 export function makeLogHider(secrets: Iterable<string>): LogHider {
-  const list = [...secrets].filter((s) => s.length >= 4);
+  const list = [...secrets].filter((s) => s.length >= SHORTEST_SECRET);
   const keep = list.reduce((n, s) => Math.max(n, s.length - 1), 0);
-  let held = '';
+  let held = '', marked = 0;
+  /** Where the end of the text that could still grow into a secret begins: the text's length when there is none. */
+  const openFrom = (text: string): number => {
+    for (let at = Math.max(0, text.length - keep); at < text.length; at++) {
+      const tail = text.slice(at);
+      if (list.some((s) => s.length > tail.length && s.startsWith(tail))) return at;
+    }
+    return text.length;
+  };
+  const send = (text: string, upTo: number): string => {
+    const hidden = hideUpTo(text, secretRanges(text, list, marked), upTo);
+    held = text.slice(upTo);
+    marked = hidden.marked;
+    return hidden.out;
+  };
   return {
     push(piece) {
-      const out = redact(held + piece, list);
-      held = '';
-      for (let k = Math.min(keep, out.length); k >= 1; k--) {
-        const tail = out.slice(out.length - k);
-        if (list.some((s) => s.length > k && s.startsWith(tail))) { held = tail; return out.slice(0, out.length - k); }
-      }
-      return out;
+      const text = held + piece;
+      return send(text, openFrom(text));
     },
-    flush() {
-      const rest = redact(held, list);
-      held = '';
-      return rest;
-    },
+    flush: () => send(held, held.length),
   };
 }
 
