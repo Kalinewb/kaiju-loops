@@ -4,7 +4,8 @@
 // rebased commit first, so two changes that each pass alone cannot break the main line together. They run as the
 // ordinary tests do: under the project's time limit, and a command that failed is run again up to twice.
 // Merges to a project's main line happen only on the project's one machine, one at a time per repository (serial()),
-// which is why no lock across machines is needed. A conflict is reported as a conflict, never forced.
+// which is why no lock across machines is needed. Nothing is forced. Only files that clash are reported as a conflict: any
+// other failure of git, in a rebase or a push, is an error that carries git's own reason.
 import { execFile } from 'node:child_process';
 import { posix } from 'node:path';
 import { promisify } from 'node:util';
@@ -20,6 +21,19 @@ const PUSH_TRIES = 3;
 /** For a job that a server queued without the project's limit. */
 const CHECK_TIMEOUT_S = 600;
 const RERUNS = 2;
+/** The longest detail a merge answers with. */
+const DETAIL_MAX = 4000;
+
+/** Git's own reason for a failed command: the end of its error output, or of its normal output when that is empty. */
+function reasonOf(r: { out: string; err: string; code: number | null }): string {
+  const said = (r.err.trim() || r.out).slice(-DETAIL_MAX);
+  // No exit code: git was stopped, by the time limit for example, so what it wrote need not say why.
+  if (r.code === null) return `${said}\ngit was stopped before it finished`.trim();
+  return said || `exit ${r.code}`;
+}
+
+/** `lead` and then git's reason, of which a long one keeps its end: git says last what stopped it. */
+const withReason = (lead: string, reason: string) => lead + reason.slice(-(DETAIL_MAX - lead.length));
 
 /** Every path changed between two commits, as it is named. A move counts for the folder it left and the one it reached. */
 async function pathsChanged(repo: string, from: string, to: string): Promise<string[]> {
@@ -121,7 +135,12 @@ export async function mergeAttempt(
           if (rebase.code !== 0) {
             const files = (await git(wt.dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U'], { allowFail: true })).out.split('\n').filter(Boolean);
             await git(wt.dir, ['rebase', '--abort'], { allowFail: true });
-            log(`conflict in ${files.join(', ') || 'some files'}\n`);
+            if (files.length === 0) {
+              const detail = withReason(`The change could not be put on top of the newer work on ${main}. No file clashes, and nothing was pushed. Git said: `, reasonOf(rebase));
+              log(`${detail}\n`);
+              return { outcome: 'error', detail };
+            }
+            log(`conflict in ${files.join(', ')}\n`);
             return { outcome: 'conflict', files, base: `origin/${main}` };
           }
         }
@@ -156,7 +175,19 @@ export async function mergeAttempt(
           log(`pushed ${sha.slice(0, 12)} to ${main}\n`);
           return { outcome: 'merged', sha };
         }
-        log(`push refused (${pushed.err.trim().split('\n')[0]}); trying again\n`);
+        const reason = reasonOf(pushed);
+        const last = tries === PUSH_TRIES - 1;
+        log(`push refused (${reason.replace(/\s*[\r\n]\s*/g, ' / ')})${last ? '' : '; trying again'}\n`);
+        if (!last) continue;
+        // Only a look at the main line tells a moving line from a server that refuses (a rule, a missing right).
+        const now = await serial(repo, async () => {
+          const fetched = await git(repo, ['fetch', 'origin', `+refs/heads/${main}:${remoteMain}`], { allowFail: true });
+          return fetched.code === 0 ? (await git(repo, ['rev-parse', remoteMain])).out : null;
+        });
+        const refused = `The push to ${main} was refused ${PUSH_TRIES} times`;
+        if (now === null) return { outcome: 'error', detail: withReason(`${refused}: `, reason) };
+        if (now === tip) return { outcome: 'error', detail: withReason(`${refused}, although the main line did not move: `, reason) };
+        break;
       }
       return { outcome: 'error', detail: `The push to ${main} was refused ${PUSH_TRIES} times because the main line kept moving.` };
     } catch (e) {
