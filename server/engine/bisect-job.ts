@@ -11,15 +11,35 @@ import { readCheckConfig, withInstall } from './payload.ts';
 import { systemEventOnce } from './system-event.ts';
 import { hasWorkLoop } from './project-loops.ts';
 
-/** The most bisect jobs one red commit gets, in any state: a job that was lost is offered again, up to here. */
+/** The most bisect jobs one red commit gets, in any state: a job that gave no answer is followed by another, up to here. */
 const MAX_BISECT_JOBS = 3;
+
+/** How long after a search that could not run the next one waits, so a short outage does not use up every job. */
+const BISECT_REST_MS = 30 * 60 * 1000;
 
 interface RedBatch { sha: string; from_sha: string | null; failures: string }
 
+interface PastJob { state: string; result: string | null; ended_at: number | null }
+
+/**
+ * Whether a finished job's search never got an answer: it was not run, or it ended on tests or an install that could not
+ * run. A job with no stored result, or one that cannot be read, counts as answered.
+ */
+function couldNotRun(job: PastJob): boolean {
+  if (job.state !== 'done' || job.result === null) return false;
+  try {
+    const r = JSON.parse(job.result) as { outcome?: unknown; outcomes?: unknown } | null;
+    if (r?.outcome === 'not_run') return true;
+    const last = Array.isArray(r?.outcomes) ? r.outcomes.at(-1) as { code?: unknown } | null | undefined : undefined;
+    return last?.code === 'could_not_run';
+  } catch { return false; }
+}
+
 /**
  * For each Maintained project on this machine whose loop is running and whose main line is red, with no whole-suite run
- * going: makes the bisect job of its latest red run for this machine, leases it and returns it. One red commit gets one
- * job that is queued, leased or done, and at most 3 jobs in all.
+ * going: makes the bisect job of its latest red run for this machine, leases it and returns it. One red commit has at most
+ * one job queued or leased, and at most 3 jobs in all. A done job that answered ends the search. A lost or failed job is
+ * followed by the next one at once, a done job whose search could not run only 30 minutes after it ended.
  */
 export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string }): JobRow | null {
   const { db } = ctx;
@@ -31,13 +51,14 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
     const batch = db.prepare("SELECT sha, from_sha, failures FROM batches WHERE project_id=? AND ended_at IS NOT NULL AND result='red' ORDER BY ended_at DESC, started_at DESC, rowid DESC LIMIT 1")
       .get(p.id) as RedBatch | undefined;
     if (!batch) continue;
-    const jobs = db.prepare("SELECT state FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ?").all(p.id, batch.sha) as { state: string }[];
-    if (jobs.some((j) => j.state === 'queued' || j.state === 'leased' || j.state === 'done')) continue;
+    const jobs = db.prepare("SELECT state, result, ended_at FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ?").all(p.id, batch.sha) as unknown as PastJob[];
+    if (jobs.some((j) => j.state === 'queued' || j.state === 'leased' || (j.state === 'done' && !couldNotRun(j)))) continue;
     if (jobs.length >= MAX_BISECT_JOBS) {
-      // Every job of this red commit was lost or failed and no more are made: say so once (takeBisect runs on every claim).
+      // No job of this red commit gave an answer and no more are made: say so once (takeBisect runs on every claim).
       if (systemEventOnce(db, { at: now, projectId: p.id, kind: 'red', text: words('bisect_given_up'), data: {}, oncePerRed: batch.sha })) ob.add('events', p.key);
       continue;
     }
+    if (jobs.some((j) => couldNotRun(j) && j.ended_at !== null && now < j.ended_at + BISECT_REST_MS)) continue;
     const moves = batch.from_sha === null ? null : bisectMoves(db, p.id, batch.from_sha, batch.sha);
     let failures: { cmd: string; expect?: string }[] = [];
     try { const parsed = JSON.parse(batch.failures) as unknown; if (Array.isArray(parsed)) failures = parsed as typeof failures; } catch { /* no usable list */ }
