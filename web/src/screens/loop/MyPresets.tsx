@@ -7,11 +7,12 @@ import { PRESET_FILE_MAX } from '../../../../shared/preset-file.ts';
 import { SETUP, validateChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
+import { offWhile } from '../../components/Saving.tsx';
 import { Said } from '../../components/Words.tsx';
 import { bothWords, req } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
 import { tellRefusal } from '../../lib/tell.ts';
-import { useOnce } from '../../lib/ui.ts';
+import { cx, useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 
 // The server publishes `loops` when a preset is saved or removed, and when a loop takes one.
@@ -77,7 +78,8 @@ const UNREADABLE = { plain: 'That file could not be read. Choose it again, or ch
 
 function ImportFile() {
   const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
-  const [, once] = useOnce();
+  const [busy, once] = useOnce();
+  const readingId = useId();
   const chooser = useRef<HTMLInputElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (refusal) alert.current?.focus(); }, [refusal]);
@@ -104,10 +106,13 @@ function ImportFile() {
     if (chosen) void send(chosen);
   };
 
+  const off = offWhile(busy, readingId);
   return (
     <div className="space-y-2">
-      <Button variant="quiet" className="underline" onClick={() => chooser.current?.click()}>Import a preset file</Button>
+      <Button variant="quiet" {...off} className={cx('underline', off.className)} onClick={() => { if (!busy) chooser.current?.click(); }}>Import a preset file</Button>
       <input ref={chooser} type="file" accept=".json,application/json" className="hidden" onChange={picked} />
+      {/* The Saving line's pattern, with words of its own: nothing is being saved while the file is read. */}
+      {busy && <p id={readingId} role="status" className="text-sm text-mut">Reading the file…</p>}
       {refusal && <p ref={alert} tabIndex={-1} role="alert" className="text-sm text-bad"><Said {...refusal} /></p>}
     </div>
   );
