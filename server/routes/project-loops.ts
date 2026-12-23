@@ -22,7 +22,10 @@ import type { PROJECT_LOOP_REFUSAL_CODES } from '../../shared/words.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
+import { heldReviews, localTime, lookBlock } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { providerHolds } from '../engine/hold.ts';
+import { dueLookers, openLookJobs } from '../engine/look-job.ts';
 import { addLoopPerson, insertLoop, looksAround } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
@@ -251,18 +254,50 @@ function remove(db: DatabaseSync, loop: StoredLoop): { before: Snapshot; after: 
 
 // ---------- the routes ----------
 
-type ViewRow = StoredLoop & Parameters<typeof currentReason>[1] & { of_team: number };
+type ViewRow = StoredLoop & Parameters<typeof currentReason>[1] & { of_team: number; machine_id: string | null };
 
-const SELECT = `SELECT l.*, p.setup_state, m.name AS machine, m.engineer_slots, m.state AS machine_state, m.last_seen_at AS machine_seen_at,
+const SELECT = `SELECT l.*, p.setup_state, p.machine_id, m.name AS machine, m.engineer_slots, m.state AS machine_state, m.last_seen_at AS machine_seen_at,
   l.state_reason_code AS code, l.state_reason_tech AS tech, l.state_reason_plain AS plain
   FROM loops l JOIN projects p ON p.id=l.project_id LEFT JOIN machines m ON m.id=p.machine_id`;
 
+/**
+ * What a running checking loop says about itself: why nobody has looked yet, asked as takeLook asks it
+ * (server/engine/claim.ts). A wait is named only when none of the due people could start. Reads only.
+ */
+function checkReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow) {
+  const { db } = ctx;
+  const members = db.prepare('SELECT may, template FROM people WHERE project_id=? AND loop_id=? AND working=1')
+    .all(r.project_id, r.id) as { may: string; template: string }[];
+  if (!members.some(looksAround)) return words('loop_check_nobody');
+  const now = ctx.now();
+  const due = dueLookers(db, r.project_id, now).filter((p) => p.check.loop === r.id);
+  if (!due.length || r.machine_id === null) return words('loop_check_waiting');
+  if (openLookJobs(db, r.project_id) > 0) return words('loop_check_open');
+
+  const machine = { id: r.machine_id, engineer_slots: r.engineer_slots! };
+  const holds = providerHolds(db, machine.id, now);
+  const held = heldReviews(ctx, machine.id, holds);
+  const blocks = due.map((p) => lookBlock(ctx, r.project_id, r.id, p, machine, holds, held));
+  if (blocks.some((b) => !b.hold && !b.full)) return words('loop_check_waiting');
+
+  const waits = blocks.flatMap((b) => (b.hold ? [b.hold] : [])).sort((a, b) => a.until - b.until);
+  const limit = waits.find((h) => h.phase.cause?.code === 'waiting_limit');
+  if (limit) {
+    const { provider, until } = limit.phase.cause!.params ?? {};
+    // A limit whose reset the provider did not give names no time.
+    return words('loop_check_limit', { provider, until: until === undefined ? undefined : localTime(limit.until, now) });
+  }
+  if (waits.length) return words('loop_check_pace', { next: waits[0]!.phase.cause?.params?.next });
+  return words('loop_check_full');
+}
+
 function entry(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow): ProjectLoopEntry {
+  const { reason, atWork } = currentReason(ctx, r, r.project_id, r.state);
   return {
     id: r.id, project_id: r.project_id, name: r.name, job: r.job, wakes: r.wakes, wakes_arg: r.wakes_arg, state: r.state,
     limits: { goal: r.goal, week_share: r.week_share, engineers_max: r.engineers_max, reserve_pct: r.reserve_pct },
     people: peopleOf(ctx.db, r.project_id, r.id).map((p) => ({ id: p.id, name: p.name, template: p.template, count: p.count, working: p.working === 1 })),
-    reason: currentReason(ctx, r, r.project_id, r.state).reason,
+    reason: atWork && r.job === 'check' ? checkReason(ctx, r) : reason,
   };
 }
 

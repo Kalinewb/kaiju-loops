@@ -1,6 +1,7 @@
 // Wordings: a project's loops.
 import type { Template } from './words-parts.ts';
 import { text, count, plural, who, project, since } from './words-parts.ts';
+import { PROVIDER_KINDS } from './words-waits.ts';
 
 export const LOOPS_WORDS_1 = {
   // ---------- why a loop is in its state (loops.state_reason) ----------
@@ -44,6 +45,36 @@ export const LOOPS_WORDS_1 = {
   loop_sample_still: {
     tech: () => 'running · sample project on a sample machine that takes no work',
     plain: () => 'Switched on, but this is a sample project that stands still. No team works on it, so its tasks do not move.',
+  },
+  // ---------- why a running checking loop has not looked yet (server/routes/project-loops.ts; never stored) ----------
+  loop_check_nobody: {
+    tech: () => 'running · no working person in this loop may look around',
+    plain: () => 'Running, but nobody in this loop can look around.',
+  },
+  loop_check_open: {
+    tech: () => 'running · due; another look job of this project is open',
+    plain: () => 'Running. It is time to look around, but a look around this project is still open. The next one starts after that.',
+  },
+  // tech: until, provider.  plain: until, provider (only a named provider that is not an AI plan).
+  loop_check_limit: {
+    tech: (p) => `running · due; provider limit${p.provider ? ` (${text(p.provider, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}`,
+    plain: (p) => {
+      const name = text(p.provider, '');
+      return `Running. It is time to look around, but ${name && !PROVIDER_KINDS.includes(name) ? name : 'the AI plan'} has reached its usage limit${p.until ? ` until ${text(p.until, '')}` : ''}.`;
+    },
+  },
+  // tech: next.  plain: next.
+  loop_check_pace: {
+    tech: (p) => `running · due; held by the loop's pace${p.next ? ` until ${text(p.next, '')}` : ''}`,
+    plain: (p) => `Running. It is time to look around, but the loop's pace holds it back${p.next ? ` until ${text(p.next, '')}` : ' for now'}.`,
+  },
+  loop_check_full: {
+    tech: () => 'running · due; every engineer slot of the machine is used',
+    plain: () => 'Running. It is time to look around, but its computer has no free place. It starts when one is free.',
+  },
+  loop_check_waiting: {
+    tech: () => 'running · checking loop; looks when its wake rule is due',
+    plain: () => 'Running. It looks around when its moment comes.',
   },
 } satisfies Record<string, Template>;
 
@@ -122,7 +153,7 @@ export const LOOPS_WORDS_4 = {
   loop_share_hidden: { tech: () => 'loop settings refused: week_share sent while goal is not steady', plain: () => 'A share of the week only applies when the loop goes steady. Nothing was changed.' },
 } satisfies Record<string, Template>;
 
-export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_stopping_away', 'loop_sample_still', 'loop_waits_release'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
+export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_stopping_away', 'loop_sample_still', 'loop_waits_release', 'loop_check_nobody', 'loop_check_open', 'loop_check_limit', 'loop_check_pace', 'loop_check_full', 'loop_check_waiting'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
 /** The three reasons the loops routes refuse a start or an Undo. */
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
 /** The reasons the routes for a project's loops refuse (a refused limit or team carries the schema's own code, not one of these). */

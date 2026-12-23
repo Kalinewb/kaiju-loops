@@ -2,7 +2,7 @@
 import type { Template } from './words-parts.ts';
 import { text, count, plural, project, since, okTech, okPlain } from './words-parts.ts';
 
-const PROVIDER_KINDS = ['claude-code', 'codex-cli', 'gemini-cli', 'opencode', 'openai-compat'];
+export const PROVIDER_KINDS = ['claude-code', 'codex-cli', 'gemini-cli', 'opencode', 'openai-compat'];
 /** "about 12 minutes", or nothing when it is not known. */
 const aboutMinutes = (v: unknown): string => { const n = count(v); return n === undefined ? '' : n < 1 ? 'less than a minute' : `about ${plural(Math.round(n), 'minute', 'minutes')}`; };
 

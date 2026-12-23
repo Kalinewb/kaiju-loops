@@ -47,6 +47,7 @@ import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
 import { leadDue, startLeadJob } from './lead-job.ts';
 import { dueLookers, openCheckLooks, openLookJobs, startLookJob } from './look-job.ts';
+import type { Looker } from './look-job.ts';
 import { editsKey } from './machines.ts';
 import { startPlainJob } from './plain-job.ts';
 import { hasWorkLoop, loopsOf, projectLoopOf, runningProjects } from './project-loops.ts';
@@ -158,7 +159,7 @@ const isPaceMode = (goal: string): goal is PaceMode => (PACE_MODES as readonly s
  * So that Build cannot use up what another loop needs, the Build loop's line is lowered by the largest `reserve_pct` of the
  * project's other running loops. A wait that only the lowered line makes says that the rest is kept.
  */
-function paceHold(ctx: EngineContext, loopId: string, work: WorkProvider): Hold | undefined {
+function paceHold(ctx: Pick<EngineContext, 'db' | 'now'>, loopId: string, work: WorkProvider): Hold | undefined {
   const { db } = ctx;
   const loop = db.prepare('SELECT project_id, job, goal, week_share FROM loops WHERE id=?').get(loopId) as PacedLoop | undefined;
   if (!loop) return undefined;
@@ -173,7 +174,7 @@ function paceHold(ctx: EngineContext, loopId: string, work: WorkProvider): Hold 
 interface PacedLoop { project_id: string; job: string; goal: string; week_share: number }
 
 /** The wait of one loop's line when `linePct` percent of it is the loop's to use. 'fast' and 'full' have no line to lower. */
-function lineHold(ctx: EngineContext, loop: PacedLoop, work: WorkProvider, linePct: number): Hold | undefined {
+function lineHold(ctx: Pick<EngineContext, 'db' | 'now'>, loop: PacedLoop, work: WorkProvider, linePct: number): Hold | undefined {
   const { db } = ctx;
   const now = ctx.now();
   if (isPaceMode(loop.goal)) return modeHold(db, now, loop.goal, work, linePct);
@@ -289,16 +290,49 @@ function handOut(ctx: EngineContext, ob: Outbox, jobId: string): JobRow {
 }
 
 /**
- * Writes who reviews as it is now into a queued review, so that moving the Reviewer to another AI provider sends that
- * provider's model to that provider. A review queued before reviews named a person is left as it is.
+ * Puts who reviews as it is now into a queued review's payload, without storing it; true when it did. A review queued
+ * before reviews named a person is left as it is.
  */
-function refreshReviewer(db: DatabaseSync, job: JobRow, payload: ReviewPayload): void {
-  if (payload.person_id === undefined || !job.task_id || !job.attempt_id) return;
+function reviewerNow(db: DatabaseSync, job: JobRow, payload: ReviewPayload): boolean {
+  if (payload.person_id === undefined || !job.task_id || !job.attempt_id) return false;
   const current = reviewRoleNow(db, job.task_id, job.attempt_id);
-  if (!current) return;
+  if (!current) return false;
   delete payload.instructions;
   Object.assign(payload, current);
-  db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify(payload), job.id);
+  return true;
+}
+
+/**
+ * Writes who reviews as it is now into a queued review, so that moving the Reviewer to another AI provider sends that
+ * provider's model to that provider.
+ */
+function refreshReviewer(db: DatabaseSync, job: JobRow, payload: ReviewPayload): void {
+  if (reviewerNow(db, job, payload)) db.prepare('UPDATE jobs SET payload=? WHERE id=?').run(JSON.stringify(payload), job.id);
+}
+
+const queuedReviews = (db: DatabaseSync, machineId: string): JobRow[] =>
+  db.prepare("SELECT * FROM jobs WHERE state='queued' AND machine_id=? AND kind='review' ORDER BY priority DESC, created_at ASC, id ASC").all(machineId) as unknown as JobRow[];
+
+/** What holds a queued review, judged for the reviewer its payload names (see reviewerNow). */
+function queuedReviewHold(ctx: Pick<EngineContext, 'db' | 'now'>, job: JobRow, payload: ReviewPayload, holds: ProviderHold[]): Hold | undefined {
+  const { db } = ctx;
+  // Who reviews: the person the job names; a review queued before reviews named one is for the task's assigned person.
+  const personId = payload.person_id !== undefined ? payload.person_id : job.task_id ? getTask(db, job.task_id)?.assignee_person_id : undefined;
+  const provider = providerOfWork(db, personId, payload.role.provider_kind);
+  // A review follows the line of the loop that built the change.
+  const attempt = db.prepare('SELECT loop_id FROM attempts WHERE id=?').get(job.attempt_id) as { loop_id: string | null } | undefined;
+  return longer(longer(providerHold(holds, provider), paceHold(ctx, attempt?.loop_id ?? job.project_id, provider)), job.attempt_id ? reviewRetryHold(db, job.attempt_id, ctx.now()) : undefined);
+}
+
+/** The ids of the tasks whose queued review on this machine is held, so takes no engineer: takeReview's answer, read only. */
+export function heldReviews(ctx: Pick<EngineContext, 'db' | 'now'>, machineId: string, holds: ProviderHold[]): Set<string> {
+  const held = new Set<string>();
+  for (const job of queuedReviews(ctx.db, machineId)) {
+    const payload = JSON.parse(job.payload) as ReviewPayload;
+    reviewerNow(ctx.db, job, payload);
+    if (job.task_id && queuedReviewHold(ctx, job, payload, holds)) held.add(job.task_id);
+  }
+  return held;
 }
 
 /**
@@ -310,17 +344,12 @@ function refreshReviewer(db: DatabaseSync, job: JobRow, payload: ReviewPayload):
 function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[], held: Set<string>, free = true): JobRow | null {
   const { db } = ctx;
   const now = ctx.now();
-  const queued = db.prepare("SELECT * FROM jobs WHERE state='queued' AND machine_id=? AND kind='review' ORDER BY priority DESC, created_at ASC, id ASC").all(machineId) as unknown as JobRow[];
   let taken: JobRow | null = null;
-  for (const job of queued) {
+  for (const job of queuedReviews(db, machineId)) {
     const payload = JSON.parse(job.payload) as ReviewPayload;
     const task = job.task_id ? getTask(db, job.task_id) : undefined;
     refreshReviewer(db, job, payload);
-    // Who reviews: the person the job names; a review queued before reviews named one is for the task's assigned person.
-    const provider = providerOfWork(db, payload.person_id !== undefined ? payload.person_id : task?.assignee_person_id, payload.role.provider_kind);
-    // A review follows the line of the loop that built the change.
-    const attempt = db.prepare('SELECT loop_id FROM attempts WHERE id=?').get(job.attempt_id) as { loop_id: string | null } | undefined;
-    const hold = longer(longer(providerHold(holds, provider), paceHold(ctx, attempt?.loop_id ?? job.project_id, provider)), job.attempt_id ? reviewRetryHold(db, job.attempt_id, now) : undefined);
+    const hold = queuedReviewHold(ctx, job, payload, holds);
     const show = (spec: PhaseSpec) => { if (task?.stage === 'review') setPhase(db, task, spec, now, job.attempt_id); };
     if (hold) { show(hold.phase); if (job.task_id) held.add(job.task_id); }
     else if (free && !taken) {
@@ -650,6 +679,23 @@ function takeGoals(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
 }
 
 /**
+ * What keeps a due person from looking around now: the hold of their provider (a usage limit, or else the pace of their
+ * loop), and whether every slot of the machine is used. Neither is set when they can start. Reads only.
+ */
+export function lookBlock(
+  ctx: Pick<EngineContext, 'db' | 'now'>, projectId: string, loopId: string, person: Looker,
+  machine: Pick<MachineRow, 'id' | 'engineer_slots'>, holds: ProviderHold[], held: Set<string>,
+): { hold?: Hold; full: boolean } {
+  const { db } = ctx;
+  const provider = providerOfWork(db, person.id, person.role.provider_kind);
+  return {
+    hold: providerHold(holds, provider) ?? paceHold(ctx, loopId, provider),
+    full: busyEngineers(db, projectId, held, 'look') >= machine.engineer_slots
+      || leasedCount(db, machine.id, ['build', 'review', 'role']) >= machine.engineer_slots,
+  };
+}
+
+/**
  * Gives an auditor, tester or designer on this machine their look-around when their checking loop wakes them (look-job.ts),
  * as a job that takes a slot of the machine. One is open for a project at a time. A person whose provider is held by a usage
  * limit or by the pace of their loop is passed over. The checking loop runs whether or not the Build loop does. Its limits
@@ -667,9 +713,9 @@ function takeLook(ctx: EngineContext, machine: MachineRow, holds: ProviderHold[]
     for (const person of dueLookers(db, id, ctx.now())) {
       if (overdueOnly && !person.check.overdue) continue;
       const loop = checks.find((l) => l.id === person.check.loop);
-      if (!loop || busyEngineers(db, id, held, 'look') >= machine.engineer_slots) continue;
-      const provider = providerOfWork(db, person.id, person.role.provider_kind);
-      if (providerHold(holds, provider) || paceHold(ctx, loop.id, provider)) continue;
+      if (!loop) continue;
+      const block = lookBlock(ctx, id, loop.id, person, machine, holds, held);
+      if (block.hold || block.full) continue;
       const job = startLookJob(ctx, id, person, machine.id);
       if (job) return job;
     }
