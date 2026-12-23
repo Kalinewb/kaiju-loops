@@ -39,6 +39,19 @@ export const ACCESS_WORDS_2 = {
   backup_not_copied: { tech: () => 'safety copy failed: the copy could not be written to the manual-copies folder; the unfinished file was removed and the cause is in the server log (500)', plain: () => 'VibMngr could not make a safety copy of its data. Ask whoever set up VibMngr to check the free disk space on the server, then try again.' },
   backup_daily_failed: { tech: (p) => `daily safety copy failed: the copy could not be written to the daily-copies folder; the unfinished file was removed, no earlier copy was deleted, and the cause is in the server log${cause(p)}`, plain: () => DAILY_FAILED },
   backup_daily_unreadable: { tech: (p) => `daily safety copies: the daily-copies folder could not be read, so its copies are not listed and no new one is made until it can; the cause is in the server log${cause(p)}`, plain: () => DAILY_FAILED },
+  // ---------- putting a safety copy back (server/copy-back.ts) ----------
+  copy_back_gone: { tech: () => 'restore refused: there is no such safety copy; no data changed (404)', plain: () => 'That safety copy is not there any more. Nothing was changed.' },
+  copy_back_working: { tech: () => 'restore refused: a job is leased on a machine that is not a sample machine; no data changed (409)', plain: () => 'A computer is working on a task right now. Stop your loops on Loops, wait until they have finished, then put the copy back. Nothing was changed.' },
+  copy_back_damaged: { tech: () => 'restore refused: the copy is not a database, fails PRAGMA quick_check, has no schema version or cannot be brought up to date; no data changed (409)', plain: () => 'This safety copy is damaged and cannot be used. Nothing was changed. Choose another one.' },
+  copy_back_newer: { tech: () => 'restore refused: the copy has a newer schema version than this VibMngr knows; no data changed (409)', plain: () => 'This safety copy was made by a newer VibMngr than this one. Update VibMngr first. Nothing was changed.' },
+  copy_back_failed: { tech: () => 'restore failed: the copy could not be put back and the transaction was rolled back; the cause is in the server log (500)', plain: () => 'The safety copy could not be put back, so everything is as it was. Ask whoever set up VibMngr to check the free disk space, then try again.' },
+  // tech: stopped.  plain: stopped (only whether any loop was stopped).
+  copy_back_done: {
+    tech: (p) => `safety copy put back; loops stopped: ${count(p.stopped) ?? 0}`,
+    plain: (p) => `The safety copy was put back.${(count(p.stopped) ?? 0) > 0 ? ' Its loops are stopped: look at your tasks, then press Start on Loops.' : ''}`,
+  },
+  // The reason a loop carries afterwards.
+  loop_stopped_copy: { tech: () => 'stopped: a safety copy was put back', plain: () => 'Stopped, because a safety copy was put back. Look at the tasks, then start it.' },
   // ---------- sample data (server/routes/sample.ts); tech: n (projects), count (tasks).  plain: the same numbers ----------
   sample_present: { tech: () => 'fill refused: the sample_data marker is already there (409)', plain: () => 'Sample data is already there, so nothing was added.' },
   sample_owner_only: { tech: () => 'sample data refused: the token is not a full token (403)', plain: () => 'Only you, or an access token for "Everything", can add or remove sample data. Nothing was changed.' },
@@ -56,3 +69,5 @@ export const TOKEN_REFUSAL_CODES = ['token_text_needed', 'token_bad_scope', 'tok
 export const TOKEN_LEVEL_REFUSAL_CODES = ['token_level_low', 'token_machine_only', 'token_not_machine'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
 /** The two reasons a safety copy asked for is not made. */
 export const BACKUP_REFUSAL_CODES = ['backup_no_place', 'backup_not_copied'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
+/** The reasons putting a safety copy back can refuse (server/copy-back.ts). */
+export const COPY_BACK_REFUSAL_CODES = ['copy_back_gone', 'copy_back_working', 'copy_back_damaged', 'copy_back_newer', 'copy_back_failed'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
