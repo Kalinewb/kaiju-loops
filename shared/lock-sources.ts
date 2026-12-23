@@ -2,7 +2,7 @@
 // open files: the places are named so that a strange one stands out. Pure: no I/O.
 
 export interface LockPlace {
-  /** The scheme and host of an address, or a short form such as `github:`. */
+  /** The scheme and host of an address, a short form such as `github:`, or `go module at host`. */
   place: string;
   /** How many of the added lines name it. */
   lines: number;
@@ -18,13 +18,18 @@ const HIDDEN = '***';
 const SHORT = /(?<![\w.+/-])(github|gitlab|bitbucket|gist):(?!\/\/)/gi;
 /** The form `git@host:owner/repo`, which has no scheme. */
 const SSH_SHORT = /(?<![\w.+/:@-])git@([\w.-]+):/gi;
+/**
+ * A line of go.sum or go.work.sum: module path, version, sum. It has no scheme, so the whole form is what tells it apart.
+ * A host with ":" or "@" in it is not a module's, and could hold a sign-in.
+ */
+const GO_SUM = /^([^\s/:@]+)(?:\/\S*)? v\S* h1:\S+\r?$/;
 /** A part of a query or fragment whose name says that its value opens something. */
 const SECRET_NAME = /token|auth|key|secret|pass|pwd|sig|cred/i;
 
 /** JSON may write any character as an escape; an address written that way is still the same address. */
 const unescaped = (line: string) => line.replace(/\\u00([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))).replace(/\\\//g, '/');
 
-/** The addresses in a line, and the line with the sign-in part of each one, and every secret value, replaced. */
+/** The places a line names, and the line with the sign-in part of each one, and every secret value, replaced. */
 function addresses(line: string): { places: string[]; shown: string } {
   const places: string[] = [];
   const authority = /[^\s"'`<>\\/?#]*/y;
@@ -57,6 +62,8 @@ function addresses(line: string): { places: string[]; shown: string } {
   shown = shown.replace(/([?&#])([^=&#?\s"']+)=([^&#\s"']+)/g, (all, mark: string, name: string) => (SECRET_NAME.test(name) ? `${mark}${name}=${HIDDEN}` : all));
   for (const m of line.matchAll(SHORT)) places.push(`${m[1]!.toLowerCase()}:`);
   for (const m of line.matchAll(SSH_SHORT)) places.push(`git@${m[1]!.toLowerCase()}:`);
+  const go = GO_SUM.exec(line)?.[1];
+  if (go) places.push(`go module at ${go.toLowerCase()}`);
   return { places, shown };
 }
 
