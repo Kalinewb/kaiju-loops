@@ -20,6 +20,8 @@ export const HEARTBEAT_SECONDS = 15;
 export const LEASE_SECONDS = 120;
 /** The most bytes of job log one piece may hold. The runner cuts to it, the server refuses more (413). */
 export const MAX_LOG_CHUNK = 1024 * 1024;
+/** The size a job's log may have on the server. The runner holds no more log text of one job in memory. */
+export const MAX_LOG_BYTES = 20 * 1024 * 1024;
 /** The most events one call may hold. The runner sends a longer list in batches, the server refuses more (400). */
 export const MAX_EVENTS = 500;
 

@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FlowEvent } from '../../shared/flow.ts';
-import { MAX_LOG_CHUNK, SAFE_ID, parseEvent, parseResult } from '../../shared/runner-api.ts';
+import { MAX_LOG_BYTES, MAX_LOG_CHUNK, SAFE_ID, parseEvent, parseResult } from '../../shared/runner-api.ts';
 import type { BatchResult, BisectJobResult, BuildResult, ChecksResult, DeployJobResult, FinishRequest, FinishResponse, JobKind, MergeResult, ReviewResult, RoleJobResult, RunnerEvent } from '../../shared/runner-api.ts';
 import type { WordParams } from '../../shared/words.ts';
 import { RUNNER_PARSE_REFUSAL_CODES, RUNNER_REFUSAL_CODES, words } from '../../shared/words.ts';
@@ -24,8 +24,7 @@ import { systemEvent } from './system-event.ts';
 import { finishTriage } from './triage.ts';
 
 /** The most one job's log may hold, and the most one request may add. */
-export const MAX_LOG_BYTES = 20 * 1024 * 1024;
-export { MAX_LOG_CHUNK };
+export { MAX_LOG_BYTES, MAX_LOG_CHUNK };
 
 /** A refusal with its word code: the plain wording is the message, the code and the technical wording travel along. */
 function refusal(status: number, code: (typeof RUNNER_REFUSAL_CODES)[number] | (typeof RUNNER_PARSE_REFUSAL_CODES)[number], extra: Record<string, unknown> = {}, params: WordParams = {}): HttpError {

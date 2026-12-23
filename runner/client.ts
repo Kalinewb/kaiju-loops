@@ -4,13 +4,14 @@
 // far a job's log was shifted, are kept in `spool/state.json`, so that a restart of the runner does not forget them. A kept
 // file that cannot be written again (no space left) stays as it was, and never stops a live report. A kept file that cannot
 // be read is skipped and left as it is, and fails for itself only: the other reports are sent, and the runner can still
-// say hello. New log text of its job waits behind such a file, in it or else in memory, so that the log stays whole.
+// say hello. New log text of its job waits behind such a file, so that the log stays whole. Log text that must wait and
+// cannot be added to its job's file (a full disk, say) is held in memory, up to the size a job's log may have.
 // A job's events are sent in batches the server takes.
 // The token is only ever sent as a header; it is never written to the spool or to a log.
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_EVENTS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
+import { MAX_EVENTS, MAX_LOG_BYTES, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
 import { words } from '../shared/words.ts';
 import type {
   ClaimRequest, ClaimResponse, EventsResponse, FinishRequest, FinishResponse, HeartbeatResponse, HelloRequest, HelloResponse, JoinRequest, JoinResponse, KeptAttempt, LogResponse, RunnerEvent, WorktreesResponse,
@@ -48,8 +49,6 @@ const RETRYABLE = new Set([502, 503, 504]);
 const GIVE_UP_MS = 24 * 60 * 60 * 1000;
 /** How long the server may go on failing on a job's waiting reports before the runner stops holding on to that job. */
 const HOLD_JOB_MS = 60 * 60 * 1000;
-/** The most log text of one job held in memory: the size a job's log may have on the server (`MAX_LOG_BYTES` there). */
-const MAX_HELD_LOG = 20 * 1024 * 1024;
 
 /**
  * What an error from sending a report means for it. 'server': no report would be taken now (away, token refused, too many
@@ -176,8 +175,8 @@ export class RunnerClient {
   /** Jobs that have ended while some of their log may still wait to be sent: their shift waits until that is gone. */
   private ended = new Set<string>();
   /**
-   * Log pieces that wait for a kept file that cannot be read, and could not be added to it either, by job, oldest first.
-   * They go into the file as soon as it takes them, or are sent once it can be read. The text is in memory only. `state.json`
+   * Log pieces that had to wait and could not be added to their job's kept file, by job, oldest first. They go into the
+   * file as soon as it takes them, or are sent after the lines it holds. The text is in memory only. `state.json`
    * keeps where it ends, so that after a restart an empty piece there makes the server's log say that text was lost.
    */
   private heldLogs = new Map<string, LogPiece[]>();
@@ -242,7 +241,7 @@ export class RunnerClient {
   }
   /**
    * Sends log text in pieces of at most MAX_LOG_CHUNK bytes, in order, and returns how many bytes were taken: sent, kept in
-   * the spool, or held in memory behind a kept file that cannot be read.
+   * the spool, or held in memory when it must wait and cannot be added to the job's file.
    * A piece the server refuses for good stops the rest and is thrown, with the bytes taken before it in `taken` on the error.
    */
   async log(job: string, offset: number, text: string): Promise<number> {
@@ -304,9 +303,10 @@ export class RunnerClient {
    * Sends one report, or keeps it in the spool when the server cannot take it now. Anything already waiting goes first,
    * so the server hears each job in order. The report waits behind the spool when the server takes nothing now, or when
    * reports of its own job still wait there; another job's failing report does not hold it up. When the job's own kept file
-   * cannot be read, events and the finish are sent live, but a log piece waits behind that file (see `keepOrHold`): sent
-   * before the earlier text in it, it would make the server take that text for lost. Throws only when the server refuses the
-   * report for good, or when it can neither be sent nor kept (such a waiting log piece is then held in memory instead).
+   * cannot be read, events and the finish are sent live, but a log piece waits behind that file: sent before the earlier
+   * text in it, it would make the server take that text for lost. A log piece that must wait and cannot be added to the
+   * file is held in memory (see `keepOrHold`). Throws only when the server refuses the report for good, or when events or
+   * the finish can be neither sent nor kept.
    */
   private async report(item: Spooled): Promise<void> {
     this.readState();
@@ -314,12 +314,12 @@ export class RunnerClient {
       const flushed = await this.flushOnce();
       const waiting = this.waitingIn(this.file(item.job));
       if (item.op === 'log' && (!waiting || this.heldLogs.has(item.job))) { this.keepOrHold(item); return; }
-      if (flushed === 'stopped' || waiting?.length) { this.keep(item); return; }
+      if (flushed === 'stopped' || waiting?.length) { this.queue(item); return; }
     }
     try { await this.send(item); } catch (e) {
       const trouble = troubleOf(e);
       if (trouble === 'server' || trouble === 'report') {
-        this.keep(item);
+        this.queue(item);
         if (trouble === 'report') this.failedTooLong(JSON.stringify(item)); // starts this report's 24 hours
         return;
       }
@@ -427,9 +427,14 @@ export class RunnerClient {
     // On disk before this returns: a power cut just after must not lose a kept report.
     appendFileSync(file, `${cut ? '\n' : ''}${JSON.stringify(item)}\n`, { flush: true });
   }
+  /** Makes a report wait. Events and the finish are thrown when they cannot be kept; a log piece is then held. */
+  private queue(item: Spooled) {
+    if (item.op === 'log') this.keepOrHold(item);
+    else this.keep(item);
+  }
   /**
-   * A log piece that must wait although its job's file cannot be read: added to that file where it can be, else held in
-   * memory. Once one piece of a job is held, the later ones are held too, so that they stay in order.
+   * A log piece that must wait: added to its job's file where it can be, else held in memory. Once one piece of a job is
+   * held, the later ones are held too, so that they stay in order.
    */
   private keepOrHold(item: LogPiece) {
     if (!this.heldLogs.has(item.job)) {
@@ -445,7 +450,7 @@ export class RunnerClient {
     const pieces = this.heldLogs.get(item.job) ?? [];
     pieces.push(item);
     let size = pieces.reduce((n, piece) => n + Buffer.byteLength(piece.text), 0);
-    while (size > MAX_HELD_LOG) size -= Buffer.byteLength(pieces.shift()!.text);
+    while (size > MAX_LOG_BYTES) size -= Buffer.byteLength(pieces.shift()!.text);
     this.heldLogs.set(item.job, pieces);
     this.writeState();
   }
