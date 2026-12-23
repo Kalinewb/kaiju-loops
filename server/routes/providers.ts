@@ -1,7 +1,7 @@
 // GET /api/providers: the AI providers the server knows, how each connects, whether it is connected and how many people
 // use it. A command-line provider is connected when a machine has it ready; an openai-compat one when it has an address
-// and a saved key; without a listed model it says so, and a keys file that cannot be used is named as the reason. The
-// route looks only at whether a key exists in the secrets file and never sends it. The address shown
+// and a saved key; without an address or a listed model it says so, and a keys file that cannot be used is named as the
+// reason. The route looks only at whether a key exists in the secrets file and never sends it. The address shown
 // for an openai-compat provider is cut to scheme, host and path, so a key in the address cannot reach the screen.
 // PUT and DELETE /api/providers/:id/key: the owner (or a full token) saves or removes an openai-compat provider's key in
 // the secrets file. No answer holds the key. No changes row is written: an Undo would have to keep the key in the
@@ -163,10 +163,11 @@ export function providerRoutes(app: Hono<Env>, ctx: EngineContext) {
       const keyed = r.kind === 'openai-compat';
       const problem = keyed ? keyFileProblem(ctx.dataDir, r.id) : undefined;
       const hasKey = keyed && !problem && providerKey(ctx.dataDir, r.id) !== undefined;
-      const connected = keyed ? hasKey && !!r.base_url?.trim() : r.machines > 0;
+      const hasAddress = !!r.base_url?.trim();
+      const connected = keyed ? hasKey && hasAddress : r.machines > 0;
       const hasNote = !keyed && !connected && (r.note_tech !== null || r.note_plain !== null);
       // Any strength will do: modelFor takes the nearest listed one.
-      const keyedCode = problem ? `provider_list_keys_${problem}` : !connected ? 'provider_needs_key'
+      const keyedCode = problem ? `provider_list_keys_${problem}` : !hasKey ? 'provider_needs_key' : !hasAddress ? 'provider_needs_address'
         : modelFor(r.kind, r.models, 'standard') === undefined ? 'provider_needs_model' : 'provider_key_ready';
       const status = keyed
         ? words(keyedCode)
@@ -213,7 +214,8 @@ export function providerRoutes(app: Hono<Env>, ctx: EngineContext) {
       const before = readDetails(ctx.db, id);
       ctx.db.prepare('UPDATE providers SET name=?, base_url=? WHERE id=?').run(name, address, id);
       const line = record(ctx.db, { actor: c.get('actor'), via: c.get('via'), table: 'provider_details', rowId: id, before, after: readDetails(ctx.db, id) });
-      const hasKey = providerKey(ctx.dataDir, id) !== undefined;
+      // A keys file that cannot be used says nothing about whether a key is saved.
+      const hasKey = keyFileProblem(ctx.dataDir, id) ? undefined : providerKey(ctx.dataDir, id) !== undefined;
       return { changeId: line, note: words('provider_changed', { name, addressChanged, hasKey }) };
     });
     if (changeId) { ctx.publish({ topic: 'loops' }); c.header('X-Change-Id', changeId); }

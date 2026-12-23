@@ -21,6 +21,7 @@ export const PROVIDERS_WORDS = {
   // The same list's state of an openai-compat provider, which needs a key and not a machine's check.
   provider_key_ready: { tech: () => 'openai-compat provider has an address and a saved key', plain: () => 'Connected: its key is saved on this server.' },
   provider_needs_key: { tech: () => 'openai-compat provider is not ready: it needs an address and a saved key', plain: () => 'Not connected: save its key to connect it.' },
+  provider_needs_address: { tech: () => 'openai-compat provider is not ready: a key is saved, but base_url is empty', plain: () => 'Not connected: its key is saved, but it has no address. Add the address under "Change or remove".' },
   provider_needs_model: { tech: () => 'openai-compat provider has an address and a saved key, but no usable listed model', plain: () => 'Its key is saved, but it has no model yet, so it cannot do any work. Add one under "Models".' },
   provider_list_keys_unreadable: { tech: () => 'secrets.json in the data folder could not be read, so no provider key can be used', plain: () => 'The file with the saved keys could not be read, so its key cannot be used. Ask whoever set up VibMngr to check the file secrets.json in its data folder.' },
   provider_list_keys_damaged: { tech: () => 'secrets.json in the data folder is not in the documented form, so this provider key cannot be used', plain: () => 'The file with the saved keys is damaged, so its key cannot be used. Ask whoever set up VibMngr to repair or remove the file secrets.json in its data folder, then save your keys again.' },
@@ -43,10 +44,15 @@ export const PROVIDERS_WORDS = {
   provider_keys_damaged: { tech: () => 'provider key change refused: secrets.json is not JSON or not in the expected form', plain: () => 'The file with the saved keys is damaged, so nothing was changed. Ask whoever set up VibMngr to repair or remove the file secrets.json in its data folder, then save your keys again.' },
   provider_keys_not_saved: { tech: () => 'provider key change failed: secrets.json or its folder could not be written', plain: () => 'The key file could not be written, so nothing was changed. Check that the server has free space and may write in its data folder, then try again.' },
   // Correcting or removing an AI provider that was added by its address. No wording takes the address or a key.
-  // tech: name, addressChanged, hasKey.  plain: name, addressChanged, hasKey.
+  // tech: name, addressChanged, hasKey.  plain: name, addressChanged, hasKey. hasKey undefined: not known, as the keys file cannot be used.
   provider_changed: {
-    tech: (p) => `openai-compat provider ${text(p.name, 'with no name')} changed; address ${p.addressChanged ? 'changed' : 'unchanged'}; ${p.hasKey ? 'a key is saved for it' : 'no key is saved for it'}`,
-    plain: (p) => `Changed ${text(p.name, 'the AI provider')}.${p.addressChanged && p.hasKey ? ' Its saved key is sent to the new address from now on.' : ''}`,
+    tech: (p) => `openai-compat provider ${text(p.name, 'with no name')} changed; address ${p.addressChanged ? 'changed' : 'unchanged'}; ${p.hasKey === undefined ? 'whether a key is saved is not known, because secrets.json could not be used' : p.hasKey ? 'a key is saved for it' : 'no key is saved for it'}`,
+    plain: (p) => {
+      const changed = `Changed ${text(p.name, 'the AI provider')}.`;
+      if (!p.addressChanged) return changed;
+      if (p.hasKey === undefined) return `${changed} The file with the saved keys could not be used, so it is not known whether a saved key is sent to the new address.`;
+      return p.hasKey ? `${changed} Its saved key is sent to the new address from now on.` : changed;
+    },
   },
   provider_change_same: { tech: () => 'provider change left nothing to do: the same name and base_url are stored already', plain: () => 'That is saved already, so nothing was changed.' },
   // tech: name, keyRemoved.  plain: name, keyRemoved.

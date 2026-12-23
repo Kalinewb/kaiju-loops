@@ -59,7 +59,7 @@ test('a saved key without an address does not connect', async (t) => {
   const { p } = await get('blank');
   assert.equal(p.connected, false);
   assert.equal(p.hasKey, true);
-  assert.equal(p.status.code, 'provider_needs_key');
+  assert.equal(p.status.code, 'provider_needs_address');
 });
 
 test('another kind still counts machines and has no key, even with one in the file', async (t) => {
