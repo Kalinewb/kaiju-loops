@@ -7,24 +7,30 @@ import { refusal } from './http/refusal.ts';
 
 export const COPY_FOLDER = 'manual-copies';
 
-const COPY_NAME = /^vibmngr-[0-9TZ-]+(-\d+)?\.db$/;
+/** Ends the name of a copy made just before another one was put back; a counter, if needed, comes after it. */
+const BEFORE_RESTORE = '-before-restore';
+const COPY_NAME = new RegExp(`^vibmngr-([0-9TZ-]+|\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-\\d{3}Z${BEFORE_RESTORE}(-\\d+)?)\\.db$`);
 // lstat, so that a link counts as taken even when it points nowhere.
 const taken = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 
-export interface ManualCopy { name: string; bytes: number; made: number }
+/** Why a copy was made: the owner asked for it, or it keeps the data as it was before a copy was put back. */
+export type CopyReason = 'asked' | 'restore';
+export interface ManualCopy { name: string; bytes: number; made: number; why: CopyReason }
 
 /**
  * Writes `manual-copies/vibmngr-<time>.db` and returns its path. Never overwrites: a taken name gets a counter.
+ * With the reason 'restore' the name is `vibmngr-<time>-before-restore.db`, so that the list can tell it apart.
  * The copy only gets its final name once it is whole, so a file with that name is always complete.
  */
-export function safetyCopy(db: DatabaseSync, dataDir: string): string {
+export function safetyCopy(db: DatabaseSync, dataDir: string, reason?: 'restore'): string {
   const dir = join(dataDir, COPY_FOLDER);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  let name = join(dir, `vibmngr-${stamp}.db`);
+  const base = `vibmngr-${stamp}${reason === 'restore' ? BEFORE_RESTORE : ''}`;
+  let name = join(dir, `${base}.db`);
   let building = `${name}.incomplete`;
   try {
     mkdirSync(dir, { recursive: true });
-    for (let i = 2; taken(name) || taken(building); i++) { name = join(dir, `vibmngr-${stamp}-${i}.db`); building = `${name}.incomplete`; }
+    for (let i = 2; taken(name) || taken(building); i++) { name = join(dir, `${base}-${i}.db`); building = `${name}.incomplete`; }
     db.prepare('VACUUM INTO ?').run(building);
     renameSync(building, name);
     return name;
@@ -38,7 +44,7 @@ export function safetyCopy(db: DatabaseSync, dataDir: string): string {
   }
 }
 
-/** The copies made on request, newest first. */
+/** The copies made on request and those kept before one was put back, newest first. */
 export function listSafetyCopies(dataDir: string): ManualCopy[] {
   const dir = join(dataDir, COPY_FOLDER);
   let names: string[];
@@ -48,6 +54,7 @@ export function listSafetyCopies(dataDir: string): ManualCopy[] {
   }
   return names.flatMap((name) => {
     const file = COPY_NAME.test(name) ? lstatSync(join(dir, name), { throwIfNoEntry: false }) : undefined;
-    return file?.isFile() ? [{ name, bytes: file.size, made: Math.round(file.mtimeMs) }] : [];
+    const why: CopyReason = name.includes(BEFORE_RESTORE) ? 'restore' : 'asked';
+    return file?.isFile() ? [{ name, bytes: file.size, made: Math.round(file.mtimeMs), why }] : [];
   }).sort((a, b) => b.made - a.made || b.name.localeCompare(a.name, undefined, { numeric: true }));
 }

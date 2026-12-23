@@ -9,6 +9,8 @@ const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 /** The names server/backup.ts and server/db.ts give a copy that is not whole yet: its time, and a counter if taken. */
 const TIMED = /^vibmngr-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(-\d+)?\.db\.incomplete(-journal)?$/;
+/** The same for the copy folder, where a copy kept before one is put back has that in its name. */
+const ON_REQUEST = /^vibmngr-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(-before-restore)?(-\d+)?\.db\.incomplete(-journal)?$/;
 
 // Only the unfinished names VibMngr makes, matched whole. A file written less than `oldEnough` ago may belong to a
 // copy that is being made right now. The folder for copies before an update has a day, not an hour: another program,
@@ -16,7 +18,7 @@ const TIMED = /^vibmngr-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(-\d+)?\.db\.i
 const LEFTOVERS: [folder: string, name: RegExp, oldEnough: number][] = [
   [UPDATE_COPIES, TIMED, DAY],
   ['daily-copies', /^vibmngr-\d{4}-\d{2}-\d{2}(-\d+)?\.db\.incomplete(-journal)?$/, HOUR],
-  [COPY_FOLDER, TIMED, HOUR],
+  [COPY_FOLDER, ON_REQUEST, HOUR],
 ];
 
 /** Removes the old unfinished copies in the data folder. Never throws: what cannot be read or removed is logged. */

@@ -1,7 +1,7 @@
-// Account, "Safety copies": the daily ones and those made on request, "Put this copy back" on each, and "Make a copy
-// now". A daily copy that failed is said here, where the owner can see it (visible status). Putting a copy back asks
-// nothing first: the server keeps how things are now, and the message offers Undo, which puts that copy back. Nothing
-// offers a download, because a copy holds the login.
+// Account, "Safety copies": the daily ones, those made on request and those kept before a copy was put back, "Put this
+// copy back" on each, and "Make a copy now". A daily copy that failed is said here, where the owner can see it (visible
+// status). Putting a copy back asks nothing first: the server keeps how things are now, and the message offers Undo,
+// which puts that copy back. Nothing offers a download, because a copy holds the login.
 import { useEffect, useRef, useState } from 'react';
 import { dayMonth } from '../../../../shared/day-month.ts';
 import { timeOfDay } from '../../../../shared/time-of-day.ts';
@@ -15,7 +15,8 @@ import { useResource } from '../../lib/resource.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo } from '../../lib/undo.ts';
 
-interface Copy { name: string; bytes: number; made: string | number }
+/** `why` is on the copies of `manual` only; one without it was made on request. */
+interface Copy { name: string; bytes: number; made: string | number; why?: 'asked' | 'restore' }
 /** What GET /api/backups answers. `last_failure` is there only while the daily copy fails. */
 export interface Backups { daily: Copy[]; manual: Copy[]; last_error: string | null; last_failure?: { tech: string; plain: string } }
 
@@ -39,13 +40,14 @@ const size = (bytes: number) => {
   return kb < 1000 ? `${kb} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
 };
 
-interface CopiesProps { title: string; kind: Kind; copies: Copy[]; busy: boolean; onPutBack: (kind: Kind, name: string) => void }
+interface CopiesProps { title: string; line?: string; kind: Kind; copies: Copy[]; busy: boolean; onPutBack: (kind: Kind, name: string) => void }
 
-function Copies({ title, kind, copies, busy, onPutBack }: CopiesProps) {
+function Copies({ title, line, kind, copies, busy, onPutBack }: CopiesProps) {
   const advanced = useMode() === 'advanced';
   return (
     <div className="space-y-2">
       <h3 className="text-lg">{title}</h3>
+      {line && <p>{line}</p>}
       {copies.length === 0 ? <p className="text-mut">None yet.</p> : (
         <Paged items={copies} label={title}>
           {(c) => {
@@ -105,6 +107,9 @@ export function SafetyCopies() {
     setPressed(`${kind}/${name}`);
   });
 
+  const asked = data?.manual.filter((c) => c.why !== 'restore') ?? [];
+  const before = data?.manual.filter((c) => c.why === 'restore') ?? [];
+
   return (
     <section ref={section} aria-labelledby="account-copies" className="space-y-3">
       <h2 ref={heading} id="account-copies" tabIndex={-1} className="text-xl">Safety copies</h2>
@@ -114,7 +119,8 @@ export function SafetyCopies() {
           {data.last_error && <p className="rounded-ui border border-warn bg-warns px-3 py-2 text-warn [overflow-wrap:anywhere]">Warning: <CopyFailure backups={data} /></p>}
           {data.daily.length + data.manual.length > 0 && <p>Putting a copy back replaces your projects, tasks and settings with the ones in it. VibMngr first makes a copy of how things are now, so you can undo it. Your password, logins and access tokens stay.</p>}
           <Copies title="Made every day" kind="daily" copies={data.daily} busy={busy} onPutBack={restore} />
-          <Copies title="Made when you asked" kind="manual" copies={data.manual} busy={busy} onPutBack={restore} />
+          <Copies title="Made when you asked" kind="manual" copies={asked} busy={busy} onPutBack={restore} />
+          {before.length > 0 && <Copies title="Made before a copy was put back" line="Put one of these back to return to how things were before." kind="manual" copies={before} busy={busy} onPutBack={restore} />}
           {refused && <p ref={alert} role="alert" tabIndex={-1} className="text-bad [overflow-wrap:anywhere]"><Said {...refused} /></p>}
           <Button disabled={busy} onClick={() => void make()}>Make a copy now</Button>
           <p role="status">{made && 'A safety copy was made.'}</p>

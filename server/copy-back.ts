@@ -197,7 +197,7 @@ export function putCopyBack(ctx: EngineContext, file: string): CopyBack {
       throw e;
     }
     prepare(restoring);
-    kept = basename(safetyCopy(db, dataDir));
+    kept = basename(safetyCopy(db, dataDir, 'restore'));
     const live = stopLiveSample(db);
     try {
       stopped = takeRows(db, restoring);
