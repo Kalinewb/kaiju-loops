@@ -9,6 +9,7 @@ import { paintAppearance, getAppearance } from '../lib/appearance.ts';
 import { openStream, closeStream, onStream } from '../lib/stream.ts';
 import { reloadMe, setMe } from '../lib/me.ts';
 import { useLive } from '../lib/live.ts';
+import { refreshAll } from '../lib/resource.ts';
 import { clearToasts } from '../lib/toast.ts';
 import { useNarrow } from '../lib/narrow.ts';
 import { cx } from '../lib/ui.ts';
@@ -89,6 +90,13 @@ export function App() {
     if (state !== 'in' || live !== 'live') return;
     openStream();
     return closeStream;
+  }, [state, live]);
+  // Switching to E-ink reads the screen once, so that "Updated" starts from now. Opening in E-ink has just read it.
+  const liveBefore = useRef(live);
+  useEffect(() => {
+    const before = liveBefore.current;
+    liveBefore.current = live;
+    if (state === 'in' && before === 'live' && live === 'manual') refreshAll();
   }, [state, live]);
   // Another device changed a preference: read it again.
   useEffect(() => onStream((m) => { if (m?.topic === 'prefs') void reloadMe(); }), []);

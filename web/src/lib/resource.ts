@@ -71,13 +71,22 @@ export function useResource<T>(url: string | null, topics: readonly Topic[] = []
     const e = entry(url);
     topicKey.split(',').filter(Boolean).forEach((t) => e.topics.add(t as Topic));
     e.views++;
+    emit();
     if (e.stale && !e.loading) void load(url);
-    return () => { e.views--; };
+    return () => { e.views--; emit(); };
   }, [url, topicKey]);
   const reload = useCallback(() => { if (url) void load(url); }, [url]);
   return { ...snap, reload };
 }
 const IDLE: Snapshot<unknown> = { state: 'loading', data: undefined, error: null, problem: null, refreshing: false, updatedAt: null };
+
+/** When the oldest answer now on the screen was read; null when nothing on the screen has been read. A failed read keeps the old time. */
+function oldestShownRead(): number | null {
+  let oldest: number | null = null;
+  for (const e of entries.values()) if (e.views > 0 && e.loaded && (oldest === null || e.at < oldest)) oldest = e.at;
+  return oldest;
+}
+export const useOldestShownRead = () => useSyncExternalStore(subscribe, oldestShownRead, () => null);
 
 /** For tests: forget everything that was read. */
 export function clearResources() { entries.clear(); emit(); }
