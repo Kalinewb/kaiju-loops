@@ -1123,6 +1123,9 @@ const T = {
   // ---------- example screens refused (server/engine/roles/looks.ts) ----------
   // tech: none.  plain: none. Nothing the model wrote is ever put in.
   looks_unreadable: { tech: () => 'looks answer refused: not three complete example screens, or a screen holds something that is not allowed', plain: () => 'The example screens that came back could not be used. Try again.' },
+  // ---------- a mock refused (server/engine/roles/mock.ts) ----------
+  // tech: none.  plain: none. Nothing the model wrote is ever put in.
+  mock_unreadable: { tech: () => 'mock answer refused: not a complete set of screens, or a screen holds something that is not allowed', plain: () => 'The mock that came back could not be used. Try again.' },
   // ---------- a round of the start talk that got no answer (server/engine/start-job.ts) ----------
   // tech: detail, window.  plain: until (the time of day the limit lifts). The error text is never in the plain wording.
   start_talk_failed: { tech: (p) => `start talk failed: ${text(p.detail, 'no detail given')}`, plain: () => 'Something went wrong, so your idea got no answer. Try again.' },

@@ -70,6 +70,35 @@ export function checkLockedPart({ html, css }: { html: string; css: string }): L
   return why === null ? { ok: true } : { ok: false, why };
 }
 
+/** One tag of a part. As in a browser, the first of two attributes with one name counts. */
+export interface LockedTag { tag: string; closing: boolean; attributes: Map<string, string> }
+
+/**
+ * The tags of a part that `checkLockedPart` allows, in order, read by the same patterns. What a textarea holds is text to a
+ * browser, so no tag is read there.
+ */
+export function lockedTags(html: string): LockedTag[] {
+  const tags: LockedTag[] = [];
+  let inText = false;
+  // In an allowed part every "<" begins a tag: no value can hold one.
+  for (let at = html.indexOf('<'); at !== -1; at = html.indexOf('<', at + 1)) {
+    const end = match(CLOSING, html, at)?.[1];
+    if (inText && end !== 'textarea') continue;
+    const tag = end ?? match(OPENING, html, at)![1]!;
+    const attributes = new Map<string, string>();
+    if (end === undefined) {
+      let from = OPENING.lastIndex;
+      for (let found = match(ATTRIBUTE, html, from); found; found = match(ATTRIBUTE, html, from)) {
+        from = ATTRIBUTE.lastIndex;
+        if (!attributes.has(found[1]!)) attributes.set(found[1]!, found[2] ?? '');
+      }
+    }
+    inText = end === undefined && tag === 'textarea';
+    tags.push({ tag, closing: end !== undefined, attributes });
+  }
+  return tags;
+}
+
 const escaped = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** The whole page around a checked part. Throws when the part is not allowed. */

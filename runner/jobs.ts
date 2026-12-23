@@ -27,7 +27,7 @@ import { checkGuard } from '../shared/guard.ts';
 import { isLockFile, isPackageFile } from '../shared/package-files.ts';
 import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
 import type {
-  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, GoalsPayload, LeadPayload, LookPayload, RoleJobResult, RolePayload, RunnerEvent, StartPayload, LooksPayload, PlainPayload, ReadPayload,
+  BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, GoalsPayload, LeadPayload, LookPayload, RoleJobResult, RolePayload, RunnerEvent, StartPayload, LooksPayload, MockPayload, PlainPayload, ReadPayload,
 } from '../shared/runner-api.ts';
 
 /** What a job may use. The runner builds one per job. */
@@ -584,21 +584,21 @@ async function runRead(env: JobEnv, p: ReadPayload, adapter: ProviderAdapter, wo
  * The work of a role that changes nothing: it has no network for its tools and no way to change anything, and it answers as
  * data. It works with a provider that cannot edit: the prompt holds what it needs. The product manager (triage, a split,
  * planning from the goals), the lead, a look-around and the project reader read a checkout of the main line; the question agent, the
- * screen designer and the plain-words writer have no repository and run in an empty folder.
+ * screen designer (example screens and the mock) and the plain-words writer have no repository and run in an empty folder.
  * The answer is returned as it came; the server checks it.
  */
-export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload | GoalsPayload | LookPayload | StartPayload | LooksPayload | ReadPayload | PlainPayload): Promise<RoleJobResult> {
+export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload | GoalsPayload | LookPayload | StartPayload | LooksPayload | MockPayload | ReadPayload | PlainPayload): Promise<RoleJobResult> {
   const chosen = pick(env, p.role);
   if (typeof chosen === 'string') return { outcome: 'env_failed', detail: chosen };
   const work = (cwd: string, system: string): Work => ({
     cwd, system, prompt: p.prompt, model: chosen.model, effort: p.role.effort,
     access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: p.schema }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
   });
-  if (p.role_name === 'start' || p.role_name === 'looks' || p.role_name === 'plain') {
+  if (p.role_name === 'start' || p.role_name === 'looks' || p.role_name === 'mock' || p.role_name === 'plain') {
     const [system, who] = p.role_name === 'start' ? [QUESTION_AGENT, 'question agent']
-      : p.role_name === 'looks' ? [SCREEN_DESIGNER, 'screen designer'] : [PLAIN_WRITER, 'plain-words writer'];
-    // The cost of all three is kept as the product manager's: the start questions and the example screens are that role's
-    // work, and the plain-words rewrite has no role of its own among the model runs.
+      : p.role_name === 'looks' || p.role_name === 'mock' ? [SCREEN_DESIGNER, 'screen designer'] : [PLAIN_WRITER, 'plain-words writer'];
+    // The cost of each is kept as the product manager's: the start questions, the example screens and the mock are that
+    // role's work, and the plain-words rewrite has no role of its own among the model runs.
     return roleResult(await withEmptyFolder(env, (dir) => runRole(env, 'pm', chosen.adapter, work(dir, system), openPlainFolder)), who);
   }
   if (p.role_name === 'look') return runLook(env, p, chosen.adapter, work);
