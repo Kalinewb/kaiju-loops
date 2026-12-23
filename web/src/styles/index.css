@@ -52,3 +52,5 @@
 .enter-panel { animation: enter-sheet var(--dur-base) ease-out; }
 @media (min-width: 47.5rem) { .enter-panel { animation-name: enter-panel; } }
 .enter-toast { animation: enter-toast var(--dur-base) ease-out; }
+/* A card arriving in another column of the board: the same short rise as a message. */
+.enter-card { animation: enter-toast var(--dur-base) ease-out; }

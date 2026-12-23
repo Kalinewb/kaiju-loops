@@ -14,7 +14,9 @@ import { Paged } from '../../components/Paged.tsx';
 import { useAppearance } from '../../lib/appearance.ts';
 import { timeOfDay } from '../../../../shared/time-of-day.ts';
 import { useMode } from '../../lib/mode.ts';
+import { useMovedCards } from '../../lib/moved-cards.ts';
 import { useNarrow } from '../../lib/narrow.ts';
+import { useScope } from '../../lib/scope.ts';
 import { useNewCards } from '../../lib/seen-cards.ts';
 
 const PER_COLUMN = 4;
@@ -22,6 +24,9 @@ const TONE: Record<Priority, Tone> = { critical: 'bad', high: 'warn', medium: 'a
 
 // The ids of the cards that moved since the owner last looked; a card in it says "new".
 const NewCards = createContext<ReadonlySet<string>>(new Set());
+
+// The cards that moved with the last answer, which are seen arriving in their column, and how to forget them.
+const MovedCards = createContext<{ ids: ReadonlySet<string>; settle: () => void }>({ ids: new Set(), settle: () => {} });
 
 const midnight = () => new Date().setHours(0, 0, 0, 0);
 
@@ -31,8 +36,9 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (id: string) => void 
   const { letter, word } = PRIORITY_LETTER[card.priority];
   const fresh = useContext(NewCards).has(card.id);
   const mark = initials(card.person ?? '');
+  const moved = useContext(MovedCards).ids.has(card.id);
   return (
-    <button type="button" onClick={() => onOpen(card.id)} data-state={card.line} className="box block min-h-target w-full p-3 text-left [overflow-wrap:anywhere] hover:border-fg">
+    <button type="button" onClick={() => onOpen(card.id)} data-state={card.line} className={`box block min-h-target w-full p-3 text-left [overflow-wrap:anywhere] hover:border-fg${moved ? ' enter-card' : ''}`}>
       <span className="flex items-center gap-2">
         {fresh && <Chip tone="acc">new</Chip>}
         <span role="img" aria-label={word} title={word}><Chip tone={TONE[card.priority]}>{letter}</Chip></span>
@@ -74,15 +80,21 @@ function Column({ column, onOpen }: { column: BoardColumn; onOpen: (id: string) 
 function Cards({ column, onOpen, onShowAll }: { column: BoardColumn; onOpen: (id: string) => void; onShowAll?: () => void }) {
   const eink = useAppearance()[0] === 'eink';
   const [all, setAll] = useState(false);
+  const { settle } = useContext(MovedCards);
   const listed = eink || all ? column.cards : column.cards.slice(0, PER_COLUMN);
   const label = all ? 'Show fewer' : `and ${column.cards.length - PER_COLUMN} more`;
   return (
     <>
-      <Paged items={listed} pageSize={PER_COLUMN} label={column.name}>
-        {(card) => <Card key={card.id} card={card} onOpen={onOpen} />}
-      </Paged>
+      {eink
+        ? (
+          <Paged items={listed} pageSize={PER_COLUMN} label={column.name}>
+            {(card) => <Card key={card.id} card={card} onOpen={onOpen} />}
+          </Paged>
+        )
+        // Keyed by card, not by place as Paged does: a card that leaves must not take the keyboard from the ones below it.
+        : <ul aria-label={column.name} className="space-y-2">{listed.map((card) => <li key={card.id}><Card card={card} onOpen={onOpen} /></li>)}</ul>}
       {!eink && column.cards.length > PER_COLUMN && (
-        <Button className="figures w-full" aria-expanded={all} aria-label={`${label} in ${column.name}`} onClick={() => { setAll(!all); if (!all) onShowAll?.(); }}>{label}</Button>
+        <Button className="figures w-full" aria-expanded={all} aria-label={`${label} in ${column.name}`} onClick={() => { settle(); setAll(!all); if (!all) onShowAll?.(); }}>{label}</Button>
       )}
     </>
   );
@@ -112,10 +124,11 @@ function PhoneBoard({ columns, onOpen }: { columns: BoardColumn[]; onOpen: (id: 
   // Until a row is pressed, the first of Building, Tests and Review that has cards is the open one.
   const first = columns.find((c) => (c.key === 'building' || c.key === 'tests' || c.key === 'review') && c.cards.length > 0)?.key;
   const [pressed, setPressed] = useState<Record<string, boolean>>({});
+  const { settle } = useContext(MovedCards);
   return (
     <div className="space-y-3">
       {columns.map((c) => (
-        <PhoneColumn key={c.key} column={c} open={pressed[c.key] ?? c.key === first} onToggle={() => setPressed((p) => ({ ...p, [c.key]: !(p[c.key] ?? c.key === first) }))}
+        <PhoneColumn key={c.key} column={c} open={pressed[c.key] ?? c.key === first} onToggle={() => { settle(); setPressed((p) => ({ ...p, [c.key]: !(p[c.key] ?? c.key === first) })); }}
           // Asking for all of a row's cards keeps it open, also when new data would open another row instead.
           onKeepOpen={() => setPressed((p) => ({ ...p, [c.key]: true }))} onOpen={onOpen} />
       ))}
@@ -127,13 +140,20 @@ function PhoneBoard({ columns, onOpen }: { columns: BoardColumn[]; onOpen: (id: 
 export function Board({ cards, onOpen, since = midnight() }: { cards: readonly BoardCard[]; onOpen: (id: string) => void; since?: number }) {
   const narrow = useNarrow();
   const fresh = useNewCards(cards);
+  const [scope] = useScope();
+  const [ids, settle] = useMovedCards(cards, `${scope} ${narrow ? 'phone' : 'wide'}`);
   const columns = boardColumns(cards, since);
-  if (narrow) return <NewCards.Provider value={fresh}><PhoneBoard columns={columns} onOpen={onOpen} /></NewCards.Provider>;
   return (
     <NewCards.Provider value={fresh}>
-    <div className="grid items-start gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))]">
-      {columns.map((c) => <Column key={c.key} column={c} onOpen={onOpen} />)}
-    </div>
+      <MovedCards.Provider value={{ ids, settle }}>
+        {narrow
+          ? <PhoneBoard columns={columns} onOpen={onOpen} />
+          : (
+            <div className="grid items-start gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))]">
+              {columns.map((c) => <Column key={c.key} column={c} onOpen={onOpen} />)}
+            </div>
+          )}
+      </MovedCards.Provider>
     </NewCards.Provider>
   );
 }
