@@ -69,16 +69,18 @@ function world(t: TestContext, edits = true) {
     sh(wt.dir, 'commit', '-q', '-m', 'The attempt');
     return { dir: wt.dir, head: sh(wt.dir, 'rev-parse', 'HEAD') };
   };
+  /** The same job when it has no list of texts to hide: every text must then be the plain cut of what was said. */
+  const plain: JobEnv = { ...env, hide: undefined };
   const build = (e: JobEnv = env) => runBuild(e, { kind: 'build', project, attempt, task, role, last_failure: null, max_seconds: 30, max_usd: null });
   const review = (head: string, e: JobEnv = env) => runReview(e, { kind: 'review', project, attempt, task, role, base_sha: remote.seed, head_sha: head, max_seconds: 30, max_usd: null });
   const lookAt = (e: JobEnv = env) => runRoleJob(e, {
     kind: 'role', role_name: 'start', person_id: null, provider_id: 'pr1', project, prompt: 'Ask.', schema: {}, role, max_seconds: 30, max_usd: null, talk: { idea: 'An app', answered: [] },
   });
-  const checks = (head: string, o: Partial<ChecksPayload> = {}) => runChecksJob(env, {
+  const checks = (head: string, o: Partial<ChecksPayload> = {}, e: JobEnv = env) => runChecksJob(e, {
     kind: 'checks', project, attempt, task, base_sha: remote.seed, head_sha: head, timeout_s: 30,
     ownerOnlyGlobs: [], testGlobs: DEFAULT_TEST_GLOBS, protectedGlobs: [], appendOnlyGlobs: [], allowPaths: [], ownerAllowPaths: [], ...o,
   });
-  return { remote, home, project, env, answer, change, build, review, lookAt, checks, log: () => log, clearLog: () => { log = ''; } };
+  return { remote, home, project, env, plain, answer, change, build, review, lookAt, checks, log: () => log, clearLog: () => { log = ''; } };
 }
 
 test('a run that ends in an error leaves no piece of a key in the detail of a build, a review or a role job', async (t) => {
@@ -104,6 +106,22 @@ test('a run that ends in an error leaves no piece of a key in the detail of a bu
   }
 });
 
+test('without `hide` the detail of a run that ends in an error is the plain cut of what it said', async (t) => {
+  const w = world(t);
+  const { head } = await w.change();
+  for (const k of FEW) {
+    const short = across(500, k), where = `${k} characters outside`;
+    w.answer.now = { state: 'error', text: short.text };
+    assert.equal((await w.review(head, w.plain)).detail, `The review ended in "error". ${short.text.slice(0, 500)}`.trim(), `review, ${where}`);
+    assert.equal((await w.lookAt(w.plain)).detail, `The question agent's run ended in "error". ${short.text.slice(0, 500)}`.trim(), `role job, ${where}`);
+  }
+  for (const k of FEW) {
+    const long = across(1000, k);
+    w.answer.now = { state: 'error', text: long.text };
+    assert.equal((await w.build(w.plain)).detail, long.text.slice(0, 1000), `build, ${k} characters outside`);
+  }
+});
+
 test('a run that ends in env_failed leaves no piece of a key in the detail', async (t) => {
   const w = world(t);
   const { head } = await w.change();
@@ -119,6 +137,13 @@ test('a run that ends in env_failed leaves no piece of a key in the detail', asy
       noPiece(r.detail!, where);
     }
   }
+  for (const k of FEW) {
+    const { text } = across(1000, k);
+    w.answer.now = { state: 'env_failed', text };
+    const results: { detail?: string }[] = [await w.review(head, w.plain), await w.lookAt(w.plain)];
+    results.push(await w.build(w.plain));
+    for (const [i, r] of results.entries()) assert.equal(r.detail, text.slice(0, 1000), `${['review', 'role job', 'build'][i]} without \`hide\`, ${k} characters outside`);
+  }
 });
 
 test('a question of the engineer leaves no piece of a key, and a short one without a key is as it was asked', async (t) => {
@@ -131,8 +156,14 @@ test('a question of the engineer leaves no piece of a key, and a short one witho
     assert.equal(r.question, hidden.slice(0, 2000), `${k} characters outside`);
     noPiece(r.question!, `${k} characters outside`);
   }
+  for (const k of FEW) {
+    const { text } = across(2000, k);
+    w.answer.now = { structured: { needs_you: text } };
+    assert.equal((await w.build(w.plain)).question, text.slice(0, 2000), `without \`hide\`, ${k} characters outside`);
+  }
   w.answer.now = { structured: { needs_you: '  Which colour should it be?\n' } };
   assert.equal((await w.build()).question, 'Which colour should it be?');
+  assert.equal((await w.build(w.plain)).question, 'Which colour should it be?');
   // A run that says nothing still gives no detail.
   w.answer.now = { state: 'error', text: '' };
   assert.equal((await w.build()).detail, undefined);
@@ -148,6 +179,7 @@ test('the summary over lock files too big to read leaves no piece of a key', asy
     const r = await w.review(head);
     assert.equal(r.verdict!.summary, (lead + hidden).slice(0, 4000), `${k} characters outside`);
     noPiece(r.verdict!.summary, `${k} characters outside`);
+    assert.equal((await w.review(head, w.plain)).verdict!.summary, (lead + text).slice(0, 4000), `without \`hide\`, ${k} characters outside`);
   }
 });
 
@@ -155,9 +187,9 @@ test('the message of a caught error leaves no piece of a key', async (t) => {
   const w = world(t);
   const { head } = await w.change();
   // git quotes a setting that it cannot read as a number. A first run shows where in the message the key then stands.
-  const unread = async (value: string) => {
+  const unread = async (value: string, e: JobEnv = w.env) => {
     sh(w.home.repoDir(w.project), 'config', 'status.renameLimit', value);
-    const r = await w.checks(head);
+    const r = await w.checks(head, {}, e);
     assert.equal(r.outcome, 'could_not_run');
     return r.detail!;
   };
@@ -170,6 +202,7 @@ test('the message of a caught error leaves no piece of a key', async (t) => {
     const detail = await unread(`${filler}${KEY}`);
     assert.equal(detail, `${probe.slice(0, start)}${filler}***${probe.slice(start + 3)}`.slice(0, 1000), `${k} characters outside`);
     noPiece(detail, `${k} characters outside`);
+    assert.equal(await unread(`${filler}${KEY}`, w.plain), `${probe.slice(0, start)}${filler}${KEY}${probe.slice(start + 3)}`.slice(0, 1000), `without \`hide\`, ${k} characters outside`);
   }
 });
 
@@ -186,6 +219,12 @@ test('long file names of the engineer that hold a key leave no piece of it', scr
     const r = await w.checks(head, { task: { ...task, checks: [{ cmd: 'exit 1', expect: 'exit0' }] } });
     assert.ok(r.failed!.output_tail.endsWith(`: ${`${folder}/${inner}/***`.slice(0, 500)}`), `${k} characters outside: ${r.failed!.output_tail}`);
     noPiece(`${r.failed!.output_tail}${w.log()}`, `${k} characters outside`);
+    // The same file once more, for a job without `hide`: the first run removed it, and its folder.
+    const again = await w.change();
+    mkdirSync(join(again.dir, folder, inner), { recursive: true });
+    writeFileSync(join(again.dir, folder, inner, KEY), 'left\n');
+    const plain = await w.checks(again.head, { task: { ...task, checks: [{ cmd: 'exit 1', expect: 'exit0' }] } }, w.plain);
+    assert.ok(plain.failed!.output_tail.endsWith(`: ${`${folder}/${inner}/${KEY}`.slice(0, 500)}`), `without \`hide\`, ${k} characters outside: ${plain.failed!.output_tail}`);
   }
   // A committed file that a rule refuses: the path of the broken rule crosses its 1,000 characters.
   for (const k of FEW) {
@@ -196,6 +235,7 @@ test('long file names of the engineer that hold a key leave no piece of it', scr
     assert.equal(r.outcome, 'blocked');
     assert.equal(r.blocks![0]!.path, `${parts.slice(0, -1).join('/')}/***`.slice(0, 1000), `${k} characters outside`);
     noPiece(r.blocks![0]!.path!, `${k} characters outside`);
+    assert.equal((await w.checks(head, { protectedGlobs: ['*'] }, w.plain)).blocks![0]!.path, parts.join('/').slice(0, 1000), `without \`hide\`, ${k} characters outside`);
   }
 });
 
