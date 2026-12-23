@@ -41,14 +41,15 @@ const read = (n: Node_): string => {
   return own ? `${own}\n${inside}` : inside;
 };
 
-export async function open(t: TestContext, s: ReturnType<typeof setup>, path: string, mode: Mode, width?: number, appearance?: Appearance) {
-  // At a phone's width the whole app is drawn, so the phone's top and bottom bar are on the page too.
-  const phone = width !== undefined && width < 760;
+export async function open(t: TestContext, s: ReturnType<typeof setup>, path: string, mode: Mode, width?: number, appearance?: Appearance, whole?: boolean) {
+  // At a phone's width the whole app is drawn, so the phone's top and bottom bar are on the page too. `whole` draws it
+  // at any width, for the top bar's panels and the live connection.
+  const app = whole || (width !== undefined && width < 760);
   const setUp = mode === 'simple' ? 'guided' : 'all';
   // The whole app asks the server who is signed in, so the server has to hold the mode.
-  if (phone) assert.equal((await s.call('PATCH', '/api/me/prefs', { mode, setup: setUp })).status, 200);
+  if (app) assert.equal((await s.call('PATCH', '/api/me/prefs', { mode, setup: setUp })).status, 200);
   let show = () => {};
-  const router = createMemoryRouter([{ path: '*', element: phone ? createElement(App) : createElement(Fragment, null, createElement(AppRoutes), createElement(ToastHost)) }], { initialEntries: [path] });
+  const router = createMemoryRouter([{ path: '*', element: app ? createElement(App) : createElement(Fragment, null, createElement(AppRoutes), createElement(ToastHost)) }], { initialEntries: [path] });
   function Later() { const [on, set] = useState(false); show = () => set(true); return on ? createElement(RouterProvider, { router }) : null; }
   const m = await mount(t, () => createElement(Later), { width, saved: appearance && { 'vibmngr-appearance': appearance } });
   const asked: string[] = [];

@@ -146,3 +146,59 @@ test('every page of the sample screens in E-ink is complete, read without a fail
     }
   }
 });
+
+const CLOSED = [
+  ['done', 'Make the first page quick to open'], ['dropped', 'Show the shop in a second language'],
+  ['done', 'Send a receipt after every order'], ['done', 'Keep a note when a payment is refused'],
+  ['dropped', 'Let people draw on their notes'], ['done', 'Read well on a small screen'],
+  ['done', 'Find an old order by its date'],
+];
+const NINE = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth'];
+
+// The lists the sample data leaves short, in a database of their own so the walk above sees the same data as before.
+test('every page of the closed goals and of the lists on Account is read in E-ink, where nothing streams', async (t) => {
+  const s = setup();
+  t.after(s.close);
+  await s.login();
+  fillSampleData(s.db, Date.now());
+  const put = s.db.prepare('INSERT INTO goals (id, title, state, created_at) VALUES (?,?,?,?)');
+  CLOSED.forEach(([state, title], i) => put.run(`closed-${i}`, title, state, i + 1));
+  for (const nth of NINE) {
+    assert.equal((await s.call('POST', '/api/backups')).status, 201);
+    assert.equal((await s.call('POST', '/api/tokens', { name: `The ${nth} helper`, scope: 'read' })).status, 201);
+  }
+
+  for (const width of WIDTHS) {
+    for (const mode of MODES) {
+      const at = `${mode}, ${width} wide`;
+
+      await t.test(`Closed goals on Plan, ${at}`, async (t) => {
+        const m = await open(t, s, '/plan', mode, width, 'eink');
+        await press(find(m.box, (n) => n.nodeName === 'BUTTON' && /^Show \d+ closed goals$/.test(n.textContent.trim())));
+        await m.settle();
+        const lists = await screen(m, 'Plan with the closed goals');
+        assert.ok(lists.includes('Closed goals, pages'), 'the closed goals have no second page');
+      });
+
+      await t.test(`/account, ${at}`, async (t) => {
+        const m = await open(t, s, '/account', mode, width, 'eink');
+        await press(button(m.box, 'Show access tokens'));
+        await m.settle();
+        const lists = await screen(m, 'Account');
+        for (const list of ['Made when you asked, pages', 'Access tokens, pages']) assert.ok(lists.includes(list), `no second page: ${list}`);
+      });
+    }
+  }
+
+  for (const mode of MODES) {
+    // Dark is there to show that the E-ink check can fail.
+    for (const [appearance, streams] of [['eink', 0], ['dark', 1]] as const) {
+      await t.test(`the live stream of the whole app, ${appearance}, ${mode}`, async (t) => {
+        const m = await open(t, s, '/now', mode, 1200, appearance, true);
+        m.check(`/now, ${appearance}, ${mode}`);
+        assert.ok(button(m.box, '+ Idea'), 'the top bar is not drawn');
+        assert.equal(eventSources.length, streams);
+      });
+    }
+  }
+});
