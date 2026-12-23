@@ -1,11 +1,13 @@
 // The owner's own presets ("Save this setup as my preset" on the Loop page): save a loop's working team, list the saved
-// ones and remove one. Built-in teams are never listed or removed here. Saving and removing are each one line in the
-// undo log, so one Undo takes them back, and the open screens are told.
+// ones, remove one, and carry one as a file to another VibMngr (shared/preset-file.ts). Built-in teams are never listed,
+// removed or exported here. Saving, importing and removing are each one line in the undo log, so one Undo takes them
+// back, and the open screens are told.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
+import { presetFileName, presetFileText, readPresetFile } from '../../shared/preset-file.ts';
 import { PERSON_TEMPLATES, presetPeopleLine } from '../../shared/presets.ts';
-import { TEAM_MAX, validateChange, type TeamMember } from '../../shared/setup-schema.ts';
+import { SETUP, TEAM_MAX, validateChange, type TeamMember } from '../../shared/setup-schema.ts';
 import { words } from '../../shared/words.ts';
 import type { Words } from '../../shared/api.ts';
 import { record, registerUndoable, type Row } from '../changes.ts';
@@ -22,6 +24,7 @@ export interface PresetView { id: string; name: string; line: string; people: st
 export interface PresetChanged { changeId: string; note: { code: string } & Words }
 
 const COLUMNS = ['name', 'line', 'people', 'defaults', 'builtin'] as const;
+const NAME_MAX = SETUP.preset.fields.find((f) => f.key === 'name')!.validation.maxLength!;
 
 const readPreset = (db: DatabaseSync, id: string): Row | null => {
   const row = db.prepare(`SELECT ${COLUMNS.join(', ')} FROM presets WHERE id=?`).get(id) as Row | undefined;
@@ -88,12 +91,33 @@ function teamOf(db: DatabaseSync, project: string): { people: TeamMember[]; left
 /** The name and line that arrived, checked by the settings schema. Nothing else may be sent. */
 function wordsGiven(body: Record<string, unknown>): { name: string; line: string } {
   if (Object.keys(body).some((k) => k !== 'name' && k !== 'line')) throw refusal(400, 'preset_unknown_field');
-  const result = validateChange('preset', { name: body.name ?? '', line: body.line === undefined ? '' : body.line });
+  return checked({ name: body.name ?? '', line: body.line === undefined ? '' : body.line }) as { name: string; line: string };
+}
+
+/** A preset's values as they are to be stored, or the settings schema's refusal. */
+function checked(preset: Record<string, unknown>): Record<string, unknown> {
+  const result = validateChange('preset', preset);
   if (!result.ok) {
     const first = Object.values(result.errors)[0]; // the schema's own code and wordings, passed on as they are
     throw new HttpError(400, first.plain, { code: first.code, tech: first.tech });
   }
-  return result.change as { name: string; line: string };
+  return result.change;
+}
+
+function insert(db: DatabaseSync, id: string, name: string, line: string, people: TeamMember[]): void {
+  db.prepare("INSERT INTO presets (id, name, line, people, defaults, builtin) VALUES (?,?,?,?,'{}',0)")
+    .run(id, name, line, JSON.stringify(people));
+}
+
+/** The name, or the name with ' (2)', ' (3)' and so on while it is taken, never longer than a name may be. */
+function freeName(db: DatabaseSync, name: string): string {
+  let free = name;
+  for (let n = 2; nameTaken(db, free); n++) {
+    const tail = ` (${n})`;
+    // A cut never leaves half of a two-part character behind.
+    free = `${name.slice(0, NAME_MAX - tail.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}${tail}`;
+  }
+  return free;
 }
 
 export function presetRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publish'>): void {
@@ -117,10 +141,34 @@ export function presetRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
       if (nameTaken(db, given.name)) throw refusal(409, 'preset_name_taken', { name: given.name });
       const { people, left } = teamOf(db, project);
       if (!people.length) throw refusal(409, 'preset_nobody');
-      db.prepare("INSERT INTO presets (id, name, line, people, defaults, builtin) VALUES (?,?,?,?,'{}',0)")
-        .run(id, given.name, given.line, JSON.stringify(people));
+      insert(db, id, given.name, given.line, people);
       const changeId = record(db, { ...by(c), table: 'presets', rowId: id, before: null, after: readPreset(db, id) });
       return { id, changeId, note: words('preset_saved', { id, left: left.join(', ') }) };
+    });
+    return changed(c, done, 201);
+  });
+
+  app.get('/api/presets/:id/file', (c) => {
+    const row = readPreset(db, c.req.param('id'));
+    if (!row || row.builtin) throw refusal(404, 'preset_gone');
+    const name = String(row.name);
+    return c.body(presetFileText({ name, line: String(row.line), people: knownPeople(row.people) }), 200, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-disposition': `attachment; filename="${presetFileName(name)}"`,
+    });
+  });
+
+  app.post('/api/presets/import', async (c) => {
+    const body = await jsonObject(c);
+    const read = readPresetFile(body.file);
+    if (!read.ok) throw refusal(400, read.code, { problem: read.problem });
+    const given = checked(read.preset) as unknown as { name: string; line: string; people: TeamMember[] };
+    const id = randomUUID();
+    const done = transaction(db, () => {
+      const name = freeName(db, given.name);
+      insert(db, id, name, given.line, given.people);
+      const changeId = record(db, { ...by(c), table: 'presets', rowId: id, before: null, after: readPreset(db, id) });
+      return { id, left: read.left, changeId, note: words('preset_imported', { id, name, left: read.left }) };
     });
     return changed(c, done, 201);
   });

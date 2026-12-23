@@ -30,6 +30,10 @@ export const RULES_WORDS_2 = {
   preset_in_use: { tech: (p) => `preset removal refused: a loop uses it (${text(p.projects, 'project not named')})`, plain: (p) => `This preset is in use by ${text(p.projects, 'a project')}. Choose another preset there first. Nothing was changed.` },
   preset_saved: { tech: (p) => `preset ${String(p.id ?? '')} saved; left out: ${text(p.left, 'nobody')}`, plain: (p) => `Preset saved. It keeps who is in the team and how many.${text(p.left, '') ? ` Left out, because their job is your own: ${text(p.left, '')}.` : ''}` },
   preset_removed: { tech: (p) => `preset ${String(p.id ?? '')} removed`, plain: () => 'Preset removed.' },
+  preset_file_unreadable: { tech: (p) => `preset file refused: ${text(p.problem, 'it could not be read')}`, plain: () => 'This file could not be read as a preset. Choose a preset file saved from VibMngr. Nothing was changed.' },
+  preset_file_newer: { tech: () => 'preset file refused: its version is higher than this one reads', plain: () => 'This preset file was made by a newer VibMngr. Update VibMngr, then import it again. Nothing was changed.' },
+  preset_file_nobody: { tech: () => 'preset file refused: "people" holds no job known here', plain: () => 'There is nobody in this preset file that VibMngr knows. Choose another file. Nothing was changed.' },
+  preset_imported: { tech: (p) => `preset ${String(p.id ?? '')} imported as "${text(p.name, '')}"; unknown jobs left out: ${count(p.left) ?? 0}`, plain: (p) => `Preset added: ${text(p.name, 'from your file')}.${(count(p.left) ?? 0) > 0 ? ` Left out, because this VibMngr does not know ${count(p.left) === 1 ? 'the job' : `${count(p.left)} of the jobs`}.` : ''}` },
   area_no_name: { tech: () => 'area refused: name is missing, longer than 60 characters, or on more than one line', plain: () => 'Give the area a short name, on one line, of up to 60 letters. Nothing was changed.' },
   area_bad_paths: { tech: () => 'area refused: globs is not a list of 1 to 20 safe paths inside the repository', plain: () => 'List one to twenty files or folders inside the project, with no more than twenty in all. Nothing was changed.' },
   refusal_area_gone: { tech: () => 'request refused: no sensitive area has this id', plain: () => 'This area is not there any more. Nothing was changed.' },
@@ -47,5 +51,5 @@ export const PEOPLE_RULES_REFUSAL_CODES = ['refusal_project_gone', 'refusal_pers
 export const RULE_NOTE_CODES = ['rule_added', 'rule_same', 'rule_changed', 'rule_at_place', 'rule_moved', 'rule_removed'] as const satisfies readonly (keyof typeof RULES_WORDS_1 | keyof typeof RULES_WORDS_2)[];
 /** The six reasons the "Who gets what" rule form refuses what was sent. */
 export const RULES_FORM_REFUSAL_CODES = ['rule_no_wording', 'rule_person_elsewhere', 'rule_bad_match', 'rule_no_person', 'rule_bad_tier', 'rule_bad_place'] as const satisfies readonly (keyof typeof RULES_WORDS_1 | keyof typeof RULES_WORDS_2)[];
-/** The reasons the routes that save and remove the owner's presets refuse (a refused name carries the schema's own code). */
-export const PRESET_REFUSAL_CODES = ['preset_name_taken', 'preset_nobody', 'preset_unknown_field', 'preset_gone', 'preset_builtin', 'preset_in_use'] as const satisfies readonly (keyof typeof RULES_WORDS_1 | keyof typeof RULES_WORDS_2)[];
+/** The reasons the routes that save, import, export and remove the owner's presets refuse (a refused name carries the schema's own code). */
+export const PRESET_REFUSAL_CODES = ['preset_name_taken', 'preset_nobody', 'preset_unknown_field', 'preset_gone', 'preset_builtin', 'preset_in_use', 'preset_file_unreadable', 'preset_file_newer', 'preset_file_nobody'] as const satisfies readonly (keyof typeof RULES_WORDS_1 | keyof typeof RULES_WORDS_2)[];
