@@ -5,6 +5,7 @@ import { constants, copyFileSync, lstatSync, mkdirSync, readdirSync, renameSync,
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import type { Words } from '../shared/api.ts';
 import { words } from '../shared/words.ts';
 import { openDb } from './db.ts';
 
@@ -15,13 +16,17 @@ const READING_NAME = /^\.reading-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 const AGE_FOR_NEXT = 20 * 60 * 60_000;
 
 export interface DailyCopy { name: string; day: string; bytes: number; made: string }
+/** Why there is no copy of today, in both wordings. */
+export type CopyFailure = Words & { code: string };
 export interface DailyCopies {
   dir: string;
-  /** Makes a copy if one is due. Never rejects: a failure is told by lastError(). */
+  /** Makes a copy if one is due. Never rejects: a failure is told by lastError() and lastFailure(). */
   run(): Promise<void>;
   /** Newest first. */
   list(): DailyCopy[];
+  /** The plain wording of lastFailure(). */
   lastError(): string | null;
+  lastFailure(): CopyFailure | null;
   /**
    * Opens a copy for reading and gives it to `read`; undefined when `name` is not one list() gives. The copy itself is
    * never opened: a reading file made from it is, then closed and removed, also when `read` throws.
@@ -32,13 +37,30 @@ export interface DailyCopies {
 // lstat, so that a link is never taken for a file, and counts as a taken name even when it points nowhere.
 const found = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 
-export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: DatabaseSync; dataDir: string; now?: () => number; keep?: number }): DailyCopies {
+/** `changed` is called after a run that made a copy, or that found the failure new, different or gone. */
+export function dailyCopies({ db, dataDir, now = Date.now, keep = 7, changed }: { db: DatabaseSync; dataDir: string; now?: () => number; keep?: number; changed?: () => void }): DailyCopies {
   const dir = join(dataDir, 'daily-copies');
   let running = false;
   let started = false;
   // Kept apart: reading the folder again ends a read error, and only a new copy ends a failed one.
-  let readError: string | null = null;
-  let copyError: string | null = null;
+  let readError: CopyFailure | null = null;
+  let copyError: CopyFailure | null = null;
+  /** The failure as `changed` last heard of it. Reading the list can change it between runs, so it is not taken at a run's start. */
+  let told = 'null';
+  let made = false;
+
+  const failure = (code: string, e: unknown): CopyFailure => words(code, { detail: e instanceof Error ? e.message : String(e) });
+  const lastFailure = () => copyError ?? readError;
+
+  function tell() {
+    const key = JSON.stringify(lastFailure());
+    const news = made || key !== told;
+    made = false;
+    told = key;
+    if (!news) return;
+    // Whoever listens must not be able to stop the copies.
+    try { changed?.(); } catch (e) { console.error(e); }
+  }
 
   function names(): string[] {
     try {
@@ -51,9 +73,9 @@ export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: Dat
         readError = null;
         return [];
       }
-      // Anything else (say, the folder may not be read) is reported through lastError(), not thrown at the reader.
+      // Anything else (say, the folder may not be read) is reported through lastFailure(), not thrown at the reader.
       console.error(e);
-      readError = words('backup_daily_failed').plain;
+      readError = failure('backup_daily_unreadable', e);
       return [];
     }
   }
@@ -102,13 +124,14 @@ export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: Dat
       renameSync(partial, join(dir, name));
       partial = undefined;
       copyError = null;
+      made = true;
       // Only now that the new copy is complete. It is never among those removed, whatever the other files' times say.
       for (const old of list().filter((c) => c.name !== name).slice(keep - 1)) remove(join(dir, old.name));
     } catch (e) {
       console.error(e);
       // Only what this attempt made; it also gives its disk space back.
       if (partial) { remove(partial); remove(`${partial}-journal`); }
-      copyError = words('backup_daily_failed').plain;
+      copyError = failure('backup_daily_failed', e);
     }
   }
 
@@ -122,9 +145,10 @@ export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: Dat
       copyIfDue();
     } catch (e) {
       console.error(e);
-      copyError = words('backup_daily_failed').plain;
+      copyError = failure('backup_daily_failed', e);
     } finally {
       running = false;
+      tell();
     }
   }
 
@@ -149,5 +173,5 @@ export function dailyCopies({ db, dataDir, now = Date.now, keep = 7 }: { db: Dat
     }
   }
 
-  return { dir, run, list, lastError: () => copyError ?? readError, read };
+  return { dir, run, list, lastError: () => lastFailure()?.plain ?? null, lastFailure, read };
 }

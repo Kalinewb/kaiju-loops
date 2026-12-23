@@ -7,6 +7,10 @@ import { text, count } from './words-parts.ts';
 const prefKey = (p: WordParams): string => String(p.key ?? '').slice(0, 40);
 const PREFS_HELP = 'Send the preferences as an object with "mode" (simple or advanced), "setup" (guided or all), or both. Nothing was changed.';
 
+const DAILY_FAILED = "Today's safety copy could not be made, so the copies from earlier days were kept. The disk may be full: ask whoever set up VibMngr to free some space.";
+/** The system's own message, for the technical wording only: it may hold a path. */
+const cause = (p: WordParams): string => (p.detail ? ` (${String(p.detail).slice(0, 300)})` : '');
+
 export const ACCESS_WORDS_1 = {
   prefs_bad_body: { tech: () => 'prefs refused: the body is not a JSON object', plain: () => PREFS_HELP },
   prefs_unknown_key: { tech: (p) => `prefs refused: unknown key "${prefKey(p)}"`, plain: (p) => `"${prefKey(p)}" is not a preference VibMngr keeps. ${PREFS_HELP}` },
@@ -33,7 +37,8 @@ export const ACCESS_WORDS_2 = {
   // Safety copies: the copy made on request (server/app.ts, server/backup.ts) and the daily one (server/daily-copies.ts).
   backup_no_place: { tech: () => 'safety copy refused: the server was started with no copy folder given, so there is nowhere to write a copy (503)', plain: () => 'VibMngr was started without a place for safety copies, so no copy was made. Ask whoever set up VibMngr to start it the usual way.' },
   backup_not_copied: { tech: () => 'safety copy failed: the copy could not be written to the manual-copies folder; the unfinished file was removed and the cause is in the server log (500)', plain: () => 'VibMngr could not make a safety copy of its data. Ask whoever set up VibMngr to check the free disk space on the server, then try again.' },
-  backup_daily_failed: { tech: () => 'daily safety copy failed: the copy could not be written to the daily-copies folder; the unfinished file was removed, no earlier copy was deleted, and the cause is in the server log', plain: () => "Today's safety copy could not be made, so the copies from earlier days were kept. The disk may be full: ask whoever set up VibMngr to free some space." },
+  backup_daily_failed: { tech: (p) => `daily safety copy failed: the copy could not be written to the daily-copies folder; the unfinished file was removed, no earlier copy was deleted, and the cause is in the server log${cause(p)}`, plain: () => DAILY_FAILED },
+  backup_daily_unreadable: { tech: (p) => `daily safety copies: the daily-copies folder could not be read, so its copies are not listed and no new one is made until it can; the cause is in the server log${cause(p)}`, plain: () => DAILY_FAILED },
   // ---------- sample data (server/routes/sample.ts); tech: n (projects), count (tasks).  plain: the same numbers ----------
   sample_present: { tech: () => 'fill refused: the sample_data marker is already there (409)', plain: () => 'Sample data is already there, so nothing was added.' },
   sample_owner_only: { tech: () => 'sample data refused: the token is not a full token (403)', plain: () => 'Only you, or an access token for "Everything", can add or remove sample data. Nothing was changed.' },

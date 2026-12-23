@@ -7,15 +7,22 @@ import { timeOfDay } from '../../../../shared/time-of-day.ts';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
-import { Said } from '../../components/Words.tsx';
+import { Said, Words } from '../../components/Words.tsx';
 import { bothWords, req } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
 import { useOnce } from '../../lib/ui.ts';
 
 interface Copy { name: string; bytes: number; made: string | number }
-/** What GET /api/backups answers. */
-export interface Backups { daily: Copy[]; manual: Copy[]; last_error: string | null }
+/** What GET /api/backups answers. `last_failure` is there only while the daily copy fails. */
+export interface Backups { daily: Copy[]; manual: Copy[]; last_error: string | null; last_failure?: { tech: string; plain: string } }
+
+const TOPICS = ['loops'] as const;
+
+/** Why there is no copy of today: both wordings, or the one sentence from a server that sends no more. */
+export function CopyFailure({ backups }: { backups: Backups }) {
+  return backups.last_failure ? <Words t={backups.last_failure} /> : <>{backups.last_error}</>;
+}
 
 const size = (bytes: number) => {
   const kb = Math.max(1, Math.round(bytes / 1000));
@@ -45,11 +52,11 @@ function Copies({ title, copies }: { title: string; copies: Copy[] }) {
 }
 
 export function SafetyCopies() {
-  const { data, error, problem, reload } = useResource<Backups>('/api/backups');
+  const { data, error, problem, reload } = useResource<Backups>('/api/backups', TOPICS);
   const [made, setMade] = useState(false);
   const [refused, setRefused] = useState<ReturnType<typeof bothWords> | null>(null);
   const [busy, once] = useOnce();
-  // No message says when the daily copy ran or failed, so a list kept from an earlier visit is read again.
+  // A message may have been missed since an earlier visit, so a list kept from then is read again.
   useEffect(() => { if (data) reload(); }, []);
 
   // The list reads again by itself after a change that worked (lib/api.ts).
@@ -64,7 +71,7 @@ export function SafetyCopies() {
       <p>VibMngr copies its data every day and keeps the last seven. The copies stay on the computer that runs VibMngr. They hold your login, so they cannot be downloaded here.</p>
       {!data ? <LoadState error={error} problem={problem} onRetry={reload} /> : (
         <>
-          {data.last_error && <p className="rounded-ui border border-warn bg-warns px-3 py-2 text-warn">Warning: {data.last_error}</p>}
+          {data.last_error && <p className="rounded-ui border border-warn bg-warns px-3 py-2 text-warn [overflow-wrap:anywhere]">Warning: <CopyFailure backups={data} /></p>}
           <Copies title="Made every day" copies={data.daily} />
           <Copies title="Made when you asked" copies={data.manual} />
           {refused && <p role="alert" className="text-bad"><Said {...refused} /></p>}

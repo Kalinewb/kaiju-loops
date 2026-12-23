@@ -51,8 +51,9 @@ const sessionNotice = sessionDaysNotice(process.env.VIBMNGR_SESSION_DAYS);
 if (sessionNotice) console.warn(sessionNotice);
 // An installation that was in use before gets the sample data once; a new one stays empty.
 fillOnFirstStart(db, { hasPassword: auth.hasPassword(), now: Date.now() });
-const copies = dailyCopies({ db, dataDir });
 const hub = new Hub();
+// Open screens read the copies again when one is made, or a failure comes or goes.
+const copies = dailyCopies({ db, dataDir, changed: () => hub.publish({ topic: 'loops' }) });
 const app = createApp({
   db, auth, hub,
   trustedProxies: (process.env.VIBMNGR_TRUSTED_PROXIES ?? '').split(',').map((x) => x.trim().replace(/^::ffff:/, '')).filter(Boolean),

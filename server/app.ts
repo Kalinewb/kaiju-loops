@@ -103,11 +103,13 @@ export function createApp(o: AppOptions) {
   });
 
   // ---------- backups and copies (full tokens and you; they hold logins, so no copy is ever sent) ----------
-  app.get('/api/backups', (c) => c.json({
-    daily: o.dailyCopies?.list() ?? [],
-    manual: o.manualCopies?.() ?? [],
-    last_error: o.dailyCopies?.lastError() ?? null,
-  }));
+  app.get('/api/backups', (c) => {
+    // The list first: reading the folder is what finds that it cannot be read.
+    const daily = o.dailyCopies?.list() ?? [];
+    const manual = o.manualCopies?.() ?? [];
+    const failure = o.dailyCopies?.lastFailure();
+    return c.json({ daily, manual, last_error: failure?.plain ?? null, ...(failure ? { last_failure: failure } : {}) });
+  });
   app.post('/api/backups', (c) => {
     if (!o.copyNow) throw refusal(503, 'backup_no_place');
     return c.json({ ok: true, name: basename(o.copyNow()) }, 201);
