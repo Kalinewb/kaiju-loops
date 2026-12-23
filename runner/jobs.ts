@@ -9,7 +9,7 @@ import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
-import { RunnerHome, changedFiles, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, removeKilledLocks, safeName } from './git.ts';
+import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, removeKilledLocks, safeName } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { installAgain, installPackages } from './install.ts';
@@ -210,6 +210,45 @@ async function refuseByRules(env: JobEnv, p: ChecksPayload, dir: string, head: s
   return result;
 }
 
+/** How often the files are listed at most: each new list can only come from a .gitignore that the last one removed. */
+const CLEAN_ROUNDS = 10;
+/** How many file names the job log and a failed result give, and how long they are together at most. */
+const NAMES_SHOWN = 20;
+const NAMES_CHARS = 500;
+
+/**
+ * Removes the files git neither tracks nor ignores, and empty folders, so that the tests see what was committed: the
+ * merge goes on without the rest. Returns the names of the files that were there. A .gitignore that nobody committed
+ * hides files from the list and from git clean until it is removed itself, so the list is read again until it is empty.
+ * Not covered: a file that .gitignore names stays (also when the computer's own git settings ignore it, or a .gitignore
+ * that names itself and was never committed), so the tests can still depend on it.
+ */
+async function removeUncommitted(dir: string): Promise<string[]> {
+  const found: string[] = [];
+  for (let round = 0; round <= CLEAN_ROUNDS; round++) {
+    const left = (await git(dir, ['ls-files', '-z', '--others', '--exclude-standard'], { maxBytes: 64 * 1024 * 1024 })).out.split('\0').filter(Boolean);
+    // The first time also without a file in the list: an empty folder is not in it.
+    if (round > 0 && !left.length) return found;
+    found.push(...left);
+    await cleanWorktree(dir, '-ffdq');
+  }
+  throw new Error('git clean left files behind that nobody committed');
+}
+
+/** One line that says which files removeUncommitted took away. */
+function uncommittedLine(files: string[]): string {
+  let names = '', shown = 0;
+  for (const file of files.slice(0, NAMES_SHOWN)) {
+    const next = `${shown ? `${names}, ` : ''}${file.replace(/[\r\n\u2028\u2029]/g, '')}`;
+    if (shown && next.length > NAMES_CHARS) break;
+    names = next.slice(0, NAMES_CHARS);
+    shown++;
+  }
+  const one = files.length === 1;
+  const more = files.length > shown ? ` and ${files.length - shown} more` : '';
+  return `The engineer left ${files.length} ${one ? 'file without committing it' : 'files without committing them'}, so the tests do not see ${one ? 'it' : 'them'}: ${names}${more}`;
+}
+
 export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<ChecksResult> {
   const ref = project(p);
   const wt = await ensureWorktree(env.home, ref, p.task.id, p.attempt.n, p.head_sha);
@@ -220,6 +259,19 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
     await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
     return refused;
   }
+  // After the rules, which refuse a changed file that was not committed, and before anything runs on the files.
+  let stray: string | null = null;
+  try {
+    const removed = await removeUncommitted(wt.dir);
+    if (removed.length) stray = uncommittedLine(removed);
+  } catch (e) {
+    const detail = `The files that nobody committed could not be removed, so the tests were not run: ${(e as Error).message}`.slice(0, 1000);
+    env.log(`${detail}\n`);
+    // What stopped the removal can stop this one too; the reason must still reach the server.
+    await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now()).catch((left: Error) => env.log(`${left.message}\n`));
+    return { outcome: 'could_not_run', detail };
+  }
+  if (stray) env.log(`${stray}\n`);
   const notInstalled = p.install ? await installPackages(env, wt.dir, ref.main_branch, p.install) : null;
   if (notInstalled) {
     await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
@@ -244,6 +296,11 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
       result = ran.result;
       if (result.outcome !== 'passed') break;
     }
+  }
+  // At the end: the next engineer is given only the end of the output, and has to learn that a file was forgotten.
+  if (stray && result.failed) {
+    const { output_tail } = result.failed;
+    result = { ...result, failed: { ...result.failed, output_tail: `${output_tail}${output_tail && !output_tail.endsWith('\n') ? '\n' : ''}${stray}` } };
   }
   if (result.outcome !== 'passed') await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
   return result;

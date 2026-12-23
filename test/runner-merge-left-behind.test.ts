@@ -103,7 +103,9 @@ const when = (moved: boolean) => (moved ? ' after a rebase' : '');
 for (const moved of [false, true]) {
   test(`a read-only folder left by the engineer: the change is merged${when(moved)}, without the folder`, { skip: noReadOnly }, async (t) => {
     const w = world(t);
-    const { head, dir } = await tested(w, (d) => lockedFolder(join(d, 'stray')));
+    const { head, dir } = await tested(w);
+    // Made after the tests job, which removes what the engineer left uncommitted: the merge has to cope with it too.
+    lockedFolder(join(dir, 'stray'));
     assert.ok(there(join(dir, 'stray/deeper/file')), 'the folder is still there when the merge starts');
     await merges(w, head, moved);
     assert.deepEqual(onMain(w).filter((f) => f.startsWith('stray')), []);
@@ -183,11 +185,11 @@ test('a link in a read-only folder is not followed: the read-only folder outside
   const w = world(t);
   const outside = join(w.base, 'outside');
   lockedFolder(outside);
-  const { head } = await tested(w, (d) => {
-    mkdirSync(join(d, 'stray'));
-    symlinkSync(outside, join(d, 'stray/way-out'));
-    lockedFolder(join(d, 'stray'));
-  });
+  const { head, dir } = await tested(w);
+  // Made after the tests job, which would remove it: it is the merge's clean that is tried here.
+  mkdirSync(join(dir, 'stray'));
+  symlinkSync(outside, join(dir, 'stray/way-out'));
+  lockedFolder(join(dir, 'stray'));
   await merges(w, head, false);
   assert.equal(lstatSync(outside).mode & 0o777, 0o555);
   assert.equal(lstatSync(join(outside, 'deeper')).mode & 0o777, 0o555);
