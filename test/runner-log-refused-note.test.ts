@@ -19,7 +19,18 @@ import { setup } from './helpers/server.ts';
 
 const NOTE = words('log_part_refused').plain;
 
+/**
+ * Takes this computer's secrets out of the environment until the test ends. The log hider holds back the end of a piece
+ * that could begin one, so a secret starting with the filler's character would move that character behind the note.
+ */
+function withoutMachineSecrets(t: test.TestContext) {
+  const saved = Object.entries(process.env).filter(([name]) => /^(ANTHROPIC|CLAUDE)_|^(https?|all)_proxy$/i.test(name));
+  for (const [name] of saved) delete process.env[name];
+  t.after(() => { Object.assign(process.env, Object.fromEntries(saved)); });
+}
+
 async function runWith(t: test.TestContext, refuse: number[]) {
+  withoutMachineSecrets(t);
   const first = 'a'.repeat(MAX_LOG_CHUNK * 2 + 10); // three pieces; the second is refused
   const adapter = { ...fakeAdapter, async run(run: { log(t: string): void }): Promise<RoleResult> {
     run.log(first);
