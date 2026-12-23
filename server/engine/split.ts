@@ -22,7 +22,7 @@ import { record } from '../changes.ts';
 import { eventRow, getTask, setPhase, writeQuestion } from './apply.ts';
 import type { TaskRow } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { limitHold, retryHold } from './hold.ts';
+import { limitedJobHold, providerHold, providerOfWork, retryHold } from './hold.ts';
 import type { Hold } from './hold.ts';
 import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
@@ -132,7 +132,7 @@ export function finishSplit(ctx: EngineContext, ob: Outbox, job: JobRow, done: D
     const failed = splitMachineFailedInRow(db, task.id);
     const wait: PhaseSpec = result?.outcome !== 'limit' && failed >= ENV_FAILED_CAP
       ? { phase: 'held', cause: { code: 'split_machine_stopped', params: { n: failed } } }
-      : waitAfter(result, fresh?.ended_at ?? now);
+      : waitAfter(db, task, fresh ?? job, result, fresh?.ended_at ?? now);
     const changed = setPhase(db, task, wait, now);
     if (changed) ob.add('tasks', key);
     if (changed && wait.cause?.code === 'split_machine_stopped') {
@@ -171,12 +171,20 @@ export function finishSplit(ctx: EngineContext, ob: Outbox, job: JobRow, done: D
   settle(db, job.id, { code: read.code, tech: refusal.tech });
 }
 
-/** The wait after a split job that could not run: the limit's own (until its reset, or a quarter of an hour), or a short rest. */
-function waitAfter(result: RoleJobResult | undefined, ended: number): PhaseSpec {
-  if (result?.outcome === 'limit') {
-    return limitHold(ended, result.limit?.resets_at ?? null, result.limit?.window ?? null).phase;
-  }
-  return retryHold(ended).phase;
+/**
+ * The wait after a split job that could not run: the limit's own (until its reset, or a quarter of an hour), or a short rest.
+ * The limit is the one of the provider the job used (limitedJobHold, which also names an API provider). When the product
+ * manager was moved off that provider while the job ran, it holds nothing, and the task waits for its split again.
+ */
+function waitAfter(db: DatabaseSync, task: TaskRow, job: JobRow, result: RoleJobResult | undefined, ended: number): PhaseSpec {
+  if (result?.outcome !== 'limit') return retryHold(ended).phase;
+  const payload = JSON.parse(job.payload) as RolePayload & { provider_id?: string };
+  const limit = limitedJobHold(db, {
+    job_id: job.id, kind: payload.role.provider_kind, person_id: payload.person_id ?? null, provider_id: payload.provider_id ?? null,
+    ended_at: ended, resets_at: result.limit?.resets_at ?? null, window: result.limit?.window ?? null,
+  });
+  const pm = pmPerson(db, task.project_id);
+  return providerHold([limit], providerOfWork(db, pm.id, pm.role.provider_kind))?.phase ?? splitWaiting(task.attempts_count);
 }
 
 /** The failure of the task's latest counted attempt, in the engine's own technical words. */
