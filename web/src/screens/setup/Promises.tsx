@@ -5,6 +5,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { Looks } from '../../../../shared/looks.ts';
+import { PROMISES_MAX_SECONDS } from '../../../../shared/promise-list.ts';
 import type { PromiseLine, PromiseState } from '../../../../shared/promise-list.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
@@ -17,7 +18,7 @@ import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
-import { costLine, failedCostSaid } from './ChooseLook.tsx';
+import { costLine, CoversAll, failedCostSaid } from './ChooseLook.tsx';
 
 /** What the routes under /api/projects/:id/promises/lines answer (server/routes/project-promises.ts). */
 interface Changed { changeId: string | null; note: { tech: string; plain: string } }
@@ -206,12 +207,18 @@ export function Promises({ draftId }: { draftId: string }) {
           {writeButton('Ask again', undefined, backButton)}
         </div>
       )}
-      {state === 'writing' && <p role="status">Writing the promises</p>}
+      {state === 'writing' && (
+        <div className="space-y-2">
+          <p role="status">Writing the promises</p>
+          <p>A computer is writing the list from your summary and the mock. This takes at most {PROMISES_MAX_SECONDS / 60} minutes. You can leave this page and come back.</p>
+        </div>
+      )}
       {state === 'failed' && (
         <div className="space-y-2">
           <div role="status">{list!.failure && <Words t={list!.failure} />}</div>
           {writeButton('Try again', undefined, backButton)}
           {failedCostSaid(list!.cost_usd, list!.cost_partial) && <p>{costLine(list!.cost_usd, list!.cost_partial)}</p>}
+          <CoversAll cost={list!.cost_usd} partial={list!.cost_partial} />
         </div>
       )}
       {state === 'done' && (
@@ -274,6 +281,7 @@ export function Promises({ draftId }: { draftId: string }) {
           })}
           {!list!.outdated && writeButton('Write them again')}
           <p>{costLine(list!.cost_usd, list!.cost_partial)}</p>
+          <CoversAll cost={list!.cost_usd} partial={list!.cost_partial} />
         </div>
       )}
       {!placed && refusal}

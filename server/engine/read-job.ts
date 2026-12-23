@@ -5,6 +5,7 @@
 // still waits when the project's address, main branch or computer changes is taken away, so nothing is paid for code the
 // project no longer points at. None is made in its place: only the owner asks for a reading.
 import type { DatabaseSync } from 'node:sqlite';
+import { READ_MAX_SECONDS } from '../../shared/project-read.ts';
 import type { ProjectRead } from '../../shared/project-read.ts';
 import type { ReadPayload } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
@@ -18,8 +19,8 @@ import type { SetupCodes } from './setup-outcome.ts';
 import { machinesFor, placeFor, queuedWait } from './start-job.ts';
 import type { WaitCodes } from './start-job.ts';
 
-/** The most one reading may take and cost. */
-export const READ_MAX_SECONDS = 300;
+/** The most one reading may take (from shared/project-read.ts) and cost. */
+export { READ_MAX_SECONDS };
 export const READ_MAX_USD = 0.5;
 
 /** The jobs that read a project. */

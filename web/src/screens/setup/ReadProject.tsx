@@ -3,6 +3,7 @@
 // already says is typed). A wait says what it is (Doherty Threshold). Nothing is read until the person asks.
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { READ_MAX_SECONDS } from '../../../../shared/project-read.ts';
 import type { ProjectFound, ProjectRead } from '../../../../shared/project-read.ts';
 import type { CheckSpec } from '../../../../shared/runner-api.ts';
 import { SETUP } from '../../../../shared/setup-schema.ts';
@@ -15,7 +16,7 @@ import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
-import { costWords, failedCostSaid } from './ChooseLook.tsx';
+import { costWords, CoversAll, failedCostSaid } from './ChooseLook.tsx';
 
 type Both = ReturnType<typeof bothWords>;
 
@@ -174,12 +175,18 @@ export function ReadProject({ draftId, stage, onChange }: { draftId: string; sta
           {press('Ask again')}
         </>
       )}
-      {state === 'reading' && <p role="status">Reading the code</p>}
+      {state === 'reading' && (
+        <div className="space-y-2">
+          <p role="status">Reading the code</p>
+          <p>A computer fetches the code, then reads it for at most {READ_MAX_SECONDS / 60} minutes. You can leave this page and come back.</p>
+        </div>
+      )}
       {state === 'failed' && (
         <>
           {now?.failure && <p role="status"><Words t={now.failure} /></p>}
           {press('Try again')}
           {now && failedCostSaid(now.cost_usd, now.cost_partial) && <p className="text-mut">{costWords(now.cost_usd, now.cost_partial)}</p>}
+          {now && <CoversAll cost={now.cost_usd} partial={now.cost_partial} className="text-mut" />}
         </>
       )}
       {state === 'done' && now?.found && (
@@ -188,6 +195,7 @@ export function ReadProject({ draftId, stage, onChange }: { draftId: string; sta
             {LINES.map(([key, name]) => <li key={key}><span className="font-medium">{name}:</span> {now.found![key]}</li>)}
           </ul>
           <p className="text-mut">{costWords(now.cost_usd, now.cost_partial)}</p>
+          <CoversAll cost={now.cost_usd} partial={now.cost_partial} className="text-mut" />
           <Suggestions draftId={draftId} found={now.found} stage={stage} onChange={onChange} />
           {press('Read again')}
         </>

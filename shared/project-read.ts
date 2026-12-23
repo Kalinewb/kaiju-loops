@@ -2,6 +2,9 @@
 import type { CheckSpec, ProjectStage } from './runner-api.ts';
 import type { WordCode } from './words.ts';
 
+/** The most one reading may take. The page names it, in minutes. */
+export const READ_MAX_SECONDS = 300;
+
 /** What a model found in the code, once the server has checked it. */
 export interface ProjectFound {
   tools: string; how_to_test: string; release: string; activity: string;

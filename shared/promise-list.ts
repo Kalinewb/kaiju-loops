@@ -1,6 +1,9 @@
 // What "Check the promises" shows: the sentences the app must keep, what is not included, and whether they still fit the
-// mock they were written from (GET /api/projects/:id/promises). Types only.
+// mock they were written from (GET /api/projects/:id/promises). Types, and how long a writing may take.
 import type { WordCode } from './words.ts';
+
+/** The most one writing of the list may take. The page names it, in minutes. */
+export const PROMISES_MAX_SECONDS = 300;
 
 export interface PromiseLine {
   /** Stays the same while the line is there, also when it is changed or goes over to a list written again. */

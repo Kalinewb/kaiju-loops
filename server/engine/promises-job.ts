@@ -5,6 +5,7 @@
 // written from: when they differ, the lines stay and are marked outdated, and a job that still waits is not handed out.
 // A job set aside by going back to an earlier list (looks-job.ts) is not read as the newest.
 import type { DatabaseSync } from 'node:sqlite';
+import { PROMISES_MAX_SECONDS } from '../../shared/promise-list.ts';
 import type { PromiseLine, PromiseState } from '../../shared/promise-list.ts';
 import type { PromisesPayload, RoleJobResult } from '../../shared/runner-api.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
@@ -22,8 +23,8 @@ import { setupSpend } from './setup-cost.ts';
 import { START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
 import type { WaitCodes } from './start-job.ts';
 
-/** The most one writing of the list may take and cost. */
-export const PROMISES_MAX_SECONDS = 300;
+/** The most one writing of the list may take (from shared/promise-list.ts) and cost. */
+export { PROMISES_MAX_SECONDS };
 export const PROMISES_MAX_USD = 1;
 
 /** The most lines of each kind the owner's list holds. More than a model may write, so there is room to add. */

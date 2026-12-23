@@ -5,6 +5,7 @@
 // "Choose a look" (ChooseLook.tsx) offers example screens, and once one is chosen "Try the mock" (TryMock.tsx) follows. Nothing
 // is read until a draft exists, and a talk left half-way is picked up again (UX: Zeigarnik effect). A wait says what it is (Doherty).
 import { useEffect, useId, useRef, useState } from 'react';
+import { START_MAX_SECONDS } from '../../../../shared/start-talk.ts';
 import type { Answered, SentAnswer } from '../../../../shared/start-talk.ts';
 import { Button } from '../../components/Button.tsx';
 import { Words } from '../../components/Words.tsx';
@@ -14,7 +15,7 @@ import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
-import { ChooseLook, costLine, failedCostSaid } from './ChooseLook.tsx';
+import { ChooseLook, costLine, CoversAll, failedCostSaid } from './ChooseLook.tsx';
 import { Confirm } from './Confirm.tsx';
 import { Promises } from './Promises.tsx';
 import { BOX, Reasoned, ReplyField, StartAnswers, toSend } from './StartAnswers.tsx';
@@ -224,6 +225,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
             {state === 'waiting' && talk && <Button onClick={() => takeBack(talk)}>Take it back</Button>}
           </div>
         )}
+        {state === 'thinking' && <p>A computer is thinking about what you wrote. This takes at most {START_MAX_SECONDS / 60} minutes. You can leave this page and come back.</p>}
         {state === 'questions' && (
           <div className="space-y-3">
             {questions.map((q, i) => <ReplyField key={q} question={q} value={replyTo(q)} onChange={(to) => reply(q, to)} box={i === 0 ? first : undefined} />)}
@@ -244,6 +246,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
             </>
           )}
           <p>{costLine(talk.cost_usd, talk.cost_partial)}</p>
+          <CoversAll cost={talk.cost_usd} partial={talk.cost_partial} />
           {draftId && <UseSummary key={draftId} draftId={draftId} advanced={advanced} onRefused={(why) => setNotUsed(why === null ? null : { why })} />}
         </div>
       )}
@@ -253,6 +256,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
           <p role="status"><Words t={talk.failure} /></p>
           <Reasoned why={busy ? 'Sending…' : null} onPress={() => send({ again: true })}>Try again</Reasoned>
           {failedCostSaid(talk.cost_usd, talk.cost_partial) && <p>{costLine(talk.cost_usd, talk.cost_partial)}</p>}
+          <CoversAll cost={talk.cost_usd} partial={talk.cost_partial} />
         </div>
       )}
     </section>

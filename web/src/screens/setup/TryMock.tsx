@@ -19,7 +19,7 @@ import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { cx, useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
-import { costLine, failedCostSaid } from './ChooseLook.tsx';
+import { costLine, CoversAll, failedCostSaid } from './ChooseLook.tsx';
 
 /** What POST /api/projects/:id/mock/parts answers (server/routes/project-mock.ts). */
 interface Chosen { changeId: string | null; note: { tech: string; plain: string } }
@@ -202,6 +202,7 @@ export function TryMock({ draftId }: { draftId: string }) {
         </div>
       )}
       {offered === 'failed' && failedCostSaid(mock!.cost_usd, mock!.cost_partial) && <p>{costLine(mock!.cost_usd, mock!.cost_partial)}</p>}
+      {offered === 'failed' && <CoversAll cost={mock!.cost_usd} partial={mock!.cost_partial} />}
       {offered === 'done' && shown && (
         <div className="space-y-2">
           <LockedFrame title="Mock of your idea" css={shown.css} html={opened?.of === shown.html ? openedAt(shown.html, opened.screen) : shown.html}
@@ -209,6 +210,7 @@ export function TryMock({ draftId }: { draftId: string }) {
           <p className="text-sm text-mut">Click through it. Nothing here is real yet.</p>
           <Button {...sends} onClick={make}>Make it again</Button>
           <p>{costLine(mock!.cost_usd, mock!.cost_partial)}</p>
+          <CoversAll cost={mock!.cost_usd} partial={mock!.cost_partial} />
         </div>
       )}
       {!inRow && refusal}

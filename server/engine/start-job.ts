@@ -22,9 +22,10 @@ import { sampleMachines } from './sample-projects.ts';
 import { setupSpend } from './setup-cost.ts';
 import { setupOutcome } from './setup-outcome.ts';
 import type { SetupCodes } from './setup-outcome.ts';
+import { START_MAX_SECONDS } from '../../shared/start-talk.ts';
 
-/** The most one round of questions may take and cost. */
-export const START_MAX_SECONDS = 180;
+/** The most one round of questions may take (from shared/start-talk.ts) and cost. */
+export { START_MAX_SECONDS };
 export const START_MAX_USD = 0.5;
 
 /** The jobs of the start talk. */

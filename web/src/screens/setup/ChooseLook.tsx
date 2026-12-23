@@ -39,6 +39,14 @@ export const costLine = (cost: number, partial?: true) => `Nothing else was star
 /** Whether a step that failed says its cost: it may have been paid for, and Try again pays again. One that used nothing does not. */
 export const failedCostSaid = (cost: number, partial?: true) => cost > 0 || partial === true;
 
+/**
+ * Says after a cost that it is the sum of all tries, also the failed ones, so it is not read as the price of the last one.
+ * Nothing is said of a sum that is 0 or that leaves work out.
+ */
+export const CoversAll = ({ cost, partial, words = 'This covers every try so far.', className }: {
+  cost: number; partial?: true; words?: string; className?: string;
+}) => (cost > 0 && !partial ? <p className={className}>{words}</p> : null);
+
 /** The keyboard is in a field where text is typed. */
 function typing(): boolean {
   const at = document.activeElement;
@@ -224,7 +232,7 @@ export function ChooseLook({ draftId }: { draftId: string }) {
       )}
       {refused && !inCard && <Refusal why={refused.why} line={refused.at === 'back' ? alertLine : undefined} />}
       {(state === 'done' || (state === 'failed' && failedCostSaid(looks!.cost_usd, looks!.cost_partial))) && <p>{costLine(looks!.cost_usd, looks!.cost_partial)}</p>}
-      {(state === 'done' || state === 'failed') && looks!.cost_usd > 0 && !looks!.cost_partial && <p>This covers every drawing so far.</p>}
+      {(state === 'done' || state === 'failed') && <CoversAll cost={looks!.cost_usd} partial={looks!.cost_partial} words="This covers every drawing so far." />}
       {busy && <Saving id={savingId} />}
     </section>
   );
