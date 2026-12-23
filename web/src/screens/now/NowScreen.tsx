@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NowAnswer } from '../../../../shared/now.ts';
 import { STOPPABLE } from '../../../../shared/flow.ts';
 import type { TaskDetail } from '../../../../shared/task-detail.ts';
+import { questionsInScope } from '../../../../shared/questions.ts';
 import type { OpenQuestion } from '../../../../shared/questions.ts';
 import { LoadState } from '../../components/LoadState.tsx';
 import { api, req, recorded } from '../../lib/api.ts';
@@ -33,10 +34,13 @@ const TOPICS = ['tasks', 'events', 'loops', 'machines', 'questions'] as const;
 const QUESTION_TOPICS = ['questions', 'tasks'] as const;
 const DETAIL_TOPICS = ['tasks', 'events', 'loops', 'machines'] as const;
 
-/** The open questions, answered or dismissed at once: each change offers Undo, and a refusal says why. */
+/** The chosen project's open questions, answered or dismissed at once: each change offers Undo, and a refusal says why. */
 function Questions() {
   const { data, error, problem, reload } = useResource<{ questions: OpenQuestion[] }>('/api/questions', QUESTION_TOPICS);
   const [, once] = useOnce();
+  // All of them are read; the project chosen in the top bar only decides which are drawn.
+  const [scope] = useScope();
+  const scoped = data && questionsInScope(data.questions, scope);
 
   const send = (path: string, body: unknown, done: string) => once(async () => {
     try {
@@ -55,8 +59,8 @@ function Questions() {
   return (
     <div className="min-w-0 space-y-2">
       {(error || !data) && <LoadState error={error} problem={problem} onRetry={reload} />}
-      {data && (
-        <NeedsYou questions={data.questions}
+      {scoped && (
+        <NeedsYou questions={scoped.shown} hidden={scoped.hidden}
           onAnswer={(id, choice) => { void send(`${encodeURIComponent(id)}/answer`, { choice }, `Answered: ${choice}.`); }}
           onDismiss={(id) => { void send(`${encodeURIComponent(id)}/dismiss`, {}, 'Question dismissed.'); }} />
       )}

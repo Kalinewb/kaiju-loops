@@ -11,6 +11,8 @@ export interface OpenQuestion {
   kind: QuestionKind;
   /** The project's name, when the question belongs to one. */
   project: string | null;
+  /** The project's id, when the question belongs to one. */
+  projectId?: string | null;
   taskId: string | null;
   taskTitle: string | null;
   /** What stands still until this is answered. */
@@ -19,4 +21,19 @@ export interface OpenQuestion {
   choices: QuestionChoice[];
   /** False while a task is on hold for this question: without the question nothing could release it. */
   canDismiss: boolean;
+}
+
+/**
+ * The questions to show while `chosen` is the project picked in the top bar ('all' for every project), and how many
+ * are left out. A question that belongs to no project is always shown.
+ */
+export function questionsInScope(questions: readonly OpenQuestion[], chosen: string): { shown: OpenQuestion[]; hidden: number } {
+  const shown = questions.filter((q) => chosen === 'all' || !q.projectId || q.projectId === chosen);
+  return { shown, hidden: questions.length - shown.length };
+}
+
+/** The line that says what is left out, or null when nothing is. */
+export function elsewhereLine(hidden: number): string | null {
+  if (hidden < 1) return null;
+  return hidden === 1 ? '1 more thing waits for you in another project.' : `${hidden} more things wait for you in other projects.`;
 }

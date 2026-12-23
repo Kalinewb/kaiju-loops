@@ -2,6 +2,7 @@
 // and is counted (Pareto), one filled button per card (Von Restorff), at most three answers before "Show all" (Hick),
 // large targets, full width on a phone (Fitts). No confirmation dialogs: whoever mounts this offers Undo.
 import { useId, useState } from 'react';
+import { elsewhereLine } from '../../../../shared/questions.ts';
 import type { OpenQuestion, QuestionKind } from '../../../../shared/questions.ts';
 import { Button } from '../../components/Button.tsx';
 import { Paged } from '../../components/Paged.tsx';
@@ -43,8 +44,10 @@ function QuestionCard({ question: q, onAnswer, onDismiss }: { question: OpenQues
   );
 }
 
-export function NeedsYou({ questions, onAnswer, onDismiss }: { questions: readonly OpenQuestion[] } & Answers) {
+/** `hidden` is how many questions of other projects are left out of `questions`. */
+export function NeedsYou({ questions, hidden = 0, onAnswer, onDismiss }: { questions: readonly OpenQuestion[]; hidden?: number } & Answers) {
   const heading = useId();
+  const elsewhere = elsewhereLine(hidden);
   return (
     <section aria-labelledby={heading} data-pick="the Needs you list" className="min-w-0 space-y-2 [&_nav]:flex-wrap">
       <h2 id={heading} className="text-lg">Needs you <span className="figures">({questions.length})</span></h2>
@@ -55,6 +58,7 @@ export function NeedsYou({ questions, onAnswer, onDismiss }: { questions: readon
             {(q) => <QuestionCard key={q.id} question={q} onAnswer={onAnswer} onDismiss={onDismiss} />}
           </Paged>
         )}
+      {elsewhere && <p className="text-mut">{elsewhere}</p>}
     </section>
   );
 }

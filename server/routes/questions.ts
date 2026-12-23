@@ -44,7 +44,7 @@ const holdsTask = (q: QuestionRow) => q.task_stage === 'held' && choicesOf(q).so
 
 function view(q: QuestionRow): OpenQuestion {
   return {
-    id: q.id, kind: q.kind, project: q.project_name, taskId: q.task_id, taskTitle: q.task_title, blocks: q.blocks_text,
+    id: q.id, kind: q.kind, project: q.project_name, projectId: q.project_id, taskId: q.task_id, taskTitle: q.task_title, blocks: q.blocks_text,
     body: { tech: q.body_tech ?? q.body_code ?? 'question without a recorded text', plain: q.body_plain ?? 'Something is waiting for your answer.' },
     choices: choicesOf(q), canDismiss: !holdsTask(q),
   };
