@@ -1,7 +1,7 @@
 // Insights: figures that answer a question, each with how much data it rests on. The charts are drawn by Charts; this
 // screen reads GET /api/insights for the chosen time range (three choices, Hick's law) and keeps the old figures on
-// screen while the new ones arrive.
-import { useRef, useState } from 'react';
+// screen while the new ones arrive. The range moves on with the clock, so a page left open stays true to its label.
+import { useEffect, useRef, useState } from 'react';
 import { dayMonth } from '../../../../shared/day-month.ts';
 import { count } from '../../../../shared/insights.ts';
 import type { InsightsAnswer } from '../../../../shared/insights.ts';
@@ -29,8 +29,9 @@ const RANGES = [
 type RangeKey = (typeof RANGES)[number]['key'];
 const TOPICS = ['events', 'tasks'] as const;
 
+const lengthOf = (key: RangeKey) => RANGES.find((r) => r.key === key)!.ms;
 /** The start of the range, in whole epoch milliseconds. */
-const startOf = (key: RangeKey) => Math.floor(Date.now() - RANGES.find((r) => r.key === key)!.ms);
+const startOf = (key: RangeKey) => Math.floor(Date.now() - lengthOf(key));
 
 /** The heading line: since when, how many attempts each project rests on, and whether sleeping hours count. */
 export function headingLine(a: InsightsAnswer, tz: string): string {
@@ -52,7 +53,13 @@ export function InsightsScreen() {
   const query = new URLSearchParams({ since: String(range.since), tz });
   if (asleep) query.set('asleep', '1');
   if (scope !== ALL_PROJECTS) query.set('project', scope);
-  const { data, error, problem, reload, refreshing } = useResource<InsightsAnswer>(`/api/insights?${query}`, TOPICS);
+  const { data, error, problem, reload, refreshing, updatedAt } = useResource<InsightsAnswer>(`/api/insights?${query}`, TOPICS);
+  // Each answer that arrives checks the start: worked out over an hour ago, it is worked out again, which reads once more.
+  // No timer, so nothing is read for this while nothing else is; a failed read leaves `updatedAt`, and so the range, alone.
+  useEffect(() => {
+    if (updatedAt === null) return;
+    setRange((r) => (Date.now() - (r.since + lengthOf(r.key)) > HOUR ? { key: r.key, since: startOf(r.key) } : r));
+  }, [updatedAt]);
   // The last figures that arrived, so a new range does not blank the page while it is read.
   const last = useRef<InsightsAnswer | undefined>(undefined);
   if (data) last.current = data;
