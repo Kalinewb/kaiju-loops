@@ -33,19 +33,24 @@ async function change(method: string, path: string, body: unknown, saying: strin
 /** The machines to choose from. `list` is undefined until it has been read once; a later failed read keeps it. */
 interface Machinery { list: Option[] | undefined; problem: Snapshot<unknown>['problem']; reading: boolean; retry: () => void }
 
+/** A list that could not be read: the line, the server's reason and 'Try again', which waits while the new read runs. */
+function Unread({ role, line, problem, reading, retry }: { role: 'alert' | 'status'; line: string; problem: NonNullable<Machinery['problem']>; reading: boolean; retry: () => void }) {
+  return (
+    <div className="space-y-2">
+      <div role={role}>
+        <p>{line}</p>
+        <p><Said {...problem} /></p>
+      </div>
+      <Button disabled={reading} onClick={retry}>Try again</Button>
+    </div>
+  );
+}
+
 /** "Runs on" for a project with no machine, or what stands in its place: still looking, could not be read, none joined. */
 function MachineChoice({ loop, id, machines: { list, problem, reading, retry }, busy, setBusy }: { loop: LoopEntry; id: string; machines: Machinery; busy: boolean; setBusy: (b: boolean) => void }) {
   if (!list) {
     if (!problem) return <p role="status" className="text-mut">Looking for your machines…</p>;
-    return (
-      <div className="space-y-2">
-        <div role="alert">
-          <p>The machines could not be read.</p>
-          <p><Said {...problem} /></p>
-        </div>
-        <Button disabled={reading} onClick={retry}>Try again</Button>
-      </div>
-    );
+    return <Unread role="alert" line="The machines could not be read." problem={problem} reading={reading} retry={retry} />;
   }
   if (!list.length) return <p className="text-mut">No machine has joined yet. Add one, then choose it here.</p>;
   return (
@@ -83,9 +88,14 @@ const countedAs = (l: ProjectLoopEntry) => {
  * The line for the loops of a project besides Build, e.g. '3 more loops: 1 running, 1 paused, 1 finished'; nothing when
  * there is none. A loop that is running or stopping counts by its state. A stopped one is called paused only when it is
  * not ready to start, finished, not started yet or off until the first release: nobody paused those.
+ * A list that was never read is said to be unread, as a status because every card can say it at once.
  */
 function MoreLoops({ project }: { project: string }) {
-  const more = useResource<ProjectLoopsAnswer>(`/api/projects/${encodeURIComponent(project)}/loops`, ['loops']).data?.loops.filter((l) => l.id !== l.project_id) ?? [];
+  const { data, problem, refreshing, reload } = useResource<ProjectLoopsAnswer>(`/api/projects/${encodeURIComponent(project)}/loops`, ['loops']);
+  if (!data) {
+    return problem && <Unread role="status" line="The other loops of this project could not be read." problem={problem} reading={refreshing} retry={reload} />;
+  }
+  const more = data.loops.filter((l) => l.id !== l.project_id);
   if (!more.length) return null;
   const keys = more.map(countedAs);
   const counts = OTHER_LOOPS.map(([key, words]) => ({ n: keys.filter((k) => k === key).length, words }))
