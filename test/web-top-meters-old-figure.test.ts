@@ -134,7 +134,8 @@ test('a reset handled while the page was open is not asked for again when the se
   const page = await bar(t, (start) => ({ week: { usedPct: 100, resetsAt: start + 2 * HOUR }, fiveHour: null }));
   await page.passTo(page.start + 2 * HOUR);
   assert.equal(page.reads(), 1);
-  await page.push({ week: { usedPct: 99, resetsAt: page.start + 2 * HOUR }, fiveHour: null });
+  // The 5-hour time is new, so the reset times are looked at again. The week's past one stands beside it.
+  await page.push({ week: { usedPct: 99, resetsAt: page.start + 2 * HOUR }, fiveHour: { usedPct: 5, resetsAt: page.start + 5 * HOUR } });
   assert.equal(page.reads(), 2, 'only the push');
 });
 
