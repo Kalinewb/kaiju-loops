@@ -7,6 +7,7 @@ import { LoadState } from '../../components/LoadState.tsx';
 import { NoMachine } from '../../components/NoMachine.tsx';
 import type { Words as Wording } from '../../../../shared/api.ts';
 import type { LoopsAnswer } from '../../../../shared/loops.ts';
+import type { SettingsChange } from '../../../../shared/setup-schema.ts';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
 import { Words } from '../../components/Words.tsx';
 import { useResource } from '../../lib/resource.ts';
@@ -39,6 +40,12 @@ export function SetupScreen() {
   };
   const finishHere = async () => { setBusy(true); try { await done(); } finally { setBusy(false); } };
   const props = { kind: 'project' as const, values: s.values, choices: s.choices, onChange: s.change };
+  // The guided steps say why a save failed beside Next, so they are handed the reason.
+  const guidedChange = async (c: SettingsChange) => {
+    let why: Wording | undefined;
+    const saved = await s.change(c, (reason) => { why = reason; });
+    return why ?? saved;
+  };
   if (finished) {
     return (
       <Page title="Add a project">
@@ -66,7 +73,7 @@ export function SetupScreen() {
       {s.waiting
         ? <LoadState error={s.loadError} problem={s.loadProblem} onRetry={s.reload} />
         : view === 'guided'
-          ? <Wizard {...props} onDone={done} />
+          ? <Wizard {...props} onChange={guidedChange} onTold={s.clearError} onDone={done} />
           : (
             <>
               <SettingsForm {...props} />

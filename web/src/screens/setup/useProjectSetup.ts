@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import type { SettingsChange } from '../../../../shared/setup-schema.ts';
-import { BAD_ANSWER, bothWords, recorded } from '../../lib/api.ts';
+import { ApiError, BAD_ANSWER, bothWords, recorded } from '../../lib/api.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 
@@ -61,7 +61,8 @@ export function useProjectSetup() {
     return made.current?.id ?? draftId.current ?? make({});
   }
 
-  async function change(c: SettingsChange): Promise<boolean> {
+  /** Saves one change. `why` is told the reason of a failure, unless the server was not reached at all. */
+  async function change(c: SettingsChange, why?: (reason: Words) => void): Promise<boolean> {
     if (making.current) await making.current.catch(() => {}); // a second answer waits for the project the first one makes
     try {
       const id = made.current?.id ?? draftId.current; // not yet re-rendered after the first POST
@@ -73,7 +74,10 @@ export function useProjectSetup() {
         saved(changeId, 'Project details saved.');
       }
       return true;
-    } catch (x) { return fail(x); }
+    } catch (x) {
+      if (!(x instanceof ApiError && x.status === 0)) why?.(bothWords(x));
+      return fail(x);
+    }
   }
 
   /** Finishes the setup. The project's id when it is ready, with the server's note if it sent one; null when it could not be finished. */
@@ -104,6 +108,6 @@ export function useProjectSetup() {
     /** True only once the list was read and held no machine. */
     noMachine: list.data?.choices?.machines.length === 0,
     draftId: draft?.id ?? null,
-    error, change, finish, ensureDraft,
+    error, clearError: () => setError(null), change, finish, ensureDraft,
   };
 }
