@@ -26,9 +26,11 @@ function schemaVersion(path: string): number | undefined {
 /**
  * Removes old whole copies from before an update. The 10 newest stay, and so does the newest copy of each schema
  * version, however old: it may be the only one from before a schema change. What is not surely a copy stays.
+ * A copy dated later than `now` was made while the clock showed something else, so it ranks after all the others:
+ * with a clock set back, the copy of this start would otherwise count as the oldest and go.
  * Never throws: what cannot be read or removed is logged.
  */
-export function removeOldUpdateCopies(dataDir: string): void {
+export function removeOldUpdateCopies(dataDir: string, now: number = Date.now()): void {
   const dir = join(dataDir, UPDATE_COPIES);
   let names: string[];
   try { names = readdirSync(dir); } catch (e) {
@@ -48,7 +50,11 @@ export function removeOldUpdateCopies(dataDir: string): void {
       if (version !== undefined) copies.push({ path, time: match[1]!, counter: Number(match[2] ?? 1), version });
     } catch (e) { console.error(e); }
   }
-  copies.sort((a, b) => b.time.localeCompare(a.time) || b.counter - a.counter); // newest first
+  // `now` as a copy's name would write it, so that the two compare as text.
+  const stamp = new Date(now).toISOString().replace(/[:.]/g, '-');
+  const later = (time: string) => Number(time > stamp);
+  // Newest first, those dated later than now after the rest.
+  copies.sort((a, b) => later(a.time) - later(b.time) || b.time.localeCompare(a.time) || b.counter - a.counter);
   const versions = new Set<number>();
   copies.forEach(({ path, version }, i) => {
     const newestOfVersion = !versions.has(version);

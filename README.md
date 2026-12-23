@@ -21,8 +21,11 @@ npm start
 4. `npm start` starts VibMngr. Open http://localhost:3210 and sign in with your password.
 
 Your data lives in the `data` folder next to the code (set `VIBMNGR_DATA` to keep it somewhere else). VibMngr makes
-a safety copy of it every day in `data/daily-copies`, keeping the last seven, and one more before it opens data that an
-older version made. Keep that folder safe: it holds your login.
+a safety copy of it every day in `data/daily-copies`, keeping the last seven.
+
+Before a new version of VibMngr opens your data for the first time, it also saves a whole copy in
+`data/pre-update-copies`. The 10 newest of these stay, and so does the newest one from each earlier form of the data.
+Older ones are removed, so copy one you want to keep to another place. Keep the `data` folder safe: it holds your login.
 
 Other settings, all optional: `PORT` (default 3210), `HOST`, `VIBMNGR_SESSION_DAYS` (how long a login lasts, default 14).
 
