@@ -37,7 +37,15 @@ for (const [value, lines] of Object.entries(BETWEEN)) {
 }
 
 test('the words of a switch inside a real pattern do not count', () => {
-  for (const line of ['assert.match(s, /test\\.only\\(/);', 'assert.match(s, /test\\.skip\\(/);']) {
+  for (const line of [
+    'assert.match(s, /test\\.only\\(/);',
+    'assert.match(s, /test\\.skip\\(/);',
+    // With no backslash before the dot, these words would count were the pattern read as code.
+    'assert.match(s, /test.only/);',
+    'assert.match(s, /it.skip/);',
+    'const p = /test.only/;',
+    'return /it.skip/;',
+  ]) {
     assert.deepEqual(rules(line), [], line);
   }
 });
