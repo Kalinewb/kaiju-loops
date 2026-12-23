@@ -7,6 +7,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { standsStill } from '../engine/sample-projects.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
@@ -38,13 +39,16 @@ export function taskHintRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | '
     const id = c.req.param('id');
 
     const done = transaction(db, (): TaskHinted => {
-      const t = db.prepare('SELECT stage, hint FROM tasks WHERE id=?').get(id) as { stage: string; hint: string | null } | undefined;
+      const t = db.prepare('SELECT project_id, stage, hint FROM tasks WHERE id=?').get(id) as { project_id: string; stage: string; hint: string | null } | undefined;
       if (!t) throw refusal(404, 'refusal_task_gone');
       if (t.stage === 'merged' || t.stage === 'dropped') throw refusal(409, 'hint_task_ended');
-      if (t.hint === text) return { changeId: null, note: { code: 'hint_same', ...say('hint_same') } };
+      // On a sample project that stands still no attempt ever comes, so the note promises none.
+      const still = standsStill(db, t.project_id);
+      const note = (code: 'hint_saved' | 'hint_saved_sample' | 'hint_same' | 'hint_same_sample') => ({ code, ...say(code) });
+      if (t.hint === text) return { changeId: null, note: note(still ? 'hint_same_sample' : 'hint_same') };
       db.prepare('UPDATE tasks SET hint=?, updated_at=? WHERE id=?').run(text, Date.now(), id);
       const changeId = record(db, { actor: c.get('actor'), via: c.get('via'), table: 'task_hint', rowId: id, before: { hint: t.hint }, after: { hint: text } });
-      return { changeId, note: { code: 'hint_saved', ...say('hint_saved') } };
+      return { changeId, note: note(still ? 'hint_saved_sample' : 'hint_saved') };
     });
     if (done.changeId) {
       ctx.publish({ topic: 'tasks' });

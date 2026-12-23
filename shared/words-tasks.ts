@@ -29,6 +29,11 @@ export const TASKS_WORDS_1 = {
     tech: () => 'started again by the owner: held -> ready, waiting for its turn; no attempt was changed',
     plain: () => 'You started this task again. It is waiting for its turn.',
   },
+  // The same Start on a sample project that stands still (the reply's note only). tech: none.  plain: none.
+  task_started_sample: {
+    tech: () => 'started again by the owner: held -> ready; sample project on a sample machine that takes no work',
+    plain: () => 'You started this task again. No team works on this sample project, so it stays where it is.',
+  },
 
   // ---------- what is happening to a task on the board (GET /api/now) ----------
   // tech: n, minutes.  plain: minutes.
@@ -117,6 +122,11 @@ export const TASKS_WORDS_2 = {
     tech: () => 'assignment handed back to the lead',
     plain: () => 'The lead will decide who does this when it is its turn.',
   },
+  // The same on a sample project that stands still. tech: none.  plain: none.
+  assign_auto_sample: {
+    tech: () => 'assignment handed back to the lead; sample project on a sample machine that takes no work',
+    plain: () => 'The task is back with the lead. No team works on this sample project, so nobody will be chosen.',
+  },
   assign_owner: {
     tech: () => 'assigned to the owner: the loop leaves it alone',
     plain: () => 'You said you will do this yourself, so the loop leaves it alone.',
@@ -164,7 +174,9 @@ export const TASKS_WORDS_4 = {
   hint_too_long: { tech: () => 'hint refused: text is longer than 1000 characters', plain: () => 'That hint is too long. Keep it under 1000 characters. Nothing was changed.' },
   hint_task_ended: { tech: () => 'hint refused: the task stage is merged or dropped', plain: () => 'This task is already finished or dropped, so a hint would never be read. Nothing was changed.' },
   hint_saved: { tech: () => 'hint saved on the task; read by the next attempt, not by one already running', plain: () => 'Hint saved. The next attempt at this task will read it. An attempt already at work does not see it.' },
+  hint_saved_sample: { tech: () => 'hint saved on the task; sample project on a sample machine that takes no work', plain: () => 'Hint saved. No team works on this sample project, so no attempt will read it.' },
   hint_same: { tech: () => 'hint unchanged: the task already holds this text', plain: () => 'This hint is already saved. The next attempt at this task will read it.' },
+  hint_same_sample: { tech: () => 'hint unchanged: the task already holds this text; sample project on a sample machine that takes no work', plain: () => 'This hint is already saved. No team works on this sample project, so no attempt will read it.' },
   // The line in a task's story when a build is sent the owner's hint (server/engine/apply.ts). tech: n.  plain: n (the attempt number).
   hint_read: {
     tech: (p) => `hint read: sent to the build of ${attempt(p.n).toLowerCase()} in the job payload`,

@@ -11,6 +11,7 @@ import type { Row } from '../changes.ts';
 import '../engine/task-undo.ts'; // registers the Undo of the tasks table
 import { applyEvent, getTask, inTransaction } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { standsStill } from '../engine/sample-projects.ts';
 import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
 
@@ -40,7 +41,8 @@ export function taskStartRoutes(app: Hono<Env>, ctx: EngineContext): void {
       // Undo holds the task again: the recorded "before" is the held row, the result the ready row.
       const after = getTask(db, id) as Row;
       const changeId = record(db, { actor: c.get('actor'), via: c.get('via'), table: 'tasks', rowId: id, before: before as Row, after });
-      const w = words('task_started');
+      // The line in the history stays; the reply promises no turn on a sample project that stands still.
+      const w = words(standsStill(db, before.project_id) ? 'task_started_sample' : 'task_started');
       return { changeId, note: { code: w.code, tech: w.tech, plain: w.plain } };
     });
     c.header('X-Change-Id', done.changeId);

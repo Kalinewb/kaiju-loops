@@ -9,6 +9,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { standsStill } from '../engine/sample-projects.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
@@ -57,7 +58,9 @@ export function taskAssignRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' |
       let after: Row; let note: TaskAssigned['note'];
       if (to === 'auto') {
         after = { assign_mode: 'auto', assignee_person_id: null, assignee_owner: 0, assign_reason_code: null, assign_reason_tech: null, assign_reason_plain: null };
-        note = { code: 'assign_auto', ...say('assign_auto') };
+        // On a sample project that stands still nobody is ever chosen.
+        const code = standsStill(db, t.project_id) ? 'assign_auto_sample' : 'assign_auto';
+        note = { code, ...say(code) };
       } else if (to === 'owner') {
         const w = say('assign_owner');
         after = { ...before, assignee_owner: 1, assign_reason_code: 'assign_owner', assign_reason_tech: w.tech, assign_reason_plain: w.plain };
