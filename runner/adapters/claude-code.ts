@@ -14,14 +14,15 @@
 // and every ANTHROPIC_ and CLAUDE_ variable, which are Claude Code's own), and then the run's variables on top. A machine
 // that signs in to Claude through another cloud's variables (such as AWS or Google ones) is not supported by this list.
 //
-// The environment of a run still holds secrets: the values of the run's variables, and of the Claude variables whose names
-// end in _KEY or _TOKEN, are taken out of every line before it is logged or read.
+// The environment of a run still holds secrets: the values of the run's variables, of the Claude variables whose names end
+// in _KEY, _TOKEN or _PASSPHRASE, and of the owner's own request headers, and the passwords in the addresses of the proxy
+// and Claude variables, are taken out of every line before it is logged or read.
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { redact, shortEnv } from '../process.ts';
+import { addressSecrets, hiddenForms, proxySecrets, redact, shortEnv } from '../process.ts';
 import type { Placed } from '../sandbox.ts';
 import type { Access, LimitSeen, ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Spawner, Usage } from './types.ts';
 
@@ -63,9 +64,34 @@ const KEPT_VARIABLES = [
 /** Claude Code's own settings. */
 const CLAUDE_VARIABLE = /^(ANTHROPIC|CLAUDE)_/;
 /** Of those, the ones whose value is a secret. */
-const SECRET_NAME = /_(KEY|TOKEN)$/;
+const SECRET_NAME = /_(KEY|TOKEN|PASSPHRASE)$/;
+/** The owner's own request headers, one 'Name: value' on each line. */
+const HEADERS_VARIABLE = 'ANTHROPIC_CUSTOM_HEADERS';
+/** A shorter header value is left as it is: it can be a word that results hold too. */
+const SHORTEST_HEADER_SECRET = 8;
 
 const claudeVariables = (): string[] => Object.keys(process.env).filter((name) => CLAUDE_VARIABLE.test(name));
+
+/** The values in the owner's headers, and what follows the first word of one such as 'Bearer abc...'. Not the names. */
+function headerSecrets(headers: string): string[] {
+  return headers.split('\n').flatMap((line) => {
+    const colon = line.indexOf(':');
+    if (colon < 0) return [];
+    const value = line.slice(colon + 1).trim();
+    const space = value.indexOf(' ');
+    const token = space < 0 ? '' : value.slice(space + 1).trim();
+    return [value, token].filter((s) => s.length >= SHORTEST_HEADER_SECRET);
+  });
+}
+
+/** Every secret in Claude Code's variables of this machine, read now. */
+export function claudeCodeSecrets(): string[] {
+  return claudeVariables().flatMap((name) => {
+    const value = process.env[name]!;
+    if (SECRET_NAME.test(name)) return [value];
+    return name === HEADERS_VARIABLE ? headerSecrets(value) : addressSecrets(value);
+  });
+}
 
 /** The whole environment of a process started here: the short list from the runner's own, and `own` on top. */
 const environmentWith = (own: Record<string, string>): Record<string, string> =>
@@ -303,12 +329,11 @@ function follow(child: ChildProcess, o: { seconds: number; graceMs: number; sign
 const firstLine = (text: string): string => text.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
 
 /**
- * Takes the value of every variable of a run, and of every secret Claude variable of the runner, out of a text, also as
- * it is written inside JSON.
+ * Takes the value of every variable of a run, and every secret of the runner's Claude and proxy variables, out of a text,
+ * also as it is written inside JSON.
  */
 function hider(env: Record<string, string>): (text: string) => string {
-  const keys = claudeVariables().filter((name) => SECRET_NAME.test(name)).map((name) => process.env[name]!);
-  const secrets = [...Object.values(env), ...keys].flatMap((v) => [v, JSON.stringify(v).slice(1, -1)]);
+  const secrets = hiddenForms([...Object.values(env), ...claudeCodeSecrets(), ...proxySecrets()]);
   return (text) => redact(text, secrets);
 }
 

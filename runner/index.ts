@@ -8,13 +8,13 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AdapterRegistry } from './adapters/index.ts';
-import { connectionEnvFor, defaultAdapters } from './adapters/index.ts';
+import { connectionEnvFor, defaultAdapters, machineSecrets } from './adapters/index.ts';
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { codeMark } from './code-mark.ts';
 import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs } from './git.ts';
 import { removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
-import { makeLogHider, redact, redactDeep, sleep } from './process.ts';
+import { hiddenForms, makeLogHider, redact, redactDeep, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { words } from '../shared/words.ts';
 import { HEARTBEAT_SECONDS, MAX_KEPT_ATTEMPTS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
@@ -164,7 +164,7 @@ export class Runner {
   async connect(): Promise<void> {
     const providers: ProviderReport[] = [];
     for (const a of this.adapters.all()) {
-      const c = await a.check({}).catch((e: Error) => ({ ok: false, tech: e.message, plain: words('provider_check_failed').plain }));
+      const c = await a.check({}).catch((e: Error) => ({ ok: false, tech: redact(e.message, hiddenForms(machineSecrets())), plain: words('provider_check_failed').plain }));
       providers.push({ kind: a.kind, ...c, edits: a.capabilities.edits });
     }
     const req: HelloRequest = {
@@ -252,9 +252,10 @@ export class Runner {
   }
 
   private async execute(job: ClaimedJob<JobPayload>, abort: AbortController): Promise<void> {
-    const secrets = new Set<string>();
-    // The key came with this job only. It goes to the provider through the environment and out of every text that is sent back.
-    if (job.connection?.api_key) secrets.add(job.connection.api_key);
+    // The key came with this job only. It goes to the provider through the environment and out of every text that is sent
+    // back, and so do the secrets of this machine's own settings, for every kind of job: git and checks can print one too.
+    const key = job.connection?.api_key;
+    const secrets = new Set(hiddenForms([...machineSecrets(), ...(key ? [key] : [])]));
     const kind = job.payload.kind === 'checks' || job.payload.kind === 'merge' || job.payload.kind === 'batch' || job.payload.kind === 'bisect' || job.payload.kind === 'deploy' ? null : job.payload.role.provider_kind;
     const events: RunnerEvent[] = [];
     // One hider for the whole job: a key that arrives split across two log pieces is held until it can be told from other text.

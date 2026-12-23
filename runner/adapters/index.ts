@@ -1,7 +1,8 @@
 // The adapters this runner can use, by kind. A job names the kind it wants; the runner finds it here.
 import type { ProviderConnection } from '../../shared/runner-api.ts';
+import { proxySecrets } from '../process.ts';
 import type { Placed } from '../sandbox.ts';
-import { claudeCodeSignIn, createClaudeCodeAdapter } from './claude-code.ts';
+import { claudeCodeSecrets, claudeCodeSignIn, createClaudeCodeAdapter } from './claude-code.ts';
 import { fakeAdapter } from './fake.ts';
 import { connectionEnvironment, createOpenAiCompatAdapter } from './openai-compat.ts';
 import type { ProviderAdapter } from './types.ts';
@@ -30,6 +31,9 @@ const CONNECTIONS = new Map<string, (connection: ProviderConnection) => Record<s
 /** The environment a job of this provider kind gets from the connection the server sent. Other kinds get nothing. */
 export const connectionEnvFor = (kind: string, connection: ProviderConnection | undefined): Record<string, string> =>
   (connection && CONNECTIONS.get(kind)?.(connection)) || {};
+
+/** The secrets in the provider and proxy settings of this machine, read now: nothing that is written down may show them. */
+export const machineSecrets = (): string[] => [...proxySecrets(), ...claudeCodeSecrets()];
 
 /** Every adapter that ships with the runner. The OpenAI-compatible one lists no models here: each job names its own. */
 export function defaultAdapters(): AdapterRegistry {

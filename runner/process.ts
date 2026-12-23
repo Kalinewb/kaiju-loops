@@ -118,6 +118,53 @@ export function redact(text: string, secrets: Iterable<string>): string {
   return out;
 }
 
+/**
+ * The texts to hide for these secrets: each as it is and as it stands inside a JSON text (a log line can be raw JSON),
+ * the longest first, so that a secret that holds another one is hidden whole.
+ */
+export const hiddenForms = (secrets: Iterable<string>): string[] =>
+  [...new Set([...secrets].flatMap((s) => [s, JSON.stringify(s).slice(1, -1)]))].sort((a, b) => b.length - a.length);
+
+/** A password shorter than this is hidden only inside the address it came in. */
+const SHORT_PASSWORD = 8;
+
+const percentDecoded = (text: string): string => {
+  try { return decodeURIComponent(text); } catch { return text; }
+};
+
+/**
+ * The texts to hide for the password in an address such as a proxy's, name:password@host:3128, with or without http://
+ * in front: the password as it is written, decoded and percent-encoded, and the base64 of name:password as a
+ * Proxy-Authorization header carries it. The name and the host are not hidden. An address without a password, or one
+ * that cannot be read, gives nothing.
+ *
+ * A password shorter than 8 characters is hidden only where it stands between ':' and '@', and in the base64 text. It
+ * can be a word such as 'test' or 'done', which results hold as fixed words, so hiding it everywhere would damage them.
+ */
+export function addressSecrets(address: string): string[] {
+  const text = address.trim();
+  const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`;
+  let normalized: string;
+  try { normalized = new URL(full).password; } catch { return []; }
+  // Cut from the text itself, because URL gives the name and the password only in its own spelling.
+  const authority = full.slice(full.indexOf('://') + 3).split(/[/?#]/, 1)[0]!;
+  const signIn = authority.slice(0, Math.max(0, authority.lastIndexOf('@')));
+  const colon = signIn.indexOf(':');
+  const written = colon < 0 ? '' : signIn.slice(colon + 1);
+  if (!written) return [];
+  const password = percentDecoded(written);
+  const forms = [written, password, encodeURIComponent(password), normalized].filter(Boolean);
+  return [
+    ...new Set(password.length < SHORT_PASSWORD ? forms.map((f) => `:${f}@`) : forms),
+    Buffer.from(`${percentDecoded(signIn.slice(0, colon))}:${password}`).toString('base64'),
+  ];
+}
+
+const PROXY_VARIABLES = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'];
+
+/** The texts to hide for the passwords in the proxy addresses that are set now. */
+export const proxySecrets = (): string[] => PROXY_VARIABLES.flatMap((name) => addressSecrets(process.env[name] ?? ''));
+
 /** What a log hider is: the next piece in, the text that is safe to send now out; `flush` gives back what was held. */
 export interface LogHider { push(piece: string): string; flush(): string }
 
