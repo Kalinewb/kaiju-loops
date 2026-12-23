@@ -7,7 +7,10 @@
 // `wakes_arg` say when each of them looks, judged from that person's own last look. A daily checking loop looks once a day
 // whether or not anything was merged, and a rule that counts merges stays that rule also when nobody may change code.
 // A rule that waits for little left to build looks at most once a day with a person whose finds become ideas, since no
-// idea is something ready to build.
+// idea is something ready to build. With a person whose finds become tasks, a task that still waits to be sorted counts for
+// such a rule as supply beside the ready ones, also one the product manager has given up on: it stands on the board with its
+// own cause, and more finds would end the same way. And when none of the tasks of their last look is left, sorted in or still
+// unsorted (each was put off, dropped or taken back), that look counts as one that made nothing.
 //
 // A team's own checking loops (`of_team`, see team.ts) look as the team always did. While the Build loop runs, a daily one
 // waits for something merged since the last look. When nobody may change code nothing is merged, so a rule that runs on
@@ -85,6 +88,8 @@ interface Rule {
   waitsForMerge: boolean;
   /** Does the rule wait for a supply that what this person finds cannot add to? */
   unfillable: boolean;
+  /** Does the rule wait for little left to build, with a person whose finds become tasks? */
+  filesForQueue: boolean;
 }
 
 /**
@@ -102,6 +107,25 @@ function lastLook(db: DatabaseSync, projectId: string, personId: string, where =
   return db.prepare(`SELECT created_at, state IN ('queued','leased') AS open, (${ANSWERED}) AS answered, json_extract(result,'$.found') AS found FROM jobs
     WHERE project_id=? AND ${LOOK_JOBS} AND json_extract(payload,'$.person_id')=? AND ${where} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
     .get(projectId, personId) as { created_at: number; open: number; answered: number; found: unknown } | undefined;
+}
+
+/** How many tasks of the project still wait to be sorted. */
+const unsortedTasks = (db: DatabaseSync, projectId: string): number =>
+  (db.prepare("SELECT count(*) AS n FROM tasks WHERE project_id=? AND stage='triage'").get(projectId) as { n: number }).n;
+
+/**
+ * Is none of the `found` tasks left that the person's look of `lookedAt` made: each put off, dropped or gone with Undo? Which
+ * they are is in the event of that answer (roles/findings.ts). Without the event, or with a list that does not name all of
+ * them, the answer is no. A task has the time of its event, so a later task that got the number of one taken back is not it.
+ */
+function findsGone(db: DatabaseSync, projectId: string, personId: string, lookedAt: number, found: unknown): boolean {
+  const event = db.prepare(`SELECT at, json_extract(data,'$.ids') AS ids FROM events
+    WHERE project_id=? AND at >= ? AND actor_id=? AND text_code='findings_tasks' ORDER BY at DESC, rowid DESC LIMIT 1`)
+    .get(projectId, lookedAt, personId) as { at: number; ids: string | null } | undefined;
+  const ids = storedList(event?.ids);
+  if (!event || ids.length !== found) return false;
+  const left = db.prepare("SELECT 1 FROM tasks WHERE id=? AND project_id=? AND created_at=? AND stage NOT IN ('held','dropped')");
+  return ids.every((id) => left.get(id, projectId, event.at) === undefined);
 }
 
 /**
@@ -143,11 +167,14 @@ function isDue(db: DatabaseSync, projectId: string, p: Rule, now: number): boole
   if (p.unfillable && last && now - last.created_at < UNFILLABLE_GAP_MS) return false;
   const onMerges = p.runs === 'every_change' || p.runs === 'every_n_merges';
   const runs: Runs = !p.codes && onMerges ? 'daily' : p.runs;
-  if (!scheduleDue({ runs, runs_arg: p.runs_arg }, factsAt(db, projectId, now, last?.created_at ?? null))) {
+  const facts = factsAt(db, projectId, now, last?.created_at ?? null);
+  if (p.filesForQueue) facts.readyTasks += unsortedTasks(db, projectId);
+  if (!scheduleDue({ runs, runs_arg: p.runs_arg }, facts)) {
     return p.codes && onMerges && askAfterNoAnswer(db, projectId, p, now);
   }
   if (!last) return true;
-  const madeNothing = last.answered === 1 && !(typeof last.found === 'number' && last.found > 0);
+  const madeNothing = last.answered === 1
+    && (!(typeof last.found === 'number' && last.found > 0) || (p.filesForQueue && findsGone(db, projectId, p.id, last.created_at, last.found)));
   if (madeNothing && now - last.created_at < ASK_AGAIN_MS && !mergedSince(db, projectId, last.created_at, now)) return false;
   if (p.waitsForMerge && p.runs === 'daily') {
     const looked = lastLook(db, projectId, p.id, ANSWERED);
@@ -184,9 +211,10 @@ export function dueLookers(db: DatabaseSync, projectId: string, now: number): Lo
   const someoneCodes = db.prepare("SELECT 1 FROM people WHERE project_id=? AND working=1 AND may='code' LIMIT 1").get(projectId) !== undefined;
   return people.flatMap((p): Looker[] => {
     const codes = p.of_team !== 1 || someoneCodes;
+    const to = findingsGoTo(p);
     const rule: Rule = {
       id: p.id, runs: p.wakes, runs_arg: p.wakes_arg, codes, waitsForMerge: p.of_team === 1 && p.building === 1 && codes,
-      unfillable: p.wakes === 'queue_low' && findingsGoTo(p) === 'ideas',
+      unfillable: p.wakes === 'queue_low' && to === 'ideas', filesForQueue: p.wakes === 'queue_low' && to === 'tasks',
     };
     if (!isDue(db, projectId, rule, now)) return [];
     const role: RoleInfo = { provider_kind: p.kind, model: p.model_id ?? modelFor(p.kind, p.models, p.model_tier) ?? null, tier: p.model_tier, effort: p.effort };
