@@ -203,7 +203,10 @@ export function redact(text: string, secrets: Iterable<string>): string {
 export const hiddenForms = (secrets: Iterable<string>): string[] =>
   [...new Set([...secrets].flatMap((s) => [s, JSON.stringify(s).slice(1, -1)]))].sort((a, b) => b.length - a.length);
 
-/** A password shorter than this is hidden only inside the address it came in. */
+/**
+ * A password shorter than this is hidden only inside the address it came in, and a query value named as a key that is
+ * shorter than this is not hidden at all.
+ */
 const SHORT_PASSWORD = 8;
 
 /**
@@ -215,6 +218,21 @@ const SHORTEST_TOKEN_NAME = 20;
 /** The rule above, asked of the decoded text. */
 const isToken = (decoded: string): boolean => decoded.length >= SHORTEST_TOKEN_NAME && /\d/.test(decoded);
 
+/** A query value is named as a key when the last word of its name is one of these, in any case. */
+const KEY_WORDS = new Set(['key', 'apikey', 'token', 'secret', 'password', 'passwd', 'pwd', 'sig', 'signature']);
+
+/** The words of a name are parted by '-', '_', '.' and where a small letter is followed by a capital. */
+const namesKey = (name: string): boolean =>
+  KEY_WORDS.has(percentDecoded(name).split(/[-_.]|(?<=[a-z])(?=[A-Z])/).at(-1)!.toLowerCase());
+
+/**
+ * Asked of a decoded piece of a path, a fragment or a query part without '=': does it hold a run of SHORTEST_TOKEN_NAME
+ * or more letters, digits and '_', with a letter and a digit in it? A '-' or a '.' ends a run, so a model's name with a
+ * date or a version and a UUID stay readable.
+ */
+const holdsToken = (decoded: string): boolean => (decoded.match(/\w+/g) ?? [])
+  .some((run) => run.length >= SHORTEST_TOKEN_NAME && /[a-z]/i.test(run) && /\d/.test(run));
+
 const percentDecoded = (text: string): string => {
   try { return decodeURIComponent(text); } catch { return text; }
 };
@@ -222,16 +240,26 @@ const percentDecoded = (text: string): string => {
 const percentEncoded = (text: string): string => {
   try { return encodeURIComponent(text); } catch { return text; }
 };
+/** A text from an address as it is written, decoded and percent-encoded. */
+const spellings = (written: string): string[] => {
+  const decoded = percentDecoded(written);
+  return [written, decoded, percentEncoded(decoded)];
+};
 
 /**
  * The texts to hide for an address such as a proxy's, name:password@host:3128, with or without http:// in front. For
  * the sign-in: the password as it is written, decoded and percent-encoded, and the base64 of name:password as a
- * Proxy-Authorization header carries it. For the query: each value that is a token (see SHORTEST_TOKEN_NAME), as
- * written, decoded and percent-encoded. The host and the path are not hidden, and the sign-in name and a query value
- * only when it is a token. An address without a password or a token gives nothing, and nothing is ever thrown.
+ * Proxy-Authorization header carries it. The sign-in name is hidden only when it is a token (see SHORTEST_TOKEN_NAME),
+ * and the host never. An address that holds nothing named here gives nothing, and nothing is ever thrown.
  *
- * The query is what stands between the first '?' and a following '#', split at '&'; a value is what follows the first
- * '=' of a part.
+ * The query is what stands between the first '?' and a following '#', split at '&'; the name is what stands before the
+ * first '=' of a part, the value what follows it. A value is hidden when it is a token, or when its name names a key
+ * (see KEY_WORDS) and it has SHORT_PASSWORD or more characters; a shorter one can be a word that results hold too.
+ *
+ * Only in an address written with '://': each piece of the path between two '/', the fragment, and a query part without
+ * '=' are hidden whole when they hold a run that looks like a key (see holdsToken).
+ *
+ * All these are hidden as written, decoded and percent-encoded, and their length is counted decoded.
  *
  * An address that cannot be read, such as one with a '/', '\\', '?' or '#' in a password that is not percent-encoded,
  * is still taken apart, because some tools accept it. At each '@' where what follows can be read as an address, what
@@ -253,18 +281,28 @@ const percentEncoded = (text: string): string => {
  * For one character ':x@' is too short to be hidden, so the name before it is taken too: 'name:x@', or '//:x@' when
  * there is no name.
  *
- * Not covered: an address that can be read in another way than it was meant and is not taken apart, such as
- * name:123/password@host with no port at the end, or one with an '@' in the password before a '/', '?' or '#'
- * (name:pass@word/more@host). A key in the path or the fragment, or in the query without a '=' in front, and a query
- * value that is not a token by the rule above. And a password of one character in an address with no name and no
- * http:// in front.
+ * Not covered:
+ * - An address that can be read in another way than it was meant and is not taken apart, such as name:123/password@host
+ *   with no port at the end, or one with an '@' in the password before a '/', '?' or '#' (name:pass@word/more@host).
+ * - A password of one character in an address with no name and no http:// in front.
+ * - A key in the host name.
+ * - A key in the path, the fragment or a query part without '=' of an address written without '://', and one there with
+ *   no run that looks like a key: shorter than 20, letters or digits only, or cut into shorter runs by another
+ *   character, such as '-' or '.' (a UUID too).
+ * - A query value that is no token and whose name does not name a key (such as 'auth' or 'keys'), and a named one
+ *   shorter than 8 characters.
+ * - A key behind a password with a '?' or '#' that is not percent-encoded: the path and query are then not found where
+ *   they begin.
+ * - A key that a '\\' parts from the rest of the path, because only '/' ends a piece here.
  */
 export function addressSecrets(address: string): string[] {
   const text = address.trim();
-  const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`;
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
+  const full = withScheme ? text : `http://${text}`;
   // Cut from the text itself, because URL gives the name and the password only in its own spelling.
   const rest = full.slice(full.indexOf('://') + 3);
-  return [...new Set([...addressSignInSecrets(full, rest), ...querySecrets(rest)])];
+  const inPath = withScheme ? pathSecrets(rest) : [];
+  return [...new Set([...addressSignInSecrets(full, rest), ...querySecrets(rest, withScheme), ...inPath])];
 }
 
 /** The texts to hide for the sign-in of an address: `full` with its scheme, `rest` without. */
@@ -291,15 +329,28 @@ function addressSignInSecrets(full: string, rest: string): string[] {
   return [...alone, ...signInEnds(rest).flatMap((at) => signInSecrets(rest.slice(0, at)))];
 }
 
-/** The texts to hide for the values in the query of an address that are tokens. */
-function querySecrets(rest: string): string[] {
+/**
+ * The texts to hide for the query of an address: the values that are tokens or named as keys and, `withScheme`, the
+ * parts without '=' that hold what looks like a key.
+ */
+function querySecrets(rest: string, withScheme: boolean): string[] {
   const query = /\?([^#]*)/.exec(rest)?.[1] ?? '';
   return query.split('&').flatMap((part) => {
     const equals = part.indexOf('=');
-    const written = equals < 0 ? '' : part.slice(equals + 1);
+    if (equals < 0) return withScheme && holdsToken(percentDecoded(part)) ? spellings(part) : [];
+    const written = part.slice(equals + 1);
     const value = percentDecoded(written);
-    return isToken(value) ? [written, value, percentEncoded(value)] : [];
+    const secret = isToken(value) || (value.length >= SHORT_PASSWORD && namesKey(part.slice(0, equals)));
+    return secret ? spellings(written) : [];
   });
+}
+
+/** The texts to hide for the pieces of the path and for the fragment of an address without its scheme. */
+function pathSecrets(rest: string): string[] {
+  const pieces = rest.split(/[?#]/, 1)[0]!.split('/').slice(1);
+  const hash = rest.indexOf('#');
+  if (hash >= 0) pieces.push(rest.slice(hash + 1));
+  return pieces.flatMap((piece) => (holdsToken(percentDecoded(piece)) ? spellings(piece) : []));
 }
 
 /** Where the sign-in can end in an address without its scheme: each '@' where what follows can be read as an address. */

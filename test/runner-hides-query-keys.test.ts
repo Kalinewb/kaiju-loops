@@ -43,7 +43,7 @@ test('a query value of 20 characters with a digit is hidden, as the first value 
 test('a query value of 19 characters, and one of 20 without a digit, stay readable', () => {
   for (const scheme of SCHEMES) {
     for (const value of [KEY.slice(1), 'madeupvaluewithnonum']) {
-      assert.deepEqual(addressSecrets(`${scheme}gateway.invalid/v1?v=2&key=${value}`), [], value);
+      assert.deepEqual(addressSecrets(`${scheme}gateway.invalid/v1?v=2&part=${value}`), [], value);
     }
   }
 });
@@ -58,7 +58,7 @@ test('a percent-encoded query value is hidden in both spellings, and its length 
     }
   }
   // 22 characters as written, 18 decoded.
-  assert.deepEqual(addressSecrets('http://gateway.invalid/v1?key=made%2Fup%2Fkey123456'), []);
+  assert.deepEqual(addressSecrets('http://gateway.invalid/v1?part=made%2Fup%2Fkey123456'), []);
 });
 
 test('a password in the sign-in and a key in the query of one address are both hidden', () => {
