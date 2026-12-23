@@ -4,9 +4,13 @@
 // heartbeat for a whole lease. Its next heartbeat makes it ready again. Sample machines have no one to send one.
 // A lost start talk job or read job also tells the open screens to read it again ('loops'), so they show that it failed. A
 // lost plain-words job leaves its text as it was, marked 'fallback' (plain-job.ts).
+// The sweep also ends a fast loop whose Finish-by date has come (finish-by.ts), so the date holds when no computer asks for
+// work. It does so after the lost jobs, so a task whose computer went away is back in 'ready' and does not keep its loop
+// 'stopping'. claimWork makes the same move, so that no work starts in the seconds before the next sweep.
 import type { EngineContext } from './context.ts';
 import { applyEvent, inTransaction } from './apply.ts';
 import { endLostBatches } from './batch-job.ts';
+import { finishDueLoops } from './finish-by.ts';
 import { expireJobs } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { finishPlainJob } from './plain-job.ts';
@@ -14,7 +18,7 @@ import { timeOfDay } from '../../shared/time-of-day.ts';
 
 /**
  * Marks every job whose lease ran out before `at` as lost and sends its task back to ready, and every machine that has
- * been quiet for a lease as asleep. Returns the lost jobs. Callable with a fixed
+ * been quiet for a lease as asleep, and ends the loops whose Finish-by date has come by then. Returns the lost jobs. Callable with a fixed
  * clock from tests; the server runs it on a timer (and once when it starts).
  */
 export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow[] {
@@ -42,6 +46,7 @@ export function expireLeases(ctx: EngineContext, at: number = ctx.now()): JobRow
     const quiet = db.prepare("UPDATE machines SET state='asleep' WHERE state IN ('ready','running') AND last_seen_at < ? AND id NOT LIKE 'sample-%'")
       .run(at - ctx.leaseMs);
     if (quiet.changes) ob.add('machines');
+    if (finishDueLoops(db, at).length) ob.add('loops');
     return lost;
   });
 }
