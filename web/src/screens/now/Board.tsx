@@ -32,7 +32,7 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (id: string) => void 
   const fresh = useContext(NewCards).has(card.id);
   const mark = initials(card.person ?? '');
   return (
-    <button type="button" onClick={() => onOpen(card.id)} className="box block min-h-target w-full p-3 text-left [overflow-wrap:anywhere] hover:border-fg">
+    <button type="button" onClick={() => onOpen(card.id)} data-state={card.line} className="box block min-h-target w-full p-3 text-left [overflow-wrap:anywhere] hover:border-fg">
       <span className="flex items-center gap-2">
         {fresh && <Chip tone="acc">new</Chip>}
         <span role="img" aria-label={word} title={word}><Chip tone={TONE[card.priority]}>{letter}</Chip></span>

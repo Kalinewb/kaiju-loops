@@ -20,6 +20,11 @@ export interface BoardCard {
   problem?: Words;
   /** Why the task is not moving, when the stuck detector says so. */
   stuck?: Words;
+  /**
+   * Whether the task is moving, waiting or failed, which E-ink draws as the card's line style. It adds to the words and
+   * never replaces them. Left out once merged.
+   */
+  line?: 'moving' | 'waiting' | 'failed';
   /** Epoch ms, set once merged. */
   mergedAt?: number;
 }

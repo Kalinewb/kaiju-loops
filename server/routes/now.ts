@@ -182,6 +182,17 @@ function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false): Words {
   return { tech: `${wait.tech} · ${lasted.tech}`, plain: `${wait.plain} ${lasted.plain}` };
 }
 
+/**
+ * The card's line, from what its words say: started work with no cause to wait is moving; anything else failed when the
+ * card shows a problem (nobody is at work on it since), and waits when it does not. A merged card has none.
+ */
+function lineOf(t: TaskRow, now: number, problem: Words | null): BoardCard['line'] {
+  if (t.stage === 'merged') return undefined;
+  const started = t.stage === 'building' || t.stage === 'tests' || t.stage === 'review' || t.stage === 'merging';
+  if (started && !causeOf(t) && !awayWhy(t, now)) return 'moving';
+  return problem ? 'failed' : 'waiting';
+}
+
 /** Who has the task. Nothing once merged; the owner's own wording when kept; the person's name, and for the technical view their template and tier. */
 function assigneeOf(t: TaskRow): Words | null {
   if (t.stage === 'merged') return null;
@@ -206,8 +217,10 @@ function card(t: TaskRow, now: number, ahead = 0, stuck: Words | null = null): B
   const assignee = assigneeOf(t);
   // The same cases in which assigneeOf words a person.
   const person = t.stage === 'merged' || t.assignee_owner ? null : t.person_name;
+  const line = lineOf(t, now, problem);
   return {
     id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, now, ahead),
+    ...(line && { line }),
     ...(assignee && { assignee }), ...(person && { person }), ...(problem && { problem }), ...(stuck && { stuck }), ...(t.stage === 'merged' && { mergedAt: t.merged_at! }),
   };
 }
