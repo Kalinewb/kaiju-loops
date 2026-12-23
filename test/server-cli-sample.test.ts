@@ -80,7 +80,9 @@ test('a mistyped option changes nothing and lists the commands', (t) => {
 test('the list of commands names sample', (t) => {
   const r = cli(tempDir(t));
   assert.equal(r.code, 0, r.err);
-  assert.equal(r.out, 'Commands: set-password, sample, sample --remove, sample --status\n');
+  for (const command of ['sample', 'sample --remove', 'sample --status']) {
+    assert.match(r.out, new RegExp(`^ +node server/cli\\.ts ${command}  `, 'm'), r.out);
+  }
 });
 
 /** Runs `run` while another connection holds the write lock. */

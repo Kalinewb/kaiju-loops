@@ -12,7 +12,14 @@ import { LATEST_VERSION } from '../server/migrations/index.ts';
 import { Auth } from '../server/auth.ts';
 
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'server', 'cli.ts');
-const LIST = 'Commands: set-password, sample, sample --remove, sample --status\n';
+const LIST = [
+  'Commands:',
+  '  node server/cli.ts set-password      Chooses a new password and signs out every login.',
+  '  node server/cli.ts sample            Adds the sample data.',
+  '  node server/cli.ts sample --remove   Removes the sample data.',
+  '  node server/cli.ts sample --status   Says whether sample data is there.',
+  '',
+].join('\n');
 const REFUSED = `That is not a command, so nothing was changed.\n${LIST}`;
 const OLD = 'old-throwaway-password';
 const MADE_UP = 'made-up-throwaway-password';

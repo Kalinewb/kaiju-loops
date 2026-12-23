@@ -75,7 +75,7 @@ test('saving a password signs out every existing login', () => {
 test('no argument lists the commands and exits 0', () => {
   const r = cli(tempDir(), []);
   assert.equal(r.code, 0, r.out);
-  assert.ok(r.out.includes('Commands: set-password'), r.out);
+  assert.ok(r.out.includes('node server/cli.ts set-password'), r.out);
 });
 
 test('a password piped on stdin is read', () => {

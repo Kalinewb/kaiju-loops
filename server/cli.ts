@@ -1,7 +1,7 @@
 // Usage: node server/cli.ts set-password   (prompts; in a terminal, typing is not shown)   |   VIBMNGR_NEW_PASSWORD=... node server/cli.ts set-password
 //        node server/cli.ts sample   (fills the sample data)   |   sample --remove   |   sample --status
-//        node server/cli.ts help   (or --help, -h, or nothing: lists the commands)
-// Any other command is refused with exit code 1, before the data is opened.
+//        node server/cli.ts help   (or --help, -h, or nothing: lists the commands, each with what it does)
+// Any other command, and any word after set-password, is refused with exit code 1, before the data is opened.
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
@@ -10,7 +10,13 @@ import { Auth, MIN_PASSWORD, PasswordTooShortError } from './auth.ts';
 import { fillSampleData, recordSampleChoice, removeSampleData, sampleCounts, sampleIsPresent } from './engine/sample.ts';
 import { readSampleMarker } from './engine/sample-projects.ts';
 
-const COMMANDS = 'Commands: set-password, sample, sample --remove, sample --status';
+const COMMANDS = [
+  'Commands:',
+  '  node server/cli.ts set-password      Chooses a new password and signs out every login.',
+  '  node server/cli.ts sample            Adds the sample data.',
+  '  node server/cli.ts sample --remove   Removes the sample data.',
+  '  node server/cli.ts sample --status   Says whether sample data is there.',
+].join('\n');
 
 const [command, ...options] = process.argv.slice(2);
 // Both of these end before the data is opened, which would create it or upgrade it.
@@ -21,6 +27,11 @@ if (command === undefined || command === 'help' || command === '--help' || comma
 if (command !== 'set-password' && command !== 'sample') {
   // What was typed is not repeated: it could be a password.
   console.error(`That is not a command, so nothing was changed.\n${COMMANDS}`);
+  process.exit(1);
+}
+if (command === 'set-password' && options.length > 0) {
+  // Not repeated either: the word after set-password is likely to be the new password.
+  console.error(`Nothing can be typed after set-password, so nothing was changed. Run set-password on its own, and it then asks for the password.\n${COMMANDS}`);
   process.exit(1);
 }
 /** What `sample` is asked to do. Anything it does not know is refused, so that a mistyped --remove never fills. */
@@ -121,8 +132,8 @@ if (action) {
     process.exitCode = 1;
   }
 } else {
-  const pw = process.env.VIBMNGR_NEW_PASSWORD || await askPassword();
   try {
+    const pw = process.env.VIBMNGR_NEW_PASSWORD || await askPassword();
     // A first password means a new installation, which the next start must leave empty. Saved together with it.
     auth.setPassword(pw, (first) => { if (first) recordSampleChoice(db); });
     console.log('Password saved. All existing logins were signed out.');
