@@ -13,7 +13,7 @@ import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shar
 import { runChecks } from './checks.ts';
 import type { CheckSandbox } from './checks.ts';
 import { installPackages } from './install.ts';
-import { RunnerHome, branchFor, cleanWorktree, ensureClone, mergeMarkRef, ensureWorktree, git, gitEnv, removeAttempt, removeKilledLocks } from './git.ts';
+import { RunnerHome, branchFor, cleanWorktree, ensureClone, mergeMarkRef, ensureWorktree, git, gitEnv, gitList, removeAttempt, removeKilledLocks, shownPath } from './git.ts';
 import { serial } from './process.ts';
 import { checkSandbox } from './run-sandbox.ts';
 
@@ -135,14 +135,15 @@ export async function mergeAttempt(
           log(`${main} moved: rebasing ${branchFor(p.task.id, p.attempt.n)} onto it\n`);
           const rebase = await git(wt.dir, ['rebase', tip], { allowFail: true });
           if (rebase.code !== 0) {
-            const files = (await git(wt.dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U'], { allowFail: true })).out.split('\n').filter(Boolean);
+            // A list that cannot be read counts as empty: the answer is then git's own reason.
+            const files = await gitList(wt.dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U', '-z']).catch(() => []);
             await git(wt.dir, ['rebase', '--abort'], { allowFail: true });
             if (files.length === 0) {
               const detail = withReason(`The change could not be put on top of the newer work on ${main}. No file clashes, and nothing was pushed. Git said: `, reasonOf(rebase));
               log(`${detail}\n`);
               return { outcome: 'error', detail };
             }
-            log(`conflict in ${files.join(', ')}\n`);
+            log(`conflict in ${files.map(shownPath).join(', ')}\n`);
             return { outcome: 'conflict', files, base: `origin/${main}` };
           }
         }

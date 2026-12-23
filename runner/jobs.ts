@@ -9,7 +9,7 @@ import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
-import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, markBuilding, markBuilt, removeKilledLocks, resumeWork, safeName } from './git.ts';
+import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, removeKilledLocks, resumeWork, safeName, shownPath } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { installAgain, installPackages } from './install.ts';
@@ -250,7 +250,7 @@ const NAMES_CHARS = 500;
 async function removeUncommitted(dir: string): Promise<string[]> {
   const found: string[] = [];
   for (let round = 0; round <= CLEAN_ROUNDS; round++) {
-    const left = (await git(dir, ['ls-files', '-z', '--others', '--exclude-standard'], { maxBytes: 64 * 1024 * 1024 })).out.split('\0').filter(Boolean);
+    const left = await gitList(dir, ['ls-files', '-z', '--others', '--exclude-standard']);
     // The first time also without a file in the list: an empty folder is not in it.
     if (round > 0 && !left.length) return found;
     found.push(...left);
@@ -364,8 +364,8 @@ async function withoutLockFiles(dir: string, base: string, head: string): Promis
   if (!files.length) return null;
   const run = async (args: string[]) => (await git(dir, args, { maxBytes: READ_DIFF_BYTES })).out;
   const diff = await run(['diff', base, head, '--', ...files.map((path) => `:(exclude,literal)${path}`)]);
-  const counts = await run(['diff', '--no-renames', '--numstat', '-z', base, head, '--', ...files.map((path) => `:(literal)${path}`)]);
-  const lines = counts.split('\0').filter(Boolean).map((entry) => {
+  const counts = await gitList(dir, ['diff', '--no-renames', '--numstat', '-z', base, head, '--', ...files.map((path) => `:(literal)${path}`)]);
+  const lines = counts.map((entry) => {
     const [added, removed, ...path] = entry.split('\t');
     const count = added === '-' ? 'binary' : `${added} lines added, ${removed} removed`;
     return `- ${shownPath(path.join('\t'))}: ${count}`;
@@ -524,9 +524,6 @@ function lookRank(path: string): number {
   return SOURCE.test(path) && !TEST_OR_SETTINGS.test(path) ? 1 : 2;
 }
 
-/** A path as the prompt writes it: one with a line break must not pass for a line of its own. */
-const shownPath = (path: string) => (/[\x00-\x1f]/.test(path) ? JSON.stringify(path) : path);
-
 /** The line that names the files left out for size. `more` says that counting stopped before the last file. */
 function leftOutLine(left: string[], more: boolean): string {
   const named: string[] = [];
@@ -570,9 +567,9 @@ const NO_FILE_TEXT = '\n\nYou cannot open files, and no file text could be read 
  */
 async function fileText(dir: string, asked: string[]): Promise<string> {
   const root = realpathSync(dir);
-  const listed = (await git(root, ['ls-files', '-s', '-z'], { maxBytes: READ_DIFF_BYTES })).out;
+  const listed = await gitList(root, ['ls-files', '-s', '-z']);
   // Each entry is "mode id stage<tab>path"; only the two file modes are files (a link is 120000).
-  const tracked = new Set(listed.split('\0').filter((e) => e.startsWith('100')).map((e) => e.slice(e.indexOf('\t') + 1)));
+  const tracked = new Set(listed.filter((e) => e.startsWith('100')).map((e) => e.slice(e.indexOf('\t') + 1)));
   // The sort is stable, so the path order stays inside each group.
   const paths = asked.length ? [...new Set(asked)].filter((p) => tracked.has(p)) : [...tracked].sort((a, b) => lookRank(a) - lookRank(b));
   const parts: string[] = [];
@@ -627,8 +624,6 @@ const READ_NAMES_MAX = 200;
 /** The span, in milliseconds, in which commits count as recent. */
 const RECENT_MS = 30 * 24 * 60 * 60 * 1000;
 
-const nameList = async (dir: string, args: string[]) => (await git(dir, args, { maxBytes: READ_DIFF_BYTES })).out.split('\0').filter(Boolean);
-
 /** What the runner measured in the checkout, one fact per line. The names are JSON, so none can start a line of its own. */
 async function measuredFacts(dir: string, names: string[], now: number): Promise<string> {
   const more = names.length - READ_NAMES_MAX;
@@ -650,7 +645,7 @@ async function measuredFacts(dir: string, names: string[], now: number): Promise
 async function runRead(env: JobEnv, p: ReadPayload, adapter: ProviderAdapter, work: (cwd: string, system: string) => Work): Promise<RoleJobResult> {
   const res = await withCheckout(env, project(p), async (dir) => {
     const w = work(dir, PROJECT_READER);
-    const names = await nameList(dir, ['ls-tree', '--name-only', '-z', 'HEAD']);
+    const names = await gitList(dir, ['ls-tree', '--name-only', '-z', 'HEAD']);
     w.prompt += `\n${await measuredFacts(dir, names, env.now())}`;
     if (!adapter.capabilities.edits) {
       // `ls-tree` without `-r` lists folders too; fileText keeps only the tracked files. An empty list would mean every file.

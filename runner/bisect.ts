@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChecksResult } from '../shared/runner-api.ts';
 import { words } from '../shared/words.ts';
-import { git } from './git.ts';
+import { git, gitList, shownPath } from './git.ts';
 import { serial } from './process.ts';
 
 /** One move of the main line. A move that no task made (a release, an earlier revert) has no task id. */
@@ -209,8 +209,8 @@ async function revert(dir: string, step: Step, task: string, input: BisectInput,
     await checkout(dir, tip);
     const r = await git(dir, ['revert', '--no-commit', whole], { allowFail: true });
     if (r.code !== 0) {
-      const files = (await git(dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U'], { allowFail: true })).out.split('\n').filter(Boolean);
-      return end('revert_conflict', `reverting ${task} on ${short(tip)} conflicts in ${files.join(', ') || r.err.trim()}`);
+      const files = await gitList(dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U', '-z']).catch(() => []);
+      return end('revert_conflict', `reverting ${task} on ${short(tip)} conflicts in ${files.map(shownPath).join(', ') || r.err.trim()}`);
     }
     if ((await git(dir, ['diff', '--cached', '--quiet'], { allowFail: true })).code === 0) return end('already_gone', `${short(tip)} no longer holds the change of ${task}: nothing to revert`);
     await git(dir, ['commit', '-q', '-m', message]);

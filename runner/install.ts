@@ -28,7 +28,7 @@ import { join } from 'node:path';
 import type { InstallSpec } from '../shared/runner-api.ts';
 import { isPackageFile } from '../shared/package-files.ts';
 import { runChecks } from './checks.ts';
-import { changedFiles, cleanWorktree, git, removeInPlace } from './git.ts';
+import { changedFiles, cleanWorktree, git, gitList, removeInPlace } from './git.ts';
 import type { RunnerHome } from './git.ts';
 import { installSandbox } from './run-sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
@@ -59,7 +59,6 @@ const MARKER_BYTES = 200;
 /** How much of the output and how many file names a failure carries, within the result's limit of 4,000 characters. */
 const OUTPUT_CHARS = 3000;
 const NAMES_SHOWN = 20;
-const BIG = 64 * 1024 * 1024;
 
 const markerPath = async (dir: string) => join((await git(dir, ['rev-parse', '--absolute-git-dir'])).out, MARKER);
 
@@ -87,7 +86,7 @@ function readMarker(marker: string): string | null {
 
 /** The package files a commit holds, each with what is in it. */
 async function packageEntries(dir: string, commit: string): Promise<string[]> {
-  const list = (await git(dir, ['ls-tree', '-r', '-z', commit], { maxBytes: BIG })).out.split('\0');
+  const list = await gitList(dir, ['ls-tree', '-r', '-z', commit]);
   return list.filter((entry) => isPackageFile(entry.slice(entry.indexOf('\t') + 1)));
 }
 
@@ -98,9 +97,9 @@ async function installedKey(dir: string, commit: string, cmd: string): Promise<s
 
 /** Changed tracked files and new files git does not ignore. Submodules are not looked into: git would obey their config. */
 async function leftForGit(dir: string): Promise<string[]> {
-  const changed = (await git(dir, ['diff', '--name-only', '-z', '--ignore-submodules=dirty'], { maxBytes: BIG })).out;
-  const added = (await git(dir, ['ls-files', '-z', '--others', '--exclude-standard'], { maxBytes: BIG })).out;
-  return [...new Set([...changed.split('\0'), ...added.split('\0')].filter(Boolean))];
+  const changed = await gitList(dir, ['diff', '--name-only', '-z', '--ignore-submodules=dirty']);
+  const added = await gitList(dir, ['ls-files', '-z', '--others', '--exclude-standard']);
+  return [...new Set([...changed, ...added])];
 }
 
 const sameFiles = (dir: string, commit: string) => git(dir, ['-c', 'submodule.recurse=false', 'read-tree', '--reset', '-u', commit]);

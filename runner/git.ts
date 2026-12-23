@@ -33,6 +33,24 @@ export async function git(cwd: string | undefined, args: string[], o: { env?: Re
   return { out: r.stdout.trim(), raw: r.stdout, code: r.code, err: r.stderr };
 }
 
+const MANY_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Runs a git command whose names each end in a NUL (`-z`) and returns them exactly as git gave them. Use it for every
+ * list of names: `out` of git() loses the white space at its ends, and of a long output only the end is kept. Throws a
+ * GitError when the list is longer than `maxBytes`, so that no part of a list is ever taken for the whole.
+ */
+export async function gitList(cwd: string, args: string[], o: { env?: Record<string, string>; timeoutMs?: number; maxBytes?: number } = {}): Promise<string[]> {
+  const max = o.maxBytes ?? MANY_BYTES;
+  // One more than the limit: only an output that was too long fills it, so a list that just fits is whole.
+  const { raw, err } = await git(cwd, args, { ...o, maxBytes: max + 1 });
+  if (raw.length > max) throw new GitError('there are too many files to list', args, err);
+  return raw.split('\0').filter(Boolean);
+}
+
+/** A file name as a log line or a sentence writes it: one with a line break must not pass for a line of its own. */
+export const shownPath = (path: string) => (/[\x00-\x1f]/.test(path) ? JSON.stringify(path) : path);
+
 export interface ProjectRef { id: string; key: string; repo_url: string | null; main_branch: string }
 
 export class RunnerHome {
@@ -173,7 +191,6 @@ export function keptAttempts(home: RunnerHome): { project: string; task_id: stri
 
 /** For git commands on files an engineer may have written: no hook and no file watcher of any config is started, and no submodule is updated. */
 const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false'];
-const MANY_BYTES = 64 * 1024 * 1024;
 
 /**
  * Is this new file one to leave out of unfinished work? A repository inside the folder, anything that is no ordinary file
@@ -185,17 +202,6 @@ function leftOut(dir: string, path: string): boolean {
     const found = lstatSync(join(dir, path));
     return !(found.isSymbolicLink() || (found.isFile() && (found.size > 0 || (found.mode & 0o200) !== 0)));
   } catch { return true; }
-}
-
-/**
- * The entries of a `git ls-files -z` list, with their names as they are. Throws when the list was cut short: what is
- * missing then could be the very entry that has to be left out. Only the untrimmed output tells: of
- * a long one the last `maxBytes` characters are kept, and those can begin with white space that is part of a name.
- */
-async function listed(dir: string, args: string[], maxBytes: number): Promise<string[]> {
-  const { raw } = await git(dir, [...QUIET, 'ls-files', '-z', ...args], { maxBytes });
-  if (raw.length >= maxBytes) throw new Error('there are too many files to list');
-  return raw.split('\0').filter(Boolean);
 }
 
 /**
@@ -222,8 +228,11 @@ export async function commitUnfinished(dir: string, branch: string, taskId: stri
   const head = (await run(['rev-parse', 'HEAD'])).out;
   // The engineer may write the index, and a mark in it could hide a changed file.
   await run(['read-tree', 'HEAD']);
-  const submodules = submodulesIn(await listed(dir, ['-s'], listBytes));
-  const added = await listed(dir, ['--others', '--exclude-standard'], listBytes);
+  // A list of `listBytes` characters is refused already, and before anything is added: what would be missing from a cut
+  // list could be the very entry that has to be left out.
+  const listed = (args: string[]) => gitList(dir, [...QUIET, 'ls-files', '-z', ...args], { maxBytes: listBytes - 1 });
+  const submodules = submodulesIn(await listed(['-s']));
+  const added = await listed(['--others', '--exclude-standard']);
   await run(['add', '-A', '--', '.', ...[...submodules, ...added.filter((path) => leftOut(dir, path))].map((path) => `:(exclude,literal)${path}`)]);
   const tree = (await run(['write-tree'])).out;
   const ref = `refs/heads/${branch}`;
@@ -407,8 +416,8 @@ export async function removeLeftoverCheckouts(home: RunnerHome): Promise<void> {
 
 /**
  * The files a range of commits changed. A moved file is listed at its old path and its new one, so that moving it out of
- * a sensitive area still counts; names are given as they are (`-z`), never quoted, and a long list is not cut short.
+ * a sensitive area still counts; names are given as they are, never trimmed or quoted, and a list too long to read whole throws (gitList).
  */
 export async function changedFiles(dir: string, base: string, head: string): Promise<string[]> {
-  return (await git(dir, ['diff', '--no-renames', '--name-only', '-z', base, head], { maxBytes: 64 * 1024 * 1024 })).out.split('\0').filter(Boolean);
+  return gitList(dir, ['diff', '--no-renames', '--name-only', '-z', base, head]);
 }
