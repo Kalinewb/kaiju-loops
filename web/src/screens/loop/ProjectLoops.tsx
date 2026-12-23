@@ -1,7 +1,7 @@
 // "Loops" at the top of a project's page: one row per loop with what it does, when it wakes, its state and why, and one
-// button, Pause or Start; then "Add a loop". Every change acts at once and offers Undo, never a dialog. UX: what belongs
+// button, Pause or Start (a stopping loop also has Stop now); then "Add a loop". Every change acts at once and offers Undo, never a dialog. UX: what belongs
 // to one loop sits in one box (Law of Proximity); the form asks one of its four questions at a time (Hick's Law).
-import { useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { LoopJob } from '../../../../shared/loop-work.ts';
 import type { LoopWakes, ProjectLoopEntry, ProjectLoopsAnswer } from '../../../../shared/loops.ts';
@@ -66,9 +66,27 @@ function Row({ loop, ready }: { loop: ProjectLoopEntry; ready: boolean | undefin
   const path = `/project-loops/${encodeURIComponent(loop.id)}`;
   const [tone, state] = stateChip(loop, ready);
   const running = loop.state === 'running';
-  const move = () => run(async () => {
-    const { reply, changeId } = await recorded<ProjectLoopEntry | undefined>('POST', `${path}/${running ? 'stop' : 'start'}`, {});
-    const said = running
+  const stopping = loop.state === 'stopping';
+
+  // Stop now goes away once the loop has stopped. A keyboard that was on it goes to Start.
+  const wasOnStopNow = useRef(false);
+  const start = useRef<HTMLButtonElement>(null);
+  // Called again only when the button is taken away, while it is still on the page.
+  const stopNow = useCallback((el: HTMLButtonElement | null) => () => {
+    if (document.activeElement === el) wasOnStopNow.current = true;
+  }, []);
+  useEffect(() => {
+    // Start cannot take the keyboard while it is disabled, so wait for the press to finish too.
+    if (stopping || busy || !wasOnStopNow.current) return;
+    wasOnStopNow.current = false;
+    const at = document.activeElement;
+    if (!at || at === document.body || !at.isConnected) start.current?.focus();
+  }, [stopping, busy]);
+
+  const move = (to: 'start' | 'stop') => run(async () => {
+    const { reply, changeId } = await recorded<ProjectLoopEntry | undefined>('POST', `${path}/${to}`, {})
+      .catch((x: unknown) => { wasOnStopNow.current = false; throw x; });
+    const said = to === 'stop'
       ? (reply?.state === 'stopping' ? `${loop.name} is pausing. It finishes what it has started.` : `${loop.name} is paused.`)
       : (reply?.reason.code === 'loop_sample_still' ? `${loop.name}: ${reply.reason.plain}` : `${loop.name} is running.`);
     tellChange(changeId, said);
@@ -86,8 +104,13 @@ function Row({ loop, ready }: { loop: ProjectLoopEntry; ready: boolean | undefin
       <p className="text-mut">{DOES[loop.job]} · {wakesWords(loop.wakes, loop.wakes_arg)}</p>
       <Words t={loop.reason} />
       <div className="flex flex-wrap gap-2">
-        {running && <Button disabled={busy} aria-label={`Pause: ${loop.name}`} onClick={() => void move()}>Pause</Button>}
-        {!running && ready !== false && <Button disabled={busy} aria-label={`Start: ${loop.name}`} onClick={() => void move()}>Start</Button>}
+        {running && <Button disabled={busy} aria-label={`Pause: ${loop.name}`} onClick={() => void move('stop')}>Pause</Button>}
+        {stopping && <Button ref={stopNow} disabled={busy} aria-label={`Stop now: ${loop.name}`} onClick={(e) => {
+          // Noted before the button is disabled, which takes the keyboard off it.
+          if (document.activeElement === e.currentTarget) wasOnStopNow.current = true;
+          void move('stop');
+        }}>Stop now</Button>}
+        {!running && ready !== false && <Button ref={start} disabled={busy} aria-label={`Start: ${loop.name}`} onClick={() => void move('start')}>Start</Button>}
         {paused(loop) && loop.id !== loop.project_id && <Button variant="danger" disabled={busy} aria-label={`Remove: ${loop.name}`} onClick={() => void remove()}>Remove</Button>}
       </div>
     </li>
