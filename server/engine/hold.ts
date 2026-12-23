@@ -17,15 +17,16 @@ export interface WorkProvider { id: string | null; kind: string | null }
 /**
  * A hold on every build, review, lead, triage and split run of one provider (the limit belongs to the provider, not the
  * role). `provider` is the kind, null for the machine's default; `providerId` is null when the limited job does not tell
- * which provider of the kind it ran on, and then the hold is for all of them.
+ * which provider of the kind it ran on, and then the hold is for all of them. A known OpenAI-compatible provider is named
+ * in the wait.
  */
 export interface ProviderHold extends Hold { provider: string | null; providerId: string | null }
 
 
 /** A reset time that had already passed when the limit was hit says nothing, so it counts as none given. */
-export function limitHold(endedAt: number, resetsAt: number | null, window: string | null): Hold {
+export function limitHold(endedAt: number, resetsAt: number | null, window: string | null, providerName?: string): Hold {
   const given = resetsAt !== null && resetsAt > endedAt;
-  const params = { window: window ?? undefined, until: given ? timeOfDay(resetsAt) : undefined };
+  const params = { window: window ?? undefined, until: given ? timeOfDay(resetsAt) : undefined, ...(providerName === undefined ? {} : { provider: providerName }) };
   return { until: given ? resetsAt : endedAt + LIMIT_FALLBACK_MS, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params } } };
 }
 
@@ -64,18 +65,36 @@ function limitedProvider(db: DatabaseSync, job: LimitedJob): string | null {
   return run?.provider_id ?? providerOfWork(db, job.person_id, job.kind).id;
 }
 
-/** The providers this machine may not use at `now`: for each, the limit that lifts last. */
+/**
+ * The hold a limited job leaves on the provider it used. A known OpenAI-compatible provider is named: it has no "AI plan",
+ * and there can be several of them.
+ */
+function limitedHold(db: DatabaseSync, kind: string | null, providerId: string | null, job: { ended_at: number; resets_at: number | null; window: string | null }): Hold {
+  const named = kind === 'openai-compat' && providerId !== null
+    ? db.prepare('SELECT name FROM providers WHERE id=?').get(providerId) as { name: string } | undefined : undefined;
+  return limitHold(job.ended_at, job.resets_at, job.window, named?.name);
+}
+
+/**
+ * The providers this machine may not use at `now`: for each, the limit that lifts last. A command-line provider is signed
+ * in on each machine, so only this machine's limits count. An OpenAI-compatible provider has one address and key for the
+ * whole installation, so a limit hit on another machine, or on one that is gone, counts too when it is known which
+ * provider was used.
+ */
 export function providerHolds(db: DatabaseSync, machineId: string, now: number): ProviderHold[] {
   const rows = db.prepare(`SELECT j.id AS job_id, json_extract(j.payload,'$.role.provider_kind') AS kind, COALESCE(json_extract(j.payload,'$.person_id'), a.person_id) AS person_id,
-      json_extract(j.payload,'$.provider_id') AS provider_id, j.ended_at, json_extract(j.result,'$.limit.resets_at') AS resets_at, json_extract(j.result,'$.limit.window') AS window
+      json_extract(j.payload,'$.provider_id') AS provider_id, j.machine_id, j.ended_at, json_extract(j.result,'$.limit.resets_at') AS resets_at, json_extract(j.result,'$.limit.window') AS window
     FROM jobs j LEFT JOIN attempts a ON a.id = j.attempt_id
-    WHERE j.state='done' AND j.machine_id=? AND j.kind IN ('build','review','role') AND json_extract(j.result,'$.outcome')='limit' ORDER BY j.ended_at, j.id`)
-    .all(machineId) as unknown as (LimitedJob & { ended_at: number; resets_at: number | null; window: string | null })[];
+    WHERE j.state='done' AND (j.machine_id=? OR json_extract(j.payload,'$.role.provider_kind')='openai-compat') AND j.kind IN ('build','review','role')
+      AND json_extract(j.result,'$.outcome')='limit' ORDER BY j.ended_at, j.id`)
+    .all(machineId) as unknown as (LimitedJob & { machine_id: string | null; ended_at: number; resets_at: number | null; window: string | null })[];
   const holds = new Map<string, ProviderHold>();
   for (const r of rows) {
-    const limit = limitHold(r.ended_at, r.resets_at, r.window);
-    if (limit.until <= now) continue;
+    if (limitHold(r.ended_at, r.resets_at, r.window).until <= now) continue;
     const providerId = limitedProvider(db, r);
+    // With no known provider there is nothing to say the limit reaches past the machine that hit it.
+    if (providerId === null && r.machine_id !== machineId) continue;
+    const limit = limitedHold(db, r.kind, providerId, r);
     const key = JSON.stringify([r.kind, providerId]);
     holds.set(key, later(holds.get(key), { provider: r.kind, providerId, ...limit })!);
   }
@@ -123,7 +142,8 @@ function attemptHold(db: DatabaseSync, taskId: string, builderId: string | null)
   if (a.outcome !== 'limit') return undefined;
   const usedId = limitedProvider(db, a);
   if (usedId !== null && builderId !== null && usedId !== builderId) return undefined;
-  return limitHold(a.ended_at, a.resets_at, a.window);
+  // The same text as providerHolds gives, so the task's wait does not change back and forth.
+  return limitedHold(db, a.kind, usedId, { ended_at: a.ended_at, resets_at: a.resets_at, window: a.window });
 }
 
 /**

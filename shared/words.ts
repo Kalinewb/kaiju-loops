@@ -19,6 +19,7 @@ const text = (v: unknown, fallback: string): string => {
 };
 /** The preference key a refusal names, cut to 40 characters so a long one cannot fill the screen. */
 const prefKey = (p: WordParams): string => String(p.key ?? '').slice(0, 40);
+const PROVIDER_KINDS = ['claude-code', 'codex-cli', 'gemini-cli', 'opencode', 'openai-compat'];
 const PREFS_HELP = 'Send the preferences as an object with "mode" (simple or advanced), "setup" (guided or all), or both. Nothing was changed.';
 const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined);
 const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
@@ -385,10 +386,14 @@ const T = {
       ? `Waiting because "${text(p.otherTitle, '')}" is changing the same part of the project.`
       : 'Waiting because another task is changing the same part of the project.',
   },
-  // tech: provider, until, window.  plain: until.
+  // tech: provider, until, window.  plain: provider, until. `provider` is the name the owner gave an API provider; a
+  // provider's kind is not a name, so the plain text never shows one.
   waiting_limit: {
-    tech: (p) => `provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}`,
-    plain: (p) => `Waiting for the AI plan's usage limit to reset${p.until ? ` at ${text(p.until, '')}` : ''}.`,
+    tech: (p) => `provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}${p.provider ? ` · provider ${text(p.provider, '')}` : ''}`,
+    plain: (p) => {
+      const name = text(p.provider, '');
+      return `Waiting for ${name && !PROVIDER_KINDS.includes(name) ? `${name}'s` : "the AI plan's"} usage limit to reset${p.until ? ` at ${text(p.until, '')}` : ''}.`;
+    },
   },
   // Engineers are added gradually (shared/ramp.ts). Params: allowed, max, step (minutes), next (a time the caller formats; optional).
   ramp_growing: {
