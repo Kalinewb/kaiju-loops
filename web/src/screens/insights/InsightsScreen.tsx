@@ -1,11 +1,13 @@
 // Insights: figures that answer a question, each with how much data it rests on. The charts are drawn by Charts; this
 // screen reads GET /api/insights for the chosen time range (three choices, Hick's law) and keeps the old figures on
-// screen while the new ones arrive. The range moves on with the clock, so a page left open stays true to its label.
+// screen while the new ones arrive. Figures read for another choice leave when that choice cannot be read, so none stand
+// under a button they do not belong to. The range moves on with the clock, so a page left open stays true to its label.
 import { useEffect, useRef, useState } from 'react';
 import { dayMonth } from '../../../../shared/day-month.ts';
 import { count } from '../../../../shared/insights.ts';
 import type { InsightsAnswer } from '../../../../shared/insights.ts';
 import { insightsFinding } from '../../../../shared/insights-finding.ts';
+import { timeOfDay } from '../../../../shared/time-of-day.ts';
 import { Button } from '../../components/Button.tsx';
 import { bothWords, recorded } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
@@ -33,12 +35,12 @@ const lengthOf = (key: RangeKey) => RANGES.find((r) => r.key === key)!.ms;
 /** The start of the range, in whole epoch milliseconds. */
 const startOf = (key: RangeKey) => Math.floor(Date.now() - lengthOf(key));
 
-/** The heading line: since when, how many attempts each project rests on, and whether sleeping hours count. */
-export function headingLine(a: InsightsAnswer, tz: string): string {
-  const day = dayMonth(a.since, tz);
+/** The heading line: since when (with `withTime`, to the minute), how many attempts each project rests on, and whether sleeping hours count. */
+export function headingLine(a: InsightsAnswer, tz: string, withTime = false): string {
+  const from = withTime ? `${dayMonth(a.since, tz)}, ${timeOfDay(a.since)}` : dayMonth(a.since, tz);
   const projects = a.data.share.projects.map((p) => `${p.name} ${count(p.attempts)} ${p.attempts === 1 ? 'attempt' : 'attempts'}`);
   return [
-    `Since ${day}`,
+    `Since ${from}`,
     projects.length ? projects.join(', ') : 'no attempts yet',
     a.asleep ? 'the time includes hours a machine slept' : 'the time leaves out hours a machine slept',
   ].join(' · ');
@@ -60,10 +62,13 @@ export function InsightsScreen() {
     if (updatedAt === null) return;
     setRange((r) => (Date.now() - (r.since + lengthOf(r.key)) > HOUR ? { key: r.key, since: startOf(r.key) } : r));
   }, [updatedAt]);
-  // The last figures that arrived, so a new range does not blank the page while it is read.
-  const last = useRef<InsightsAnswer | undefined>(undefined);
-  if (data) last.current = data;
-  const shown = data ?? last.current;
+  // The last figures that arrived and the choice they were read for, so a new choice does not blank the page while it is
+  // read. Once that read has failed they are not the figures of the pressed buttons, so they go.
+  const choice = JSON.stringify([range.key, scope, asleep]);
+  const last = useRef<{ answer: InsightsAnswer; key: RangeKey; choice: string } | undefined>(undefined);
+  if (data) last.current = { answer: data, key: range.key, choice };
+  const kept = error && last.current?.choice !== choice ? undefined : last.current;
+  const shown = kept?.answer;
 
   const advanced = useMode() !== 'simple';
   const finding = shown ? insightsFinding(shown.data.time, shown.testRuns) : null;
@@ -90,7 +95,7 @@ export function InsightsScreen() {
   return (
     <Page title="Insights">
       <SampleNote project={scope === ALL_PROJECTS ? undefined : scope} />
-      {shown && <p className="figures">{headingLine(shown, tz)}</p>}
+      {kept && <p className="figures">{headingLine(kept.answer, tz, kept.key === 'day')}</p>}
       <p className="text-mut">Each chart is titled with the question it answers and says how much it rests on.</p>
       <div role="group" aria-label="Time range" className="flex flex-wrap gap-2">
         {RANGES.map((r) => (
