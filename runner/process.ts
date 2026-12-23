@@ -172,10 +172,13 @@ export const hiddenForms = (secrets: Iterable<string>): string[] =>
 const SHORT_PASSWORD = 8;
 
 /**
- * A sign-in name with at least this many characters and a digit is a secret itself: a token put where the name goes.
- * Tokens are long and random, user names are short words.
+ * A sign-in name, or a value in a query, with at least this many characters and a digit is a secret itself: a token or
+ * a key. Those are long and random, user names and ordinary values are short words.
  */
 const SHORTEST_TOKEN_NAME = 20;
+
+/** The rule above, asked of the decoded text. */
+const isToken = (decoded: string): boolean => decoded.length >= SHORTEST_TOKEN_NAME && /\d/.test(decoded);
 
 const percentDecoded = (text: string): string => {
   try { return decodeURIComponent(text); } catch { return text; }
@@ -186,10 +189,14 @@ const percentEncoded = (text: string): string => {
 };
 
 /**
- * The texts to hide for the sign-in of an address such as a proxy's, name:password@host:3128, with or without http://
- * in front: the password as it is written, decoded and percent-encoded, and the base64 of name:password as a
- * Proxy-Authorization header carries it. The host is not hidden, and the name only when it is a token (see
- * SHORTEST_TOKEN_NAME). An address without a password or a token gives nothing, and nothing is ever thrown.
+ * The texts to hide for an address such as a proxy's, name:password@host:3128, with or without http:// in front. For
+ * the sign-in: the password as it is written, decoded and percent-encoded, and the base64 of name:password as a
+ * Proxy-Authorization header carries it. For the query: each value that is a token (see SHORTEST_TOKEN_NAME), as
+ * written, decoded and percent-encoded. The host and the path are not hidden, and the sign-in name and a query value
+ * only when it is a token. An address without a password or a token gives nothing, and nothing is ever thrown.
+ *
+ * The query is what stands between the first '?' and a following '#', split at '&'; a value is what follows the first
+ * '=' of a part.
  *
  * An address that cannot be read, such as one with a '/', '\\', '?' or '#' in a password that is not percent-encoded,
  * is still taken apart, because some tools accept it. At each '@' where what follows can be read as an address, what
@@ -199,34 +206,65 @@ const percentEncoded = (text: string): string => {
  *
  * An address that can be read is taken apart the same way when its port is empty and such an '@' comes later:
  * name:#password@host can be read as the host 'name' and a fragment, so a password that begins with '/', '?', '#' or
- * (in http and the like) '\\' would be missed.
+ * (in http and the like) '\\' would be missed. So is one with no '@' before its path and a port of digits, when what
+ * follows a later '@' is a host that has a port of digits too: name:123/password@host:3128 can be read as the host
+ * 'name' with the port 123. Without a port there, an '@' is an ordinary part of a path and nothing is hidden.
+ *
+ * Where an address is taken apart, what stands before its first '@' is also tried as a name alone, when it holds no
+ * ':'. That finds a token in an address whose port is not one, such as token@host:notaport.
  *
  * A password shorter than 8 characters is hidden only where it stands between ':' and '@', and in the base64 text. It
  * can be a word such as 'test' or 'done', which results hold as fixed words, so hiding it everywhere would damage them.
  * For one character ':x@' is too short to be hidden, so the name before it is taken too: 'name:x@', or '//:x@' when
  * there is no name.
  *
- * Not covered: an address that can be read in another way than it was meant, such as one whose password begins with
- * digits and a '/' (name is then the host and the digits the port). And a password of one character in an address with
- * no name and no http:// in front.
+ * Not covered: an address that can be read in another way than it was meant and is not taken apart, such as
+ * name:123/password@host with no port at the end, or one with an '@' in the password before a '/', '?' or '#'
+ * (name:pass@word/more@host). A key in the path or the fragment, or in the query without a '=' in front, and a query
+ * value that is not a token by the rule above. And a password of one character in an address with no name and no
+ * http:// in front.
  */
 export function addressSecrets(address: string): string[] {
   const text = address.trim();
   const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`;
   // Cut from the text itself, because URL gives the name and the password only in its own spelling.
   const rest = full.slice(full.indexOf('://') + 3);
+  return [...new Set([...addressSignInSecrets(full, rest), ...querySecrets(rest)])];
+}
+
+/** The texts to hide for the sign-in of an address: `full` with its scheme, `rest` without. */
+function addressSignInSecrets(full: string, rest: string): string[] {
   let normalized: string | undefined;
   try { normalized = new URL(full).password; } catch { /* taken apart below */ }
   if (normalized !== undefined) {
     // In these schemes a '\\' ends the host and port as a '/' does; in others it can be part of a password.
     const ends = /^(https?|wss?|ftp):/i.test(full) ? /[/\\?#]/ : /[/?#]/;
     const beforePath = rest.split(ends, 1)[0]!;
-    if (!beforePath.endsWith(':') || !signInEnds(rest).some((at) => at >= beforePath.length)) {
+    const hasPort = (host: string) => /:\d+$/.test(host.split(ends, 1)[0]!);
+    const emptyPort = beforePath.endsWith(':');
+    // A port of digits with no sign-in can also be the start of a password: name:123/password@host:3128.
+    const digits = !beforePath.includes('@') && hasPort(beforePath);
+    const meantOtherwise = (emptyPort || digits)
+      && signInEnds(rest).some((at) => at >= beforePath.length && (emptyPort || hasPort(rest.slice(at + 1))));
+    if (!meantOtherwise) {
       const authority = rest.split(/[/?#]/, 1)[0]!;
       return signInSecrets(authority.slice(0, Math.max(0, authority.lastIndexOf('@'))), normalized);
     }
   }
-  return [...new Set(signInEnds(rest).flatMap((at) => signInSecrets(rest.slice(0, at))))];
+  const first = rest.indexOf('@');
+  const alone = first < 0 || rest.slice(0, first).includes(':') ? [] : signInSecrets(rest.slice(0, first));
+  return [...alone, ...signInEnds(rest).flatMap((at) => signInSecrets(rest.slice(0, at)))];
+}
+
+/** The texts to hide for the values in the query of an address that are tokens. */
+function querySecrets(rest: string): string[] {
+  const query = /\?([^#]*)/.exec(rest)?.[1] ?? '';
+  return query.split('&').flatMap((part) => {
+    const equals = part.indexOf('=');
+    const written = equals < 0 ? '' : part.slice(equals + 1);
+    const value = percentDecoded(written);
+    return isToken(value) ? [written, value, percentEncoded(value)] : [];
+  });
 }
 
 /** Where the sign-in can end in an address without its scheme: each '@' where what follows can be read as an address. */
@@ -249,7 +287,7 @@ function signInSecrets(signIn: string, normalized = ''): string[] {
   const name = colon < 0 ? signIn : signIn.slice(0, colon);
   const written = colon < 0 ? '' : signIn.slice(colon + 1);
   const plainName = percentDecoded(name);
-  const token = plainName.length >= SHORTEST_TOKEN_NAME && /\d/.test(plainName);
+  const token = isToken(plainName);
   if (!written && !token) return [];
   const password = percentDecoded(written);
   const forms = written ? [written, password, percentEncoded(password), normalized].filter(Boolean) : [];
@@ -268,7 +306,7 @@ function signInSecrets(signIn: string, normalized = ''): string[] {
 
 const PROXY_VARIABLES = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'];
 
-/** The texts to hide for the passwords and tokens in the proxy addresses that are set now. */
+/** The texts to hide for the passwords, tokens and keys in the proxy addresses that are set now. */
 export const proxySecrets = (): string[] => PROXY_VARIABLES.flatMap((name) => addressSecrets(process.env[name] ?? ''));
 
 /** What a log hider is: the next piece in, the text that is safe to send now out; `flush` gives back what was held. */

@@ -15,9 +15,9 @@
 // that signs in to Claude through another cloud's variables (such as AWS or Google ones) is not supported by this list.
 //
 // The environment of a run still holds secrets: the values of the run's variables, of the Claude variables whose names end
-// in _KEY, _TOKEN or _PASSPHRASE, and of the owner's own request headers, and the passwords in the addresses of the proxy
-// and Claude variables, are taken out of every line before it is logged or read, and out of the error output before any of
-// it is cut off.
+// in _KEY, _TOKEN or _PASSPHRASE, and of the owner's own request headers, and the passwords, tokens and keys in the
+// addresses of the proxy and Claude variables, are taken out of every line before it is logged or read, and out of the
+// error output before any of it is cut off.
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -66,6 +66,11 @@ const KEPT_VARIABLES = [
 const CLAUDE_VARIABLE = /^(ANTHROPIC|CLAUDE)_/;
 /** Of those, the ones whose value is a secret. */
 const SECRET_NAME = /_(KEY|TOKEN|PASSPHRASE)$/;
+/**
+ * Of the others, the ones that name a model. A model's name can look like a token in front of an '@'
+ * (claude-3-5-sonnet-v2@20241022), and it has to stay readable in logs and results.
+ */
+const MODEL_VARIABLE = /_MODEL(_|$)/;
 /** The owner's own request headers, one 'Name: value' on each line. */
 const HEADERS_VARIABLE = 'ANTHROPIC_CUSTOM_HEADERS';
 /** A shorter header value is left as it is: it can be a word that results hold too. */
@@ -90,6 +95,8 @@ export function claudeCodeSecrets(): string[] {
   return claudeVariables().flatMap((name) => {
     const value = process.env[name]!;
     if (SECRET_NAME.test(name)) return [value];
+    // A model variable that holds an address is read like any other address.
+    if (MODEL_VARIABLE.test(name) && !value.includes('://')) return [];
     return name === HEADERS_VARIABLE ? headerSecrets(value) : addressSecrets(value);
   });
 }
