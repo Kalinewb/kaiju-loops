@@ -138,6 +138,7 @@ export async function mount(t: TestContext, element: () => ReactElement, opts: {
     if (method === 'GET' && url.startsWith('/api/now?')) return json(200, NOTHING_YET);
     if (method === 'GET' && url === '/api/sample') return json(200, { present: false, projects: 0 });
     if (method === 'GET' && url === '/api/loops') return json(200, { loops: [] });
+    if (method === 'GET' && /^\/api\/projects\/[^/]+\/loops$/.test(url)) return json(200, { loops: [] });
     if (method === 'GET' && url === '/api/questions') return json(200, { questions: [] });
     if (method === 'GET' && url === '/api/plan') return json(200, { goals: [], ideas: [], projects: [] });
     if (method === 'GET' && url === '/api/queue') return json(200, { tasks: [] });

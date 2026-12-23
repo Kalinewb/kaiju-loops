@@ -23,6 +23,7 @@ import { MyPresets } from './MyPresets.tsx';
 import { People } from './People.tsx';
 import type { PersonRow } from './People.tsx';
 import { ProjectDetails } from './ProjectDetails.tsx';
+import { ProjectLoops } from './ProjectLoops.tsx';
 import { RuleForm, RuleFormGone, RuleFormUnread } from './RuleForm.tsx';
 import type { RuleBody, RuleFull } from './RuleForm.tsx';
 import { Rules } from './Rules.tsx';
@@ -38,7 +39,8 @@ export function LoopScreen() {
   const { project = '' } = useParams();
   // The page is titled with the project's name, never its id: just "Loop" until the name is known.
   const loops = useResource<LoopsAnswer>('/api/loops', TOPICS);
-  const name = loops.data?.loops.find((l) => l.project_id === project)?.name;
+  const entry = loops.data?.loops.find((l) => l.project_id === project);
+  const name = entry?.name;
   const url = `/api/projects/${encodeURIComponent(project)}/rules`;
   const rules = useResource<{ rules: (RuleRow & RuleFull)[] }>(url, TOPICS);
   // null: no form; 'new': adding; otherwise the id of the rule being edited. It belongs to the project it was asked on.
@@ -140,6 +142,8 @@ export function LoopScreen() {
     <Page title={name ? `${name} · loop` : 'Loop'}>
       <SampleNote project={project} />
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
+      <ProjectLoops key={`loops-${project}`} project={project} ready={entry && entry.setup_state === 'ready'} />
+      <p className="text-mut">The sections below are for the Build loop. Some, like approvals and the project&apos;s details, count for every loop.</p>
       <SetupViewSwitch />
       <LoopSettings project={project} />
       <MyPresets key={project} project={project} />

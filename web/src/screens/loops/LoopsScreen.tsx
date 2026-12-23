@@ -2,7 +2,7 @@
 // once and offer Undo (no confirmation). A project with no machine says so and offers the choice, saved like any setting.
 // "No machine has joined yet" is said only once the list of machines has been read; before that the card says why not.
 import { useState } from 'react';
-import type { LoopEntry, LoopsAnswer } from '../../../../shared/loops.ts';
+import type { LoopEntry, LoopsAnswer, ProjectLoopsAnswer } from '../../../../shared/loops.ts';
 import type { Option } from '../../../../shared/setup-schema.ts';
 import { Button, LinkButton } from '../../components/Button.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
@@ -60,6 +60,17 @@ function MachineChoice({ loop, id, machines: { list, problem, reading, retry }, 
   );
 }
 
+/** The line for the loops of a project besides Build, e.g. '2 more loops: 1 running, 1 paused'; nothing when there is none. */
+function MoreLoops({ project }: { project: string }) {
+  const more = useResource<ProjectLoopsAnswer>(`/api/projects/${encodeURIComponent(project)}/loops`, ['loops']).data?.loops.filter((l) => l.id !== l.project_id) ?? [];
+  if (!more.length) return null;
+  const running = more.filter((l) => l.state === 'running').length;
+  const stopping = more.filter((l) => l.state === 'stopping').length;
+  const paused = more.length - running - stopping;
+  const counts = [running && `${running} running`, stopping && `${stopping} stopping`, paused && `${paused} paused`].filter(Boolean).join(', ');
+  return <p className="text-mut">{`${more.length} more ${more.length === 1 ? 'loop' : 'loops'}: ${counts}`}</p>;
+}
+
 function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; machines: Machinery }) {
   const [busy, setBusy] = useState(false);
   const base = `/loops/${encodeURIComponent(loop.project_id)}`;
@@ -74,6 +85,7 @@ function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; 
         {team && <p className="text-mut">{team}</p>}
         {loop.ramp && <Words t={loop.ramp} />}
         <Words t={loop.reason} />
+        <MoreLoops project={loop.project_id} />
         {!loop.machine && (
           <div className="space-y-2">
             <p>No machine is chosen for this project yet.</p>
@@ -105,7 +117,7 @@ export function LoopsScreen() {
     return (
       <Page title="Loops">
         <EmptyState title="No loops yet." action={<LinkButton variant="filled" to="/setup">Add a project</LinkButton>}>
-          A loop is a team working on one project. Each project you add gets one.
+          A loop is a team working on one project. Each project starts with one, and you can add more.
         </EmptyState>
         <Providers />
         <Machines />
