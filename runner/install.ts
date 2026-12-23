@@ -30,6 +30,7 @@ import { isPackageFile } from '../shared/package-files.ts';
 import { runChecks } from './checks.ts';
 import { changedFiles, cleanWorktree, git, gitList, removeInPlace, shownPath } from './git.ts';
 import type { RunnerHome } from './git.ts';
+import { redact } from './process.ts';
 import { installSandbox } from './run-sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
 
@@ -41,7 +42,7 @@ export interface InstallEnv {
   sandbox?: SandboxOptions;
   log: (text: string) => void;
   signal?: AbortSignal;
-  /** Texts to hide in what the command prints, before that output is cut to its end. */
+  /** Texts to hide in what the command prints and in why the install failed, before either is cut. */
   hide?: readonly string[];
   /** The install comes before a build, not before tests. */
   building?: boolean;
@@ -119,6 +120,8 @@ async function onlyCommitted(dir: string, commit: string): Promise<void> {
 
 /** Runs the command on the files of `commit` (the worktree's HEAD stays). Returns why it did not work, or null. */
 async function runOn(env: InstallEnv, dir: string, head: string, commit: string, install: InstallSpec): Promise<string | null> {
+  // Hidden first, cut afterwards: a cut through a key leaves a part of it that is no longer recognised.
+  const hidden = (text: string) => redact(text, env.hide ?? []);
   try {
     await onlyCommitted(dir, commit);
     const { result, runs } = await runChecks([{ cmd: install.cmd, expect: 'exit0' }], {
@@ -128,12 +131,12 @@ async function runOn(env: InstallEnv, dir: string, head: string, commit: string,
       const why = result.outcome === 'failed' ? `"${install.cmd}" ended with exit ${result.failed?.exit ?? 'unknown'}` : result.detail ?? 'the command could not run';
       const output = runs[0]?.output.slice(-OUTPUT_CHARS) ?? '';
       // Some reasons end with a full stop of their own.
-      return `The project's packages could not be installed: ${why.slice(0, 600).replace(/\.+$/, '')}.${output ? ` The end of its output:\n${output}` : ''}`;
+      return `The project's packages could not be installed: ${hidden(why).slice(0, 600).replace(/\.+$/, '')}.${output ? ` The end of its output:\n${output}` : ''}`;
     }
     const left = await leftForGit(dir);
     if (left.length) {
       const more = left.length - NAMES_SHOWN;
-      return `Installing the packages left files that git would commit: ${left.slice(0, NAMES_SHOWN).map(shownPath).join(', ').slice(0, OUTPUT_CHARS)}${more > 0 ? ` and ${more} more` : ''}. Add them to .gitignore, or use an install command that does not write them.`;
+      return `Installing the packages left files that git would commit: ${hidden(left.slice(0, NAMES_SHOWN).map(shownPath).join(', ')).slice(0, OUTPUT_CHARS)}${more > 0 ? ` and ${more} more` : ''}. Add them to .gitignore, or use an install command that does not write them.`;
     }
     return null;
   } finally {
@@ -190,7 +193,7 @@ export async function installPackages(env: InstallEnv, dir: string, mainBranch: 
     if (failed) env.log(`${failed}\n`);
     return failed;
   } catch (e) {
-    const failed = `The project's packages could not be installed: ${(e as Error).message}`.slice(0, 4000);
+    const failed = redact(`The project's packages could not be installed: ${(e as Error).message}`, env.hide ?? []).slice(0, 4000);
     env.log(`${failed}\n`);
     return failed;
   }

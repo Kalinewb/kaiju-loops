@@ -248,7 +248,8 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
 /** Holds the attempt against the change rules. Returns the result that ends the job, or null when the change is clean. */
 async function refuseByRules(env: JobEnv, p: ChecksPayload, dir: string, head: string): Promise<ChecksResult | null> {
   let blocks;
-  try { blocks = checkGuard(await readGuardInput(dir, head, p, env.signal)); } catch (e) {
+  // The reasons quote lines of the change, each cut short, so a line's keys are hidden before its cut.
+  try { blocks = checkGuard(await readGuardInput(dir, head, p, env.signal), (line) => redact(line, env.hide ?? [])); } catch (e) {
     return { outcome: 'could_not_run', detail: hiddenCut(`The change could not be held against the project's rules for changes, so the tests were not run: ${(e as Error).message}`, env.hide, 1000) };
   }
   if (!blocks.length) return null;

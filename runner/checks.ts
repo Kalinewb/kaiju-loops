@@ -17,7 +17,7 @@ import type { CheckRunReport, CheckSpec, ChecksResult } from '../shared/runner-a
 import type { Spawner } from './adapters/types.ts';
 import { parseExpect } from '../shared/runner-api.ts';
 import { isCleanTree, openPassCache } from './pass-cache.ts';
-import { exec, shortEnv } from './process.ts';
+import { exec, redact, shortEnv } from './process.ts';
 import type { ExecResult } from './process.ts';
 import { sandboxStartFailure } from './sandbox.ts';
 import type { SandboxError, SandboxStatus, StartReportOptions } from './sandbox.ts';
@@ -90,7 +90,7 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
   let sandbox: Awaited<ReturnType<CheckSandbox>>;
   try { sandbox = await o.sandbox(o.cwd); } catch (e) {
     // Nothing ran, so this says nothing about the change. A SandboxError's message holds both of its wordings.
-    const detail = (e as Error).message.slice(0, 4000);
+    const detail = redact((e as Error).message, o.hide ?? []).slice(0, 4000);
     o.log?.(`${detail}\n`);
     return { result: { outcome: 'could_not_run', detail }, runs };
   }

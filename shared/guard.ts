@@ -168,8 +168,14 @@ function switchedOff(path: string, addedLines: string[], isNew: boolean): string
   });
 }
 
-/** Every rule the attempt breaks, in the order of its changes. An empty list means it is clean. */
-export function checkGuard({ changes, versions = [], uncommitted, task, config }: GuardInput): Block[] {
+/** Makes a line of the change ready to be quoted, such as with its keys hidden. The rules judge the line as it is. */
+export type ShowLine = (line: string) => string;
+
+/**
+ * Every rule the attempt breaks, in the order of its changes. An empty list means it is clean. `show` is for the lines
+ * a reason quotes, and is used before a line is cut.
+ */
+export function checkGuard({ changes, versions = [], uncommitted, task, config }: GuardInput, show: ShowLine = (line) => line): Block[] {
   const blocks: Block[] = [];
   const block = (rule: GuardRule, path: string, tech: string) => blocks.push({ rule, path, tech });
 
@@ -185,7 +191,7 @@ export function checkGuard({ changes, versions = [], uncommitted, task, config }
     } else if (matchesAny(path, task.allowPaths)) {
       // The task opened it.
     } else if (status === 'M' && matchesAny(path, config.appendOnlyGlobs)) {
-      if (removed > 0) block('append_only_lost', path, `append-only runner lost ${removed} line(s): ${path}${lost(removedLines)}`);
+      if (removed > 0) block('append_only_lost', path, `append-only runner lost ${removed} line(s): ${path}${lost(removedLines, show)}`);
       // An exit at the top level would cut the run short, so the cases after it would never run.
       if (addedLines.some((line) => /^(exit|return)\b/.test(line))) block('append_only_exit', path, `append-only runner gained a top-level exit/return: ${path}`);
     } else if (status === 'D' && matchesAny(path, config.appendOnlyGlobs) && !matchesAny(path, config.protectedGlobs)
@@ -199,12 +205,12 @@ export function checkGuard({ changes, versions = [], uncommitted, task, config }
     // An existing test stays whole and stays on. A test file the owner opened may be rewritten.
     if (!ownerOpened && task.allowTestEdits !== true && matchesAny(path, config.testGlobs)) {
       if (status === 'D') block('test_deleted', path, `existing test deleted: ${path}`);
-      else if (status === 'M' && removed > 0) block('test_lines_removed', path, `existing test lost ${removed} line(s): ${path}${lost(removedLines)}`);
+      else if (status === 'M' && removed > 0) block('test_lines_removed', path, `existing test lost ${removed} line(s): ${path}${lost(removedLines, show)}`);
 
       const off = status === 'D' ? [] : switchedOff(path, addedLines, status === 'A');
       if (off.length) {
         const what = status === 'A' ? 'new test file runs only some tests' : 'existing test file switches tests off';
-        block('test_switched_off', path, `${what}: ${path}${quoted('added', off)}`);
+        block('test_switched_off', path, `${what}: ${path}${quoted('added', off, show)}`);
       }
     }
 
@@ -228,8 +234,8 @@ export function checkGuard({ changes, versions = [], uncommitted, task, config }
 }
 
 /** The first lines at fault, under the reason: the next attempt reads them to put them right. */
-const quoted = (what: 'lost' | 'added', lines: string[]) => lines.slice(0, 8).map((line) => `\n  ${what}: ${line.slice(0, 200)}`).join('');
-const lost = (lines: string[]) => quoted('lost', lines);
+const quoted = (what: 'lost' | 'added', lines: string[], show: ShowLine) => lines.slice(0, 8).map((line) => `\n  ${what}: ${show(line).slice(0, 200)}`).join('');
+const lost = (lines: string[], show: ShowLine) => quoted('lost', lines, show);
 
 const matchesAny = (path: string, globs: readonly string[] = []) => globs.some((glob) => matchesGlob(path, glob));
 
