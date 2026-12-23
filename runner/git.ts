@@ -218,13 +218,57 @@ export function pruneAttemptRefs(repo: string, now: number, maxAgeMs: number = K
   });
 }
 
-/** Prunes every clone under the runner's home. */
+/** Prunes every clone under the runner's home. A clone that cannot be pruned is reported and passed over. */
 export async function pruneAllAttemptRefs(home: RunnerHome, now: number): Promise<string[]> {
   const dir = join(home.root, 'repos');
   if (!existsSync(dir)) return [];
   const gone: string[] = [];
-  for (const name of readdirSync(dir)) gone.push(...await pruneAttemptRefs(join(dir, name), now));
+  for (const name of readdirSync(dir)) {
+    try { gone.push(...await pruneAttemptRefs(join(dir, name), now)); } catch (e) {
+      console.error(`removing old kept attempts of project ${name}: ${(e as Error).message}`);
+    }
+  }
   return gone;
+}
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+/** The throwaway checkouts: of a role that reads, of a batch of tests, and of a search for what broke the main line. */
+const THROWAWAY = new RegExp(`^(?:(?:read|batch)-${UUID}|vibmngr-bisect-[A-Za-z0-9]{6})$`);
+
+/**
+ * Removes what a killed runner left beside the attempts' worktrees: its throwaway checkouts and the settings files and
+ * folders of its runs (their names start with a dot), then has git forget the checkouts that are gone. An attempt's folder
+ * and any other name stay. A link is removed itself, never what it leads to. What fails is reported and the rest goes on.
+ * Only for when the runner starts and no job of this runner is running.
+ */
+export async function removeLeftoverCheckouts(home: RunnerHome): Promise<void> {
+  const root = join(home.root, 'worktrees');
+  const report = (what: string, e: unknown) => console.error(`removing leftovers in ${what}: ${(e as Error).message}`);
+  const entries = (dir: string) => {
+    try { return readdirSync(dir, { withFileTypes: true }); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') report(dir, e);
+      return [];
+    }
+  };
+  for (const project of entries(root).filter((e) => e.isDirectory())) {
+    const folder = join(root, project.name);
+    for (const e of entries(folder)) {
+      if (!e.name.startsWith('.') && !(THROWAWAY.test(e.name) && (e.isDirectory() || e.isSymbolicLink()))) continue;
+      const path = join(folder, e.name);
+      try {
+        // A read-only folder with files in it stops the removal until it is opened.
+        try { removeInPlace(path); } catch { openFolders(path); removeInPlace(path); }
+      } catch (err) { report(path, err); }
+    }
+    const repo = join(home.root, 'repos', project.name);
+    if (!existsSync(repo)) continue;
+    try {
+      await serial(repo, async () => {
+        openFolders(join(repo, '.git', 'worktrees'));
+        await git(repo, ['worktree', 'prune']);
+      });
+    } catch (e) { report(repo, e); }
+  }
 }
 
 /**

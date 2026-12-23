@@ -11,7 +11,7 @@ import type { AdapterRegistry } from './adapters/index.ts';
 import { connectionEnvFor, defaultAdapters, machineSecrets } from './adapters/index.ts';
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { codeMark } from './code-mark.ts';
-import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs } from './git.ts';
+import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs, removeLeftoverCheckouts } from './git.ts';
 import { removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
 import { hiddenForms, makeLogHider, redact, redactDeep, sleep } from './process.ts';
@@ -35,6 +35,8 @@ const SENT_VERSION = (() => {
 })();
 /** The server takes no longer list of jobs in a heartbeat. */
 const MAX_LISTED_JOBS = 200;
+/** How long a running runner waits before it removes old kept attempts again. */
+const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
 
 export interface RunnerConfig {
   server: string;
@@ -142,6 +144,10 @@ export class Runner {
   private home: RunnerHome;
   private adapters: AdapterRegistry;
   private now: () => number;
+  /** When old kept attempts were last looked for, by this runner's own clock. */
+  private prunedAt: number;
+  /** The ended attempts already reported as not removable, so that each is said once. */
+  private stuck = new Set<string>();
   private active = new Map<string, Active>();
   private connected = false;
   /** Where the server keeps its data, from the latest hello or claimed job. Hidden from every job, never written anywhere. */
@@ -156,6 +162,7 @@ export class Runner {
     this.home = new RunnerHome(config.home);
     this.adapters = config.adapters ?? defaultAdapters();
     this.now = config.now ?? Date.now;
+    this.prunedAt = this.now();
     const token = existsSync(config.tokenFile) ? readFileSync(config.tokenFile, 'utf8').trim() : undefined;
     this.client = new RunnerClient({ baseUrl: config.server, token, spoolDir: this.home.spoolDir(), fetch: config.fetch, now: this.now });
   }
@@ -200,7 +207,22 @@ export class Runner {
     const kept = this.idleAttempts();
     if (!kept.length) return;
     const { discard = [] } = await this.client.worktrees(kept);
-    for (const d of discard) await discardAttempt(this.home, { id: '', repo_url: null, ...d.project }, d.task_id, d.n, this.now());
+    for (const d of discard) {
+      // Each on its own: one that cannot be removed must not keep the others on the disk.
+      try { await discardAttempt(this.home, { id: '', repo_url: null, ...d.project }, d.task_id, d.n, this.now()); } catch (e) {
+        const which = `${d.project.key}/${attemptName(d.task_id, d.n)}`;
+        if (this.stuck.has(which)) continue;
+        this.stuck.add(which);
+        console.error(`could not remove the worktree of task ${d.task_id}, attempt ${d.n} (project ${d.project.key}): ${(e as Error).message}`);
+      }
+    }
+  }
+
+  /** Removes old kept attempts again once a day has passed: a runner can run for weeks. */
+  private async pruneWhenDue(): Promise<void> {
+    if (this.now() - this.prunedAt < PRUNE_EVERY_MS) return;
+    this.prunedAt = this.now(); // noted before it starts, so two heartbeats never prune at once
+    await pruneAllAttemptRefs(this.home, this.prunedAt).catch((e: Error) => console.error(`removing old kept attempts: ${e.message}`));
   }
 
   /** One heartbeat: keeps the leases of the jobs it holds, obeys what the server says (stop a job), and tidies up. */
@@ -214,6 +236,7 @@ export class Runner {
       if (e instanceof Unreachable) this.connected = false; // the next claim says hello again
       else console.error(`heartbeat: ${(e as Error).message}`);
     }
+    await this.pruneWhenDue(); // on this machine only, so it is done with the server away too
   }
 
   private free() {
@@ -320,8 +343,10 @@ export class Runner {
     if (this.loopDone) return;
     this.stopped = false;
     this.loopDone = (async () => {
-      await pruneAllAttemptRefs(this.home, this.now()).catch(() => []);
+      this.prunedAt = this.now();
+      await pruneAllAttemptRefs(this.home, this.prunedAt).catch(() => []);
       removeLeftoverTalks(this.home);
+      if (!this.active.size) await removeLeftoverCheckouts(this.home);
       while (!this.stopped) {
         try {
           const a = await this.claimOne();
