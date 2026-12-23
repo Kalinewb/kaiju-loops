@@ -168,8 +168,8 @@ export function keptAttempts(home: RunnerHome): { project: string; task_id: stri
   }));
 }
 
-/** For git commands on files an engineer may have written: no hook and no file watcher of any config is started. */
-const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+/** For git commands on files an engineer may have written: no hook and no file watcher of any config is started, and no submodule is updated. */
+const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false'];
 const MANY_BYTES = 64 * 1024 * 1024;
 
 /**
@@ -185,9 +185,21 @@ function leftOut(dir: string, path: string): boolean {
 }
 
 /**
+ * The submodule folders in an index, from `ls-files -s -z`. `git add` runs git inside each of them, and that git obeys the
+ * config found there, which can name a program. So this throws when it may miss one: a list that was cut short, or a name
+ * that cannot be handed back to git as it is (not valid text).
+ */
+function submodulesIn(list: string): string[] {
+  if (list.length >= MANY_BYTES) throw new Error('there are too many files to list');
+  const paths = list.split('\0').filter((entry) => entry.startsWith('160000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1));
+  if (paths.some((path) => path.includes('\uFFFD'))) throw new Error('the name of a submodule folder is not valid text');
+  return paths;
+}
+
+/**
  * Commits what an attempt's worktree holds that no commit does, as 'Unfinished work on <task>', and leaves the attempt's
- * branch on it. Files that .gitignore names stay out. No hook runs and nothing is signed. Only for when nothing else uses
- * the worktree.
+ * branch on it. Files that .gitignore names stay out, and so does what changed in a submodule. No hook runs and nothing is
+ * signed. Only for when nothing else uses the worktree.
  */
 async function commitUnfinished(dir: string, branch: string, taskId: string): Promise<void> {
   if (!existsSync(join(dir, '.git'))) return;
@@ -196,8 +208,9 @@ async function commitUnfinished(dir: string, branch: string, taskId: string): Pr
   const head = (await run(['rev-parse', 'HEAD'])).out;
   // The engineer may write the index, and a mark in it could hide a changed file.
   await run(['read-tree', 'HEAD']);
+  const submodules = submodulesIn((await run(['ls-files', '-s', '-z'])).out);
   const added = (await run(['ls-files', '-z', '--others', '--exclude-standard'])).out.split('\0').filter(Boolean);
-  await run(['add', '-A', '--', '.', ...added.filter((path) => leftOut(dir, path)).map((path) => `:(exclude,literal)${path}`)]);
+  await run(['add', '-A', '--', '.', ...[...submodules, ...added.filter((path) => leftOut(dir, path))].map((path) => `:(exclude,literal)${path}`)]);
   const tree = (await run(['write-tree'])).out;
   const ref = `refs/heads/${branch}`;
   const tip = (await run(['rev-parse', '--verify', '--quiet', ref], { allowFail: true })).out;

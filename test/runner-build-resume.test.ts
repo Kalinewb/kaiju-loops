@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { serve } from '@hono/node-server';
 import type { AddressInfo } from 'node:net';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createJoinCode } from '../server/engine/machines.ts';
 import { expireLeases } from '../server/engine/leases.ts';
@@ -279,6 +279,75 @@ test('what a killed sandbox leaves behind and a repository inside the folder sta
     return 'limit';
   });
   assert.deepEqual(sh(w.repo, 'diff', '--name-only', 'refs/remotes/origin/main', w.kept()[0]).split('\n'), ['fresh/empty.txt']);
+});
+
+/**
+ * Makes a repository in the folder `sub` whose own config names a program for reading its files, and changes a file in it.
+ * git starts the program when it looks into the folder. An fsmonitor program would prove nothing: the runner turns that off.
+ */
+function plantProgram(w: World, dir: string): { sub: string; fired: string; arm(): void } {
+  const fired = join(w.home, 'fired'), program = join(w.home, 'left-behind'), sub = join(dir, 'sub');
+  writeFileSync(program, `#!/bin/sh\ntouch '${fired}'\ncat\n`); chmodSync(program, 0o755);
+  put(sub, 'file.txt', 'before\n'); put(sub, '.gitattributes', '* filter=planted\n');
+  sh(sub, 'init', '-q'); commit(sub, 'inside');
+  return { sub, fired, arm: () => { sh(sub, 'config', 'filter.planted.clean', program); put(sub, 'file.txt', 'after!\n'); } };
+}
+
+test('keeping unfinished work starts no program that a submodule folder names in its own config', async (t) => {
+  const w = await world(t);
+  let fired = '';
+  await w.build((dir) => {
+    const trap = plantProgram(w, dir); fired = trap.fired;
+    commit(dir, 'A folder with a repository in it');
+    assert.match(sh(dir, 'ls-files', '-s', 'sub'), /^160000 /);
+    trap.arm();
+    sh(dir, 'status', '--porcelain');
+    assert.equal(existsSync(fired), true, 'the trap works: a plain git status springs it');
+    rmSync(fired);
+    put(dir, 'mine.txt', 'not committed\n');
+    return 'limit';
+  });
+  assert.equal(existsSync(fired), false, 'nothing was started');
+  assert.equal(sh(w.repo, 'log', '-1', '--format=%s', w.kept()[0]), 'Unfinished work on N-1');
+  assert.equal(sh(w.repo, 'show', `${w.kept()[0]}:mine.txt`), 'not committed', 'the rest of the work is kept');
+
+  await w.build(() => 'error');
+  assert.equal(w.seen[1].files['mine.txt'], 'not committed\n');
+  assert.equal(existsSync(fired), false, 'nor when the next attempt goes on from it');
+});
+
+test('nor when the name of the submodule folder is not valid text: then only the commits are kept', async (t) => {
+  if (process.platform !== 'linux') return t.skip('only Linux allows such a name');
+  const w = await world(t);
+  let fired = '';
+  await w.build((dir) => {
+    const trap = plantProgram(w, dir); fired = trap.fired;
+    trap.arm();
+    renameSync(trap.sub, Buffer.concat([Buffer.from(join(dir, 'sub')), Buffer.from([0xff])]));
+    sh(dir, 'add', '-A'); sh(dir, 'commit', '-q', '-m', 'A folder with a repository in it');
+    rmSync(fired, { force: true });
+    put(dir, 'mine.txt', 'not committed\n');
+    return 'limit';
+  });
+  assert.equal(existsSync(fired), false, 'nothing was started');
+  assert.deepEqual(w.attempts(), ['limit']);
+  assert.match(w.log(), /could not be kept: the name of a submodule folder is not valid text/);
+  assert.equal(sh(w.repo, 'log', '-1', '--format=%s', w.kept()[0]), 'A folder with a repository in it');
+});
+
+test('nor when a file of the project was replaced by a folder with a repository in it', async (t) => {
+  const w = await world(t);
+  pushCommit(w.remote.remote, { sub: 'a file\n' }, 'A file named sub');
+  let fired = '';
+  await w.build((dir) => {
+    rmSync(join(dir, 'sub'));
+    const trap = plantProgram(w, dir); fired = trap.fired;
+    trap.arm();
+    put(dir, 'mine.txt', 'not committed\n');
+    return 'limit';
+  });
+  assert.equal(existsSync(fired), false, 'nothing was started');
+  assert.equal(sh(w.repo, 'show', `${w.kept()[0]}:mine.txt`), 'not committed');
 });
 
 test('when the unfinished work cannot be committed, the log says so and the result of the run stays what it was', async (t) => {
