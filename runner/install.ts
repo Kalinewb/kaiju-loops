@@ -28,7 +28,7 @@ import { join } from 'node:path';
 import type { InstallSpec } from '../shared/runner-api.ts';
 import { isPackageFile } from '../shared/package-files.ts';
 import { runChecks } from './checks.ts';
-import { changedFiles, cleanWorktree, git, gitList, removeInPlace } from './git.ts';
+import { changedFiles, cleanWorktree, git, gitList, removeInPlace, shownPath } from './git.ts';
 import type { RunnerHome } from './git.ts';
 import { installSandbox } from './run-sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
@@ -133,7 +133,7 @@ async function runOn(env: InstallEnv, dir: string, head: string, commit: string,
     const left = await leftForGit(dir);
     if (left.length) {
       const more = left.length - NAMES_SHOWN;
-      return `Installing the packages left files that git would commit: ${left.slice(0, NAMES_SHOWN).join(', ').slice(0, OUTPUT_CHARS)}${more > 0 ? ` and ${more} more` : ''}. Add them to .gitignore, or use an install command that does not write them.`;
+      return `Installing the packages left files that git would commit: ${left.slice(0, NAMES_SHOWN).map(shownPath).join(', ').slice(0, OUTPUT_CHARS)}${more > 0 ? ` and ${more} more` : ''}. Add them to .gitignore, or use an install command that does not write them.`;
     }
     return null;
   } finally {
@@ -184,7 +184,7 @@ export async function installPackages(env: InstallEnv, dir: string, mainBranch: 
       failed = await run(base);
     }
     if (!failed && touched.length) {
-      env.log(`install: this change adds or changes packages (${touched.slice(0, NAMES_SHOWN).join(', ')}). Installing again${again ? ', also because the build may have changed them' : ''}: this runs the changed package files with the internet on\n`);
+      env.log(`install: this change adds or changes packages (${touched.slice(0, NAMES_SHOWN).map(shownPath).join(', ')}). Installing again${again ? ', also because the build may have changed them' : ''}: this runs the changed package files with the internet on\n`);
       failed = await run(head);
     }
     if (failed) env.log(`${failed}\n`);

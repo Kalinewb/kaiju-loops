@@ -6,14 +6,12 @@
 // Merges to a project's main line happen only on the project's one machine, one at a time per repository (serial()),
 // which is why no lock across machines is needed. Nothing is forced. Only files that clash are reported as a conflict: any
 // other failure of git, in a rebase or a push, is an error that carries git's own reason.
-import { execFile } from 'node:child_process';
 import { posix } from 'node:path';
-import { promisify } from 'node:util';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { runChecks } from './checks.ts';
 import type { CheckSandbox } from './checks.ts';
 import { installPackages } from './install.ts';
-import { RunnerHome, branchFor, cleanWorktree, ensureClone, mergeMarkRef, ensureWorktree, git, gitEnv, gitList, removeAttempt, removeKilledLocks, shownPath } from './git.ts';
+import { RunnerHome, branchFor, cleanWorktree, changedFiles, ensureClone, mergeMarkRef, ensureWorktree, git, gitList, removeAttempt, removeKilledLocks, shownPath } from './git.ts';
 import { serial } from './process.ts';
 import { checkSandbox } from './run-sandbox.ts';
 
@@ -34,13 +32,6 @@ function reasonOf(r: { out: string; err: string; code: number | null }): string 
 
 /** `lead` and then git's reason, of which a long one keeps its end: git says last what stopped it. */
 const withReason = (lead: string, reason: string) => lead + reason.slice(-(DETAIL_MAX - lead.length));
-
-/** Every path changed between two commits, as it is named. A move counts for the folder it left and the one it reached. */
-async function pathsChanged(repo: string, from: string, to: string): Promise<string[]> {
-  // Not git(): that keeps only the end of a long answer, which would hide files.
-  const { stdout } = await promisify(execFile)('git', ['diff', '--no-renames', '--name-only', '-z', from, to], { cwd: repo, env: { ...process.env, ...gitEnv() }, maxBuffer: 64 * 1024 * 1024 });
-  return stdout.split('\0').filter(Boolean);
-}
 
 /** The main line's changed files that sit in a folder the attempt changed too (which covers the same file). */
 function nearby(mainFiles: string[], ownFiles: string[]): string[] {
@@ -160,9 +151,9 @@ export async function mergeAttempt(
         const sha = (await git(wt.dir, ['rev-parse', 'HEAD'])).out;
         // sha === tip: the change is on the main line already, so there is nothing new to check.
         if (base !== tip && sha !== tip && p.task.checks.length > 0) {
-          const near = nearby(await pathsChanged(repo, base, tip), await pathsChanged(repo, base, p.head_sha));
+          const near = nearby(await changedFiles(repo, base, tip), await changedFiles(repo, base, p.head_sha));
           if (near.length > 0) {
-            log(`${main} changed files near this change (${near.slice(0, 20).join(', ')}): running the checks again\n`);
+            log(`${main} changed files near this change (${near.slice(0, 20).map(shownPath).join(', ')}): running the checks again\n`);
             const notInstalled = await install(wt.dir);
             if (notInstalled) return { outcome: 'error', detail: notInstalled };
             const result = await recheck(wt.dir, sha, p.task.checks, sandbox, p.timeout_s ?? CHECK_TIMEOUT_S, log, hide);
