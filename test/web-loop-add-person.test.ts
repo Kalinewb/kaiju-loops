@@ -25,7 +25,7 @@ async function loop(t: TestContext) {
   m.net.on('GET /api/projects/p1/areas', () => ({ areas: [] }));
   m.net.on('GET /api/projects/p1/rules', () => ({ rules: [] }));
   m.net.on(`GET ${PEOPLE_URL}`, () => ({ people: [], choices: { providers: [] } }));
-  await act(async () => { setMe({ user: { id: 'u', name: 'O' }, mode: 'simple', setup: 'guided' }); show(true); });
+  await act(async () => { setMe({ user: { id: 'u', name: 'O' }, mode: 'simple', setup: 'all' }); show(true); });
   await m.settle();
   return m;
 }

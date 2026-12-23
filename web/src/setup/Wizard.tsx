@@ -2,7 +2,9 @@
 // same controls and the same checks (fields.tsx), and each step is saved as it is filled in, so it can be left and
 // resumed. Next and Finish wait for the saves on their way, and stay when one failed. UX: one question first; progress
 // towards an end is shown; one filled button; a wait says what it is (Doherty Threshold); the end is true (Peak-End Rule).
+// A screen may name the form, word the last button, leave fields out and draw something above the first step's fields.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { SETUP } from '../../../shared/setup-schema.ts';
 import { Button } from '../components/Button.tsx';
 import { cx } from '../lib/ui.ts';
@@ -12,9 +14,22 @@ import type { Settings, SettingsProps } from './fields.tsx';
 /** Where a press of Next or Finish has got to: nothing pressed, waiting for an answer, all saved, or a save failed. */
 type Press = 'none' | 'waiting' | 'saved' | 'refused';
 
-export function Wizard({ onDone, ...props }: SettingsProps & { onDone: () => unknown }) {
+interface WizardProps extends SettingsProps {
+  onDone: () => unknown;
+  /** The form's accessible name. */
+  label?: string;
+  /** The words of the last button. */
+  finishLabel?: string;
+  /** Keys of fields the screen offers some other way, so no step asks for them. */
+  omit?: readonly string[];
+  /** Drawn above the fields of the first step. It is given the settings, to apply what is still being typed. */
+  top?: (settings: Settings) => ReactNode;
+}
+
+export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, ...props }: WizardProps) {
   const settings = useSettings(props);
-  const { steps, fields } = SETUP[props.kind];
+  const { steps } = SETUP[props.kind];
+  const fields = SETUP[props.kind].fields.filter((f) => !omit.includes(f.key));
   // A step whose every field is out of the picture is not counted.
   const shownSteps = steps.filter((s) => fields.some((f) => f.step === s.id && settings.shown(f)));
   const [index, setIndex] = useState(0);
@@ -85,7 +100,7 @@ export function Wizard({ onDone, ...props }: SettingsProps & { onDone: () => unk
   const waiting = press === 'waiting' || press === 'saved';
 
   return (
-    <form noValidate className="box space-y-4 p-4" onSubmit={(e) => { e.preventDefault(); next(); }}>
+    <form noValidate className="box space-y-4 p-4" aria-label={label} onSubmit={(e) => { e.preventDefault(); next(); }}>
       <div className="space-y-2">
         <p className="figures text-sm text-mut">Step {at + 1} of {shownSteps.length}</p>
         <div aria-hidden="true" className="flex gap-1">
@@ -95,15 +110,16 @@ export function Wizard({ onDone, ...props }: SettingsProps & { onDone: () => unk
       </div>
       {/* Keyed by step, so "More settings" opened on one step is not open on the next. */}
       <div key={step.id} className="space-y-4">
+        {at === 0 && top?.(byHand)}
         <FieldList fields={own} settings={byHand} />
       </div>
       {press === 'refused' && (
-        <p role="alert" className="text-sm text-bad">That could not be saved. Check the connection, make the change again and press {last ? 'Finish' : 'Next'}.</p>
+        <p role="alert" className="text-sm text-bad">That could not be saved. Check the connection, make the change again and press {last ? finishLabel : 'Next'}.</p>
       )}
       <div className="flex justify-between gap-3">
         <Button disabled={at === 0 || waiting} onClick={() => { overtake(); settings.flush(own); go(at - 1); }}>Back</Button>
         <p role="status" className="self-center text-sm text-mut">{waiting && 'Saving…'}</p>
-        <Button type="submit" variant="filled" disabled={waiting}>{last ? 'Finish' : 'Next'}</Button>
+        <Button type="submit" variant="filled" disabled={waiting}>{last ? finishLabel : 'Next'}</Button>
       </div>
     </form>
   );
