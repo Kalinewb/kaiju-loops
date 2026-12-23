@@ -42,15 +42,28 @@ const unescaped = (line: string) => line.replace(/\\u00([0-7][0-9a-f])/gi, (_, h
  * line, stays encoded, so that all of a sign-in part is still found. A text that cannot be decoded stays as it is.
  */
 function decoded(line: string): string {
+  const hard = /[\s"<>\\&#]/g;
   const end = /[\s"'`<>\\&#]/g;
   let out = '';
   let copied = 0;
+  // The last stretch looked at, and its last "@": many addresses in one long word are not each read to its end.
+  let hardAt = -1;
+  let signAt = -1;
   for (const m of line.matchAll(ENCODED)) {
     if (m.index < copied) continue;
     const scheme = /[a-z][a-z0-9+.-]*$/i.exec(line.slice(Math.max(0, m.index - 40), m.index))?.[0];
     if (!scheme) continue;
     const start = m.index - scheme.length;
-    end.lastIndex = m.index;
+    if (m.index >= hardAt) {
+      hard.lastIndex = m.index;
+      hardAt = hard.exec(line)?.index ?? line.length;
+      const span = line.slice(m.index, hardAt);
+      const last = Math.max(span.lastIndexOf('%40'), span.lastIndexOf('@'));
+      signAt = last < 0 ? -1 : m.index + last;
+    }
+    // encodeURIComponent leaves an apostrophe as it is, so one before the last "@" may belong to a password and does not
+    // end the address. Where two texts are joined with no space, this hides more than it needs to, never less.
+    end.lastIndex = Math.max(m.index, signAt);
     const stop = end.exec(line)?.index ?? line.length;
     let text = line.slice(start, stop);
     try {

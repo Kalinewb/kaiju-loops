@@ -38,6 +38,27 @@ test('a password whose decoded form holds a space, a quote or a line break is hi
   }
 });
 
+test('a literal apostrophe or backtick in the sign-in part of an encoded address is hidden whole', () => {
+  // encodeURIComponent leaves an apostrophe as it is.
+  for (const sign of ["me%3Amade'up", 'me%3Amade`up', "me%3A'madeup", "made'up", "me%3Amade'%2Fup", "me%3Amade',up"]) {
+    for (const at of ['%40', '@']) {
+      const address = `https%3A%2F%2F${sign}${at}host.example.invalid%2Fa.tgz`;
+      for (const line of [yarn(address), `url '${address}'`]) {
+        assert.deepEqual(names(line), ['https://***@host.example.invalid'], line);
+        hidden(line, 'made', 'up%40', 'up@');
+      }
+    }
+  }
+});
+
+test('an encoded address between apostrophes gives its own host', () => {
+  for (const quote of ["'", '`']) {
+    const line = `url ${quote}https%3A%2F%2Fa.example.invalid${quote} by ${quote}someone%40b.example.invalid${quote}`;
+    assert.deepEqual(names(line), ['https://a.example.invalid'], line);
+  }
+  assert.deepEqual(names("url https%3A%2F%2Fme%40a.example.invalid'"), ['https://***@a.example.invalid']);
+});
+
 test('an encoded address ends at "&" or "#", and a broken code stays as written', () => {
   assert.equal(shownOf('u=https%3A%2F%2Fa.example.invalid%2Fx&v=%41#%42'), 'u=https://a.example.invalid/x&v=%41#%42');
   assert.doesNotThrow(() => read('https%3A%2F%2Fa%ZZ'));
@@ -84,7 +105,7 @@ test('a port and a path with an "@" keep their place and their line', () => {
 
 test('very long lines are each judged within a second', () => {
   const many = (part: string) => part.repeat(Math.ceil(500_000 / part.length));
-  for (const line of [many('https%3A%2F%2F'), many('a@b.c:'), many(',a@b.c:'), `https://a:${many("'")}`, many("https://a:x'")]) {
+  for (const line of [many('https%3A%2F%2F'), many('a@b.c:'), many(',a@b.c:'), many("https%3A%2F%2Fa'"), many("'https%3A%2F%2Fa',"), `${many("https%3A%2F%2Fa'")}%40`, `https://a:${many("'")}`, many("https://a:x'")]) {
     const start = performance.now();
     read(line);
     assert.ok(performance.now() - start < 1000, line.slice(0, 40));
