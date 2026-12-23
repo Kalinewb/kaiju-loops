@@ -17,7 +17,9 @@
 // The environment of a run still holds secrets: the values of the run's variables, of the Claude variables whose names end
 // in _KEY, _TOKEN or _PASSPHRASE, and of the owner's own request headers, and the passwords, tokens and keys in the
 // addresses of the proxy and Claude variables, are taken out of every line before it is logged or read, and out of the
-// error output before any of it is cut off.
+// error output before any of it is cut off. A _KEY or _TOKEN value, like a header value, counts only from 8 characters:
+// people who point Claude Code at a local server put a placeholder such as 'ollama' there, and hiding that word would
+// spoil logs and results, while a real key is much longer. A _PASSPHRASE is chosen by a person and can be short.
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -73,8 +75,11 @@ const SECRET_NAME = /_(KEY|TOKEN|PASSPHRASE)$/;
 const MODEL_VARIABLE = /_MODEL(_|$)/;
 /** The owner's own request headers, one 'Name: value' on each line. */
 const HEADERS_VARIABLE = 'ANTHROPIC_CUSTOM_HEADERS';
-/** A shorter header value is left as it is: it can be a word that results hold too. */
-const SHORTEST_HEADER_SECRET = 8;
+/**
+ * A shorter header value, or value of a _KEY or _TOKEN variable, is left as it is: it can be a word that results hold
+ * too, such as the placeholder 'ollama' that a local server is given for a key. Real keys and tokens are much longer.
+ */
+const SHORTEST_SETTING_SECRET = 8;
 
 const claudeVariables = (): string[] => Object.keys(process.env).filter((name) => CLAUDE_VARIABLE.test(name));
 
@@ -86,7 +91,7 @@ function headerSecrets(headers: string): string[] {
     const value = line.slice(colon + 1).trim();
     const space = value.indexOf(' ');
     const token = space < 0 ? '' : value.slice(space + 1).trim();
-    return [value, token].filter((s) => s.length >= SHORTEST_HEADER_SECRET);
+    return [value, token].filter((s) => s.length >= SHORTEST_SETTING_SECRET);
   });
 }
 
@@ -94,7 +99,7 @@ function headerSecrets(headers: string): string[] {
 export function claudeCodeSecrets(): string[] {
   return claudeVariables().flatMap((name) => {
     const value = process.env[name]!;
-    if (SECRET_NAME.test(name)) return [value];
+    if (SECRET_NAME.test(name)) return name.endsWith('_PASSPHRASE') || value.length >= SHORTEST_SETTING_SECRET ? [value] : [];
     // A model variable that holds an address is read like any other address.
     if (MODEL_VARIABLE.test(name) && !value.includes('://')) return [];
     return name === HEADERS_VARIABLE ? headerSecrets(value) : addressSecrets(value);
