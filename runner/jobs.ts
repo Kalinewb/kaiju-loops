@@ -24,7 +24,7 @@ import { SandboxError, spawnerWithStatus } from './sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { layersToRun } from '../shared/check-layers.ts';
 import { checkGuard } from '../shared/guard.ts';
-import { isPackageFile } from '../shared/package-files.ts';
+import { isLockFile, isPackageFile } from '../shared/package-files.ts';
 import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
 import type {
   BuildPayload, BuildResult, ChecksPayload, ChecksResult, JobPayload, JobResult, MergePayload, MergeResult, ModelRunReport, ModelRunRole, ReviewPayload, ReviewResult, ReviewVerdict, RoleInfo, GoalsPayload, LeadPayload, LookPayload, RoleJobResult, RolePayload, RunnerEvent, StartPayload, PlainPayload, ReadPayload,
@@ -264,9 +264,35 @@ const packageLines = (files: string[]) => (files.length
   ? ['', `This change adds or changes packages (${files.map(shownPath).join(', ')}). Check what they bring in and that the task asks for them: they are installed with the internet on.`]
   : []);
 
-/** What the reviewer is asked: the task, the owner's lessons, any change to the packages and the diff. */
-export function reviewPrompt(p: ReviewPayload, diff: string, packages: string[] = []): string {
-  return [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), ...lessonLines(p.lessons), ...packageLines(packages), '', 'The change:', '```diff', diff, '```'].join('\n');
+/** What the reviewer is told when lock files are not in the diff. `lockFiles` holds one line for each. */
+const lockLines = (lockFiles: string[]) => (lockFiles.length
+  ? ['', 'These generated lock files changed but are not shown below, because of their size:', ...lockFiles,
+    'The ones the change did not delete are in the folder and can be read there. Check that the change has a reason to alter them and that they name no unexpected source of packages.']
+  : []);
+
+/**
+ * The diff without the changed lock files, for a change that is too big with them. `lines` names each file left out with
+ * its line counts. Null when no lock file changed. Paths are literal, so a name with `*` or `[` stands only for itself.
+ */
+async function withoutLockFiles(dir: string, base: string, head: string): Promise<{ diff: string; files: string[]; lines: string[] } | null> {
+  const changed = await changedFiles(dir, base, head);
+  // git takes a path for a folder too: a lock file that became a folder stays in, or what is now inside it would be hidden.
+  const files = changed.filter((path) => isLockFile(path) && !changed.some((other) => other.startsWith(`${path}/`)));
+  if (!files.length) return null;
+  const run = async (args: string[]) => (await git(dir, args, { maxBytes: READ_DIFF_BYTES })).out;
+  const diff = await run(['diff', base, head, '--', ...files.map((path) => `:(exclude,literal)${path}`)]);
+  const counts = await run(['diff', '--no-renames', '--numstat', '-z', base, head, '--', ...files.map((path) => `:(literal)${path}`)]);
+  const lines = counts.split('\0').filter(Boolean).map((entry) => {
+    const [added, removed, ...path] = entry.split('\t');
+    const count = added === '-' ? 'binary' : `${added} lines added, ${removed} removed`;
+    return `- ${shownPath(path.join('\t'))}: ${count}`;
+  });
+  return { diff, files, lines };
+}
+
+/** What the reviewer is asked: the task, the owner's lessons, any change to the packages, the lock files not shown and the diff. */
+export function reviewPrompt(p: ReviewPayload, diff: string, packages: string[] = [], lockFiles: string[] = []): string {
+  return [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), ...lessonLines(p.lessons), ...packageLines(packages), ...lockLines(lockFiles), '', 'The change:', '```diff', diff, '```'].join('\n');
 }
 
 export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewResult> {
@@ -275,12 +301,20 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
   const ref = project(p);
   const wt = await ensureWorktree(env.home, ref, p.task.id, p.attempt.n, p.head_sha);
   const base = p.base_sha || (await git(wt.dir, ['merge-base', p.head_sha, `refs/remotes/origin/${p.project.main_branch}`])).out;
-  const diff = (await git(wt.dir, ['diff', `${base}`, p.head_sha], { maxBytes: READ_DIFF_BYTES })).out;
+  let diff = (await git(wt.dir, ['diff', `${base}`, p.head_sha], { maxBytes: READ_DIFF_BYTES })).out;
+  let lockFiles: string[] = [];
   if (diff.length > MAX_DIFF) {
-    await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
-    return tooBig(diff.length);
+    const rest = await withoutLockFiles(wt.dir, base, p.head_sha);
+    if (!rest || rest.diff.length > MAX_DIFF) {
+      await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
+      return tooBig(diff.length);
+    }
+    diff = rest.diff;
+    lockFiles = rest.lines;
+    env.log(`The change is too big to review with its lock files, so these were left out of what the reviewer is shown: ${rest.files.map(shownPath).join(', ')}\n`);
   }
-  const prompt = reviewPrompt(p, diff, p.install ? (await changedFiles(wt.dir, base, p.head_sha)).filter(isPackageFile).slice(0, 20) : []);
+  const packages = p.install ? (await changedFiles(wt.dir, base, p.head_sha)).filter(isPackageFile).slice(0, 20) : [];
+  const prompt = reviewPrompt(p, diff, packages, lockFiles);
   const res = await runRole(env, 'review', chosen.adapter, {
     cwd: wt.dir, system: systemText(REVIEWER, p.instructions), prompt, model: chosen.model, effort: p.role.effort,
     access: { mode: 'read', writable: [], tools: ['read'], network: false }, output: { schema: REVIEW_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
