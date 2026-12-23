@@ -168,16 +168,18 @@ test('a runner with no talks folder starts and claims, with nothing to report', 
 // Root may remove anything, so there is no folder that will not go.
 test('a left-over folder that cannot be removed is reported once and the runner carries on', { skip: process.getuid?.() === 0 }, async (t) => {
   const w = await world({ seed: false });
-  const stuck = join(w.home, 'talks', 'stuck', 'work');
-  const other = join(w.home, 'talks', 'other');
+  const talks = join(w.home, 'talks');
+  const stuck = join(talks, 'stuck', 'work');
+  const other = join(talks, 'other');
   mkdirSync(stuck, { recursive: true }); mkdirSync(other);
   writeFileSync(join(stuck, 'notes.txt'), 'x');
-  chmodSync(stuck, 0o500);
-  t.after(async () => { chmodSync(stuck, 0o700); await w.close(); });
+  writeFileSync(join(other, 'notes.txt'), 'x');
+  chmodSync(talks, 0o500); // nothing in it can be unlinked, whatever is opened further down
+  t.after(async () => { chmodSync(talks, 0o700); await w.close(); });
   const errors = t.mock.method(console, 'error', () => {});
   w.runner.begin();
   await until(() => w.sent('claim') >= 3, 'the loop to claim again and again');
-  assert.equal(errors.mock.callCount(), 1);
-  assert.match(String(errors.mock.calls[0]!.arguments[0]), /old talk folders/);
-  assert.equal(existsSync(other), false, 'the other folder is removed all the same');
+  assert.equal(errors.mock.callCount(), 2, 'one report for each folder that stays');
+  for (const call of errors.mock.calls) assert.match(String(call.arguments[0]), /old talk folders/);
+  assert.equal(existsSync(join(other, 'notes.txt')), false, 'the other folder is emptied all the same');
 });
