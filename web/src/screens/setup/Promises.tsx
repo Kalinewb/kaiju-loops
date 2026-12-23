@@ -30,6 +30,9 @@ const LISTS = [
 
 const INPUT = 'w-full min-h-target rounded-ui border border-field bg-panel px-3 py-2';
 
+/** The look of a button that is off. It is not `disabled`, which would drop the keyboard. */
+const OFF = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50';
+
 const onKeys = (enter: () => void, escape?: () => void) => (e: KeyboardEvent) => {
   if (e.key === 'Enter' && !e.nativeEvent?.isComposing) { e.preventDefault(); enter(); }
   else if (e.key === 'Escape' && escape) { e.preventDefault(); escape(); }
@@ -42,21 +45,25 @@ export function Promises({ draftId }: { draftId: string }) {
   const chosen = looks.data !== undefined && looks.data.chosen !== null;
   const read = useResource<PromiseState>(chosen ? `/api${project}/promises` : null, ['loops', 'machines']);
   const advanced = useMode() === 'advanced';
-  const [, once] = useOnce();
+  const [busy, once] = useOnce(); // one request at a time: the buttons that send one are off while it is on its way
   const [refused, setRefused] = useState<Refused | null>(null);
   // What the last request for the list was answered with, shown until it has been read again.
   const [sent, setSent] = useState<{ list: PromiseState; over: PromiseState | undefined } | null>(null);
   // The lines being changed and what their fields hold, and what the fields under the lists hold.
   const [edits, setEdits] = useState<Record<string, string | undefined>>({});
   const [adds, setAdds] = useState<Record<Kind, string>>({ promise: '', not_included: '' });
-  // Where the keyboard goes after a change. A new object each time.
-  const [goTo, setGoTo] = useState<{ to: string } | null>(null);
+  // Where the keyboard goes after a change: the first of these that is drawn. A new object each time.
+  const [goTo, setGoTo] = useState<{ to: string[] } | null>(null);
+  const drafts = useRef(edits);
+  drafts.current = edits;
   const latest = useRef(read.data);
   latest.current = read.data;
 
   const list = chosen ? (sent && sent.over === read.data ? sent.list : read.data) : undefined;
   const state = list?.state;
   const reasonId = useId();
+  const savingId = useId();
+  const sends = { 'aria-disabled': busy || undefined, 'aria-describedby': busy ? savingId : undefined, className: OFF };
 
   const heading = useRef<HTMLHeadingElement>(null);
   const alertLine = useRef<HTMLParagraphElement>(null);
@@ -73,7 +80,7 @@ export function Promises({ draftId }: { draftId: string }) {
     const at = document.activeElement;
     if (!at || at === document.body || at === h.node) h.to()?.focus();
   });
-  useEffect(() => { if (goTo) places.current.get(goTo.to)?.focus(); }, [goTo]);
+  useEffect(() => { goTo?.to.map((key) => places.current.get(key)).find(Boolean)?.focus(); }, [goTo]);
   // A refusal takes the keyboard. It keeps it if the line moves because what was refused is no longer there.
   useEffect(() => {
     if (!refused) return;
@@ -123,18 +130,20 @@ export function Promises({ draftId }: { draftId: string }) {
   const closeEdit = (id: string) => {
     edit(id, undefined);
     setRefused((now) => (now?.at === `line:${id}` ? null : now));
-    setGoTo({ to: `change:${id}` });
+    setGoTo({ to: [`change:${id}`] });
   };
   const save = (id: string) => {
     const text = edits[id] ?? '';
     if (!text.trim()) { places.current.get(`field:${id}`)?.focus(); return; }
-    void change(`line:${id}`, 'PATCH', `/${encodeURIComponent(id)}`, { text }, () => closeEdit(id));
+    // The field stays open if it was typed in or closed while the answer was on its way.
+    void change(`line:${id}`, 'PATCH', `/${encodeURIComponent(id)}`, { text }, () => { if (drafts.current[id] === text) closeEdit(id); });
   };
   const remove = (line: PromiseLine) => {
     const same = list!.lines.filter((l) => l.kind === line.kind);
     const next = same[same.findIndex((l) => l.id === line.id) + 1];
     void change(`line:${line.id}`, 'DELETE', `/${encodeURIComponent(line.id)}`, undefined, () => {
-      setGoTo({ to: next ? `remove:${next.id}` : `list:${line.kind}` });
+      // The next line may have been opened or closed while the answer was on its way, so both are offered.
+      setGoTo({ to: [...(next ? [`field:${next.id}`, `remove:${next.id}`] : []), `list:${line.kind}`] });
     });
   };
   const add = (kind: Kind) => {
@@ -160,7 +169,7 @@ export function Promises({ draftId }: { draftId: string }) {
     return (
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={why} aria-describedby={why ? reasonId : undefined} onClick={write}>{label}</Button>
+          <Button disabled={why} {...(why ? { 'aria-describedby': reasonId } : sends)} onClick={write}>{label}</Button>
           {why && <span id={reasonId} className="text-sm text-mut">First choose Keep or Remove for every part above.</span>}
           {note}
         </div>
@@ -223,8 +232,8 @@ export function Promises({ draftId }: { draftId: string }) {
                             <p className="[overflow-wrap:anywhere]">{text}</p>
                             {line.by === 'owner' && <p className="text-sm text-mut">Yours</p>}
                             <div className="flex flex-wrap items-center gap-2">
-                              <Button ref={place(`change:${id}`)} aria-label={`Change: ${text}`} onClick={() => { edit(id, text); setGoTo({ to: `field:${id}` }); }}>Change</Button>
-                              <Button ref={place(`remove:${id}`)} aria-label={`Remove: ${text}`} onClick={() => remove(line)}>Remove</Button>
+                              <Button ref={place(`change:${id}`)} aria-label={`Change: ${text}`} onClick={() => { edit(id, text); setGoTo({ to: [`field:${id}`] }); }}>Change</Button>
+                              <Button ref={place(`remove:${id}`)} aria-label={`Remove: ${text}`} {...sends} onClick={() => remove(line)}>Remove</Button>
                             </div>
                           </>
                         ) : (
@@ -233,7 +242,7 @@ export function Promises({ draftId }: { draftId: string }) {
                               {(c) => <input {...c} ref={place(`field:${id}`)} type="text" className={INPUT} value={draft} onChange={(e) => edit(id, e.target.value)} onKeyDown={onKeys(() => save(id), () => closeEdit(id))} />}
                             </Field>
                             <div className="flex flex-wrap items-center gap-2">
-                              <Button onClick={() => save(id)}>Save</Button>
+                              <Button {...sends} onClick={() => save(id)}>Save</Button>
                               <Button variant="quiet" onClick={() => closeEdit(id)}>Cancel</Button>
                             </div>
                           </>
@@ -249,7 +258,7 @@ export function Promises({ draftId }: { draftId: string }) {
                       {(c) => <input {...c} ref={place(`add:${kind}`)} type="text" className={INPUT} value={adds[kind]} onChange={(e) => setAdds((now) => ({ ...now, [kind]: e.target.value }))} onKeyDown={onKeys(() => add(kind))} />}
                     </Field>
                   </div>
-                  <Button onClick={() => add(kind)}>Add</Button>
+                  <Button {...sends} onClick={() => add(kind)}>Add</Button>
                 </div>
                 {beside(`add:${kind}`)}
               </div>
@@ -260,6 +269,8 @@ export function Promises({ draftId }: { draftId: string }) {
         </div>
       )}
       {!placed && refusal}
+      {/* Held in view (above the phone's bar), so it is seen beside whichever button was pressed. */}
+      {busy && <p id={savingId} role="status" className="sticky bottom-[calc(var(--spacing-bar)+0.5rem)] w-fit rounded-ui border border-line bg-panel px-3 py-1 text-sm text-mut wide:bottom-2">Saving…</p>}
     </section>
   );
 }
