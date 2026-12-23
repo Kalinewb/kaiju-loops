@@ -174,13 +174,16 @@ export async function installPackages(env: InstallEnv, dir: string, mainBranch: 
       return null;
     };
 
+    // After a build the marker says so (installAgain), and the log says why the same packages are installed twice.
+    const again = done === INSTALL_AGAIN;
     let failed: string | null = null;
     if (done === null || !touched.length) {
-      env.log('install: installing the packages the main line asks for, on the main line\'s files, with the internet on\n');
+      const what = again ? 'installing the packages the main line asks for again, because the build may have changed them' : 'installing the packages the main line asks for';
+      env.log(`install: ${what}, on the main line's files, with the internet on\n`);
       failed = await run(base);
     }
     if (!failed && touched.length) {
-      env.log(`install: this change adds or changes packages (${touched.slice(0, NAMES_SHOWN).join(', ')}). Installing again: this runs the changed package files with the internet on\n`);
+      env.log(`install: this change adds or changes packages (${touched.slice(0, NAMES_SHOWN).join(', ')}). Installing again${again ? ', also because the build may have changed them' : ''}: this runs the changed package files with the internet on\n`);
       failed = await run(head);
     }
     if (failed) env.log(`${failed}\n`);

@@ -150,6 +150,8 @@ async function removeWorktree(repo: string, dir: string, branch: string) {
     // A read-only folder with files in it stops both ways of removing.
     await remove().catch(() => { openFolders(dir); return remove(); });
   }
+  // The same in git's own folders for the worktrees, which an engineer may write: what stays there would keep the branch.
+  openFolders(join(repo, '.git', 'worktrees'));
   await git(repo, ['worktree', 'prune']);
   await git(repo, ['branch', '-D', branch], { allowFail: true });
 }

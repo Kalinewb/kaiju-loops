@@ -178,8 +178,15 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
     // However the run ended, and before any other git command: nothing else uses the worktree now, so a lock that is there
     // was left by a git command of the run that was killed, and it would stop the git commands to come.
     .finally(() => removeKilledLocks(wt.dir, wt.branch));
-  // Before anything else reads the worktree: what the run left as installed is not trusted.
-  if (p.install) await installAgain(wt.dir);
+  // Before anything else reads the worktree: what the run left as installed is not trusted. When that cannot be noted, a run
+  // that did not end well still keeps its own result: its attempt is discarded, the marker with it.
+  let notNoted: string | null = null;
+  if (p.install) {
+    await installAgain(wt.dir).catch((e: Error) => {
+      notNoted = `The note to install the packages again could not be written, so the tests could run on packages the engineer left behind: ${e.message}`.slice(0, 1000);
+      env.log(`install: ${notNoted.replace(/[\r\n\u2028\u2029]+/g, ' ')}\n`);
+    });
+  }
 
   let result: BuildResult;
   if (res.state === 'limit') result = { outcome: 'limit', files_changed: [], limit: limitOf(res), detail: res.limit?.tech };
@@ -189,6 +196,7 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
     const head = (await git(wt.dir, ['rev-parse', 'HEAD'])).out;
     if (typeof asked === 'string' && asked.trim()) result = { outcome: 'needs_you', files_changed: [], question: asked.trim().slice(0, 2000) };
     else if (head === wt.baseSha) result = { outcome: 'no_change', files_changed: [], detail: 'The engineer finished without making a commit.' };
+    else if (notNoted) result = { outcome: 'env_failed', files_changed: [], detail: notNoted };
     else result = { outcome: 'ok', head_sha: head, base_sha: wt.baseSha, files_changed: await changedFiles(wt.dir, wt.baseSha, head) };
   }
   if (result.outcome !== 'ok') await discardAttempt(env.home, ref, p.task.id, p.attempt.n, env.now());
