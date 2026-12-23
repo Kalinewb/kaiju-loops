@@ -1,7 +1,9 @@
 // Reading a project for its setup, in the engine (the checked half is roles/setup.ts). One reading is one role job with no
 // task and no person: it names its AI provider itself, as a round of the start talk does (start-job.ts). Nothing else is
 // stored: what the owner sees is read from the project's newest read job, and making one starts and fills in nothing.
-// claim.ts hands the job out. It never moves to another machine: asking again while it waits makes it anew.
+// claim.ts hands the job out. It never moves to another machine: asking again while it waits makes it anew. One that
+// still waits when the project's address, main branch or computer changes is taken away, so nothing is paid for code the
+// project no longer points at. None is made in its place: only the owner asks for a reading.
 import type { DatabaseSync } from 'node:sqlite';
 import type { ProjectRead } from '../../shared/project-read.ts';
 import type { ReadPayload, RoleJobResult } from '../../shared/runner-api.ts';
@@ -55,6 +57,17 @@ export function makeReadJob(ctx: EngineContext, ob: Outbox, projectId: string): 
   const jobId = createJob(db, { kind: 'role', projectId, machineId, payload }, ctx.now());
   ob.add('loops');
   return { ok: true, jobId };
+}
+
+/**
+ * Takes away a project's queued reading when it is for another address or main branch than the project has now, or for
+ * another computer than the one the project names. One a computer has taken, and an ended one, stay: they carry the cost.
+ * Call inside the transaction that changes the project.
+ */
+export function dropStaleRead(db: DatabaseSync, projectId: string): void {
+  db.prepare(`DELETE FROM jobs WHERE project_id=? AND ${READ_JOBS} AND state='queued' AND EXISTS (SELECT 1 FROM projects p WHERE p.id=jobs.project_id
+    AND (p.repo_url IS NOT json_extract(jobs.payload,'$.project.repo_url') OR p.main_branch IS NOT json_extract(jobs.payload,'$.project.main_branch')
+      OR (p.machine_id IS NOT NULL AND p.machine_id IS NOT jobs.machine_id)))`).run(projectId);
 }
 
 type Outcome = Pick<ProjectRead, 'state' | 'found' | 'failure'>;

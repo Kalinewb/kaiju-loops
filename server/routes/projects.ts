@@ -12,7 +12,7 @@ import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { areasAreUntouched, giveAreasIfNone } from '../engine/areas-default.ts';
-import { READ_JOBS } from '../engine/read-job.ts';
+import { dropStaleRead, READ_JOBS } from '../engine/read-job.ts';
 import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
 import { START_JOBS, startTalk } from '../engine/start-job.ts';
 import { giveTeamIfNone, teamIsUntouched } from '../engine/team.ts';
@@ -150,6 +150,7 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
     refuseMoveUnderWork(db, id, row);
     refuseTakenKey();
     db.prepare(`UPDATE projects SET ${COLUMNS.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
+    dropStaleRead(db, id);
   } else {
     refuseTakenKey();
     db.prepare(`INSERT INTO projects (id, ${COLUMNS.join(', ')}, created_at) VALUES (?,${COLUMNS.map(() => '?').join(',')},?)`).run(id, ...values, Date.now());
@@ -221,6 +222,7 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
       const before = readProject(db, id)!;
       refuseMoveUnderWork(db, id, given);
       apply(db, id, given);
+      dropStaleRead(db, id);
       const after = readProject(db, id)!;
       // Sending what is already stored changes nothing, so it leaves no line to undo.
       return { id, changeId: JSON.stringify(before) === JSON.stringify(after) ? null : log(c, id, before) };
