@@ -37,7 +37,7 @@ test('an old loop keeps every value and becomes the Build loop', (t) => {
   assert.deepEqual(columns, db.prepare("SELECT name FROM pragma_table_info('loops') ORDER BY cid").all().map((c) => c.name), 'every old column is set');
   db.prepare(`INSERT INTO loops (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(',')})`).run(...Object.values(old));
   migrate(db);
-  Object.assign(old, { asked_at: null }); // schema 15: an old loop was never asked
+  Object.assign(old, { asked_at: null, asked_people: null }); // schema 15 and 16: an old loop was never asked
   assert.deepEqual(rows(db, 'SELECT * FROM loops'), [{ ...old, id: 'p1', name: 'Build', job: 'build', wakes: 'always', wakes_arg: null, reserve_pct: 0, sort: 0, of_team: 0 }]);
 });
 

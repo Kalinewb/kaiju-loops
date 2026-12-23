@@ -1,9 +1,9 @@
 // A project's loops (docs/PRODUCT.md, "Projects and loops"): list them in order with the Build loop first, add, change,
 // start, stop and remove one. A project has one Build loop, the row whose id is the project's id. A 'maintain' loop is
 // awake all the time it runs; a 'check' loop wakes at a moment. A loop's project is always read from its stored row.
-// Start and stop are those of server/routes/loops.ts. A check loop whose moment is 'on_ask' is asked here: the time is
-// stored, and the engine hands out the looks (server/engine/look-job.ts). Every change writes one undo line and tells the
-// open screens.
+// Start and stop are those of server/routes/loops.ts. A check loop whose moment is 'on_ask' is asked here: the time and who
+// works in it are stored, and the engine hands out the looks (server/engine/look-job.ts). A change of the loop's moment drops
+// the ask. Every change writes one undo line and tells the open screens.
 //
 // The team of a loop is given as jobs with a count. Nobody is deleted by a change: a job the list does not name rests.
 // Somebody who only looks around works in a loop that checks, so no other loop takes such a person. A team's checking loop
@@ -125,7 +125,10 @@ function checked(body: Record<string, unknown>, current: Omit<Values, 'job'> & {
 
 // ---------- the rows ----------
 
-type StoredLoop = Values & { id: string; project_id: string; state: LoopState; asked_at: number | null };
+type StoredLoop = Values & { id: string; project_id: string; state: LoopState; asked_at: number | null; asked_people: string | null };
+
+/** The columns that hold a loop's ask; both are NULL when there is none. */
+const ASK = ['asked_at', 'asked_people'] as const;
 
 function find(db: DatabaseSync, id: string): StoredLoop {
   const row = db.prepare('SELECT * FROM loops WHERE id=?').get(id) as StoredLoop | undefined;
@@ -272,7 +275,7 @@ const looksOnAsk = (loop: Pick<StoredLoop, 'job' | 'wakes'>): boolean => loop.jo
 
 /** The people who still have to look for the loop's last ask; none for a loop with another moment. */
 const askOpen = (db: DatabaseSync, loop: StoredLoop) =>
-  looksOnAsk(loop) ? askedLookers(db, loop.project_id, loop.id, loop.asked_at) : [];
+  looksOnAsk(loop) ? askedLookers(db, loop.project_id, loop.id, loop.asked_at, loop.asked_people) : [];
 
 /**
  * What a running checking loop says about itself: why nobody has looked yet, asked as takeLook asks it
@@ -373,9 +376,14 @@ export function projectLoopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' 
       const loop = find(db, id);
       const { values, people } = checked(body, loop, loop.id === loop.project_id);
       if (values.job !== loop.job && busy(loop.state)) throw refusal(409, 'loop_job_running');
-      const before = pick({ ...loop }, EDITABLE);
+      // A moment that changes to or from 'when you ask' leaves no ask behind: neither the one the loop had, nor one that an
+      // Undo left stored under another moment. The line then holds the ask too, so that Undo brings it back.
+      const drop = looksOnAsk(loop) !== looksOnAsk(values) && ASK.some((k) => loop[k] !== null);
+      const columns: readonly string[] = drop ? [...EDITABLE, ...ASK] : EDITABLE;
+      const before = pick({ ...loop }, columns);
       db.prepare(`UPDATE loops SET ${EDITABLE.map((k) => `${k}=?`).join(', ')} WHERE id=?`).run(...EDITABLE.map((k) => values[k]), id);
-      const after = pick(rowOf(db, id)!, EDITABLE);
+      if (drop) db.prepare('UPDATE loops SET asked_at=NULL, asked_people=NULL WHERE id=?').run(id);
+      const after = pick(rowOf(db, id)!, columns);
       const team = people ? setTeam(db, loop.project_id, id, people) : { before: {}, after: {} };
       if (people || values.job !== loop.job) refuseIdleLookers(db, loop.project_id, id, values.job);
       // Sending what is already stored changes nothing, so it leaves no line to undo.
@@ -407,12 +415,14 @@ export function projectLoopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' 
       if (!hasLooker(db, loop.project_id, id)) throw refusal(409, 'loop_ask_nobody');
       // Somebody still has to look for the last ask, so asking again adds nothing.
       if (askOpen(db, loop).length) return null;
-      const now = ctx.now();
-      db.prepare('UPDATE loops SET asked_at=? WHERE id=?').run(now, id);
+      // The ask covers who works here now; somebody who joins or is switched on later waits for the next one.
+      const working = db.prepare('SELECT id FROM people WHERE project_id=? AND loop_id=? AND working=1 ORDER BY sort, rowid')
+        .all(loop.project_id, id) as { id: string }[];
+      db.prepare('UPDATE loops SET asked_at=?, asked_people=? WHERE id=?').run(ctx.now(), JSON.stringify(working.map((p) => p.id)), id);
       return record(db, {
         ...by(c), table: UNDO_TABLE, rowId: id,
-        before: { loop: { asked_at: loop.asked_at }, team: {} } satisfies Snapshot,
-        after: { loop: { asked_at: now }, team: {} } satisfies Snapshot,
+        before: { loop: pick({ ...loop }, ASK), team: {} } satisfies Snapshot,
+        after: { loop: pick(rowOf(db, id)!, ASK), team: {} } satisfies Snapshot,
       });
     });
     told(c, changeId);

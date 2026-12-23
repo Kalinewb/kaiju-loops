@@ -16,10 +16,11 @@
 // waits for something merged since the last look. When nobody may change code nothing is merged, so a rule that runs on
 // changes or merges runs daily.
 //
-// A rule that looks only when asked waits for the owner (`loops.asked_at`): each person looks until one look of theirs that
-// started since the ask brought an answer, whether or not anything was merged.
+// A rule that looks only when asked waits for the owner (`loops.asked_at`). The ask covers the people who worked in the loop
+// when it was made (`loops.asked_people`): each of them looks until one look of theirs that started since the ask brought an
+// answer, whether or not anything was merged. Somebody who joined or was switched on after it waits for the next ask.
 //
-// Apart from that time nothing here is stored beyond the jobs that already exist, so what to do next is read from them. The
+// Apart from the ask nothing here is stored beyond the jobs that already exist, so what to do next is read from them. The
 // wait of a rule is counted from the person's newest look job, whatever became of it. What they "last looked" at is their
 // newest job that brought an answer: a limit, a failure of the machine, a failed job and a lost lease looked at nothing, so
 // what was merged before them is still to be looked at. A person who looks on changes or after some merges is therefore asked
@@ -79,13 +80,13 @@ export interface Looker { id: string; role: RoleInfo; check: { loop: string; ove
 
 interface PersonRow {
   id: string; may: string; model_id: string | null; model_tier: Tier; effort: Effort; kind: string | null; models: string | null;
-  loop: string; wakes: Runs; wakes_arg: number | null; asked_at: number | null; started_at: number | null; of_team: number; building: number;
+  loop: string; wakes: Runs; wakes_arg: number | null; asked_at: number | null; asked_people: string | null; started_at: number | null; of_team: number; building: number;
 }
 
 /** What a person is judged by: their loop's rule, and what a team's own loop adds to it. */
 interface Rule {
   id: string; runs: Runs; runs_arg: number | null;
-  /** When the loop was last asked to look around; null when never. Only a rule that looks when asked reads it. */
+  /** When this person was last asked to look around; null when they were not. Only a rule that looks when asked reads it. */
   askedAt: number | null;
   /** False when the rule has to do without merges, because nobody may change code. */
   codes: boolean;
@@ -156,19 +157,21 @@ function stillToLook(db: DatabaseSync, projectId: string, personId: string, aske
 }
 
 /**
- * The people of a loop who still have to look for its ask of `askedAt`: working people who may look around. `looking` is
- * true for one whose look is open now. None when the loop was never asked. Reads only.
+ * The people of a loop who still have to look for its ask of `askedAt`: those the ask covers (`askedPeople`, as stored) who
+ * work there now and may look around. `looking` is true for one whose look is open now. None when the loop was never asked,
+ * or when the list cannot be read. Reads only.
  */
-export function askedLookers(db: DatabaseSync, projectId: string, loopId: string, askedAt: number | null): { id: string; looking: boolean }[] {
+export function askedLookers(db: DatabaseSync, projectId: string, loopId: string, askedAt: number | null, askedPeople: string | null): { id: string; looking: boolean }[] {
   if (askedAt === null) return [];
+  const covered = new Set(storedList(askedPeople));
   const people = db.prepare('SELECT id, may, template FROM people WHERE project_id=? AND loop_id=? AND working=1')
     .all(projectId, loopId) as { id: string; may: string; template: string }[];
-  return people.filter((p) => looksAround(p) && stillToLook(db, projectId, p.id, askedAt))
+  return people.filter((p) => covered.has(p.id) && looksAround(p) && stillToLook(db, projectId, p.id, askedAt))
     .map((p) => ({ id: p.id, looking: lastLook(db, projectId, p.id)?.open === 1 }));
 }
 
 /**
- * A rule that looks when asked: due when the loop was asked, by `now`, and the person has not looked for that ask. A look
+ * A rule that looks when asked: due when the person was asked, by `now`, and has not looked for that ask. A look
  * for it that ended without an answer is tried again after the usual wait.
  */
 function dueForAsk(db: DatabaseSync, projectId: string, p: Rule, now: number): boolean {
@@ -241,7 +244,7 @@ function overdue(db: DatabaseSync, projectId: string, p: Rule, startedAt: number
  */
 export function dueLookers(db: DatabaseSync, projectId: string, now: number): Looker[] {
   if (readSampleMarker(db)?.projects.includes(projectId)) return [];
-  const people = db.prepare(`SELECT p.id, p.may, p.model_id, p.model_tier, p.effort, v.kind, v.models, l.id AS loop, l.wakes, l.wakes_arg, l.asked_at, l.started_at, l.of_team,
+  const people = db.prepare(`SELECT p.id, p.may, p.model_id, p.model_tier, p.effort, v.kind, v.models, l.id AS loop, l.wakes, l.wakes_arg, l.asked_at, l.asked_people, l.started_at, l.of_team,
       EXISTS (SELECT 1 FROM loops b WHERE b.id = p.project_id AND b.state='running') AS building
     FROM people p JOIN loops l ON l.id = p.loop_id AND l.job='check' AND l.state='running' LEFT JOIN providers v ON v.id = p.provider_id
     WHERE p.project_id=? AND p.working=1 AND p.may IN ('read','tasks') AND p.template NOT IN (${OWN_WAY.map(() => '?').join(',')})
@@ -253,7 +256,7 @@ export function dueLookers(db: DatabaseSync, projectId: string, now: number): Lo
     const codes = p.of_team !== 1 || someoneCodes;
     const to = findingsGoTo(p);
     const rule: Rule = {
-      id: p.id, runs: p.wakes, runs_arg: p.wakes_arg, askedAt: p.asked_at, codes, waitsForMerge: p.of_team === 1 && p.building === 1 && codes,
+      id: p.id, runs: p.wakes, runs_arg: p.wakes_arg, askedAt: storedList(p.asked_people).includes(p.id) ? p.asked_at : null, codes, waitsForMerge: p.of_team === 1 && p.building === 1 && codes,
       unfillable: p.wakes === 'queue_low' && to === 'ideas', filesForQueue: p.wakes === 'queue_low' && to === 'tasks',
     };
     if (!isDue(db, projectId, rule, now)) return [];

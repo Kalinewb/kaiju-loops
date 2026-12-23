@@ -35,6 +35,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   13: '1e64fc684047623bc50a1109050b7ccf36ab4d30b1f2ce0220b0859d060dca66',
   14: '42adccc8d1d62bbf53f45cdff942c04bfad06095850d70ed3f6ed3cd53fa5edd',
   15: 'e37974cca70f6e09696d55267d8390f82e94f77953b968e22f9e22613f5bb34e',
+  16: 'd6043fbd9d67dcfd03fa7186caad407f0e5c197ad6b3f685ee96f3056d14d32e',
 };
 
 /** What the case for version 12 wrote, to compare with after the upgrade. */
@@ -157,7 +158,7 @@ const UPGRADES: Record<number, UpgradeCase> = {
         state_reason_code: 'started', state_reason_tech: 'started by the owner', state_reason_plain: 'You started it.', state_reason_plain_by: 'template',
         stuck_failures: null, stuck_hours: null, started_at: null,
         id: 'p1', name: 'Build', job: 'build', wakes: 'always', wakes_arg: null, reserve_pct: 0, sort: 0, of_team: 0,
-        asked_at: null,
+        asked_at: null, asked_people: null,
       });
       // Version 5: the four pace modes can be stored, and any other word is still refused.
       for (const goal of ['five_hour', 'week', 'half', 'full', 'steady', 'fast']) {
@@ -198,7 +199,7 @@ const UPGRADES: Record<number, UpgradeCase> = {
         state_reason_code: 'stopped', state_reason_tech: 'stopped by the owner', state_reason_plain: 'You stopped it.', state_reason_plain_by: 'template',
         stuck_failures: null, stuck_hours: null, started_at: null,
         id: 'p1', name: 'Build', job: 'build', wakes: 'always', wakes_arg: null, reserve_pct: 0, sort: 0, of_team: 0,
-        asked_at: null,
+        asked_at: null, asked_people: null,
       });
       // Version 6: both limits can be set to whole numbers, and can be emptied again.
       db.exec("UPDATE loops SET stuck_failures = 3, stuck_hours = 12 WHERE project_id='p1'");
@@ -455,6 +456,31 @@ const UPGRADES: Record<number, UpgradeCase> = {
       assert.deepEqual(db.prepare('SELECT id, state, wakes, started_at, asked_at FROM loops ORDER BY sort').all().map((r) => ({ ...r })),
         [{ id: 'p1', state: 'running', wakes: 'always', started_at: 1000, asked_at: null },
           { id: 'c1', state: 'running', wakes: 'on_ask', started_at: null, asked_at: null }]);
+    },
+  },
+  // Version 15: a checking loop with an ask, and one that was never asked. Version 16 adds who the ask covers: the people
+  // who work in the loop, and nobody for a loop without an ask.
+  15: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO machines (id, name, state) VALUES ('m1', 'Laptop', 'ready');
+        INSERT INTO projects (id, key, name, machine_id, created_at) VALUES ('p1', 'N', 'Notch', 'm1', 1000);
+        INSERT INTO loops (id, project_id, state) VALUES ('p1', 'p1', 'running');
+        INSERT INTO loops (id, project_id, name, job, state, wakes, sort, asked_at) VALUES
+          ('c1', 'p1', 'Asked', 'check', 'running', 'on_ask', 1, 5000),
+          ('c2', 'p1', 'Never asked', 'check', 'running', 'on_ask', 2, NULL);
+        INSERT INTO people (id, project_id, template, name, may, working, loop_id) VALUES
+          ('pe1', 'p1', 'polish-auditor', 'Ada', 'tasks', 1, 'c1'),
+          ('pe2', 'p1', 'security-auditor', 'Bo', 'tasks', 0, 'c1'),
+          ('pe3', 'p1', 'polish-auditor', 'Cy', 'tasks', 1, 'c2');
+      `);
+    },
+    check(db) {
+      assert.deepEqual(db.prepare('SELECT id, asked_at, asked_people FROM loops ORDER BY sort').all().map((r) => ({ ...r })),
+        [{ id: 'p1', asked_at: null, asked_people: null },
+          { id: 'c1', asked_at: 5000, asked_people: '["pe1"]' },
+          { id: 'c2', asked_at: null, asked_people: null }]);
+      assert.throws(() => db.exec("UPDATE loops SET asked_people = 'pe1' WHERE id='c1'"), /CHECK constraint failed/);
     },
   },
 };
