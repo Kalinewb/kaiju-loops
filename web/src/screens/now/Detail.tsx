@@ -69,7 +69,8 @@ function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, log, onFe
         {!simple && <span className="mono">{task.id} · </span>}
         {task.projectName} · {PRIORITY_LETTER[task.priority].word} priority
       </p>
-      <Words t={task.status} />
+      {/* E-ink draws the box's line solid, dashed or double, as on the card; the words say the state. */}
+      <div className="box p-2" data-state={task.line}><Words t={task.status} /></div>
       {task.stuck && <div className="text-warn" data-pick="stuck"><Words t={task.stuck} /></div>}
       {task.problem && (
         <div>

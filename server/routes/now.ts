@@ -114,6 +114,16 @@ export function taskStatus(db: DatabaseSync, id: string, now: number): Words | n
 }
 
 /**
+ * The line of a task's own detail: that of its card, by the card's own rule. `problem` is the last failure the card
+ * would show. A task with no card on the board (being shaped, held, dropped) has none, as has one that is not there.
+ */
+export function taskLine(db: DatabaseSync, id: string, now: number, problem: Words | null): BoardCard['line'] {
+  const t = db.prepare(`${TASK_COLUMNS} WHERE t.id=?`).get(id) as unknown as TaskRow | undefined;
+  if (!t || t.stage === 'triage' || t.stage === 'held' || t.stage === 'dropped') return undefined;
+  return lineOf(t, now, problem);
+}
+
+/**
  * Why a task whose loop is not running is not being taken: the loop's own reason (its recorded one, or the one for
  * stopping, being set up, or ready to start). Null when the loop is running. Now's cards and the answer to Ask use this one rule.
  */

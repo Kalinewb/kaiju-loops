@@ -12,7 +12,7 @@ import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
 import { taskStuckLimitsReader } from '../engine/stuck-limits.ts';
 import { stoppedByOwner } from './task-start.ts';
-import { recorded, say, stuckOf, taskStatus } from './now.ts';
+import { recorded, say, stuckOf, taskLine, taskStatus } from './now.ts';
 
 export const NO_SUCH_TASK = words('refusal_task_gone').plain;
 
@@ -64,13 +64,14 @@ export function readTaskDetail(ctx: EngineContext, id: string): TaskDetail | nul
   const attempts = (db.prepare('SELECT n, started_at, ended_at, outcome, fail_code, fail_tech, fail_plain FROM attempts WHERE task_id=? ORDER BY n').all(id) as unknown as AttemptRow[]).map(attemptLine);
   const problem = t.stage === 'merged' ? null : recorded(t.fail_code, t.fail_tech, t.fail_plain);
   const stuck = stuckOf(db, db.prepare('SELECT n, outcome, counted, fail_code FROM attempts WHERE task_id=? ORDER BY n'), t, ctx.now(), taskStuckLimitsReader(db)(t.id));
+  const line = taskLine(db, id, ctx.now(), problem);
   const reason = t.assignee_owner ? say('assign_owner')
     : recorded(t.assign_code, t.assign_tech, t.assign_plain)
       ?? { tech: 'not assigned yet', plain: 'Nobody has this task yet. The lead picks someone when it is its turn.' };
   const logJob = (db.prepare('SELECT id FROM jobs WHERE task_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(id) as { id: string } | undefined)?.id;
   return {
     id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: taskStatus(db, id, ctx.now())!,
-    ...(problem && { problem }), ...(stuck && { stuck }), attempts, assignees: assigneesOf(db, t),
+    ...(line && { line }), ...(problem && { problem }), ...(stuck && { stuck }), attempts, assignees: assigneesOf(db, t),
     assigned: t.assignee_owner ? 'owner' : t.assign_mode === 'manual' && t.assignee_person_id ? t.assignee_person_id : 'auto',
     reason,
     ...(logJob && { logJob }),
