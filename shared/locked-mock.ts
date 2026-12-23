@@ -131,10 +131,10 @@ export function checkMock(mock: Mock): MockCheck {
 const none = (...names: string[]) => names.map((name) => `${name}:none!important`).join(';');
 const MOVES = ['transform', 'translate', 'scale', 'rotate'];
 const SEEN = 'visibility:visible!important;opacity:1!important';
-/** For the page, the list and its labels: nothing shrinks, cuts off, moves away or leaves them undrawn. */
-const WHOLE = `height:auto!important;max-height:none!important;width:auto!important;max-width:none!important;margin:0!important;overflow:visible!important;float:none!important;contain:none!important;content-visibility:visible!important;zoom:1!important;${none(...MOVES, 'filter', 'clip-path', 'mask', 'offset-path')}`;
+/** For the page, the list and its labels: nothing shrinks, widens, cuts off, moves away or leaves them undrawn. */
+const WHOLE = `height:auto!important;max-height:none!important;width:auto!important;max-width:none!important;min-height:0!important;min-width:0!important;columns:auto!important;margin:0!important;overflow:visible!important;float:none!important;contain:none!important;content-visibility:visible!important;zoom:1!important;${none(...MOVES, 'filter', 'clip-path', 'mask', 'offset-path')}`;
 /** For the list of screens and its labels also: their words stay readable and nothing stops a press. */
-const PRESSABLE = `${WHOLE};container-type:normal!important;text-indent:0!important;letter-spacing:normal!important;line-height:1.4!important;writing-mode:horizontal-tb!important;pointer-events:auto!important;interactivity:auto!important;font-size:16px!important`;
+const PRESSABLE = `${WHOLE};container-type:normal!important;text-indent:0!important;letter-spacing:normal!important;line-height:1.4!important;writing-mode:horizontal-tb!important;pointer-events:auto!important;interactivity:auto!important;font-size:16px!important;font-size-adjust:none!important;word-spacing:normal!important;content:normal!important;white-space:normal!important;overflow-wrap:anywhere!important`;
 /** What the model draws before or after these could lie over the list and take every press. */
 const DRAWN_AROUND = ['html', 'body', '.vm-nav', '.vm-nav label', 'input.vm-go'].flatMap((selector) => [`${selector}::before`, `${selector}::after`]).join(',');
 
@@ -148,9 +148,10 @@ function ownCss({ screens, added }: Mock, removed: ReadonlySet<string>): string 
     // Out of sight but not hidden, so that the keyboard reaches it: the arrow keys then move between the screens.
     'input.vm-go{display:block!important;visibility:visible!important;position:fixed!important;top:0!important;left:0!important;width:1px!important;height:1px!important;margin:0!important;opacity:0!important}',
     // Whatever the model writes, the page and the list of screens stay in sight, and the list lies above every screen.
-    `html,body{display:block!important;position:static!important;${SEEN};${WHOLE}}`,
-    `.vm-nav{display:flex!important;flex-wrap:wrap;gap:8px;padding:8px;position:relative!important;inset:auto!important;z-index:2147483647!important;${SEEN};${PRESSABLE}}`,
-    `.vm-nav label{display:flex!important;position:static!important;inset:auto!important;align-items:center;justify-content:center;min-height:44px!important;min-width:44px!important;padding:0 12px!important;border:1px solid;border-radius:8px;cursor:pointer;${SEEN};${PRESSABLE}}`,
+    `html,body{display:block!important;position:static!important;${SEEN};${WHOLE};padding:0!important;border:0!important}`,
+    `.vm-nav{display:flex!important;flex-wrap:wrap!important;gap:8px!important;padding:8px!important;border-width:0!important;position:relative!important;inset:auto!important;z-index:2147483647!important;${SEEN};${PRESSABLE}}`,
+    // Its minimum sizes stand after PRESSABLE, which sets them to 0.
+    `.vm-nav label{display:flex!important;position:static!important;inset:auto!important;align-items:center;justify-content:center;padding:0 12px!important;border:1px solid;border-radius:8px;cursor:pointer;${SEEN};${PRESSABLE};min-height:44px!important;min-width:44px!important;border-width:1px!important}`,
     `${DRAWN_AROUND}{display:none!important}`,
     '.vm-screen{display:none!important}',
     // What a screen fixes in place then stays inside its section and under the list.

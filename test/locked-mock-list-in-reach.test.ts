@@ -1,5 +1,5 @@
 // The mock, so that the list of screens is always in reach: nothing the model's css says can lie over it, shrink the page or
-// move the list and its labels away. The look may still restyle colours, borders, gaps, fonts and the padding of the page.
+// move the list and its labels away. The look may still restyle colours, borders and fonts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkMock, lockedMock } from '../shared/locked-mock.ts';
@@ -54,7 +54,7 @@ test('nothing is drawn before or after the page, the list, its labels and the in
 });
 
 test('every declaration of ours for the page and the list wins, except what the look may restyle', () => {
-  const free = ['flex-wrap', 'gap', 'padding', 'align-items', 'justify-content', 'border', 'border-radius', 'cursor'];
+  const free = ['align-items', 'justify-content', 'border', 'border-radius', 'cursor'];
   const rules = finished('p { margin: 0 }').rules.filter((r) => r.selectors.some((s) => /html|body|\.vm-nav/.test(s)));
   assert.ok(rules.length >= 4);
   for (const { selectors, declarations } of rules) {
