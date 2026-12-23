@@ -12,7 +12,7 @@ import { connectionEnvFor, defaultAdapters, machineSecrets } from './adapters/in
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { codeMark } from './code-mark.ts';
 import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs, removeLeftoverCheckouts, safeName } from './git.ts';
-import { removeLeftoverTalks, runJob } from './jobs.ts';
+import { removeLeftoverRuns, removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
 import { hiddenForms, makeLogHider, redact, redactDeep, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
@@ -371,7 +371,10 @@ export class Runner {
       this.prunedAt = this.now();
       await pruneAllAttemptRefs(this.home, this.prunedAt).catch(() => []);
       removeLeftoverTalks(this.home);
-      if (!this.active.size) await removeLeftoverCheckouts(this.home);
+      if (!this.active.size) {
+        removeLeftoverRuns(this.home);
+        await removeLeftoverCheckouts(this.home);
+      }
       while (!this.stopped) {
         try {
           const a = await this.claimOne();

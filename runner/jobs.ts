@@ -1,7 +1,7 @@
 // One function per kind of job. Each takes what the server sent and returns the result the server expects
 // (shared/runner-api.ts); the runner reports it. Nothing here knows how a provider works: it talks to the
 // ProviderAdapter contract only.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -9,7 +9,7 @@ import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
-import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, removeCheckout, removeKilledLocks, resumeWork, safeName, shownPath } from './git.ts';
+import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, removeCheckout, removeKilledLocks, resumeWork, safeName, removeOpening, shownPath } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { installAgain, installPackages } from './install.ts';
@@ -146,12 +146,18 @@ function reportRun(env: JobEnv, role: ModelRunRole, kind: string | null, r: Role
 }
 
 /**
+ * How the private folders of this runner's runs begin, in the system's temporary folder. The part made from its own folder
+ * tells them from those of another runner on the machine.
+ */
+const runPrefix = (home: RunnerHome) => `vibmngr-run-${createHash('sha256').update(home.root).digest('hex').slice(0, 12)}-`;
+
+/**
  * Has the provider do one piece of work inside the sandbox, and reports the run. When the run may not start on this
  * machine, nothing is started, and the result says why as a failure of the machine. `open` makes the sandbox; the default
  * one is for a git checkout.
  */
 async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter, work: Work, open: (run: RunSandbox) => ReturnType<typeof spawnerForRun> = spawnerForRun): Promise<RoleResult> {
-  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vibmngr-run-')));
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), runPrefix(env.home))));
   try {
     const { spawn, status } = await open({
       cwd: work.cwd, runnerHome: env.home, access: work.access, secretFiles: env.secretFiles ?? [], serverData: env.serverData,
@@ -575,6 +581,26 @@ export function removeLeftoverTalks(home: RunnerHome): void {
   }
   for (const name of names) {
     try { rmSync(join(talks, name), { recursive: true, force: true }); } catch (e) { report(e); }
+  }
+}
+
+/**
+ * Removes the private folders of runs that a killed runner left in the system's temporary folder; they can hold a copy of
+ * the owner's account settings. Only real folders of this runner's own naming that belong to the user it runs as: no
+ * link and no file. Only for when the runner starts and nothing of this runner's is running. A folder that will not go is
+ * reported and left.
+ */
+export function removeLeftoverRuns(home: RunnerHome): void {
+  const temp = tmpdir(), prefix = runPrefix(home);
+  const report = (e: unknown) => console.error(`removing old run folders: ${(e as Error).message}`);
+  let names: string[];
+  try { names = readdirSync(temp); } catch (e) { report(e); return; }
+  for (const name of names.filter((n) => n.startsWith(prefix))) {
+    const path = join(temp, name);
+    try {
+      const found = lstatSync(path);
+      if (found.isDirectory() && (!process.getuid || found.uid === process.getuid())) removeOpening(path);
+    } catch (e) { report(e); }
   }
 }
 

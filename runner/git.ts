@@ -7,7 +7,7 @@
 // The runner only ever reads the user's git config; it never writes it (a clone's own config is the runner's to write). Commits it makes itself use the author and
 // committer from the environment (GIT_AUTHOR_NAME and friends), with a plain default when none is set.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { exec, gitEnv, serial } from './process.ts';
 
 export { gitEnv };
@@ -28,7 +28,10 @@ export const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '_').replac
  * ends; `raw` is the output as it came, for a list whose names must stay as they are.
  */
 export async function git(cwd: string | undefined, args: string[], o: { env?: Record<string, string>; timeoutMs?: number; allowFail?: boolean; maxBytes?: number } = {}): Promise<{ out: string; raw: string; code: number | null; err: string }> {
-  const r = await exec('git', args, { cwd, env: gitEnv(o.env), timeoutMs: o.timeoutMs ?? 5 * 60_000, maxBytes: o.maxBytes });
+  // While `worktree add` works, the new record is locked with a text git translates. removeLeftoverCheckouts looks for the
+  // English one.
+  const language: Record<string, string> = args[0] === 'worktree' && args[1] === 'add' ? { LC_ALL: 'C' } : {};
+  const r = await exec('git', args, { cwd, env: gitEnv({ ...o.env, ...language }), timeoutMs: o.timeoutMs ?? 5 * 60_000, maxBytes: o.maxBytes });
   if (!o.allowFail && r.code !== 0) throw new GitError(`git ${args[0]} failed: ${(r.error ?? r.stderr.trim()) || `exit ${r.code}`}`, args, r.stderr);
   return { out: r.stdout.trim(), raw: r.stdout, code: r.code, err: r.stderr };
 }
@@ -193,9 +196,13 @@ export function ensureWorktree(home: RunnerHome, p: ProjectRef, taskId: string, 
 }
 
 async function removeWorktree(repo: string, dir: string, branch: string) {
+  // git's own folders for the worktrees, which an engineer may write: what stays there would keep the branch.
+  const records = join(repo, '.git', 'worktrees');
+  openFolders(records);
+  // A locked record is not pruned, and a runner killed during `worktree add` leaves one. Fails when there is no lock.
+  await git(repo, ['worktree', 'unlock', '--', dir], { allowFail: true });
   if (existsSync(dir)) await removeCheckoutFolder(repo, dir);
-  // The same in git's own folders for the worktrees, which an engineer may write: what stays there would keep the branch.
-  openFolders(join(repo, '.git', 'worktrees'));
+  openFolders(records);
   await git(repo, ['worktree', 'prune']);
   await git(repo, ['branch', '-D', branch], { allowFail: true });
 }
@@ -400,10 +407,23 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const THROWAWAY = new RegExp(`^(?:(?:read|batch)-${UUID}|vibmngr-bisect-[A-Za-z0-9]{6})$`);
 
 /**
+ * Takes away the lock that a runner killed during `worktree add` left on a record: only one that says 'initializing', of a
+ * folder below `own` (this runner's worktrees) that is gone. git can then forget the record. The caller holds the
+ * repository's turn.
+ */
+async function unlockHalfMade(repo: string, own: string): Promise<void> {
+  let path = '';
+  for (const line of await gitList(repo, ['worktree', 'list', '--porcelain', '-z'])) {
+    if (line.startsWith('worktree ')) path = line.slice('worktree '.length);
+    else if (line === 'locked initializing' && path.startsWith(own + sep) && !existsSync(path)) await git(repo, ['worktree', 'unlock', '--', path]);
+  }
+}
+
+/**
  * Removes what a killed runner left beside the attempts' worktrees: its throwaway checkouts and the settings files and
- * folders of its runs (their names start with a dot), then has git forget the checkouts that are gone. An attempt's folder
- * and any other name stay. A link is removed itself, never what it leads to. What fails is reported and the rest goes on.
- * Only for when the runner starts and no job of this runner is running.
+ * folders of its runs (their names start with a dot), then has git forget the checkouts that are gone, also one whose
+ * making was cut off (unlockHalfMade). An attempt's folder and any other name stay. A link is removed itself, never what it
+ * leads to. What fails is reported and the rest goes on. Only for when the runner starts and no job of this runner is running.
  */
 export async function removeLeftoverCheckouts(home: RunnerHome): Promise<void> {
   const root = join(home.root, 'worktrees');
@@ -427,6 +447,8 @@ export async function removeLeftoverCheckouts(home: RunnerHome): Promise<void> {
     try {
       await serial(repo, async () => {
         openFolders(join(repo, '.git', 'worktrees'));
+        // git records a folder by its real path.
+        await unlockHalfMade(repo, realpathSync(root));
         await git(repo, ['worktree', 'prune']);
       });
     } catch (e) { report(repo, e); }
