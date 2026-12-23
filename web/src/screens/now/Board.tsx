@@ -1,11 +1,12 @@
-// The board on Now: Ready, Building, Tests, Review and Merged today. UX: a column shows a handful of cards and "and N
-// more" (Miller, Chunking), a board flows left to right (Jakob), and columns are regions (Common Region). E-ink has
+// The board on Now: Ready, Building, Tests, Review and Merged today. UX: a column shows a handful of cards and an "and N
+// more" button for the rest (Miller, Chunking), a board flows left to right (Jakob), and columns are regions (Common Region). E-ink has
 // pages instead. A card is one button, so its words follow the mode here; "Show technical detail" belongs to the detail.
 import { createContext, useContext, useId, useState } from 'react';
 import { PRIORITY_LETTER, boardColumns } from '../../../../shared/board.ts';
 import type { BoardCard, BoardColumn } from '../../../../shared/board.ts';
 import type { Words } from '../../../../shared/api.ts';
 import type { Priority } from '../../../../shared/pick.ts';
+import { Button } from '../../components/Button.tsx';
 import { Chip } from '../../components/Chip.tsx';
 import type { Tone } from '../../components/Chip.tsx';
 import { Paged } from '../../components/Paged.tsx';
@@ -61,23 +62,26 @@ function Column({ column, onOpen }: { column: BoardColumn; onOpen: (id: string) 
   );
 }
 
-// The cards of one column: a handful and "and N more", or every card paged on E-ink.
-function Cards({ column, onOpen }: { column: BoardColumn; onOpen: (id: string) => void }) {
+// The cards of one column: a handful and a button for the rest, or every card paged on E-ink.
+function Cards({ column, onOpen, onShowAll }: { column: BoardColumn; onOpen: (id: string) => void; onShowAll?: () => void }) {
   const eink = useAppearance()[0] === 'eink';
-  const listed = eink ? column.cards : column.cards.slice(0, PER_COLUMN);
-  const more = column.cards.length - listed.length;
+  const [all, setAll] = useState(false);
+  const listed = eink || all ? column.cards : column.cards.slice(0, PER_COLUMN);
+  const label = all ? 'Show fewer' : `and ${column.cards.length - PER_COLUMN} more`;
   return (
     <>
       <Paged items={listed} pageSize={PER_COLUMN} label={column.name}>
         {(card) => <Card key={card.id} card={card} onOpen={onOpen} />}
       </Paged>
-      {more > 0 && <p className="figures text-mut">and {more} more</p>}
+      {!eink && column.cards.length > PER_COLUMN && (
+        <Button className="figures w-full" aria-expanded={all} aria-label={`${label} in ${column.name}`} onClick={() => { setAll(!all); if (!all) onShowAll?.(); }}>{label}</Button>
+      )}
     </>
   );
 }
 
 // On a phone a column is one full-width row with its count; pressing it shows or hides its cards (Fitts: a big target).
-function PhoneColumn({ column, open, onToggle, onOpen }: { column: BoardColumn; open: boolean; onToggle: () => void; onOpen: (id: string) => void }) {
+function PhoneColumn({ column, open, onToggle, onKeepOpen, onOpen }: { column: BoardColumn; open: boolean; onToggle: () => void; onKeepOpen: () => void; onOpen: (id: string) => void }) {
   const body = useId();
   const total = column.cards.length;
   return (
@@ -91,7 +95,7 @@ function PhoneColumn({ column, open, onToggle, onOpen }: { column: BoardColumn; 
             </button>
           </h2>
         )}
-      {total > 0 && open && <div id={body} className="space-y-2"><Cards column={column} onOpen={onOpen} /></div>}
+      {total > 0 && open && <div id={body} className="space-y-2"><Cards column={column} onOpen={onOpen} onShowAll={onKeepOpen} /></div>}
     </section>
   );
 }
@@ -103,7 +107,9 @@ function PhoneBoard({ columns, onOpen }: { columns: BoardColumn[]; onOpen: (id: 
   return (
     <div className="space-y-3">
       {columns.map((c) => (
-        <PhoneColumn key={c.key} column={c} open={pressed[c.key] ?? c.key === first} onToggle={() => setPressed((p) => ({ ...p, [c.key]: !(p[c.key] ?? c.key === first) }))} onOpen={onOpen} />
+        <PhoneColumn key={c.key} column={c} open={pressed[c.key] ?? c.key === first} onToggle={() => setPressed((p) => ({ ...p, [c.key]: !(p[c.key] ?? c.key === first) }))}
+          // Asking for all of a row's cards keeps it open, also when new data would open another row instead.
+          onKeepOpen={() => setPressed((p) => ({ ...p, [c.key]: true }))} onOpen={onOpen} />
       ))}
     </div>
   );
