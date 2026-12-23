@@ -17,7 +17,7 @@ import { runBatchJob } from './batch.ts';
 import { runBisectJob } from './bisect-job.ts';
 import { runDeployJob } from './deploy-job.ts';
 import { mergeAttempt } from './merge.ts';
-import { serial } from './process.ts';
+import { redact, serial } from './process.ts';
 import { checkSandbox, hiding, spawnerForRun } from './run-sandbox.ts';
 import type { RunSandbox } from './run-sandbox.ts';
 import { SandboxError, spawnerWithStatus } from './sandbox.ts';
@@ -54,6 +54,12 @@ export interface JobEnv {
 }
 
 const project = (p: JobPayload): ProjectRef => ({ id: p.project.id, key: p.project.key, repo_url: p.project.repo_url, main_branch: p.project.main_branch });
+
+/**
+ * The first `limit` characters of a text from a model or a caught error, with the job's keys hidden. Hidden first, cut
+ * afterwards: a cut through a key leaves a part of it that the hiding at the end of the job no longer recognises.
+ */
+const hiddenCut = (text: string, hide: readonly string[] | undefined, limit: number) => redact(text, hide ?? []).slice(0, limit);
 
 /** What the engineer is told to produce when the run may answer as data: a one-line summary, or a question for the owner. */
 export const BUILD_SCHEMA = {
@@ -218,18 +224,18 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
   let notNoted: string | null = null;
   if (p.install) {
     await installAgain(wt.dir).catch((e: Error) => {
-      notNoted = `The note to install the packages again could not be written, so the tests could run on packages the engineer left behind: ${e.message}`.slice(0, 1000);
+      notNoted = hiddenCut(`The note to install the packages again could not be written, so the tests could run on packages the engineer left behind: ${e.message}`, env.hide, 1000);
       env.log(`install: ${notNoted.replace(/[\r\n\u2028\u2029]+/g, ' ')}\n`);
     });
   }
 
   let result: BuildResult;
   if (res.state === 'limit') result = { outcome: 'limit', files_changed: [], limit: limitOf(res), detail: res.limit?.tech };
-  else if (res.state !== 'ok') result = { outcome: res.state, files_changed: [], detail: res.text.slice(0, 1000) || undefined };
+  else if (res.state !== 'ok') result = { outcome: res.state, files_changed: [], detail: hiddenCut(res.text, env.hide, 1000) || undefined };
   else {
     const asked = (res.structured as { needs_you?: unknown } | undefined)?.needs_you;
     const head = (await git(wt.dir, ['rev-parse', 'HEAD'])).out;
-    if (typeof asked === 'string' && asked.trim()) result = { outcome: 'needs_you', files_changed: [], question: asked.trim().slice(0, 2000) };
+    if (typeof asked === 'string' && asked.trim()) result = { outcome: 'needs_you', files_changed: [], question: hiddenCut(asked.trim(), env.hide, 2000) };
     else if (head === wt.baseSha) result = { outcome: 'no_change', files_changed: [], detail: 'The engineer finished without making a commit.' };
     else if (notNoted) result = { outcome: 'env_failed', files_changed: [], detail: notNoted };
     else result = { outcome: 'ok', head_sha: head, base_sha: wt.baseSha, files_changed: await changedFiles(wt.dir, wt.baseSha, head) };
@@ -243,11 +249,11 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
 async function refuseByRules(env: JobEnv, p: ChecksPayload, dir: string, head: string): Promise<ChecksResult | null> {
   let blocks;
   try { blocks = checkGuard(await readGuardInput(dir, head, p, env.signal)); } catch (e) {
-    return { outcome: 'could_not_run', detail: `The change could not be held against the project's rules for changes, so the tests were not run: ${(e as Error).message}`.slice(0, 1000) };
+    return { outcome: 'could_not_run', detail: hiddenCut(`The change could not be held against the project's rules for changes, so the tests were not run: ${(e as Error).message}`, env.hide, 1000) };
   }
   if (!blocks.length) return null;
   const { count, path: maxPath, tech: maxTech } = BLOCK_LIMITS;
-  const shown = blocks.slice(0, count).map((b) => ({ rule: b.rule, ...(b.path !== undefined ? { path: b.path.slice(0, maxPath) } : {}), tech: b.tech.slice(0, maxTech) }));
+  const shown = blocks.slice(0, count).map((b) => ({ rule: b.rule, ...(b.path !== undefined ? { path: hiddenCut(b.path, env.hide, maxPath) } : {}), tech: hiddenCut(b.tech, env.hide, maxTech) }));
   const more = blocks.length - shown.length;
   const result: ChecksResult = { outcome: 'blocked', blocks: shown, ...(more > 0 ? { detail: `${more} more broken rule(s) are not listed.` } : {}) };
   env.log(`The change broke the project's rules for changes, so the tests were not run:\n${shown.map((b) => `- ${b.tech}\n`).join('')}${result.detail ? `${result.detail}\n` : ''}`);
@@ -280,12 +286,12 @@ async function removeUncommitted(dir: string): Promise<string[]> {
 }
 
 /** One line that says which files removeUncommitted took away. */
-function uncommittedLine(files: string[]): string {
+function uncommittedLine(files: string[], hide?: readonly string[]): string {
   let names = '', shown = 0;
   for (const file of files.slice(0, NAMES_SHOWN)) {
     const next = `${shown ? `${names}, ` : ''}${file.replace(/[\r\n\u2028\u2029]/g, '')}`;
     if (shown && next.length > NAMES_CHARS) break;
-    names = next.slice(0, NAMES_CHARS);
+    names = hiddenCut(next, hide, NAMES_CHARS);
     shown++;
   }
   const one = files.length === 1;
@@ -307,9 +313,9 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
   let stray: string | null = null;
   try {
     const removed = await removeUncommitted(wt.dir);
-    if (removed.length) stray = uncommittedLine(removed);
+    if (removed.length) stray = uncommittedLine(removed, env.hide);
   } catch (e) {
-    const detail = `The files that nobody committed could not be removed, so the tests were not run: ${(e as Error).message}`.slice(0, 1000);
+    const detail = hiddenCut(`The files that nobody committed could not be removed, so the tests were not run: ${(e as Error).message}`, env.hide, 1000);
     env.log(`${detail}\n`);
     // What stopped the removal can stop this one too; the reason must still reach the server.
     await discard(env, ref, p);
@@ -418,9 +424,10 @@ async function readSources(dir: string, base: string, head: string, files: LeftO
 }
 
 /** What the record of a review says when its lock files were not read in full. */
-function sourcesSummary(summary: string, unread: boolean): string {
-  return ['The lock files were too big to read in full, so only the places they get packages from were checked.',
-    ...(unread ? ['One or more of them could not be read.'] : []), summary].join(' ').trim().slice(0, SUMMARY_MAX);
+function sourcesSummary(summary: string, unread: boolean, hide?: readonly string[]): string {
+  const whole = ['The lock files were too big to read in full, so only the places they get packages from were checked.',
+    ...(unread ? ['One or more of them could not be read.'] : []), summary].join(' ').trim();
+  return hiddenCut(whole, hide, SUMMARY_MAX);
 }
 
 /**
@@ -488,8 +495,8 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
 
   let result: ReviewResult;
   if (res.state === 'limit') result = { outcome: 'limit', limit: limitOf(res), detail: res.limit?.tech };
-  else if (res.state === 'env_failed') result = { outcome: 'env_failed', detail: res.text.slice(0, 1000) || undefined };
-  else if (res.state !== 'ok') result = { outcome: 'error', detail: `The review ended in "${res.state}". ${res.text.slice(0, 500)}`.trim() };
+  else if (res.state === 'env_failed') result = { outcome: 'env_failed', detail: hiddenCut(res.text, env.hide, 1000) || undefined };
+  else if (res.state !== 'ok') result = { outcome: 'error', detail: `The review ended in "${res.state}". ${hiddenCut(res.text, env.hide, 500)}`.trim() };
   else {
     const v = res.structured as Partial<ReviewVerdict> | undefined;
     if (!v || typeof v.pass !== 'boolean' || !Array.isArray(v.findings)) result = { outcome: 'error', detail: 'The reviewer did not answer with a verdict.' };
@@ -497,7 +504,7 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
       const findings = v.findings.filter((f) => f && typeof f.text === 'string' && (f.severity === 'blocking' || f.severity === 'follow_up'));
       const blocking = findings.filter((f) => f.severity === 'blocking').length;
       result = { outcome: 'ok', verdict: { pass: v.pass && blocking === 0, blocking, findings, summary: typeof v.summary === 'string' ? v.summary : '' } };
-      if (sources) result.verdict!.summary = sourcesSummary(result.verdict!.summary, sources.unread);
+      if (sources) result.verdict!.summary = sourcesSummary(result.verdict!.summary, sources.unread, env.hide);
     }
   }
   // Only a refusal throws the change away. After a limit, a failure or a stop it is kept, and the server has the same commit
@@ -571,12 +578,12 @@ export function removeLeftoverTalks(home: RunnerHome): void {
 }
 
 /** What a role job reports for how its run ended. `who` names the role in the sentences. */
-function roleResult(res: RoleResult, who: string): RoleJobResult {
+function roleResult(res: RoleResult, who: string, hide?: readonly string[]): RoleJobResult {
   if (res.state === 'limit') return { outcome: 'limit', limit: limitOf(res), detail: res.limit?.tech };
-  if (res.state === 'env_failed') return { outcome: 'env_failed', detail: res.text.slice(0, 1000) || undefined };
+  if (res.state === 'env_failed') return { outcome: 'env_failed', detail: hiddenCut(res.text, hide, 1000) || undefined };
   // Stopped (the owner, or this runner closing): nothing was answered, and it is not the answer's fault.
   if (res.state === 'aborted') return { outcome: 'env_failed', detail: `The run was stopped before the ${who} answered.` };
-  if (res.state !== 'ok') return { outcome: 'error', detail: `The ${who}'s run ended in "${res.state}". ${res.text.slice(0, 500)}`.trim() };
+  if (res.state !== 'ok') return { outcome: 'error', detail: `The ${who}'s run ended in "${res.state}". ${hiddenCut(res.text, hide, 500)}`.trim() };
   if (res.structured === undefined) return { outcome: 'error', detail: `The ${who} did not answer with the data that was asked for.` };
   return { outcome: 'ok', answer: res.structured };
 }
@@ -695,7 +702,7 @@ async function runLook(env: JobEnv, p: LookPayload, adapter: ProviderAdapter, wo
     if (!adapter.capabilities.edits) w.prompt += await fileText(dir, p.files);
     return runRole(env, 'look', adapter, w);
   });
-  return roleResult(res, 'person looking around');
+  return roleResult(res, 'person looking around', env.hide);
 }
 
 /** How many of the names at the top of a repository the project reader is told. */
@@ -733,7 +740,7 @@ async function runRead(env: JobEnv, p: ReadPayload, adapter: ProviderAdapter, wo
     }
     return runRole(env, 'pm', adapter, w);
   });
-  return roleResult(res, 'project reader');
+  return roleResult(res, 'project reader', env.hide);
 }
 
 /**
@@ -757,13 +764,13 @@ export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload | Goa
         : p.role_name === 'promises' ? [PROMISE_WRITER, 'promise writer'] : [PLAIN_WRITER, 'plain-words writer'];
     // The cost of each is kept as the product manager's: the start questions, the example screens, the mock and the promises
     // are that role's work, and the plain-words rewrite has no role of its own among the model runs.
-    return roleResult(await withEmptyFolder(env, (dir) => runRole(env, 'pm', chosen.adapter, work(dir, system), openPlainFolder)), who);
+    return roleResult(await withEmptyFolder(env, (dir) => runRole(env, 'pm', chosen.adapter, work(dir, system), openPlainFolder)), who, env.hide);
   }
   if (p.role_name === 'look') return runLook(env, p, chosen.adapter, work);
   if (p.role_name === 'read') return runRead(env, p, chosen.adapter, work);
   const lead = p.role_name === 'lead';
   const res = await withCheckout(env, project(p), (dir) => runRole(env, lead ? 'lead' : 'pm', chosen.adapter, work(dir, systemText(lead ? LEAD : PRODUCT_MANAGER, p.instructions))));
-  return roleResult(res, lead ? 'lead' : 'product manager');
+  return roleResult(res, lead ? 'lead' : 'product manager', env.hide);
 }
 
 /** Does the job. Throws only when the runner itself failed (the caller reports that as the job failing, not as the change failing). */

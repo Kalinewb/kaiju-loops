@@ -12,7 +12,7 @@ import { runChecks } from './checks.ts';
 import type { CheckSandbox } from './checks.ts';
 import { installPackages } from './install.ts';
 import { RunnerHome, branchFor, cleanWorktree, changedFiles, ensureClone, mergeMarkRef, ensureWorktree, git, gitList, removeAttempt, removeKilledLocks, shownPath } from './git.ts';
-import { serial } from './process.ts';
+import { redact, serial } from './process.ts';
 import { checkSandbox } from './run-sandbox.ts';
 
 const PUSH_TRIES = 3;
@@ -22,15 +22,22 @@ const RERUNS = 2;
 /** The longest detail a merge answers with. */
 const DETAIL_MAX = 4000;
 
-/** Git's own reason for a failed command: the end of its error output, or of its normal output when that is empty. */
-function reasonOf(r: { out: string; err: string; code: number | null }): string {
-  const said = (r.err.trim() || r.out).slice(-DETAIL_MAX);
+/**
+ * Git's own reason for a failed command: the end of its error output, or of its normal output when that is empty. The
+ * texts in `hide` are hidden first and the end is kept afterwards: a cut through a key, in an address git prints for
+ * example, leaves a part of it that is no longer recognised.
+ */
+function reasonOf(r: { out: string; err: string; code: number | null }, hide?: readonly string[]): string {
+  const said = redact(r.err.trim() || r.out, hide ?? []).slice(-DETAIL_MAX);
   // No exit code: git was stopped, by the time limit for example, so what it wrote need not say why.
   if (r.code === null) return `${said}\ngit was stopped before it finished`.trim();
   return said || `exit ${r.code}`;
 }
 
-/** `lead` and then git's reason, of which a long one keeps its end: git says last what stopped it. */
+/**
+ * `lead` and then git's reason, of which a long one keeps its end: git says last what stopped it. The reason comes from
+ * reasonOf, so its keys are hidden before this second cut.
+ */
 const withReason = (lead: string, reason: string) => lead + reason.slice(-(DETAIL_MAX - lead.length));
 
 /** The main line's changed files that sit in a folder the attempt changed too (which covers the same file). */
@@ -74,7 +81,7 @@ export async function mergeAttempt(
   home: RunnerHome, p: MergePayload, log: (t: string) => void = () => {}, sandbox: CheckSandbox = checkSandbox({ home }, p.install),
   /** Installs the project's packages in the worktree before a recheck; says why when it could not. */
   install: (dir: string) => Promise<string | null> = async (dir) => (p.install ? installPackages({ home, log, hide }, dir, p.project.main_branch, p.install) : null),
-  /** Texts to hide in what the checks print, before that output is cut to its end. */
+  /** Texts to hide in what the checks print and in git's reasons, before these are cut to their end. */
   hide?: readonly string[],
 ): Promise<MergeResult> {
   const main = p.project.main_branch;
@@ -139,7 +146,7 @@ export async function mergeAttempt(
             const files = await gitList(wt.dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U', '-z']).catch(() => []);
             await git(wt.dir, ['rebase', '--abort'], { allowFail: true });
             if (files.length === 0) {
-              const detail = withReason(`The change could not be put on top of the newer work on ${main}. No file clashes, and nothing was pushed. Git said: `, reasonOf(rebase));
+              const detail = withReason(`The change could not be put on top of the newer work on ${main}. No file clashes, and nothing was pushed. Git said: `, reasonOf(rebase, hide));
               log(`${detail}\n`);
               return { outcome: 'error', detail };
             }
@@ -177,7 +184,7 @@ export async function mergeAttempt(
           log(`pushed ${sha.slice(0, 12)} to ${main}\n`);
           return { outcome: 'merged', sha };
         }
-        const reason = reasonOf(pushed);
+        const reason = reasonOf(pushed, hide);
         const last = tries === PUSH_TRIES - 1;
         log(`push refused (${reason.replace(/\s*[\r\n]\s*/g, ' / ')})${last ? '' : '; trying again'}\n`);
         if (!last) continue;
