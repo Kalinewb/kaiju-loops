@@ -70,9 +70,12 @@ export function useResource<T>(url: string | null, topics: readonly Topic[] = []
     if (!url) return;
     const e = entry(url);
     topicKey.split(',').filter(Boolean).forEach((t) => e.topics.add(t as Topic));
+    // Coming back to a failed read asks once more: the fault may be over. The old failure stays on screen meanwhile, and only
+    // the first viewer asks, so another failure is not asked about again while it is shown.
+    const failedAway = e.views === 0 && e.error !== undefined;
     e.views++;
     emit();
-    if (e.stale && !e.loading) void load(url);
+    if ((e.stale || failedAway) && !e.loading) void load(url);
     return () => { e.views--; emit(); };
   }, [url, topicKey]);
   const reload = useCallback(() => { if (url) void load(url); }, [url]);
