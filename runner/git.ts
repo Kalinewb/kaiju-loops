@@ -227,17 +227,24 @@ async function removeHalfMade(repo: string, dir: string): Promise<void> {
 
 /**
  * The attempt's worktree, made again from its branch when it is gone (a runner that restarted) or when making it was cut
- * off (removeHalfMade).
+ * off (removeHalfMade). The branch is made new, at `headSha`, only when it really is not there. When it is there and
+ * cannot be read, this throws refCommit's GitError before anything is written.
  */
 export function ensureWorktree(home: RunnerHome, p: ProjectRef, taskId: string, n: number, headSha: string): Promise<Worktree> {
-  return ensureClone(home, p).then((repo) => serial(repo, async () => {
-    const dir = home.worktreeDir(p, taskId, n), branch = branchFor(taskId, n);
+  const repo = home.repoDir(p), branch = branchFor(taskId, n);
+  const tip = () => refCommit(repo, `refs/heads/${branch}`);
+  // Asked before the clone is brought up to date, too: a damaged ref makes git's fetch fail, in words that blame the
+  // repository the project comes from. A clone that is not there yet has no branch to ask about.
+  const asked = existsSync(join(repo, '.git')) ? serial(repo, tip) : Promise.resolve(null);
+  return asked.then(() => ensureClone(home, p)).then(() => serial(repo, async () => {
+    const dir = home.worktreeDir(p, taskId, n);
     const baseSha = (await git(repo, ['rev-parse', `refs/remotes/origin/${p.main_branch}`])).out;
     mkdirSync(join(dir, '..'), { recursive: true });
     await removeHalfMade(repo, dir);
     if (existsSync(join(dir, '.git'))) return { dir, branch, baseSha };
+    const there = await tip();
     await git(repo, ['worktree', 'prune']);
-    if ((await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { allowFail: true })).code !== 0) await git(repo, ['branch', branch, headSha]);
+    if (there === null) await git(repo, ['branch', branch, headSha]);
     await git(repo, ['worktree', 'add', dir, branch]);
     return { dir, branch, baseSha };
   }));
@@ -299,6 +306,12 @@ function fileThere(path: string): boolean {
   }
 }
 
+/** git's own folder of the clone at `repo`. */
+function cloneDir(repo: string): string {
+  const inside = join(repo, '.git');
+  return existsSync(inside) ? inside : repo;
+}
+
 /**
  * Which commit does `ref` name in the clone at `repo`? The commit, or null when the ref really is not there. git ends
  * with 1 for a ref that is not there, and also for one whose file is empty or garbled (as a disk fault leaves it), so
@@ -307,8 +320,7 @@ function fileThere(path: string): boolean {
  */
 async function refCommit(repo: string, ref: string): Promise<string | null> {
   // The clone is named: when git cannot read it, it must not answer from a repository around the runner's folder.
-  const inside = join(repo, '.git');
-  const clone = existsSync(inside) ? inside : repo;
+  const clone = cloneDir(repo);
   const ask = [`--git-dir=${clone}`, 'rev-parse', '--verify', '--quiet', ref];
   const found = await git(repo, ask, { allowFail: true });
   if (found.code === 0 && found.out) return found.out;
@@ -369,13 +381,39 @@ export function markBuilding(home: RunnerHome, p: { key: string }, taskId: strin
 export const markBuilt = (home: RunnerHome, p: { key: string }, taskId: string, n: number) => rmSync(buildMark(home, p, taskId, n), { force: true });
 
 /**
+ * Has `task` a kept ref (refs/attempts/<task>/<time>) that is there and cannot be read? The GitError that says which, or
+ * null. git leaves such a ref out of its lists, so the folder's files are looked at: only names that are all digits, as a
+ * kept time is, so no lock file. One older than `maxAgeMs` does not count, because its work would be pruned anyway; its
+ * file is left alone. A folder that cannot be listed counts as damaged.
+ */
+async function damagedKeptRef(repo: string, taskId: string, now: number, maxAgeMs: number): Promise<GitError | null> {
+  const folder = `refs/attempts/${taskId}`;
+  let names: string[];
+  try { names = readdirSync(join(cloneDir(repo), folder)); } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    return new GitError(`${folder} is there but cannot be read (${code})`, [], '');
+  }
+  for (const name of names) {
+    if (!/^\d+$/.test(name) || now - Number(name) > maxAgeMs) continue;
+    try { await refCommit(repo, `${folder}/${name}`); } catch (e) { return e as GitError; }
+  }
+  return null;
+}
+
+/**
  * The work that attempt `n` of a task kept on this machine, when it is not older than it is kept for. Null when that
- * attempt kept nothing here. Throws a GitError when git cannot read whether it did.
+ * attempt kept nothing here. Throws a GitError when git cannot read whether it did: also when no kept ref that can be
+ * read points at that work and one of the task's kept refs is damaged.
  */
 async function keptWork(repo: string, taskId: string, n: number, now: number): Promise<string | null> {
   const marked = await refCommit(repo, unfinishedRef(taskId, n));
   if (!marked) return null;
   const refs = (await git(repo, ['for-each-ref', '--points-at', marked, '--format=%(refname)', `refs/attempts/${taskId}/`])).out.split('\n').filter(Boolean);
+  if (!refs.length) {
+    const damaged = await damagedKeptRef(repo, taskId, now, KEEP_ATTEMPTS_MS);
+    if (damaged) throw damaged;
+  }
   return refs.some((ref) => now - Number(ref.split('/').pop()) <= KEEP_ATTEMPTS_MS) ? marked : null;
 }
 
@@ -452,7 +490,11 @@ export function dropAttemptFiles(home: RunnerHome, p: ProjectRef, taskId: string
   return removeWorktree(home.repoDir(p), home.worktreeDir(p, taskId, n), branchFor(taskId, n));
 }
 
-/** Deletes the kept attempts older than 14 days. Returns the refs that were deleted. */
+/**
+ * Deletes the kept attempts older than 14 days (`maxAgeMs`). Returns the refs that were deleted. A name under
+ * refs/unfinished whose work is not kept any more goes too. It stays when a kept ref of its task is damaged
+ * (damagedKeptRef), because that may be the one that keeps the work, and the console says so once for that task.
+ */
 export function pruneAttemptRefs(repo: string, now: number, maxAgeMs: number = KEEP_ATTEMPTS_MS): Promise<string[]> {
   return serial(repo, async () => {
     if (!existsSync(repo)) return [];
@@ -462,10 +504,16 @@ export function pruneAttemptRefs(repo: string, now: number, maxAgeMs: number = K
       const at = Number(ref.split('/').pop());
       if (Number.isFinite(at) && now - at > maxAgeMs) { await git(repo, ['update-ref', '-d', ref]); gone.push(ref); }
     }
-    // A name for work that is not kept any more goes too.
+    const held = new Set<string>();
     for (const ref of (await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/unfinished'])).out.split('\n').filter(Boolean)) {
       const task = ref.split('/')[2];
-      if (!(await git(repo, ['for-each-ref', '--points-at', ref, '--format=%(refname)', `refs/attempts/${task}/`])).out) await git(repo, ['update-ref', '-d', ref]);
+      if ((await git(repo, ['for-each-ref', '--points-at', ref, '--format=%(refname)', `refs/attempts/${task}/`])).out) continue;
+      const damaged = await damagedKeptRef(repo, task, now, maxAgeMs);
+      if (!damaged) await git(repo, ['update-ref', '-d', ref]);
+      else if (!held.has(task)) {
+        held.add(task);
+        console.error(`the name of the unfinished work of task ${task} stays: ${damaged.message}`);
+      }
     }
     return gone;
   });
