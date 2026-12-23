@@ -2,7 +2,7 @@
 // saves at once and offers Undo. Every cell is worked out from shared/risk.ts, so the table cannot say something the
 // engine does not do. The design also has a "Deploy" row; it is left out because nothing deploys yet, so it would not
 // be true. UX: Hick's Law (three choices); Law of Common Region (the choices and their meaning share one box).
-import { useId, useRef, useState } from 'react';
+import { useId } from 'react';
 import { STAGES, rulesFor } from '../../../../shared/risk.ts';
 import type { Rules, Stage } from '../../../../shared/risk.ts';
 import { SETUP } from '../../../../shared/setup-schema.ts';
@@ -11,7 +11,8 @@ import { SelectCard } from '../../components/SelectCard.tsx';
 import { recorded } from '../../lib/api.ts';
 import { useNarrow } from '../../lib/narrow.ts';
 import { useResource } from '../../lib/resource.ts';
-import { tellChange, tellRefusal } from '../../lib/tell.ts';
+import { useSaveQueue } from '../../lib/save-queue.ts';
+import { tellChange } from '../../lib/tell.ts';
 import { cx } from '../../lib/ui.ts';
 
 // The same question, names and help lines as the setup page.
@@ -47,36 +48,17 @@ export function StageRisk({ project }: { project: string }) {
   const narrow = useNarrow();
   const answer = useResource<Projects>('/api/projects', ['loops']);
   const stored = answer.data?.projects.find((p) => p.id === project)?.values.stage as Stage | undefined;
-  // The newest choice sent and not yet read back, so it shows at once. Saves go one after another, so the last one wins.
-  const newest = useRef<Stage | null>(null);
-  const pending = useRef(0);
-  // Refs do not draw again: this count is what makes the cards follow a save.
-  const [, setSaves] = useState(0);
-  const queue = useRef<Promise<void>>(Promise.resolve());
-  if (pending.current === 0 && !answer.refreshing) newest.current = null;
+  // A later choice that is still on its way stays shown when an earlier one is refused.
+  const saves = useSaveQueue(stored, answer.refreshing, answer.reload, 'keep_later');
 
   if (!answer.data) return <LoadState what="the stage" error={answer.error} problem={answer.problem} onRetry={answer.reload} />;
   if (!stored) return null;
-  const chosen = newest.current ?? stored;
+  const chosen = saves.value ?? stored;
 
-  const choose = (stage: Stage) => {
-    newest.current = stage;
-    pending.current++;
-    setSaves(pending.current);
-    queue.current = queue.current.then(async () => {
-      try {
-        const { changeId } = await recorded('PATCH', `/projects/${encodeURIComponent(project)}`, { stage });
-        tellChange(changeId, 'Changed how careful the loop is.', 'Nothing was changed.');
-      } catch (x) {
-        // A later choice that is still on its way stays shown.
-        if (pending.current === 1) newest.current = null;
-        tellRefusal(x);
-      }
-      pending.current--;
-      setSaves(pending.current);
-      if (pending.current === 0) answer.reload();
-    });
-  };
+  const choose = (stage: Stage) => saves.save(() => stage, async () => {
+    const { changeId } = await recorded('PATCH', `/projects/${encodeURIComponent(project)}`, { stage });
+    tellChange(changeId, 'Changed how careful the loop is.', 'Nothing was changed.');
+  });
 
   const columns = narrow ? [chosen] : STAGES;
   const title = (stage: Stage) => OPTIONS.find((o) => o.value === stage)!.label;
