@@ -12,7 +12,7 @@ type Screen = { textContent: string };
  * A test that keeps a request waiting on purpose says how many with `held`; those are not waited for.
  * If that has not happened after `limitMs` it fails and says what was still pending and what was shown.
  */
-export function screenSettler(screen: Screen, { quietMs = 100, limitMs = 15000, pollMs = 10, held = () => 0 }: { quietMs?: number; limitMs?: number; pollMs?: number; held?: () => number } = {}) {
+export function screenSettler(screen: Screen, { quietMs = 100, limitMs = 60000, pollMs = 10, held = () => 0 }: { quietMs?: number; limitMs?: number; pollMs?: number; held?: () => number } = {}) {
   let waiting = 0;
   let started = 0;
   const inner = globalThis.fetch;

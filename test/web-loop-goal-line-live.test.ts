@@ -6,6 +6,7 @@ import { Fragment, act, useState } from 'react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import type { TestContext } from 'node:test';
 import { createElement, find, mount } from './helpers/web-harness.ts';
+import { resetClock } from './helpers/reset-clock.ts';
 import type { Node_ } from './helpers/web-harness.ts';
 
 const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
@@ -33,32 +34,37 @@ async function loop(t: TestContext, meters: () => object) {
 }
 const line = (box: Node_) => find(box, (n) => n.attributes['aria-live'] === 'polite' && n.textContent.includes('At this pace'))!;
 const wait = async (m: { settle: () => Promise<unknown> }, ms: number) => { await act(async () => { await new Promise((r) => setTimeout(r, ms)); }); await m.settle(); };
-const until = async (m: { settle: () => Promise<unknown> }, cond: () => boolean, maxMs = 6000) => { const end = Date.now() + maxMs; while (!cond() && Date.now() < end) { await act(async () => { await new Promise((r) => setTimeout(r, 50)); }); await m.settle(); } };
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 
 test('when the week resets while the page is open, the meters are read again and the line names the new reset', async (t) => {
   let calls = 0;
   let first = 0;
   let second = 0;
+  let asked = 0;
+  const clock = resetClock(t);
   const m = await loop(t, () => {
     calls++;
-    if (calls === 1) { first = Date.now() + 2000; return { week: { usedPct: 40, resetsAt: first }, fiveHour: null }; }
+    if (calls === 1) { asked = Date.now(); first = asked + 2 * HOUR; return { week: { usedPct: 40, resetsAt: first }, fiveHour: null }; }
     second = second || Date.now() + 3 * DAY;
     return { week: { usedPct: 3, resetsAt: second }, fiveHour: null };
   });
-  assert.equal(line(m.box).textContent.trim(), goalLine('steady', first, first - 1900));
+  assert.equal(line(m.box).textContent.trim(), goalLine('steady', first, asked));
   assert.ok(line(m.box).textContent.includes(' on '));
   const before = calls;
-  await until(m, () => calls > before);
+  await clock.pass(first);
+  await m.settle();
   assert.ok(calls > before);
   assert.equal(line(m.box).textContent.trim(), goalLine('steady', second, Date.now()));
 });
 
 test('when the server keeps answering the same past reset, the line stops naming it', async (t) => {
-  const t0 = Date.now() + 2000;
+  const t0 = Date.now() + 2 * HOUR;
+  const clock = resetClock(t);
   const m = await loop(t, () => ({ week: { usedPct: 50, resetsAt: t0 }, fiveHour: null }));
   assert.ok(line(m.box).textContent.includes(' on '));
-  await until(m, () => line(m.box).textContent.trim() === 'At this pace the week lasts until it resets.');
+  await clock.pass(t0);
+  await m.settle();
   assert.equal(line(m.box).textContent.trim(), 'At this pace the week lasts until it resets.');
 });
 
