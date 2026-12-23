@@ -1,6 +1,7 @@
 // Wordings: undo and restore.
 import type { Template } from './words-parts.ts';
 import { text, taskPlace } from './words-parts.ts';
+import { tokenLevelTitle } from './token-levels.ts';
 
 export const UNDO_WORDS_1 = {
   // Undo was refused. The optional param `table` (the kind of record, never shown in plain) is read by the technical wording only.
@@ -31,7 +32,7 @@ export const UNDO_WORDS_2 = {
       : p.table === 'plan_item_adds' ? 'take this out of the plan or put it back'
       : undefined;
     return onThePlan
-      ? `This token cannot undo that. Only you, or a "full" access token, can ${onThePlan}. Nothing was changed.`
+      ? `This token cannot undo that. Only you, or an access token for "${tokenLevelTitle('full')}", can ${onThePlan}. Nothing was changed.`
       : 'This token cannot undo that. Changing which AI providers there are needs a token for "Everything", or you in the app. Nothing was changed.';
   } },
 } satisfies Record<string, Template>;

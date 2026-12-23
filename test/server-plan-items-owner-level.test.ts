@@ -61,8 +61,8 @@ async function undoRefused(s: Awaited<ReturnType<typeof start>>, changeId: strin
   assert.deepEqual(s.stored(), before);
 }
 
-const EDIT = /^This token cannot undo that\. Only you, or a "full" access token, can change what the plan says\. Nothing was changed\.$/;
-const ADDS = /^This token cannot undo that\. Only you, or a "full" access token, can take this out of the plan or put it back\. Nothing was changed\.$/;
+const EDIT = /^This token cannot undo that\. Only you, or an access token for "Everything", can change what the plan says\. Nothing was changed\.$/;
+const ADDS = /^This token cannot undo that\. Only you, or an access token for "Everything", can take this out of the plan or put it back\. Nothing was changed\.$/;
 
 test('an operate token cannot send a text, changed or not, alone or with a slice; the owner and a full token can', async (t) => {
   const s = await start(t);
@@ -76,7 +76,7 @@ test('an operate token cannot send a text, changed or not, alone or with a slice
     assert.deepEqual(s.stored(), before, JSON.stringify(body));
   }
   assert.equal(w.tech, 'plan item text change refused: needs a login or a full token (403)');
-  assert.equal(w.plain, 'Only you, or a full access token, can change what the plan says. Nothing was changed.');
+  assert.equal(w.plain, 'Only you, or an access token for "Everything", can change what the plan says. Nothing was changed.');
   assert.ok((PLAN_ITEM_REFUSAL_CODES as readonly string[]).includes(w.code));
   await s.done(s.call('PATCH', `/api/plan-items/${id}`, { text: 'By the owner' }));
   assert.equal(s.item(id).text, 'By the owner');

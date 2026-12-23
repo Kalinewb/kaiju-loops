@@ -3,7 +3,7 @@
 // in server/auth.ts; test/token-level-words.test.ts holds these lines to it.
 export const TOKEN_LEVELS = [
   { value: 'read', title: 'Look only', line: 'Looks at everything except access tokens and safety copies, and changes nothing.' },
-  { value: 'operate', title: 'Do the work', line: "Does everything except access tokens, the password, safety copies, sample data, an AI provider's address or key, and adding a machine." },
+  { value: 'operate', title: 'Do the work', line: "Does everything except access tokens, the password, safety copies, sample data, an AI provider's address or key, adding a machine, and changing or dropping what the plan says." },
   { value: 'full', title: 'Everything', line: 'Does everything you can do.' },
 ] as const;
 

@@ -1,6 +1,7 @@
 // Wordings: goals, plan items, tasks made from goals, findings.
 import type { Template } from './words-parts.ts';
 import { text, count, plural, who, project } from './words-parts.ts';
+import { tokenLevelTitle } from './token-levels.ts';
 
 export const PLAN_WORDS_1 = {
   // The Plan's routes refused a change. Nothing was changed in any of these.
@@ -41,8 +42,8 @@ export const PLAN_WORDS_3 = {
   plan_items_full: { tech: (p) => `plan item refused: the project would hold more than ${count(p.limit) ?? 200} open items`, plain: (p) => `A project's plan holds at most ${count(p.limit) ?? 200} open items, and this would go over that. Drop some first. Nothing was changed.` },
   plan_item_bad_direction: { tech: () => 'plan item move refused: "dir" was neither up nor down', plain: () => 'Choose whether this goes up or down. Nothing was changed.' },
   plan_item_is_dropped: { tech: () => 'plan item move refused: the item is dropped', plain: () => 'This was dropped from the plan. Open it again before you move it. Nothing was changed.' },
-  plan_item_drop_owner_only: { tech: () => 'plan item drop refused: needs a login or a full token (403)', plain: () => 'Only you, or a full access token, can drop something from the plan. Nothing was changed.' },
-  plan_item_text_owner_only: { tech: () => 'plan item text change refused: needs a login or a full token (403)', plain: () => 'Only you, or a full access token, can change what the plan says. Nothing was changed.' },
+  plan_item_drop_owner_only: { tech: () => 'plan item drop refused: needs a login or a full token (403)', plain: () => `Only you, or an access token for "${tokenLevelTitle('full')}", can drop something from the plan. Nothing was changed.` },
+  plan_item_text_owner_only: { tech: () => 'plan item text change refused: needs a login or a full token (403)', plain: () => `Only you, or an access token for "${tokenLevelTitle('full')}", can change what the plan says. Nothing was changed.` },
   plan_item_added: { tech: (p) => `plan item ${String(p.id ?? '')} added`, plain: () => 'Added to the plan.' },
   plan_item_changed: { tech: (p) => `plan item ${String(p.id ?? '')} changed`, plain: () => 'The plan is changed.' },
   plan_item_same: { tech: (p) => `plan item ${String(p.id ?? '')} already has that text and slice`, plain: () => 'It already reads like that.' },
