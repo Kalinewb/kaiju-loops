@@ -279,10 +279,10 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
     if (agent) { limiter.ok(tokenKey); limiter.ok(addressKey); }
     if (sessionKey) limiter.ok(sessionKey);
     if (typeof b.next !== 'string' || b.next.length < MIN_PASSWORD) return c.json({ error: `The new password must be at least ${MIN_PASSWORD} characters.` }, 400);
-    auth.setPassword(b.next);
-    if (agent) return c.json({ ok: true }); // a token gets no login cookie; you log in again with the new password
-    const { token, maxAge } = auth.createSession();
-    setCookie(c, COOKIE, token, { httpOnly: true, sameSite: 'Strict', secure: isHttps(c), path: '/', maxAge });
+    // A token gets no login and no cookie; you log in again with the new password. A browser's new login is saved
+    // together with the password, and its cookie is set only once both are.
+    const session = auth.setPassword(b.next, agent ? undefined : () => auth.createSession());
+    if (session) setCookie(c, COOKIE, session.token, { httpOnly: true, sameSite: 'Strict', secure: isHttps(c), path: '/', maxAge: session.maxAge });
     return c.json({ ok: true });
   });
 

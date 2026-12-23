@@ -1,5 +1,6 @@
 import { scryptSync, randomBytes, timingSafeEqual, createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { transaction } from './db.ts';
 
 function hashPassword(pw: string): string {
   const salt = randomBytes(16);
@@ -55,10 +56,18 @@ export class Auth {
   constructor(db: DatabaseSync, sessionDays = DEFAULT_SESSION_DAYS) { this.db = db; this.sessionDays = usableSessionDays(sessionDays); }
 
   hasPassword(): boolean { return !!this.db.prepare('SELECT 1 FROM users WHERE id=? AND password_hash IS NOT NULL').get(OWNER_ID); }
-  setPassword(pw: string) {
+  /**
+   * Stores the new password and ends every login, all or nothing. `andThen` is written in the same change (the new
+   * login of the person who asked); when anything fails, the old password and every login stay as they were.
+   */
+  setPassword<T = void>(pw: string, andThen?: () => T): T | undefined {
     if (pw.length < MIN_PASSWORD) throw new PasswordTooShortError();
-    this.db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(pw), OWNER_ID);
-    this.db.prepare('DELETE FROM sessions').run(); // changing the password logs everyone out
+    const hash = hashPassword(pw); // slow, so it is made before the data is held
+    return transaction(this.db, () => {
+      this.db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hash, OWNER_ID);
+      this.db.prepare('DELETE FROM sessions').run(); // changing the password logs everyone out
+      return andThen?.();
+    });
   }
   check(pw: string): boolean {
     const r = this.db.prepare('SELECT password_hash FROM users WHERE id=?').get(OWNER_ID) as { password_hash: string | null } | undefined;
