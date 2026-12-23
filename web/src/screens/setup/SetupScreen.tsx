@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
+import { NoMachine } from '../../components/NoMachine.tsx';
 import type { Words as Wording } from '../../../../shared/api.ts';
 import type { LoopsAnswer } from '../../../../shared/loops.ts';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
@@ -56,9 +57,7 @@ export function SetupScreen() {
         </div>
       ))}
       {s.error && <p role="alert" className="text-bad">{s.error.tech === s.error.plain ? s.error.plain : <Words t={s.error} />}</p>}
-      {s.noMachine && (
-        <p>No machine has joined yet. Add one on <Link to="/loops" className="inline-flex min-h-target min-w-target items-center justify-center underline">Loops</Link>, then choose it under "Runs on".</p>
-      )}
+      {s.noMachine && <NoMachine />}
       {!s.waiting && <StartTalk draftId={s.draftId} ensureDraft={s.ensureDraft} />}
       {/* Only a draft that says where its code is has something to read. */}
       {!s.waiting && s.draftId && typeof s.values.repo_url === 'string' && s.values.repo_url.trim() !== '' && (

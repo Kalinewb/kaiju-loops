@@ -6,6 +6,7 @@ import { useId, useState } from 'react';
 import { SETUP } from '../../../../shared/setup-schema.ts';
 import type { Choices, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
+import { NoMachine } from '../../components/NoMachine.tsx';
 import { recorded } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
 import { tellRefusal } from '../../lib/tell.ts';
@@ -49,11 +50,15 @@ export function ProjectDetails({ project }: { project: string }) {
   const answer = useResource<Projects>('/api/projects', ['loops', 'machines']);
   const found = answer.data?.projects.find((p) => p.id === project);
   if (found?.setup_state !== 'ready') return null;
+  const shared = answer.data!.choices;
+  const choices = found.machines ? { ...shared, machines: found.machines } : shared;
   return (
     <section aria-labelledby={heading} className="box space-y-4 p-4">
       <h2 id={heading} className="text-lg font-semibold">The project</h2>
       <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close the project details' : 'Change the project details'}</Button>
-      {open && <Fields project={project} values={found.values} choices={found.machines ? { ...answer.data!.choices, machines: found.machines } : answer.data!.choices} reload={answer.reload} />}
+      {/* An empty list with no next step would be a dead end; a chosen machine is still shown, so nothing is missing then. */}
+      {open && !found.values.machine_id && choices.machines?.length === 0 && <NoMachine />}
+      {open && <Fields project={project} values={found.values} choices={choices} reload={answer.reload} />}
     </section>
   );
 }

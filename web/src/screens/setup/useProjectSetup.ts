@@ -7,7 +7,7 @@ import { BAD_ANSWER, bothWords, recorded } from '../../lib/api.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 
-interface Listed { id: string; name: string; setup_state: 'setting_up' | 'ready'; values: Record<string, unknown> }
+interface Listed { id: string; name: string; setup_state: 'setting_up' | 'ready'; values: Record<string, unknown>; machines?: { value: string; label: string }[] }
 interface Answer { projects: Listed[]; choices: { machines: { value: string; label: string }[] } }
 
 export function useProjectSetup() {
@@ -25,6 +25,8 @@ export function useProjectSetup() {
   if (listed) seen.current = true;
   else if (made.current && seen.current && !list.refreshing) { made.current = null; seen.current = false; }
   const draft = made.current ? { id: made.current.id, values: listed?.values ?? made.current.values } : resumed ? { id: resumed.id, values: resumed.values } : null;
+  // The server sends a draft its own list only when it differs from the shared one. A draft not listed yet has none.
+  const own = projects.find((p) => p.id === draft?.id)?.machines;
   const draftId = useRef<string | null>(null);
   draftId.current = draft?.id ?? null;
 
@@ -98,7 +100,7 @@ export function useProjectSetup() {
     loadProblem: list.problem,
     reload: list.reload,
     values: draft?.values ?? {},
-    choices: { machines: list.data?.choices?.machines ?? [] },
+    choices: { machines: own ?? list.data?.choices?.machines ?? [] },
     /** True only once the list was read and held no machine. */
     noMachine: list.data?.choices?.machines.length === 0,
     draftId: draft?.id ?? null,
