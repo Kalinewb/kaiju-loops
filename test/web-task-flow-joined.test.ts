@@ -49,5 +49,5 @@ test('the list of steps has no four-column layout', async (t) => {
 
 test('the ways back have three columns from wide on', async (t) => {
   const { ways } = await lists(t);
-  assert.deepEqual(classes(ways).filter((c) => /(^|:)grid-cols-/.test(c)), ['wide:grid-cols-3']);
+  assert.deepEqual(classes(ways).filter((c) => /(^|:)grid-cols-/.test(c)), ['wide:grid-cols-3', 'min-[80rem]:grid-cols-8']);
 });
