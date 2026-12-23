@@ -19,7 +19,7 @@ import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { cx, useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
-import { costLine } from './ChooseLook.tsx';
+import { costLine, failedCostSaid } from './ChooseLook.tsx';
 
 /** What POST /api/projects/:id/mock/parts answers (server/routes/project-mock.ts). */
 interface Chosen { changeId: string | null; note: { tech: string; plain: string } }
@@ -201,7 +201,7 @@ export function TryMock({ draftId }: { draftId: string }) {
           </div>
         </div>
       )}
-      {offered === 'failed' && mock!.cost_usd > 0 && <p>{costLine(mock!.cost_usd, mock!.cost_partial)}</p>}
+      {offered === 'failed' && failedCostSaid(mock!.cost_usd, mock!.cost_partial) && <p>{costLine(mock!.cost_usd, mock!.cost_partial)}</p>}
       {offered === 'done' && shown && (
         <div className="space-y-2">
           <LockedFrame title="Mock of your idea" css={shown.css} html={opened?.of === shown.html ? openedAt(shown.html, opened.screen) : shown.html}

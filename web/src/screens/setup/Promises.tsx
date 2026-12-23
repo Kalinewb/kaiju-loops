@@ -17,7 +17,7 @@ import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
-import { costLine } from './ChooseLook.tsx';
+import { costLine, failedCostSaid } from './ChooseLook.tsx';
 
 /** What the routes under /api/projects/:id/promises/lines answer (server/routes/project-promises.ts). */
 interface Changed { changeId: string | null; note: { tech: string; plain: string } }
@@ -211,6 +211,7 @@ export function Promises({ draftId }: { draftId: string }) {
         <div className="space-y-2">
           <div role="status">{list!.failure && <Words t={list!.failure} />}</div>
           {writeButton('Try again', undefined, backButton)}
+          {failedCostSaid(list!.cost_usd, list!.cost_partial) && <p>{costLine(list!.cost_usd, list!.cost_partial)}</p>}
         </div>
       )}
       {state === 'done' && (

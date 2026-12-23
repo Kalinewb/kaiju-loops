@@ -36,6 +36,9 @@ export const costWords = (cost: number, partial?: true) =>
 /** What a model run for the start talk or the example screens cost, in one sentence. */
 export const costLine = (cost: number, partial?: true) => `Nothing else was started. ${costWords(cost, partial)}`;
 
+/** Whether a step that failed says its cost: it may have been paid for, and Try again pays again. One that used nothing does not. */
+export const failedCostSaid = (cost: number, partial?: true) => cost > 0 || partial === true;
+
 /** The keyboard is in a field where text is typed. */
 function typing(): boolean {
   const at = document.activeElement;
@@ -220,8 +223,7 @@ export function ChooseLook({ draftId }: { draftId: string }) {
         </>
       )}
       {refused && !inCard && <Refusal why={refused.why} line={refused.at === 'back' ? alertLine : undefined} />}
-      {/* A drawing that failed may have been paid for, and Try again pays again. */}
-      {(state === 'done' || (state === 'failed' && looks!.cost_usd > 0)) && <p>{costLine(looks!.cost_usd, looks!.cost_partial)}</p>}
+      {(state === 'done' || (state === 'failed' && failedCostSaid(looks!.cost_usd, looks!.cost_partial))) && <p>{costLine(looks!.cost_usd, looks!.cost_partial)}</p>}
       {(state === 'done' || state === 'failed') && looks!.cost_usd > 0 && !looks!.cost_partial && <p>This covers every drawing so far.</p>}
       {busy && <Saving id={savingId} />}
     </section>

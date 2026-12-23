@@ -14,7 +14,7 @@ import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
-import { ChooseLook, costLine } from './ChooseLook.tsx';
+import { ChooseLook, costLine, failedCostSaid } from './ChooseLook.tsx';
 import { Confirm } from './Confirm.tsx';
 import { Promises } from './Promises.tsx';
 import { BOX, Reasoned, ReplyField, StartAnswers, toSend } from './StartAnswers.tsx';
@@ -252,6 +252,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
         <div className="space-y-2">
           <p role="status"><Words t={talk.failure} /></p>
           <Reasoned why={busy ? 'Sending…' : null} onPress={() => send({ again: true })}>Try again</Reasoned>
+          {failedCostSaid(talk.cost_usd, talk.cost_partial) && <p>{costLine(talk.cost_usd, talk.cost_partial)}</p>}
         </div>
       )}
     </section>

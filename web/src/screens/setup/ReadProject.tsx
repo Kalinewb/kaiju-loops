@@ -15,7 +15,7 @@ import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
-import { costWords } from './ChooseLook.tsx';
+import { costWords, failedCostSaid } from './ChooseLook.tsx';
 
 type Both = ReturnType<typeof bothWords>;
 
@@ -179,6 +179,7 @@ export function ReadProject({ draftId, stage, onChange }: { draftId: string; sta
         <>
           {now?.failure && <p role="status"><Words t={now.failure} /></p>}
           {press('Try again')}
+          {now && failedCostSaid(now.cost_usd, now.cost_partial) && <p className="text-mut">{costWords(now.cost_usd, now.cost_partial)}</p>}
         </>
       )}
       {state === 'done' && now?.found && (
