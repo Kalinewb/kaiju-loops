@@ -125,7 +125,7 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
 /** `attempt`: the task and number of the attempt the job works on, when it works on one. */
 interface Active { kind: ClaimedJob<JobPayload>['payload']['kind']; attempt?: string; abort: AbortController; done: Promise<void> }
 
-/** The server's data folder as hello gave it, or nothing when that is not an absolute path to a folder below the top one. */
+/** The server's data folder as hello or a claim gave it, or nothing when that is not an absolute path to a folder below the top one. */
 const serverDataFolder = (sent: unknown): string | undefined => (typeof sent === 'string' && isAbsolute(sent) && resolve(sent) !== resolve('/') ? sent : undefined);
 
 const attemptName = (taskId: string, n: number) => `${taskId}-a${n}`;
@@ -144,7 +144,7 @@ export class Runner {
   private now: () => number;
   private active = new Map<string, Active>();
   private connected = false;
-  /** Where the server keeps its data, from the latest hello. Hidden from every job, never written anywhere. */
+  /** Where the server keeps its data, from the latest hello or claimed job. Hidden from every job, never written anywhere. */
   private serverData?: string;
   private stopped = false;
   private heartbeatTimer?: NodeJS.Timeout;
@@ -227,8 +227,11 @@ export class Runner {
     if (this.stopped) return null; // stop() came while this was saying hello
     const room = this.free();
     if (room.free_engineer_slots + room.free_test_slots === 0) return null;
-    const { job } = await this.client.claim(room);
-    return job ? this.start(job) : null;
+    const { job, data_folder } = await this.client.claim(room);
+    if (!job) return null;
+    // Set before the job starts. An older server sends no folder, and an unusable one never stops the hiding.
+    this.serverData = serverDataFolder(data_folder) ?? this.serverData;
+    return this.start(job);
   }
 
   /** Test and one-shot use: claims one job and runs it to its end. True when there was a job. */

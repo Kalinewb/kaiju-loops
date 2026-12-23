@@ -44,6 +44,9 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
     return id;
   };
 
+  // The data folder holds the login, the database and the AI keys: a runner on this computer must keep its agents out.
+  const dataFolder = () => (ctx.dataDir ? { data_folder: resolve(ctx.dataDir) } : {});
+
   app.post('/api/runner/hello', async (c) => {
     const id = machine(c);
     const body = parseHello(await jsonObject(c));
@@ -51,8 +54,7 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
     const { response, stateChanged, versionChanged } = hello(ctx.db, id, body.value, ctx.now(), ctx.leaseMs);
     // A new version too: the notice about an older computer goes from an open page once it is updated.
     if (stateChanged || versionChanged) ctx.publish({ topic: 'machines' });
-    // The data folder holds the login, the database and the AI keys: a runner on this computer must keep its agents out.
-    return c.json({ ...response, ...(ctx.dataDir ? { data_folder: resolve(ctx.dataDir) } : {}) } satisfies HelloResponse);
+    return c.json({ ...response, ...dataFolder() } satisfies HelloResponse);
   });
 
   app.post('/api/runner/heartbeat', async (c) => {
@@ -77,7 +79,9 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
     const id = machine(c);
     const body = parseClaim(await jsonObject(c));
     if (!body.ok) throw refusal(400, 'runner_claim_bad_body', { problem: body.problem });
-    return c.json({ job: claimWork(ctx, id, body.value) } satisfies ClaimResponse);
+    const job = claimWork(ctx, id, body.value);
+    // Said with each job too: the folder can move while the server is stopped, with no failed call to bring a new hello.
+    return c.json({ job, ...(job ? dataFolder() : {}) } satisfies ClaimResponse);
   });
 
   app.post('/api/runner/jobs/:id/events', async (c) => {

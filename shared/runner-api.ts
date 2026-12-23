@@ -76,7 +76,11 @@ export interface WorktreesResponse { discard: DiscardAttempt[] }
 // ---------- claim ----------
 /** POST /api/runner/claim: how many engineers and test runs this runner has room for. */
 export interface ClaimRequest { free_engineer_slots: number; free_test_slots: number }
-export interface ClaimResponse { job: ClaimedJob<JobPayload> | null }
+export interface ClaimResponse {
+  job: ClaimedJob<JobPayload> | null;
+  /** The server's own absolute data folder, so that a runner on the same computer can hide it. */
+  data_folder?: string;
+}
 
 export interface CheckSpec { cmd: string; expect: string }
 export interface ProjectInfo { id: string; key: string; name: string; repo_url: string | null; main_branch: string }
