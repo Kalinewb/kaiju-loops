@@ -171,6 +171,12 @@ export const hiddenForms = (secrets: Iterable<string>): string[] =>
 /** A password shorter than this is hidden only inside the address it came in. */
 const SHORT_PASSWORD = 8;
 
+/**
+ * A sign-in name with at least this many characters and a digit is a secret itself: a token put where the name goes.
+ * Tokens are long and random, user names are short words.
+ */
+const SHORTEST_TOKEN_NAME = 20;
+
 const percentDecoded = (text: string): string => {
   try { return decodeURIComponent(text); } catch { return text; }
 };
@@ -180,16 +186,20 @@ const percentEncoded = (text: string): string => {
 };
 
 /**
- * The texts to hide for the password in an address such as a proxy's, name:password@host:3128, with or without http://
+ * The texts to hide for the sign-in of an address such as a proxy's, name:password@host:3128, with or without http://
  * in front: the password as it is written, decoded and percent-encoded, and the base64 of name:password as a
- * Proxy-Authorization header carries it. The name and the host are not hidden. An address without a password gives
- * nothing, and nothing is ever thrown.
+ * Proxy-Authorization header carries it. The host is not hidden, and the name only when it is a token (see
+ * SHORTEST_TOKEN_NAME). An address without a password or a token gives nothing, and nothing is ever thrown.
  *
  * An address that cannot be read, such as one with a '/', '\\', '?' or '#' in a password that is not percent-encoded,
  * is still taken apart, because some tools accept it. At each '@' where what follows can be read as an address, what
  * stands before it is taken as the sign-in: the name up to the first ':', the password after it. The password may hold
  * an '@' and so may the path, so every '@' that fits counts. That can hide more than the password: with an '@' in the
  * path, the whole text from the password to that '@', host included.
+ *
+ * An address that can be read is taken apart the same way when its port is empty and such an '@' comes later:
+ * name:#password@host can be read as the host 'name' and a fragment, so a password that begins with '/', '?', '#' or
+ * (in http and the like) '\\' would be missed.
  *
  * A password shorter than 8 characters is hidden only where it stands between ':' and '@', and in the base64 text. It
  * can be a word such as 'test' or 'done', which results hold as fixed words, so hiding it everywhere would damage them.
@@ -208,39 +218,57 @@ export function addressSecrets(address: string): string[] {
   let normalized: string | undefined;
   try { normalized = new URL(full).password; } catch { /* taken apart below */ }
   if (normalized !== undefined) {
-    const authority = rest.split(/[/?#]/, 1)[0]!;
-    return signInSecrets(authority.slice(0, Math.max(0, authority.lastIndexOf('@'))), normalized);
+    // In these schemes a '\\' ends the host and port as a '/' does; in others it can be part of a password.
+    const ends = /^(https?|wss?|ftp):/i.test(full) ? /[/\\?#]/ : /[/?#]/;
+    const beforePath = rest.split(ends, 1)[0]!;
+    if (!beforePath.endsWith(':') || !signInEnds(rest).some((at) => at >= beforePath.length)) {
+      const authority = rest.split(/[/?#]/, 1)[0]!;
+      return signInSecrets(authority.slice(0, Math.max(0, authority.lastIndexOf('@'))), normalized);
+    }
   }
-  const found: string[] = [];
+  return [...new Set(signInEnds(rest).flatMap((at) => signInSecrets(rest.slice(0, at))))];
+}
+
+/** Where the sign-in can end in an address without its scheme: each '@' where what follows can be read as an address. */
+function signInEnds(rest: string): number[] {
+  const ends: number[] = [];
   // A sign-in without ':' has no password, so only the '@'s after the first ':' are tried.
   const colon = rest.indexOf(':');
   for (let at = colon < 0 ? -1 : rest.indexOf('@', colon); at >= 0; at = rest.indexOf('@', at + 1)) {
-    if (URL.canParse(`http://${rest.slice(at + 1)}`)) found.push(...signInSecrets(rest.slice(0, at)));
+    if (URL.canParse(`http://${rest.slice(at + 1)}`)) ends.push(at);
   }
-  return [...new Set(found)];
+  return ends;
 }
 
-/** The texts to hide for the password in a sign-in, name:password. `normalized` is URL's spelling of it, if it has one. */
+/**
+ * The texts to hide for a sign-in, name:password or a name alone: those of the password, those of a name that is a
+ * token, and the base64 of name:password for either. `normalized` is URL's spelling of the password, if it has one.
+ */
 function signInSecrets(signIn: string, normalized = ''): string[] {
   const colon = signIn.indexOf(':');
+  const name = colon < 0 ? signIn : signIn.slice(0, colon);
   const written = colon < 0 ? '' : signIn.slice(colon + 1);
-  if (!written) return [];
-  const name = signIn.slice(0, colon);
+  const plainName = percentDecoded(name);
+  const token = plainName.length >= SHORTEST_TOKEN_NAME && /\d/.test(plainName);
+  if (!written && !token) return [];
   const password = percentDecoded(written);
-  const forms = [written, password, percentEncoded(password), normalized].filter(Boolean);
+  const forms = written ? [written, password, percentEncoded(password), normalized].filter(Boolean) : [];
   const inAddress = (form: string) => {
     if (form.length > 1) return `:${form}@`;
     return name ? `${name}:${form}@` : `//:${form}@`;
   };
   return [
-    ...new Set(password.length < SHORT_PASSWORD ? forms.map(inAddress) : forms),
-    Buffer.from(`${percentDecoded(name)}:${password}`).toString('base64'),
+    ...new Set([
+      ...(password.length < SHORT_PASSWORD ? forms.map(inAddress) : forms),
+      ...(token ? [name, plainName, percentEncoded(plainName)] : []),
+      Buffer.from(`${plainName}:${password}`).toString('base64'),
+    ]),
   ];
 }
 
 const PROXY_VARIABLES = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'];
 
-/** The texts to hide for the passwords in the proxy addresses that are set now. */
+/** The texts to hide for the passwords and tokens in the proxy addresses that are set now. */
 export const proxySecrets = (): string[] => PROXY_VARIABLES.flatMap((name) => addressSecrets(process.env[name] ?? ''));
 
 /** What a log hider is: the next piece in, the text that is safe to send now out; `flush` gives back what was held. */
