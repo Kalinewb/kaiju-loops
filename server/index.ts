@@ -13,6 +13,7 @@ import { safetyCopy as copyNow, listSafetyCopies } from './backup.ts';
 import { dailyCopies } from './daily-copies.ts';
 import { Hub } from './stream.ts';
 import { startLeaseSweeper } from './engine/leases.ts';
+import { removeOldLogs } from './engine/old-logs.ts';
 import { startLiveSample } from './engine/sample-live.ts';
 import { fillOnFirstStart } from './engine/sample.ts';
 import { PASSWORD_HELP_TEXT } from '../shared/passwordHelp.ts';
@@ -74,6 +75,10 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, () => {
   startLeaseSweeper(app.engine); // jobs left leased by an earlier run are marked lost now, then every 15 s
   void copies.run();
   setInterval(() => void copies.run(), 60 * 60_000).unref();
+  // Job logs of long finished work go, now and every hour. It never throws.
+  const removeLogs = () => removeOldLogs(db, dataDir, Date.now());
+  removeLogs();
+  setInterval(removeLogs, 60 * 60_000).unref();
   runLiveSample((server.address() as AddressInfo).port);
 });
 server.once('error', cannotListen);

@@ -36,7 +36,9 @@ export function JobLogView({ jobId, onClose }: { jobId: string; onClose: () => v
       )}
       {read.state === 'ok' && (
         <div className="space-y-2">
-          {read.log.text === '' ? <p>Nothing has been sent from the machine yet.</p> : (
+          {read.log.text === '' ? (
+            <p>{read.log.done ? 'There is no log to show. Logs are removed 30 days after the work is finished, and some attempts never send one.' : 'Nothing has been sent from the machine yet.'}</p>
+          ) : (
             <>
               {simple && <Button aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? 'Hide technical detail' : 'Show technical detail'}</Button>}
               {(!simple || shown) && (
