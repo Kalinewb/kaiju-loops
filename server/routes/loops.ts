@@ -5,7 +5,8 @@
 // writes 'stopped' when the last one has left those stages (server/engine/apply.ts, settleStoppingLoop). Stop on a
 // 'stopping' loop writes 'stopped' at once, the owner's way out (a loop finishing on its date keeps that reason); Start on
 // a 'stopping' loop moves it back to running.
-// A running loop whose machine is asleep answers that its computer is away; the stored reason is not changed.
+// A running or stopping loop whose machine is asleep answers that its computer is away, since no task of it can move until
+// the computer is back; the stored reason is not changed.
 // A running loop of a sample project that stands still (server/engine/sample-projects.ts) answers that no team works on
 // it, with no gradual start, since its tasks never move; the stored reason is not changed either.
 // The loop these addresses show and change is the project's Build loop, the row whose id is the project's id (migration 10).
@@ -79,9 +80,10 @@ export function currentReason(
   state: LoopState,
 ) {
   const still = state === 'running' && standsStill(ctx.db, projectId);
-  const away = state === 'running' && !still && r.machine_state === 'asleep';
+  const away = (state === 'running' || state === 'stopping') && !still && r.machine_state === 'asleep';
   const reason = still ? words('loop_sample_still') : away
-    ? words('loop_machine_away', { machineName: r.machine ?? undefined, since: r.machine_seen_at == null ? undefined : localTime(r.machine_seen_at, ctx.now()) })
+    ? words(state === 'stopping' ? 'loop_stopping_away' : 'loop_machine_away',
+      { machineName: r.machine ?? undefined, since: r.machine_seen_at == null ? undefined : localTime(r.machine_seen_at, ctx.now()) })
     : reasonOf(r, state);
   return { reason, atWork: state === 'running' && !still && !away };
 }
