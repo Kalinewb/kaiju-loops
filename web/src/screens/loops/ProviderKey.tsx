@@ -7,7 +7,8 @@ import { Button } from '../../components/Button.tsx';
 import { Said } from '../../components/Words.tsx';
 import { bothWords, req } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
-import { field, mistake } from './provider-form.tsx';
+import { field } from './field.ts';
+import { mistake } from './provider-form.tsx';
 
 type Reply = { note: { plain: string } };
 

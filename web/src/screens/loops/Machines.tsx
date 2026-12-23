@@ -13,6 +13,7 @@ import { words } from '../../../../shared/words.ts';
 import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
+import { field } from './field.ts';
 
 export function Machines() {
   const machines = useResource<MachinesAnswer>('/api/machines', ['machines', 'loops']);
@@ -129,7 +130,6 @@ function Outdated({ name, said }: { name: string; said: NonNullable<MachineEntry
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-const field = 'min-h-target w-full rounded-ui border border-field bg-panel px-3 text-fg';
 
 // One machine: what it is and runs, how much it takes at once, and Change, an inline form (no dialog) that renames it
 // or sets those numbers. Save sends only what changed and offers Undo (lawsofux: Undo instead of a confirmation).

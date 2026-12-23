@@ -7,7 +7,8 @@ import { Said } from '../../components/Words.tsx';
 import { bothWords, recorded } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
-import { AddressHint, field, mistake } from './provider-form.tsx';
+import { field } from './field.ts';
+import { AddressHint, mistake } from './provider-form.tsx';
 
 // A long provider name wraps inside its button on a narrow screen.
 const long = 'max-w-full py-2 [overflow-wrap:anywhere]';

@@ -42,7 +42,7 @@ export function Providers() {
     <section aria-labelledby="providers-heading" className="box space-y-3 p-5">
       <h2 id="providers-heading" tabIndex={-1} className="text-lg">AI providers</h2>
       <p className="text-mut">Each person in a loop can use a different one.</p>
-      {res.state === 'loading' || res.state === 'error' ? <LoadState error={res.error} onRetry={res.reload} /> : (
+      {res.state === 'loading' || res.state === 'error' ? <LoadState error={res.error} problem={res.problem} onRetry={res.reload} /> : (
         // One place for the Connect row, so it keeps the keyboard when the first provider turns the sentence into a list.
         <>
           {list.length === 0 ? (

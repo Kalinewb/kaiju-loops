@@ -11,8 +11,7 @@ import { Said } from '../../components/Words.tsx';
 import { bothWords, recorded, req } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
-
-const field = 'min-h-target w-full rounded-ui border border-field bg-panel px-3 text-fg';
+import { field } from './field.ts';
 
 interface Model { id: string; tier: string; label: string }
 /** One line of the form. `saved` is the model as the server gave it, which a new line does not have. */
