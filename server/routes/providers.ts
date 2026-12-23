@@ -4,7 +4,7 @@
 // for an openai-compat provider is cut to scheme, host and path, so a key in the address cannot reach the screen.
 // PUT and DELETE /api/providers/:id/key: the owner (or a full token) saves or removes an openai-compat provider's key in
 // the secrets file. No answer holds the key. No changes row is written: an Undo would have to keep the key in the
-// database, so DELETE is the way back.
+// database, so DELETE is the way back. A key file that changed is announced, so other open screens read again.
 // POST /api/providers/connect: the owner (or a full token) adds an openai-compat address, with one Undo. An address
 // that could carry a key is refused, so no key reaches the database through it.
 // PATCH and DELETE /api/providers/:id: the owner (or a full token) corrects such a provider's name or address, or removes
@@ -237,14 +237,14 @@ export function providerRoutes(app: Hono<Env>, ctx: EngineContext) {
     requireKeyProvider(ctx, id);
     const key = typeof body.api_key === 'string' ? body.api_key.trim() : '';
     if (key === '' || key.length > MAX_KEY_LENGTH) throw refusal(400, 'provider_key_empty');
-    changeKeyFile(() => saveProviderKey(ctx.dataDir, id, key));
+    if (changeKeyFile(() => saveProviderKey(ctx.dataDir, id, key))) ctx.publish({ topic: 'loops' });
     return c.json({ ok: true, note: words('provider_key_saved') });
   });
 
   app.delete('/api/providers/:id/key', (c) => {
     const id = c.req.param('id');
     requireKeyProvider(ctx, id);
-    changeKeyFile(() => removeProviderKey(ctx.dataDir, id));
+    if (changeKeyFile(() => removeProviderKey(ctx.dataDir, id))) ctx.publish({ topic: 'loops' });
     return c.json({ ok: true, note: words('provider_key_removed') });
   });
 }

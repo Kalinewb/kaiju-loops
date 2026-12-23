@@ -2,11 +2,11 @@
 // (no dialog); the key is saved afterwards on the new row. Adding offers Undo (lawsofux: Undo instead of a confirmation).
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/Button.tsx';
-import { recorded } from '../../lib/api.ts';
+import { Said } from '../../components/Words.tsx';
+import { bothWords, recorded } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
-
-const field = 'min-h-target w-full rounded-ui border border-field bg-panel px-3 text-fg';
+import { AddressHint, field, mistake } from './provider-form.tsx';
 
 type Reply = { note: { plain: string } };
 
@@ -15,7 +15,9 @@ export function ConnectProvider({ reload }: { reload: () => void }) {
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [saving, setSaving] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
+  // One request at a time: the disabled button comes too late for a second press in the same moment.
+  const sending = useRef(false);
   // Keyboard place: opening goes to the name, closing goes back to Connect, a refusal goes to its line.
   const nameRef = useRef<HTMLInputElement>(null);
   const connectRef = useRef<HTMLButtonElement>(null);
@@ -28,22 +30,23 @@ export function ConnectProvider({ reload }: { reload: () => void }) {
     wasOpen.current = open;
   }, [open]);
   useEffect(() => { if (refused > 0) alertRef.current?.focus(); }, [refused]);
-  const refuse = (text: string) => { setRefusal(text); setRefused((n) => n + 1); };
+  const refuse = (why: ReturnType<typeof bothWords>) => { setRefusal(why); setRefused((n) => n + 1); };
 
   function openForm() { setName(''); setAddress(''); setRefusal(null); setOpen(true); }
 
   async function add() {
+    if (sending.current) return;
     const body = { name: name.trim(), base_url: address.trim() };
-    if (!body.name || !body.base_url) { refuse('Give it a name and an address.'); return; }
-    setSaving(true); setRefusal(null);
+    if (!body.name || !body.base_url) { refuse(mistake('Give it a name and an address.')); return; }
+    sending.current = true; setSaving(true); setRefusal(null);
     try {
       const { reply, changeId } = await recorded<Reply>('POST', '/providers/connect', body);
       setOpen(false);
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
       reload();
-    } catch (x) { refuse((x as Error).message); }
-    finally { setSaving(false); }
+    } catch (x) { refuse(bothWords(x)); }
+    finally { sending.current = false; setSaving(false); }
   }
 
   return (
@@ -60,9 +63,9 @@ export function ConnectProvider({ reload }: { reload: () => void }) {
           <div>
             <label htmlFor="connect-provider-address">Address</label>
             <input id="connect-provider-address" type="url" aria-describedby="connect-provider-address-hint" value={address} onChange={(e) => setAddress(e.target.value)} className={field} />
-            <p id="connect-provider-address-hint" className="text-mut">It starts with http:// or https://. Do not put the key here; you save it next.</p>
+            <AddressHint id="connect-provider-address-hint" next="; you save it next" />
           </div>
-          {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad">{refusal}</p>}
+          {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad"><Said {...refusal} /></p>}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="filled" disabled={saving} onClick={(e) => { e.preventDefault(); void add(); }}>Add</Button>
             <Button onClick={() => { setOpen(false); setRefusal(null); }}>Cancel</Button>

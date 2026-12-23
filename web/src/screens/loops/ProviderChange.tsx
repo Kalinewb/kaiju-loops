@@ -3,11 +3,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProviderEntry } from '../../../../shared/providers.ts';
 import { Button } from '../../components/Button.tsx';
-import { recorded } from '../../lib/api.ts';
+import { Said } from '../../components/Words.tsx';
+import { bothWords, recorded } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
+import { AddressHint, field, mistake } from './provider-form.tsx';
 
-const field = 'min-h-target w-full rounded-ui border border-field bg-panel px-3 text-fg';
 // A long provider name wraps inside its button on a narrow screen.
 const long = 'max-w-full py-2 [overflow-wrap:anywhere]';
 
@@ -18,7 +19,7 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
   const [refused, setRefused] = useState(0);
   // What the form was filled with, so only what the person changed is sent.
   const filled = useRef({ name: '', address: '' });
@@ -40,7 +41,7 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
     const heading = rootRef.current?.closest('section')?.querySelector('h2');
     return () => { if (removing.current) heading?.focus(); };
   }, []);
-  const refuse = (text: string) => { setRefusal(text); setRefused((n) => n + 1); };
+  const refuse = (why: ReturnType<typeof bothWords>) => { setRefusal(why); setRefused((n) => n + 1); };
   const path = `/providers/${encodeURIComponent(p.id)}`;
 
   function openForm() {
@@ -60,7 +61,7 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
       return true;
     } catch (x) {
       sending.current = false;
-      refuse((x as Error).message);
+      refuse(bothWords(x));
       return false;
     } finally { setBusy(false); }
   }
@@ -68,7 +69,7 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
   async function save() {
     if (sending.current) return;
     const now = { name: name.trim(), address: address.trim() };
-    if (!now.name || !now.address) { refuse('Give it a name and an address.'); return; }
+    if (!now.name || !now.address) { refuse(mistake('Give it a name and an address.')); return; }
     const body: { name?: string; base_url?: string } = {};
     if (now.name !== filled.current.name) body.name = now.name;
     if (now.address !== filled.current.address) body.base_url = now.address;
@@ -84,6 +85,8 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
   }
 
   const id = `change-provider-${p.id}`;
+  // Said before saving: where the saved key will go (docs/UX.md: say what will happen before it does).
+  const keyMoves = p.hasKey && address.trim() !== '' && address.trim() !== filled.current.address;
   return (
     <div ref={rootRef} className="space-y-2">
       {!open && <div><Button ref={openRef} aria-label={`Change or remove ${p.name}`} aria-expanded={false} onClick={openForm}>Change or remove</Button></div>}
@@ -96,10 +99,12 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
           <div>
             <label htmlFor={`${id}-address`}>Address</label>
             <input id={`${id}-address`} type="url" aria-describedby={`${id}-hint`} value={address} onChange={(e) => setAddress(e.target.value)} className={field} />
-            <p id={`${id}-hint`} className="text-mut">It starts with http:// or https://. Do not put the key here.</p>
+            <AddressHint id={`${id}-hint`} />
           </div>
-          {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad">{refusal}</p>}
+          {refusal && <p ref={alertRef} tabIndex={-1} role="alert" className="text-bad"><Said {...refusal} /></p>}
           {p.hasKey && <p>Removing it also removes its key. Undo brings it back without the key.</p>}
+          {/* Always there while the form is open, so that a screen reader hears the line arrive. */}
+          <p role="status">{keyMoves ? 'When you save, its saved key is sent to the new address from then on.' : ''}</p>
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="filled" disabled={busy} onClick={(e) => { e.preventDefault(); void save(); }}>Save</Button>
             <Button variant="danger" className={long} disabled={busy} onClick={() => void remove()}>Remove {p.name}</Button>

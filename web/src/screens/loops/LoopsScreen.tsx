@@ -8,9 +8,9 @@ import { Button, LinkButton } from '../../components/Button.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { SampleNote } from '../../components/SampleNote.tsx';
-import { Words } from '../../components/Words.tsx';
+import { Said, Words } from '../../components/Words.tsx';
 import { recorded } from '../../lib/api.ts';
-import { useResource } from '../../lib/resource.ts';
+import { useResource, type Snapshot } from '../../lib/resource.ts';
 import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { Page } from '../Page.tsx';
 import { Machines } from './Machines.tsx';
@@ -31,17 +31,17 @@ async function change(method: string, path: string, body: unknown, saying: strin
 }
 
 /** The machines to choose from. `list` is undefined until it has been read once; a later failed read keeps it. */
-interface Machinery { list: Option[] | undefined; error: string | null; reading: boolean; retry: () => void }
+interface Machinery { list: Option[] | undefined; problem: Snapshot<unknown>['problem']; reading: boolean; retry: () => void }
 
 /** "Runs on" for a project with no machine, or what stands in its place: still looking, could not be read, none joined. */
-function MachineChoice({ loop, id, machines: { list, error, reading, retry }, busy, setBusy }: { loop: LoopEntry; id: string; machines: Machinery; busy: boolean; setBusy: (b: boolean) => void }) {
+function MachineChoice({ loop, id, machines: { list, problem, reading, retry }, busy, setBusy }: { loop: LoopEntry; id: string; machines: Machinery; busy: boolean; setBusy: (b: boolean) => void }) {
   if (!list) {
-    if (!error) return <p role="status" className="text-mut">Looking for your machines…</p>;
+    if (!problem) return <p role="status" className="text-mut">Looking for your machines…</p>;
     return (
       <div className="space-y-2">
         <div role="alert">
           <p>The machines could not be read.</p>
-          <p>{error}</p>
+          <p><Said {...problem} /></p>
         </div>
         <Button disabled={reading} onClick={retry}>Try again</Button>
       </div>
@@ -95,7 +95,7 @@ export function LoopsScreen() {
   const loops = useResource<LoopsAnswer>('/api/loops', ['loops', 'machines']);
   const projects = useResource<{ choices: { machines: Option[] } }>('/api/projects', ['loops', 'machines']);
   const list = loops.data?.loops ?? [];
-  const machines: Machinery = { list: projects.data ? projects.data.choices?.machines ?? [] : undefined, error: projects.error, reading: projects.refreshing, retry: projects.reload };
+  const machines: Machinery = { list: projects.data ? projects.data.choices?.machines ?? [] : undefined, problem: projects.problem, reading: projects.refreshing, retry: projects.reload };
   const firstStart = list.findIndex(canStart);
 
   if (loops.state === 'loading' || loops.state === 'error') {
