@@ -1,7 +1,8 @@
 // The start talk routes (docs/PRODUCT.md "Starting a project" and "Dry run"): read where the talk stands, and send the
-// idea, the answers to the open questions, ask a failed round again, or take back a round that still waits. A round is one
-// question job (server/engine/start-job.ts) and nothing else is made, so a round has no undo line: taking back the draft
-// project takes the talk too (server/routes/projects.ts). Using the summary fills in the project and makes its first steps goals, with one undo line.
+// idea, the answers to the open questions or a change of an earlier answer, ask a failed round again, or take back a round
+// that still waits. A round is one question job (server/engine/start-job.ts) and nothing else is made, so a round has no
+// undo line: taking back the draft project takes the talk too (server/routes/projects.ts). Using the summary fills in the
+// project and makes its first steps goals, with one undo line.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
@@ -13,7 +14,7 @@ import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { MAX_ANSWER, MAX_IDEA } from '../engine/roles/start.ts';
+import { MAX_ANSWER, MAX_IDEA, hasExactly, isObj } from '../engine/roles/start.ts';
 import { makeStartJob, START_JOBS, startTalk } from '../engine/start-job.ts';
 import { readGoal, writeGoal } from './plan.ts';
 import { DRAFT_NAME } from './projects.ts';
@@ -32,7 +33,8 @@ export const PROJECT_START_REFUSAL_CODES = [
 /** The reasons using the summary is refused, besides a project that is gone or already set up. */
 export const START_USE_REFUSAL_CODES = ['start_talk_no_summary'] as const satisfies readonly WordCode[];
 
-type Sent = { idea: string } | { answers: SentAnswer[] } | { again: true } | { stop: true };
+type Change = { question: string; answer: SentAnswer };
+type Sent = { idea: string } | { answers: SentAnswer[] } | { change: Change } | { again: true } | { stop: true };
 
 /** Typed text, or exactly `{ decide: true }`. */
 function isAnswer(a: unknown): a is SentAnswer {
@@ -40,20 +42,35 @@ function isAnswer(a: unknown): a is SentAnswer {
   return typeof a === 'object' && a !== null && Object.keys(a).length === 1 && (a as { decide?: unknown }).decide === true;
 }
 
-/** The body as exactly one of the four messages; anything else is refused. */
+/** An answered question by its exact text, and its new answer; nothing else. */
+function isChange(c: unknown): c is Change {
+  return isObj(c) && hasExactly(c, ['question', 'answer']) && typeof c.question === 'string' && isAnswer(c.answer);
+}
+
+/** The body as exactly one of the five messages; anything else is refused. */
 function read(body: Record<string, unknown>): Sent {
   const keys = Object.keys(body);
-  const { idea, answers, again, stop } = body;
+  const { idea, answers, change, again, stop } = body;
   if (keys.length === 1) {
     if (typeof idea === 'string') return { idea };
     if (Array.isArray(answers) && answers.every(isAnswer)) return { answers };
+    if (isChange(change)) return { change };
     if (again === true) return { again };
     if (stop === true) return { stop };
   }
   throw refusal(400, 'start_talk_bad_request');
 }
 
-/** What the next round is asked, given where the talk stands. Spaces around what was typed are left out. */
+/** One answer as it is stored. Spaces around what was typed are left out. */
+function readAnswer(question: string, given: SentAnswer): Answered {
+  if (typeof given !== 'string') return { question, answer: DECIDE_FOR_ME, decide: true };
+  const answer = given.trim();
+  if (!answer) throw refusal(400, 'start_talk_answer_empty');
+  if (answer.length > MAX_ANSWER) throw refusal(400, 'start_talk_answer_long', { max: MAX_ANSWER });
+  return { question, answer };
+}
+
+/** What the next round is asked, given where the talk stands. */
 function nextRound(sent: Exclude<Sent, { stop: true }>, talk: StartTalk): StartTalkInput {
   if (talk.state === 'waiting' || talk.state === 'thinking') throw refusal(409, 'start_talk_running');
   if ('again' in sent) {
@@ -66,16 +83,15 @@ function nextRound(sent: Exclude<Sent, { stop: true }>, talk: StartTalk): StartT
     if (idea.length > MAX_IDEA) throw refusal(400, 'start_talk_idea_long', { max: MAX_IDEA });
     return { idea, answered: [] };
   }
+  if ('change' in sent) {
+    const { question, answer } = sent.change;
+    if (!talk.answered.some((a) => a.question === question)) throw refusal(409, 'start_talk_not_answered');
+    const changed = readAnswer(question, answer);
+    return { idea: talk.idea, answered: talk.answered.map((a) => (a.question === question ? changed : a)) };
+  }
   if (talk.state !== 'questions') throw refusal(409, 'start_talk_no_question');
   if (sent.answers.length !== talk.questions.length) throw refusal(400, 'start_talk_answer_count');
-  const answered = talk.questions.map((question, i): Answered => {
-    const given = sent.answers[i];
-    if (typeof given !== 'string') return { question, answer: DECIDE_FOR_ME, decide: true };
-    const answer = given.trim();
-    if (!answer) throw refusal(400, 'start_talk_answer_empty');
-    if (answer.length > MAX_ANSWER) throw refusal(400, 'start_talk_answer_long', { max: MAX_ANSWER });
-    return { question, answer };
-  });
+  const answered = talk.questions.map((question, i) => readAnswer(question, sent.answers[i]!));
   return { idea: talk.idea, answered: [...talk.answered, ...answered] };
 }
 
@@ -167,7 +183,7 @@ export function projectStartRoutes(app: Hono<Env>, ctx: EngineContext): void {
         ob.add('loops');
         return startTalk(db, id);
       }
-      const made = makeStartJob(ctx, ob, id, nextRound(sent, startTalk(db, id)));
+      const made = makeStartJob(ctx, ob, id, nextRound(sent, startTalk(db, id)), 'change' in sent);
       if (!made.ok) throw refusal(409, made.missing === 'machine' ? 'start_talk_no_machine' : 'start_talk_no_provider');
       return startTalk(db, id);
     });

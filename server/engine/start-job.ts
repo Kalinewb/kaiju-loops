@@ -139,23 +139,25 @@ const isRefusal = (code: WordCode | undefined): code is StartRefusedLine =>
  * - the last round's answer could not be used: the last round again, told what was wrong with that answer only;
  * - the last job got no answer at all: the same round, with the line that job had.
  * In every other case there is no line: a refused answer of an earlier round is asked again as it was.
+ * When an earlier answer was `changed`, the round is always the last job's: a change never uses up a round or gives one back.
  */
-function roundOf(previous: JobRow | undefined, answered: number): { round: number; line?: Line } {
+function roundOf(previous: JobRow | undefined, answered: number, changed: boolean): { round: number; line?: Line } {
   if (!answered || !previous) return { round: 1 };
   const { state, failure } = outcomeOf(previous);
   const code = failure?.code;
-  if (code === 'start_repeated') return { round: MAX_ROUNDS, line: code };
+  if (code === 'start_repeated' && !changed) return { round: MAX_ROUNDS, line: code };
   const { round, line } = JSON.parse(previous.payload) as Stored;
   if (round >= MAX_ROUNDS && isRefusal(code)) return { round: MAX_ROUNDS, line: code };
   if (code && NO_ANSWER.has(code)) return { round, line };
-  return { round: round + (state === 'questions' ? 1 : 0) };
+  return { round: round + (state === 'questions' && !changed ? 1 : 0) };
 }
 
 /**
  * Queues one round of the start talk for a project. Call inside a transaction. The caller checks what the owner typed and
- * tells them what is wrong with it; an empty or too long text here is a mistake in the code and throws.
+ * tells them what is wrong with it; an empty or too long text here is a mistake in the code and throws. `changed` says that
+ * an earlier answer was replaced, and no open question was answered.
  */
-export function makeStartJob(ctx: EngineContext, ob: Outbox, projectId: string, { idea, answered }: StartTalkInput): StartJobMade {
+export function makeStartJob(ctx: EngineContext, ob: Outbox, projectId: string, { idea, answered }: StartTalkInput, changed = false): StartJobMade {
   if (!idea.trim() || idea.length > MAX_IDEA || answered.some((a) => a.answer.length > MAX_ANSWER)) {
     throw new Error('start talk: the idea is empty, or the idea or an answer is too long');
   }
@@ -169,7 +171,7 @@ export function makeStartJob(ctx: EngineContext, ob: Outbox, projectId: string, 
   const place = placeFor(ctx, machines);
   if (!place) return { ok: false, missing: 'provider' };
   const { machineId, provider } = place;
-  const { round, line } = roundOf(newestJob(db, projectId), answered.length);
+  const { round, line } = roundOf(newestJob(db, projectId), answered.length, changed);
   const why = line === 'start_repeated' ? { repeated: true } : { refused: line };
   const payload: Stored = {
     kind: 'role', role_name: 'start', person_id: null, provider_id: provider.id, project,
