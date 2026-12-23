@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { Fragment, act } from 'react';
 import type { TestContext } from 'node:test';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
-import { createElement, mount } from './helpers/web-harness.ts';
+import { createElement, find, mount } from './helpers/web-harness.ts';
+import type { Node_ } from './helpers/web-harness.ts';
 import type { ProviderEntry } from '../shared/providers.ts';
 import { words } from '../shared/words.ts';
 
@@ -29,19 +30,27 @@ async function screen(t: TestContext, providers: ProviderEntry[], mode: 'simple'
   return m;
 }
 
+// The chip on the row of this provider, so that the status sentence beside it cannot answer for it.
+function chip(box: Node_, name: string) {
+  const row = find(box, (n) => n.nodeName === 'LI' && n.textContent.startsWith(name));
+  assert.ok(row, `no row for ${name}`);
+  return find(row, (n) => /(^| )chip( |$)/.test(n.attributes.class ?? ''))?.textContent;
+}
+
 const needs = provider('Empty', 'provider_needs_model');
 
 test('the chip says "Needs a model", with the plain sentence in Simple mode', async (t) => {
-  const v = (await screen(t, [needs], 'simple')).view();
-  assert.match(v, /Needs a model/);
+  const m = await screen(t, [needs], 'simple');
+  const v = m.view();
+  assert.equal(chip(m.box, 'Empty'), 'Needs a model');
   assert.ok(v.includes(words('provider_needs_model').plain));
   assert.ok(!v.includes(words('provider_needs_model').tech));
-  assert.doesNotMatch(v, /Connected/);
 });
 
 test('Advanced mode shows the technical sentence', async (t) => {
-  const v = (await screen(t, [needs], 'advanced')).view();
-  assert.match(v, /Needs a model/);
+  const m = await screen(t, [needs], 'advanced');
+  const v = m.view();
+  assert.equal(chip(m.box, 'Empty'), 'Needs a model');
   assert.ok(v.includes(words('provider_needs_model').tech));
   assert.ok(!v.includes(words('provider_needs_model').plain));
 });
@@ -49,8 +58,7 @@ test('Advanced mode shows the technical sentence', async (t) => {
 test('a ready provider and one that is not connected keep their chips', async (t) => {
   const ready = provider('Ready', 'provider_key_ready');
   const off = provider('Off', 'provider_needs_key', { connected: false, hasKey: false });
-  const v = (await screen(t, [ready, off], 'simple')).view();
-  assert.doesNotMatch(v, /Needs a model/);
-  assert.match(v, /Not connected/);
-  assert.match(v, /Connected(?!:)/);
+  const m = await screen(t, [ready, off], 'simple');
+  assert.equal(chip(m.box, 'Ready'), 'Connected');
+  assert.equal(chip(m.box, 'Off'), 'Not connected');
 });

@@ -64,6 +64,7 @@ function readForChange(path: string): SecretsFile | undefined {
 
 /** Why the saved keys cannot be used for this provider: the file cannot be read, or it (or this provider's entry) is not in the documented shape. Undefined when there is no such problem, also when there is no file. */
 export function keyFileProblem(dataDir: string, providerId: string): 'unreadable' | 'damaged' | undefined {
+  if (!dataDir) return undefined; // as in providerKey: never look in the current folder instead
   try {
     const providers = readForChange(join(dataDir, SECRETS_FILE))?.providers;
     if (providers && Object.hasOwn(providers, providerId) && !isPlain(providers[providerId])) return 'damaged';

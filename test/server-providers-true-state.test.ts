@@ -5,7 +5,7 @@ import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SECRETS_FILE, saveProviderKey } from '../server/engine/keys.ts';
+import { SECRETS_FILE, keyFileProblem, saveProviderKey } from '../server/engine/keys.ts';
 import { words } from '../shared/words.ts';
 import { setup } from './helpers/server.ts';
 
@@ -87,6 +87,16 @@ test('a keys file that cannot be used is the reason, and a missing one is not', 
   rmSync(file);
   mkdirSync(file);
   assertState(await get(), 'provider_list_keys_unreadable', false, false);
+});
+
+test('with no data folder the current folder is never read', async (t) => {
+  const { s, file } = await world(t);
+  writeFileSync(file, `{"${MARKER}`);
+  const before = process.cwd();
+  process.chdir(s.dir);
+  t.after(() => process.chdir(before));
+  assert.equal(keyFileProblem('', 'api'), undefined);
+  assert.equal(keyFileProblem(s.dir, 'api'), 'damaged');
 });
 
 test('a command-line provider is not affected by the keys file, and a technical note is never shown as the plain one', async (t) => {
