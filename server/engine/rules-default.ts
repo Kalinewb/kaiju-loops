@@ -4,16 +4,18 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { DEFAULT_RULES } from '../../shared/assign.ts';
 import { DEFAULT_AREAS } from './areas-default.ts';
+import { OF_TEAM } from './team.ts';
 
 /** The area the first rule watches: the default 'database changes' area, in lower case as the assignment compares it. */
 const DATABASE_AREA = DEFAULT_AREAS.find((a) => a.name === 'database changes')!.name.toLowerCase();
 
 interface Wanted { sort: number; match: string; person_id: string; tier: string | null; then_person_id: string | null; label_tech: string; label_plain: string }
 
+/** The first working person of the team with this template. Those of the project's other loops are not named: the Build loop passes such a rule over. */
 const firstWorking = (db: DatabaseSync, projectId: string, template: string): string | null =>
-  (db.prepare('SELECT id FROM people WHERE project_id=? AND working=1 AND template=? ORDER BY sort, rowid LIMIT 1').get(projectId, template) as { id: string } | undefined)?.id ?? null;
+  (db.prepare(`SELECT id FROM people WHERE ${OF_TEAM} AND working=1 AND template=?2 ORDER BY sort, rowid LIMIT 1`).get(projectId, template) as { id: string } | undefined)?.id ?? null;
 
-/** What giveRulesIfNone would write now, or null when the project has no working engineer. */
+/** What giveRulesIfNone would write now, or null when the team has no working engineer. */
 function wanted(db: DatabaseSync, projectId: string): Wanted[] | null {
   const engineer = firstWorking(db, projectId, 'engineer');
   if (!engineer) return null;
@@ -26,7 +28,7 @@ function wanted(db: DatabaseSync, projectId: string): Wanted[] | null {
   }));
 }
 
-/** Adds the default rules when the project has none at all and has a working engineer (Undo of Finish leaves them, so finishing again adds none). */
+/** Adds the default rules when the project has none at all and its team has a working engineer (Undo of Finish leaves them, so finishing again adds none). */
 export function giveRulesIfNone(db: DatabaseSync, projectId: string): number {
   if (db.prepare('SELECT 1 FROM assign_rules WHERE project_id=?').get(projectId)) return 0;
   const rules = wanted(db, projectId);
