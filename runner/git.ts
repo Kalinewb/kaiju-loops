@@ -6,7 +6,7 @@
 //   building/<project>/<task>-a<n>        there while the engineer of that attempt is at work
 // The runner only ever reads the user's git config; it never writes it (a clone's own config is the runner's to write). Commits it makes itself use the author and
 // committer from the environment (GIT_AUTHOR_NAME and friends), with a plain default when none is set.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { exec, gitEnv, serial } from './process.ts';
 
@@ -19,6 +19,9 @@ export class GitError extends Error {
   stderr: string;
   constructor(message: string, args: string[], stderr: string) { super(message); this.args = args; this.stderr = stderr; }
 }
+
+/** A ref whose file is there and that git cannot read. */
+class UnreadableRef extends GitError {}
 
 /** A name that is safe as a folder: the runner does not trust what the server sends for paths. */
 export const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '_') || '_';
@@ -167,7 +170,8 @@ export function ensureClone(home: RunnerHome, p: ProjectRef): Promise<string> {
     } else if (p.repo_url) {
       await followAddress(dir, p.repo_url);
     }
-    await git(dir, ['fetch', '--prune', 'origin', `+refs/heads/${p.main_branch}:refs/remotes/origin/${p.main_branch}`]);
+    await git(dir, ['fetch', '--prune', 'origin', `+refs/heads/${p.main_branch}:refs/remotes/origin/${p.main_branch}`])
+      .catch(async (e: GitError) => { throw await namingDamage(dir, e); });
     return dir;
   });
 }
@@ -328,7 +332,51 @@ async function refCommit(repo: string, ref: string): Promise<string | null> {
   if (found.code === 1 && !there) return null;
   const said = oneLine(found.err.trim());
   const why = there ? `${ref} is there but cannot be read${said && ` (${said})`}` : said || (found.code === null ? 'it did not start or was stopped' : `exit ${found.code}`);
-  throw new GitError(`git rev-parse failed: ${why}`, ask, found.err);
+  throw new (there ? UnreadableRef : GitError)(`git rev-parse failed: ${why}`, ask, found.err);
+}
+
+/** Is this file in order as a symbolic ref? git cannot read one whose target is damaged, though the file itself is fine. */
+function symbolicRef(file: string): boolean {
+  try { return /^ref: refs\/[^\s\0]+\n?$/.test(readFileSync(file, 'utf8')); } catch { return false; }
+}
+
+/**
+ * The refs of the clone at `repo` that have a file of their own which git cannot read, sorted. Looks at files only, and
+ * changes none. Passed over, because they are not what is damaged or git does not read them: symbolic refs, lock files,
+ * names that start with a dot, links, and a folder that cannot be listed.
+ */
+async function unreadableRefs(repo: string): Promise<string[]> {
+  const clone = cloneDir(repo);
+  const found: string[] = [];
+  const look = async (folder: string): Promise<void> => {
+    let entries;
+    try { entries = readdirSync(join(clone, folder), { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const ref = `${folder}/${entry.name}`;
+      if (entry.name.startsWith('.') || entry.name.endsWith('.lock')) continue;
+      if (entry.isDirectory()) await look(ref);
+      else if (entry.isFile()) {
+        try { await refCommit(repo, ref); } catch (e) {
+          if (e instanceof UnreadableRef && !symbolicRef(join(clone, ref))) found.push(ref);
+        }
+      }
+    }
+  };
+  await look('refs');
+  return found.sort();
+}
+
+/**
+ * The error of a fetch that failed. One damaged ref makes every fetch in a clone fail, in git's words as if the
+ * repository could not be reached: then the error names that ref first. Otherwise, also when the refs cannot be looked
+ * through, it is the fetch's own error as it was.
+ */
+async function namingDamage(repo: string, failed: GitError): Promise<GitError> {
+  const [first, ...more] = await unreadableRefs(repo).catch(() => []);
+  if (!first) return failed;
+  const others = more.length ? ` (and ${more.length} more)` : '';
+  const said = oneLine(failed.message.replace(/^git fetch failed: /, ''));
+  return new GitError(`git fetch failed: ${shownPath(first)} is there but cannot be read${others}: ${said}`, failed.args, failed.stderr);
 }
 
 /**
