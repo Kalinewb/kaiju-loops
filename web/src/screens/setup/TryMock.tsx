@@ -3,6 +3,7 @@
 // is built (UX: Peak-End Rule), and what is left to decide stays marked until they do (Zeigarnik Effect). A wait says what it
 // is (Doherty), and a choice is saved at once with Undo (Flow).
 import { useEffect, useRef, useState } from 'react';
+import { MOCK_MAX_SECONDS } from '../../../../shared/mock.ts';
 import type { MockState } from '../../../../shared/mock.ts';
 import { Button } from '../../components/Button.tsx';
 import { LockedFrame } from '../../components/LockedFrame.tsx';
@@ -135,7 +136,12 @@ export function TryMock({ draftId }: { draftId: string }) {
           <Button onClick={make}>Ask again</Button>
         </div>
       )}
-      {offered === 'making' && <p role="status">Making the mock</p>}
+      {offered === 'making' && (
+        <div className="space-y-2">
+          <p role="status">Making the mock</p>
+          <p>A computer is making screens you can click, in the look you chose. This takes at most {MOCK_MAX_SECONDS / 60} minutes. You can leave this page and come back.</p>
+        </div>
+      )}
       {offered === 'failed' && (
         <div className="space-y-2">
           <div role="status">{mock!.failure && <Words t={mock!.failure} />}</div>

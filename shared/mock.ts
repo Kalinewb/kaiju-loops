@@ -2,6 +2,9 @@
 // the things they did not ask for (GET and POST /api/projects/:id/mock).
 import type { WordCode } from './words.ts';
 
+/** The most one mock may take: the server gives its job this long, and the page names it while the owner waits. */
+export const MOCK_MAX_SECONDS = 600;
+
 export interface MockState {
   /** A look is chosen for the newest summary and the project is still being set up, so a mock can be asked for. */
   can_make: boolean;

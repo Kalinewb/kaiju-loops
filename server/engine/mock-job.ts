@@ -7,6 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { lockedMock } from '../../shared/locked-mock.ts';
 import type { MockAdded } from '../../shared/locked-mock.ts';
 import type { Looks } from '../../shared/looks.ts';
+import { MOCK_MAX_SECONDS } from '../../shared/mock.ts';
 import type { MockState } from '../../shared/mock.ts';
 import type { MockPayload, RoleJobResult } from '../../shared/runner-api.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
@@ -22,8 +23,8 @@ import { MOCK_SCHEMA, mockPrompt, readMock } from './roles/mock.ts';
 import { START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
 import type { WaitCodes } from './start-job.ts';
 
-/** The most one mock may take and cost. */
-export const MOCK_MAX_SECONDS = 600;
+/** The most one mock may take (from shared/mock.ts) and cost. */
+export { MOCK_MAX_SECONDS };
 export const MOCK_MAX_USD = 2;
 
 /** The jobs that make a mock. */

@@ -4,6 +4,7 @@
 // payload. A job names the round of the start talk it was drawn from, so screens for an older summary count as none and,
 // while still waiting, are not handed out. Asking again while one waits makes it anew; it never moves on its own.
 import type { DatabaseSync } from 'node:sqlite';
+import { LOOKS_MAX_SECONDS } from '../../shared/looks.ts';
 import type { Looks } from '../../shared/looks.ts';
 import type { LooksOpinion, LooksPayload, RoleJobResult } from '../../shared/runner-api.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
@@ -17,8 +18,8 @@ import { LOOKS_SCHEMA, looksPrompt, readLooks } from './roles/looks.ts';
 import { START_JOBS, START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
 import type { WaitCodes } from './start-job.ts';
 
-/** The most one drawing may take and cost. */
-export const LOOKS_MAX_SECONDS = 300;
+/** The most one drawing may take (from shared/looks.ts) and cost. */
+export { LOOKS_MAX_SECONDS };
 export const LOOKS_MAX_USD = 1;
 
 /** The jobs that draw example screens. */

@@ -4,7 +4,7 @@
 // is (Doherty), and choosing, or taking the choice back, is saved at once with Undo (Flow).
 import { useEffect, useRef, useState } from 'react';
 import { usd } from '../../../../shared/insights.ts';
-import { MAX_LOOK_NOTE } from '../../../../shared/looks.ts';
+import { LOOKS_MAX_SECONDS, MAX_LOOK_NOTE } from '../../../../shared/looks.ts';
 import type { Looks } from '../../../../shared/looks.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
@@ -149,7 +149,12 @@ export function ChooseLook({ draftId }: { draftId: string }) {
           <Button onClick={() => draw({})}>Ask again</Button>
         </div>
       )}
-      {state === 'drawing' && <p role="status">Drawing the examples</p>}
+      {state === 'drawing' && (
+        <div className="space-y-2">
+          <p role="status">Drawing the examples</p>
+          <p>A computer is drawing three screens from your summary. This takes at most {LOOKS_MAX_SECONDS / 60} minutes. You can leave this page and come back.</p>
+        </div>
+      )}
       {state === 'failed' && (
         <div className="space-y-2">
           <div role="status">{looks!.failure && <Words t={looks!.failure} />}</div>
@@ -188,6 +193,7 @@ export function ChooseLook({ draftId }: { draftId: string }) {
       {refused && !inCard && <Refusal why={refused.why} />}
       {/* A drawing that failed may have been paid for, and Try again pays again. */}
       {(state === 'done' || (state === 'failed' && looks!.cost_usd > 0)) && <p>{costLine(looks!.cost_usd)}</p>}
+      {(state === 'done' || state === 'failed') && looks!.cost_usd > 0 && <p>This covers every drawing so far.</p>}
     </section>
   );
 }

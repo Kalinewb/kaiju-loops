@@ -5,6 +5,9 @@ import type { WordCode } from './words.ts';
 /** The most the owner may write about the screens they saw. */
 export const MAX_LOOK_NOTE = 500;
 
+/** The most one drawing may take: the server gives its job this long, and the page names it while the owner waits. */
+export const LOOKS_MAX_SECONDS = 300;
+
 export interface Looks {
   /** The start talk has a summary and the project is still being set up, so screens can be asked for. */
   can_draw: boolean;
