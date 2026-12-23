@@ -5,6 +5,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { usd } from '../../../../shared/insights.ts';
 import { DECIDE_FOR_ME } from '../../../../shared/start-talk.ts';
+import type { Answered, SentAnswer } from '../../../../shared/start-talk.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Words } from '../../components/Words.tsx';
@@ -19,9 +20,9 @@ import { offerUndo, undoChange } from '../../lib/undo.ts';
 interface Talk {
   state: 'none' | 'waiting' | 'thinking' | 'questions' | 'summary' | 'failed';
   idea: string;
-  answered: { question: string; answer: string }[];
+  answered: Answered[];
   questions: string[];
-  summary: { name: string; text: string; first_steps: string[]; assumed?: string[] } | null;
+  summary: { name: string; text: string; first_steps: string[]; assumptions?: string[] } | null;
   failure: { tech: string; plain: string } | null;
   /** Why the round has not been picked up yet; only while 'waiting'. */
   wait?: { code: string; tech: string; plain: string };
@@ -29,7 +30,11 @@ interface Talk {
 }
 /** What POST /api/projects/:id/start-talk/use answers (server/routes/project-start.ts). */
 interface Used { changeId: string | null; note: { tech: string; plain: string } }
-type Message = { idea: string } | { answers: string[] } | { again: true };
+type Message = { idea: string } | { answers: SentAnswer[] } | { again: true };
+
+/** What a question's field holds. What was typed stays while the choice is left to the app, for when that is switched off. */
+interface Reply { text: string; decide: boolean }
+const NO_REPLY: Reply = { text: '', decide: false };
 
 /** The waits that no computer is working through, so the page must not say one is thinking. */
 const HELD = ['start_wait_machine', 'start_wait_slots'];
@@ -93,7 +98,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   const advanced = useMode() === 'advanced';
   const [busy, once] = useOnce();
   const [typed, setTyped] = useState<string | null>(null);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, Reply>>({});
   // The line under the idea. `stop`: it refused "Take it back", so it is only true until the reply arrives.
   const [refused, setRefused] = useState<{ why: Both; stop?: boolean } | null>(null);
   // Why "Use this summary" was refused. A new object each time, so the same words take the keyboard again.
@@ -152,7 +157,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       // What was sent goes back where it was typed. Anything typed since then stays.
       const answered = waiting.answered.length > 0 && reply.state === 'questions';
       if (answered) {
-        const was = Object.fromEntries(waiting.answered.map((a) => [a.question, a.answer]));
+        const was = Object.fromEntries(waiting.answered.map((a): [string, Reply] => [a.question, a.decide ? { text: '', decide: true } : { text: a.answer, decide: false }]));
         setAnswers((now) => ({ ...was, ...now }));
       } else if (!waiting.answered.length) setTyped((now) => now || waiting.idea);
       setBack({ to: answered ? 'question' : 'idea' });
@@ -178,12 +183,15 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
     }
   });
 
+  const replyTo = (q: string) => answers[q] ?? NO_REPLY;
+  const reply = (q: string, to: Reply) => setAnswers((a) => ({ ...a, [q]: to }));
+
   const whyNoAsk = busy ? 'Sending…'
     : thinking ? 'Wait for the reply first.'
       : !idea.trim() ? 'Type your idea first.'
         : state !== 'none' && idea.trim() === talk?.idea ? 'Change your idea to ask again.'
           : null;
-  const whyNoAnswers = busy ? 'Sending…' : questions.some((q) => !answers[q]?.trim()) ? 'Answer every question first.' : null;
+  const whyNoAnswers = busy ? 'Sending…' : questions.some((q) => !replyTo(q).decide && !replyTo(q).text.trim()) ? 'Answer every question first.' : null;
 
   return (
     <section aria-labelledby="start-talk" className="box space-y-3 p-5">
@@ -209,18 +217,20 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       )}
       {state === 'questions' && (
         <div className="space-y-3">
-          {questions.map((q, i) => (
-            <div key={q} className="space-y-1">
-              <Field label={q}>
-                {(c) => <textarea {...c} ref={i === 0 ? first : undefined} rows={2} className={BOX} value={answers[q] ?? ''} onChange={(e) => { const v = e.target.value; setAnswers((a) => ({ ...a, [q]: v })); }} />}
-              </Field>
-              {/* Off by aria alone: a disabled button would drop the keyboard. */}
-              <Button aria-label={`${DECIDE_FOR_ME}: ${q}`} aria-disabled={answers[q] === DECIDE_FOR_ME || undefined}
-                className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-                onClick={() => setAnswers((a) => ({ ...a, [q]: DECIDE_FOR_ME }))}>{DECIDE_FOR_ME}</Button>
-            </div>
-          ))}
-          <Reasoned why={whyNoAnswers} onPress={() => send({ answers: questions.map((q) => answers[q]) })}>Send answers</Reasoned>
+          {questions.map((q, i) => {
+            const { text, decide } = replyTo(q);
+            return (
+              <div key={q} className="space-y-1">
+                <Field label={q} hint={decide ? 'The app will choose, and the summary will say what it chose.' : undefined}>
+                  {/* Typing is an answer, so it switches the choice off. */}
+                  {(c) => <textarea {...c} ref={i === 0 ? first : undefined} rows={2} className={BOX} value={decide ? '' : text} onChange={(e) => reply(q, { text: e.target.value, decide: false })} />}
+                </Field>
+                <Button aria-label={`${DECIDE_FOR_ME}: ${q}`} aria-pressed={decide} className={decide ? 'underline decoration-2 underline-offset-8' : undefined}
+                  onClick={() => reply(q, { text, decide: !decide })}>{DECIDE_FOR_ME}</Button>
+              </div>
+            );
+          })}
+          <Reasoned why={whyNoAnswers} onPress={() => send({ answers: questions.map((q) => (replyTo(q).decide ? { decide: true } : replyTo(q).text)) })}>Send answers</Reasoned>
         </div>
       )}
       {state === 'summary' && talk?.summary && (
@@ -229,10 +239,10 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
           <p>{talk.summary.text}</p>
           <p>First steps:</p>
           <ol className="list-decimal pl-6">{talk.summary.first_steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
-          {!!talk.summary.assumed?.length && (
+          {!!talk.summary.assumptions?.length && (
             <>
-              <p>You did not say these, so they were assumed:</p>
-              <ul className="list-disc pl-6">{talk.summary.assumed.map((line, i) => <li key={i}>{line}</li>)}</ul>
+              <h4 className="font-medium">What we assumed</h4>
+              <ul className="list-disc pl-6">{talk.summary.assumptions.map((line, i) => <li key={i}>{line}</li>)}</ul>
               <p>If one is wrong, change your idea above and ask again.</p>
             </>
           )}

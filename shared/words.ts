@@ -1148,7 +1148,7 @@ const T = {
   start_talk_running: { tech: () => 'start talk refused: a round is already queued or running', plain: () => 'Your last message is still being answered. Wait for the reply, then send this. Nothing was changed.' },
   start_talk_no_question: { tech: () => 'start talk refused: answers were sent while no questions are open', plain: () => 'There are no questions waiting for an answer. Nothing was changed.' },
   start_talk_no_retry: { tech: () => 'start talk refused: again was sent while the last round has not failed', plain: () => 'There is nothing to try again. Nothing was changed.' },
-  start_talk_bad_request: { tech: () => 'start talk refused: the body is not exactly one of idea (text), answers (list of texts), again (true) or stop (true)', plain: () => 'That could not be read. Send your idea or your answers, or ask to try again. Nothing was changed.' },
+  start_talk_bad_request: { tech: () => 'start talk refused: the body is not exactly one of idea (text), answers (list of texts or { decide: true }), again (true) or stop (true)', plain: () => 'That could not be read. Send your idea or your answers, or ask to try again. Nothing was changed.' },
   start_talk_not_waiting: { tech: () => 'start talk stop refused: the newest round is not queued', plain: () => 'This is no longer waiting, so it cannot be taken back. Nothing was changed.' },
   start_talk_idea_empty: { tech: () => 'start talk refused: idea is empty after trimming', plain: () => 'Say what you want to build first. Nothing was changed.' },
   start_talk_idea_long: {

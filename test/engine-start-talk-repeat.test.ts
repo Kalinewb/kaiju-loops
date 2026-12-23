@@ -13,7 +13,7 @@ import { setup } from './helpers/server.ts';
 import { T0, clock, joinMachine, makeCtx } from './helpers/engine.ts';
 
 const PAIR = { question: 'Who uses it?', answer: 'Me and my family.' };
-const SUMMARY = { name: 'Recipe box', text: 'A place to keep your recipes.', first_steps: ['Add a recipe'], stage: 'prototype' };
+const SUMMARY = { name: 'Recipe box', text: 'A place to keep your recipes.', first_steps: ['Add a recipe'], stage: 'prototype', assumptions: [] };
 const asks = (...questions: string[]) => ({ questions, summary: null });
 const REPEATED = { ok: false, code: 'start_repeated', why: words('start_repeated').plain };
 

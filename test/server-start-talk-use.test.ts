@@ -13,7 +13,7 @@ import { setup } from './helpers/server.ts';
 import type { Reply } from './helpers/server.ts';
 
 const STEPS = ['Add a recipe', 'Find a recipe'];
-const SUMMARY = { name: 'Recipe box', text: 'A place to keep your recipes.', first_steps: STEPS, stage: 'development' };
+const SUMMARY = { name: 'Recipe box', text: 'A place to keep your recipes.', first_steps: STEPS, stage: 'development', assumptions: [] };
 const ASKS: JobResult = { outcome: 'ok', answer: { questions: ['Who uses it?'], summary: null } };
 const GIVES: JobResult = { outcome: 'ok', answer: { questions: [], summary: SUMMARY } };
 

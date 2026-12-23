@@ -16,7 +16,7 @@ import { createJob, leasedCount } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { providerKey } from './keys.ts';
 import { listedModel } from './payload.ts';
-import { MAX_ANSWER, MAX_IDEA, MAX_ROUNDS, START_SCHEMA, readStartAnswer, startPrompt } from './roles/start.ts';
+import { MAX_ANSWER, MAX_IDEA, MAX_ROUNDS, START_SCHEMA, asksAssumptions, readStartAnswer, startPrompt } from './roles/start.ts';
 import type { StartRefusedLine, StartSummary } from './roles/start.ts';
 import { readSampleMarker } from './sample-projects.ts';
 
@@ -127,8 +127,8 @@ function outcomeOf(job: JobRow): Outcome {
   }
   if (result.outcome === 'env_failed') return failed('start_talk_machine', { detail });
   if (result.outcome !== 'ok') return failed('start_talk_failed', { detail });
-  const { round, talk } = JSON.parse(job.payload) as Stored;
-  const answer = readStartAnswer(result.answer, { last: round >= MAX_ROUNDS, answered: talk.answered });
+  const { round, talk, schema } = JSON.parse(job.payload) as Stored;
+  const answer = readStartAnswer(result.answer, { last: round >= MAX_ROUNDS, answered: talk.answered, older: !asksAssumptions(schema) });
   if (!answer.ok) return failed(answer.code);
   return 'questions' in answer ? { ...at('questions'), questions: answer.questions } : { ...at('summary'), summary: answer.summary };
 }

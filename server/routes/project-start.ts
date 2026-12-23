@@ -5,6 +5,8 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
+import { DECIDE_FOR_ME } from '../../shared/start-talk.ts';
+import type { Answered, SentAnswer } from '../../shared/start-talk.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode } from '../../shared/words.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -30,7 +32,13 @@ export const PROJECT_START_REFUSAL_CODES = [
 /** The reasons using the summary is refused, besides a project that is gone or already set up. */
 export const START_USE_REFUSAL_CODES = ['start_talk_no_summary'] as const satisfies readonly WordCode[];
 
-type Sent = { idea: string } | { answers: string[] } | { again: true } | { stop: true };
+type Sent = { idea: string } | { answers: SentAnswer[] } | { again: true } | { stop: true };
+
+/** Typed text, or exactly `{ decide: true }`. */
+function isAnswer(a: unknown): a is SentAnswer {
+  if (typeof a === 'string') return true;
+  return typeof a === 'object' && a !== null && Object.keys(a).length === 1 && (a as { decide?: unknown }).decide === true;
+}
 
 /** The body as exactly one of the four messages; anything else is refused. */
 function read(body: Record<string, unknown>): Sent {
@@ -38,7 +46,7 @@ function read(body: Record<string, unknown>): Sent {
   const { idea, answers, again, stop } = body;
   if (keys.length === 1) {
     if (typeof idea === 'string') return { idea };
-    if (Array.isArray(answers) && answers.every((a) => typeof a === 'string')) return { answers: answers as string[] };
+    if (Array.isArray(answers) && answers.every(isAnswer)) return { answers };
     if (again === true) return { again };
     if (stop === true) return { stop };
   }
@@ -60,8 +68,10 @@ function nextRound(sent: Exclude<Sent, { stop: true }>, talk: StartTalk): StartT
   }
   if (talk.state !== 'questions') throw refusal(409, 'start_talk_no_question');
   if (sent.answers.length !== talk.questions.length) throw refusal(400, 'start_talk_answer_count');
-  const answered = talk.questions.map((question, i) => {
-    const answer = sent.answers[i].trim();
+  const answered = talk.questions.map((question, i): Answered => {
+    const given = sent.answers[i];
+    if (typeof given !== 'string') return { question, answer: DECIDE_FOR_ME, decide: true };
+    const answer = given.trim();
     if (!answer) throw refusal(400, 'start_talk_answer_empty');
     if (answer.length > MAX_ANSWER) throw refusal(400, 'start_talk_answer_long', { max: MAX_ANSWER });
     return { question, answer };

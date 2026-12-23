@@ -90,7 +90,7 @@ test('a finished start talk adds what the owner said they want', (t) => {
   assert.equal(makeStartJob(w.ctx, new Outbox(), 'p1', { idea: 'A place for recipes', answered }).ok, true);
   assert.ok(!buildGoalsPrompt(w.s.db, 'p1')!.includes('what_the_owner_said_they_want'), 'not while it waits');
   const job = claimWork(w.ctx, w.m.machine_id, { free_engineer_slots: 1, free_test_slots: 1 })!;
-  const summary = { name: 'Recipe box', text: 'A place to keep your recipes.', first_steps: ['Add a recipe'], stage: 'prototype' };
+  const summary = { name: 'Recipe box', text: 'A place to keep your recipes.', first_steps: ['Add a recipe'], stage: 'prototype', assumptions: [] };
   finishWork(w.ctx, w.m.machine_id, job.id, { result: { outcome: 'ok', answer: { questions: [], summary } } });
   const prompt = buildGoalsPrompt(w.s.db, 'p1')!;
   for (const part of [summary.text, 'Who uses it?', 'Me and my family.']) assert.ok(prompt.includes(part), part);

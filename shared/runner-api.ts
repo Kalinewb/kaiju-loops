@@ -5,6 +5,7 @@
 // which trades a one-time join code for that token. The server never calls the runner.
 
 import type { ProjectChecks } from './check-layers.ts';
+import type { Answered } from './start-talk.ts';
 import { BISECT_CODES } from './words.ts';
 
 export type Tier = 'small' | 'standard' | 'strong';
@@ -190,7 +191,7 @@ export interface StartPayload {
   max_seconds: number;
   max_usd: number | null;
   /** The idea, and the questions answered so far. */
-  talk: { idea: string; answered: { question: string; answer: string }[] };
+  talk: { idea: string; answered: Answered[] };
 }
 /**
  * Reading a project for its setup: a model reads the main line and suggests how to set the project up. There is no task

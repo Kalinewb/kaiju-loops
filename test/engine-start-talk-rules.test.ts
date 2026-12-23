@@ -6,7 +6,7 @@ import {
 import { words } from '../shared/words.ts';
 
 const summary = (over: Record<string, unknown> = {}) => ({
-  name: 'Recipe box', text: 'A place to keep your recipes. You can search them.', first_steps: ['Add a recipe', 'Find a recipe'], stage: 'prototype', ...over,
+  name: 'Recipe box', text: 'A place to keep your recipes. You can search them.', first_steps: ['Add a recipe', 'Find a recipe'], stage: 'prototype', assumptions: ['Only you use it.'], ...over,
 });
 const asks = (...questions: unknown[]) => ({ questions, summary: null });
 const gives = (over: Record<string, unknown> = {}) => ({ questions: [], summary: summary(over) });
@@ -31,7 +31,7 @@ test('the schema is strict, with questions and summary at the top', () => {
   const s = START_SCHEMA.properties.summary as { type: string[]; additionalProperties: boolean; required: string[] };
   assert.deepEqual(s.type, ['object', 'null']);
   assert.equal(s.additionalProperties, false);
-  assert.deepEqual(s.required, ['name', 'text', 'first_steps', 'stage', 'assumed']);
+  assert.deepEqual(s.required, ['name', 'text', 'first_steps', 'stage', 'assumptions']);
 });
 
 test('one to three one-line questions are read, trimmed, and a repeat is kept once', () => {

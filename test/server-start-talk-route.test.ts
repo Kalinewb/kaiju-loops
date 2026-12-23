@@ -21,7 +21,7 @@ const IDEA = 'A place for my recipes';
 const QUESTIONS = ['Who uses it?', 'On what do they use it?'];
 const ANSWERS = ['Me and my family.', 'Our phones.'];
 const PAIRS = QUESTIONS.map((question, i) => ({ question, answer: ANSWERS[i] }));
-const SUMMARY = { name: 'Recipe box', text: 'A place to keep your recipes.', first_steps: ['Add a recipe'], stage: 'prototype' };
+const SUMMARY = { name: 'Recipe box', text: 'A place to keep your recipes.', first_steps: ['Add a recipe'], stage: 'prototype', assumptions: [] };
 const ASKS: JobResult = { outcome: 'ok', answer: { questions: QUESTIONS, summary: null } };
 const GIVES: JobResult = { outcome: 'ok', answer: { questions: [], summary: SUMMARY } };
 

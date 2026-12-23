@@ -73,7 +73,7 @@ test('no note with open questions', async (t) => {
 test('no note with a summary', async (t) => {
   const w = await world(t);
   await w.send();
-  w.answer({ outcome: 'ok', answer: { questions: [], summary: { name: 'Recipe box', text: 'A place to keep your recipes.', first_steps: ['Add a recipe'], stage: 'prototype' } } });
+  w.answer({ outcome: 'ok', answer: { questions: [], summary: { name: 'Recipe box', text: 'A place to keep your recipes.', first_steps: ['Add a recipe'], stage: 'prototype', assumptions: [] } } });
   assert.equal(await w.state(), 'summary');
   await noNote(w);
 });
