@@ -380,14 +380,33 @@ export function makeLogHider(secrets: Iterable<string>): LogHider {
   };
 }
 
-/** A copy of any JSON value with every secret replaced in every string in it (object keys are left alone). */
+/**
+ * A copy of any JSON value with every secret replaced in every string in it, the names of fields included: outside data,
+ * such as what a tool gave back, can be keyed by a key or an address. No entry is lost when names become the same once
+ * hidden: a name without a secret stays as it is, and a hidden one that is taken gets a number, as in '*** (2)'.
+ */
 export function redactDeep<T>(value: T, secrets: Iterable<string>): T {
   const list = [...secrets];
   const walk = (v: unknown): unknown => {
     if (typeof v === 'string') return redact(v, list);
     if (Array.isArray(v)) return v.map(walk);
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    if (v && typeof v === 'object') return fields(v);
     return v;
+  };
+  const fields = (v: object): object => {
+    const entries = Object.entries(v).map(([name, x]) => ({ name, hidden: redact(name, list), x }));
+    // The names that stay are taken first, so that a hidden one never takes the place of one that follows it.
+    const taken = new Set(entries.filter((e) => e.hidden === e.name).map((e) => e.name));
+    // The number to try next for each hidden name, so that many of the same do not count from 2 each time.
+    const next = new Map<string, number>();
+    return Object.fromEntries(entries.map(({ name, hidden, x }) => {
+      if (hidden === name) return [name, walk(x)];
+      let free = hidden, n = next.get(hidden) ?? 2;
+      while (taken.has(free)) free = `${hidden} (${n++})`;
+      next.set(hidden, n);
+      taken.add(free);
+      return [free, walk(x)];
+    }));
   };
   return walk(value) as T;
 }
