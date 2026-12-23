@@ -21,8 +21,10 @@ import type { Tone } from '../../components/Chip.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Meter } from '../../components/Meter.tsx';
 import { Paged } from '../../components/Paged.tsx';
+import { ApiError } from '../../lib/api.ts';
 import { useAppearance } from '../../lib/appearance.ts';
 import { useMode } from '../../lib/mode.ts';
+import { tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo } from '../../lib/undo.ts';
@@ -79,6 +81,9 @@ function Region({ title, empty, count, children, after, headingRef }: RegionProp
   );
 }
 
+/** The changes are passed in, so one may fail with any Error: its own sentence is kept, as its only wording. */
+const tellFailed = (x: unknown) => tellRefusal(x instanceof Error && !(x instanceof ApiError) ? new ApiError(0, { error: x.message }) : x);
+
 /** One question: what the loops should work towards. A blank title does nothing; the input is emptied once the goal is
  * added, so a refused one is not lost. The change is made at once and offers Undo (no confirmation). */
 export function AddGoal({ onAddGoal, onUndo }: { onAddGoal: (title: string) => Promise<Changed>; onUndo: (changeId: string) => Promise<unknown> }) {
@@ -97,7 +102,7 @@ export function AddGoal({ onAddGoal, onUndo }: { onAddGoal: (title: string) => P
         if (changeId) offerUndo(text, () => onUndo(changeId));
         else toast(text);
       } catch (x) {
-        toast((x as Error).message, { tone: 'bad' });
+        tellFailed(x);
       }
     });
   };
@@ -146,7 +151,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, 
       focus?.current?.focus();
       if (from) from.made = true;
     } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
+      tellFailed(x);
       if (from) from.made = false;
     } finally {
       setEnded((n) => n + 1);

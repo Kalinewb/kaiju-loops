@@ -12,6 +12,7 @@ import { api, req, recorded } from '../../lib/api.ts';
 import { useNarrow } from '../../lib/narrow.ts';
 import { useResource } from '../../lib/resource.ts';
 import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
+import { tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
@@ -34,7 +35,7 @@ const DETAIL_TOPICS = ['tasks', 'events', 'loops', 'machines'] as const;
 
 /** The open questions, answered or dismissed at once: each change offers Undo, and a refusal says why. */
 function Questions() {
-  const { data, error, reload } = useResource<{ questions: OpenQuestion[] }>('/api/questions', QUESTION_TOPICS);
+  const { data, error, problem, reload } = useResource<{ questions: OpenQuestion[] }>('/api/questions', QUESTION_TOPICS);
   const [, once] = useOnce();
 
   const send = (path: string, body: unknown, done: string) => once(async () => {
@@ -44,14 +45,14 @@ function Questions() {
       if (changeId) offerUndo(done, () => undoChange(changeId));
       else toast(done);
     } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
+      tellRefusal(x);
       reload(); // Refused: what is on screen may be out of date.
     }
   });
 
   return (
     <div className="min-w-0 space-y-2">
-      {(error || !data) && <LoadState error={error} onRetry={reload} />}
+      {(error || !data) && <LoadState error={error} problem={problem} onRetry={reload} />}
       {data && (
         <NeedsYou questions={data.questions}
           onAnswer={(id, choice) => { void send(`${encodeURIComponent(id)}/answer`, { choice }, `Answered: ${choice}.`); }}
@@ -66,14 +67,14 @@ function Questions() {
  * the actions the server can do are given to it; the others are not drawn. Every change offers Undo.
  */
 function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
-  const { data, error, reload } = useResource<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, DETAIL_TOPICS);
+  const { data, error, problem, reload } = useResource<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, DETAIL_TOPICS);
   const [, once] = useOnce();
   // Each press of "Open the log" counts, so the view mounts again and reads the newest text.
   const [logOpen, setLogOpen] = useState(0);
   useEffect(() => {
     // Nothing to show and no way to get it: say why and go back to the board.
-    if (error && !data) { toast(error, { tone: 'bad' }); onClose(); }
-  }, [error, data, onClose]);
+    if (error && !data) { toast(problem ?? error, { tone: 'bad' }); onClose(); }
+  }, [error, problem, data, onClose]);
   if (!data) return null;
 
   const top = () => once(async () => {
@@ -81,42 +82,42 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
       const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/top`, {});
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
-    } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); }
+    } catch (x) { tellRefusal(x); reload(); }
   });
   const assign = (value: string) => once(async () => {
     try {
       const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/assign`, { to: value });
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
-    } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); } // Refused: the choice goes back to what the server holds.
+    } catch (x) { tellRefusal(x); reload(); } // Refused: the choice goes back to what the server holds.
   });
   const hint = (text: string) => once(async () => {
     try {
       const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/hint`, { text });
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
-    } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); }
+    } catch (x) { tellRefusal(x); reload(); }
   });
   const stop = () => once(async () => {
     try {
       const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/stop`, {});
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
-    } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); } // Refused: the task may have moved on, or it is being added to the project right now.
+    } catch (x) { tellRefusal(x); reload(); } // Refused: the task may have moved on, or it is being added to the project right now.
   });
   const start = () => once(async () => {
     try {
       const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/start`, {});
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
-    } catch (x) { toast((x as Error).message, { tone: 'bad' }); reload(); }
+    } catch (x) { tellRefusal(x); reload(); }
   });
   const feedback = (verdict: 'good' | 'bad') => once(async () => {
     try {
       const { reply, changeId } = await api.sendFeedback({ verdict, about: { kind: 'task', id } }) as { reply: { text: string }; changeId: string | undefined };
       if (changeId) offerUndo(reply.text, () => undoChange(changeId));
       else toast(reply.text);
-    } catch (x) { toast((x as Error).message, { tone: 'bad' }); }
+    } catch (x) { tellRefusal(x); }
   });
   // Nobody can be given a merged or dropped task, nor a hint (no attempt would read it), "Move to top" only reorders the ready
   // ones, and Stop is for a task that waits its turn or is being worked on: a held, shaping or ended one has nothing to stop.
@@ -138,7 +139,7 @@ export function NowScreen() {
   const [scope] = useScope();
   const query = new URLSearchParams({ since: String(since) });
   if (scope !== ALL_PROJECTS) query.set('project', scope);
-  const { data, error, reload } = useResource<NowAnswer>(`/api/now?${query}`, TOPICS);
+  const { data, error, problem, reload } = useResource<NowAnswer>(`/api/now?${query}`, TOPICS);
   const [open, setOpen] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const show = useCallback((id: string) => { opener.current = document.activeElement as HTMLElement | null; setOpen(id); }, []);
@@ -155,7 +156,7 @@ export function NowScreen() {
   return (
     <Page title="Now" headingRef={heading}>
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
-      {(error || !data) && <LoadState error={error} onRetry={reload} />}
+      {(error || !data) && <LoadState error={error} problem={problem} onRetry={reload} />}
       {data && (data.projects === 0 ? <EmptyHome onAccepted={toHeading} /> : (
         <>
           <SampleBar onAccepted={toHeading} />

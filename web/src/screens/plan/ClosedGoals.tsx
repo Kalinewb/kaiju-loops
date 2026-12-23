@@ -7,6 +7,7 @@ import type { Changed, ClosedGoal } from '../../../../shared/plan.ts';
 import { Button } from '../../components/Button.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { useMode } from '../../lib/mode.ts';
+import { tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo } from '../../lib/undo.ts';
@@ -51,7 +52,7 @@ export function ClosedGoals({ goals, onReopen, onUndo, goalsHeading }: ClosedGoa
       else toast(text);
       p.made = true;
     } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
+      tellRefusal(x);
       p.made = false;
     } finally {
       setEnded((n) => n + 1);

@@ -39,6 +39,7 @@ export function PlanScreen() {
   const plan = useResource<Plan>(`/api/plan${ask}`, TOPICS);
   const queue = useResource<{ tasks: QueueTask[] }>(`/api/queue${ask}`, TOPICS);
   const error = plan.error ?? queue.error;
+  const problem = plan.error ? plan.problem : queue.problem;
   const reload = () => { plan.reload(); queue.reload(); };
   const data = plan.data && queue.data ? { ...plan.data, queue: queue.data.tasks } : null;
   const bare = data !== null && data.goals.length === 0 && data.queue.length === 0 && data.ideas.length === 0;
@@ -77,7 +78,7 @@ export function PlanScreen() {
     <Page title="Plan">
       <SampleNote project={scope === ALL_PROJECTS ? undefined : scope} />
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
-      {(error || !data || (bare && itemsUnknown)) && <LoadState error={error} onRetry={reload} />}
+      {(error || !data || (bare && itemsUnknown)) && <LoadState error={error} problem={problem} onRetry={reload} />}
       {nothing && (
         <EmptyState title="Nothing to plan yet." headingRef={emptyHeading}>Your goals in order, the queue of next tasks and the ideas you typed will appear here.</EmptyState>
       )}

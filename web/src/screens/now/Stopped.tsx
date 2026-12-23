@@ -5,6 +5,7 @@ import type { StoppedTask } from '../../../../shared/now.ts';
 import { Button } from '../../components/Button.tsx';
 import { recorded } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
+import { tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
@@ -18,7 +19,7 @@ function Row({ task, reload }: { task: StoppedTask; reload: () => void }) {
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
     } catch (x) {
-      toast((x as Error).message, { tone: 'bad' });
+      tellRefusal(x);
       reload(); // Refused: the task may have moved on.
     }
   });

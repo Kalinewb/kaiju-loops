@@ -1,12 +1,13 @@
 // Plan: "Rename" on a goal. One labelled input that starts with the current title, then Save and Cancel (neither is filled:
 // the screen keeps its one filled button). A blank or unchanged title sends nothing and closes the form. The change is made
-// at once and offers Undo (no confirmation); a refusal keeps the form open with what was typed and shows the server's sentence.
+// at once and offers Undo (no confirmation); a refusal keeps the form open with what was typed and shows the server's words.
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Changed } from '../../../../shared/plan.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { useMode } from '../../lib/mode.ts';
+import { tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo } from '../../lib/undo.ts';
@@ -36,7 +37,7 @@ export function RenameGoal({ goalId, title, onRename, onUndo, onClose }: RenameG
         if (changeId) offerUndo(text, () => onUndo(changeId));
         else toast(text);
       } catch (x) {
-        toast((x as Error).message, { tone: 'bad' });
+        tellRefusal(x);
       }
     });
   };
