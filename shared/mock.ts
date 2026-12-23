@@ -1,0 +1,20 @@
+// What "Try the mock" shows: a clickable mock of the app, drawn in the chosen look, and what the owner keeps or removes of
+// the things they did not ask for (GET and POST /api/projects/:id/mock).
+import type { WordCode } from './words.ts';
+
+export interface MockState {
+  /** A look is chosen for the newest summary and the project is still being set up, so a mock can be asked for. */
+  can_make: boolean;
+  state: 'none' | 'waiting' | 'making' | 'done' | 'failed';
+  /** The whole locked page while the state is 'done', else null. The server builds it from an answer it has checked. */
+  page: string | null;
+  /** The screens of the page in order; empty unless the state is 'done'. */
+  screens: { id: string; title: string }[];
+  /** What the mock added that was not asked for. `kept` is the owner's choice: null until they make one. */
+  added: { screen: string; part: string; text: string; kept: boolean | null }[];
+  /** Why the mock has not been picked up yet; present only while the state is 'waiting'. */
+  wait?: { code: WordCode; tech: string; plain: string };
+  failure: { code: WordCode; tech: string; plain: string } | null;
+  /** What every mock for this project has cost together. */
+  cost_usd: number;
+}

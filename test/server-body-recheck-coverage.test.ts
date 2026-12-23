@@ -114,6 +114,15 @@ function seedLooks(s: Server): void {
   doneJob(s, 'drawn', { role_name: 'looks', talk_job: 'talk' }, { looks });
 }
 
+/** As `seedLooks`, with the first look chosen and a mock made from it, which added one thing. */
+function seedMock(s: Server): void {
+  seedLooks(s);
+  s.db.prepare("UPDATE jobs SET payload=json_set(payload,'$.chosen',0) WHERE id='drawn'").run();
+  const screen = (id: string) => ({ id, title: id, html: `<main id="${id}-part"><h1>Recipes</h1></main>` });
+  const mock = { css: 'body{padding:8px}', screens: [screen('list'), screen('add')], added: [{ screen: 'add', part: 'add-part', text: 'A timer.' }] };
+  doneJob(s, 'made', { role_name: 'mock', talk_job: 'talk', looks_job: 'drawn', look: 0, kept: [], removed: [], choices: {} }, { mock });
+}
+
 function doneJob(s: Server, id: string, payload: object, answer: object): void {
   s.db.prepare("INSERT INTO jobs (id, kind, project_id, payload, state, created_at, result) VALUES (?,'role','d1',?,'done',1,?)")
     .run(id, JSON.stringify(payload), JSON.stringify({ outcome: 'ok', answer }));
@@ -133,6 +142,20 @@ const routes = [
     seed: seedLooks,
     state: (s: Server) => texts(s, "SELECT coalesce(json_extract(payload,'$.chosen'), 'none') AS v FROM jobs WHERE id='drawn'"),
     unchanged: 'none', changed: '1',
+  },
+  {
+    // Asking for a mock queues a job and writes no undo line.
+    name: 'POST /api/projects/:id/mock', method: 'POST', path: '/api/projects/d1/mock', body: {}, ok: 200,
+    seed: (s: Server) => { seedMock(s); s.db.prepare("DELETE FROM jobs WHERE id='made'").run(); },
+    state: (s: Server) => texts(s, "SELECT count(*) AS v FROM jobs WHERE json_extract(payload,'$.role_name')='mock'"),
+    unchanged: '0', changed: '1',
+    undoLinesPerChange: 0,
+  },
+  {
+    name: 'POST /api/projects/:id/mock/parts', method: 'POST', path: '/api/projects/d1/mock/parts', body: { part: 'add-part', kept: false }, ok: 200,
+    seed: seedMock,
+    state: (s: Server) => texts(s, "SELECT coalesce(json_extract(payload,'$.choices.add-part'), 'none') AS v FROM jobs WHERE id='made'"),
+    unchanged: 'none', changed: '0',
   },
   {
     name: 'POST /api/projects/:project/plan-items', method: 'POST', path: '/api/projects/p1/plan-items',
