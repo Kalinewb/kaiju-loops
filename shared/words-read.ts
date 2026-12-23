@@ -1,6 +1,9 @@
 // Wordings: reading a project.
 import type { Template } from './words-parts.ts';
-import { text, project, since, sensitive } from './words-parts.ts';
+import { text, jobGone, jobQueued } from './words-parts.ts';
+
+const READ_GONE = jobGone('project read', 'the code was not read', { failed: 'Something went wrong while the code was read, so nothing was filled in. Try again.' });
+const READ_QUEUED = jobQueued('project read', 'The code is read when it is back.', 'The code is read when one is free.');
 
 export const READ_WORDS = {
   // The repository reader's answer was refused (KL-039). One fixed sentence each; nothing the model wrote is ever put in. No params.
@@ -19,27 +22,12 @@ export const READ_WORDS = {
   read_no_provider: { tech: () => 'project read refused: the machine has no usable AI provider', plain: () => 'No AI provider is ready on your computer. Set one up, then try again. Nothing was spent.' },
   // Why it gave nothing. tech: detail, window.  plain: until (the time of day the limit lifts). No error text is ever plain.
   read_no_code: { tech: (p) => `project read job failed: ${text(p.detail, 'no detail given')}`, plain: () => 'The code could not be read on the computer. Check that the address is right and that the computer may open it, then try again.' },
-  read_failed: { tech: (p) => `project read failed: ${text(p.detail, 'no detail given')}`, plain: () => 'Something went wrong while the code was read, so nothing was filled in. Try again.' },
-  read_machine: { tech: (p) => `project read could not run on the machine: ${text(p.detail, 'no detail given')}`, plain: () => 'The computer could not run the AI provider, so the code was not read. Try again.' },
-  read_lost: { tech: () => 'project read lost: the lease ran out before the machine answered', plain: () => 'The computer stopped answering, so the code was not read. Try again.' },
-  read_limit: {
-    tech: (p) => `project read failed: the provider hit its ${text(p.window, 'usage')} limit`,
-    plain: (p) => `The AI provider reached its usage limit, so the code was not read. Try again after ${text(p.until, 'it lifts')}.`,
-  },
+  read_failed: READ_GONE.failed,
+  read_machine: READ_GONE.machine,
+  read_lost: READ_GONE.lost,
+  read_limit: READ_GONE.limit,
   // Why a queued reading has not been picked up.  tech: machineName, since.  plain: machineName, since.
-  read_wait_machine: {
-    tech: (p) => `project read queued: no heartbeat from ${text(p.machineName, 'the machine')}${since(p.since)}`,
-    plain: (p) => {
-      const name = text(p.machineName, '');
-      return `The computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. The code is read when it is back.`;
-    },
-  },
-  read_wait_slots: {
-    tech: (p) => `project read queued: every engineer slot of ${text(p.machineName, 'the machine')} holds a job`,
-    plain: (p) => {
-      const name = text(p.machineName, '');
-      return `All places for work on ${name ? `"${name}"` : 'the computer'} are taken. The code is read when one is free.`;
-    },
-  },
-  read_wait_pickup: { tech: () => 'project read queued: the machine has not claimed the job yet', plain: () => 'The computer picks this up within a few seconds.' },
+  read_wait_machine: READ_QUEUED.machine,
+  read_wait_slots: READ_QUEUED.slots,
+  read_wait_pickup: READ_QUEUED.pickup,
 } satisfies Record<string, Template>;

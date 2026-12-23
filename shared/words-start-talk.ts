@@ -1,6 +1,12 @@
 // Wordings: the start talk.
 import type { Template } from './words-parts.ts';
-import { text, count, project, since } from './words-parts.ts';
+import { count, jobGone, jobQueued } from './words-parts.ts';
+
+const START_GONE = jobGone('start talk', 'your idea got no answer', {
+  machine: 'The machine could not run the AI provider, so your idea got no answer. Try again.',
+  lost: 'The machine stopped answering, so your idea got no answer. Try again.',
+});
+const START_QUEUED = jobQueued('start talk', 'Your idea is asked as soon as it, or another computer with an AI provider, is ready.', 'Your idea is next when one is free.');
 
 export const START_TALK_WORDS_1 = {
   // ---------- start talk refusals (server/engine/roles/start.ts) ----------
@@ -14,31 +20,16 @@ export const START_TALK_WORDS_1 = {
 export const START_TALK_WORDS_2 = {
   // ---------- a round of the start talk that got no answer (server/engine/start-job.ts) ----------
   // tech: detail, window.  plain: until (the time of day the limit lifts). The error text is never in the plain wording.
-  start_talk_failed: { tech: (p) => `start talk failed: ${text(p.detail, 'no detail given')}`, plain: () => 'Something went wrong, so your idea got no answer. Try again.' },
-  start_talk_machine: { tech: (p) => `start talk could not run on the machine: ${text(p.detail, 'no detail given')}`, plain: () => 'The machine could not run the AI provider, so your idea got no answer. Try again.' },
-  start_talk_lost: { tech: () => 'start talk lost: the lease ran out before the machine answered', plain: () => 'The machine stopped answering, so your idea got no answer. Try again.' },
-  start_talk_limit: {
-    tech: (p) => `start talk failed: the provider hit its ${text(p.window, 'usage')} limit`,
-    plain: (p) => `The AI provider reached its usage limit, so your idea got no answer. Try again after ${text(p.until, 'it lifts')}.`,
-  },
+  start_talk_failed: START_GONE.failed,
+  start_talk_machine: START_GONE.machine,
+  start_talk_lost: START_GONE.lost,
+  start_talk_limit: START_GONE.limit,
   // ---------- why a queued round of the start talk has not been picked up (server/engine/start-job.ts) ----------
   // tech: machineName, since.  plain: machineName, since (the time of day the machine was last heard from).
-  start_wait_machine: {
-    tech: (p) => `start talk queued: no heartbeat from ${text(p.machineName, 'the machine')}${since(p.since)}`,
-    plain: (p) => {
-      const name = text(p.machineName, '');
-      return `The computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. Your idea is asked as soon as it, or another computer with an AI provider, is ready.`;
-    },
-  },
+  start_wait_machine: START_QUEUED.machine,
   // tech: machineName.  plain: machineName.
-  start_wait_slots: {
-    tech: (p) => `start talk queued: every engineer slot of ${text(p.machineName, 'the machine')} holds a job`,
-    plain: (p) => {
-      const name = text(p.machineName, '');
-      return `All places for work on ${name ? `"${name}"` : 'the computer'} are taken. Your idea is next when one is free.`;
-    },
-  },
-  start_wait_pickup: { tech: () => 'start talk queued: the machine has not claimed the job yet', plain: () => 'The computer picks this up within a few seconds.' },
+  start_wait_slots: START_QUEUED.slots,
+  start_wait_pickup: START_QUEUED.pickup,
   // ---------- a message of the start talk that was refused (server/routes/project-start.ts) ----------
   // tech: max.  plain: max.
   start_talk_project_ready: { tech: () => 'start talk refused: the project setup is already finished', plain: () => 'This project is already set up, so there are no questions about starting it. Nothing was changed.' },

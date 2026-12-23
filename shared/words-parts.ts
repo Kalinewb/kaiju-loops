@@ -53,3 +53,38 @@ export const okTech = (v: unknown) => OK_REASON[text(v, '')]?.[0] ?? 'the projec
 export const okPlain = (v: unknown) => `This change is ready. It waits for your OK before it joins the main line${OK_REASON[text(v, '')] ? `, because ${OK_REASON[text(v, '')]![1]}` : ''}.`;
 /** "a sensitive area: login and tokens". `areas` is the names already listed, `count` how many there are. */
 export const sensitive = (p: WordParams) => `${(count(p.count) ?? 1) === 1 ? 'a sensitive area' : 'sensitive areas'}${text(p.areas, '') ? `: ${text(p.areas, '')}` : ''}`;
+
+// ---------- a job that waits or did not come (looks, mock, promises, reading the project, start talk) ----------
+// `job` is how the technical text names it. The other arguments are the plain text's own words.
+
+/** The four ways a job gives nothing. `closing` is what that left undone; `own` replaces a plain text that says it otherwise.
+ *  tech: detail, window.  plain: until (the time of day the limit lifts). No error text is ever plain. */
+export const jobGone = (job: string, closing: string, own: { failed?: string; machine?: string; lost?: string } = {}) => ({
+  failed: { tech: (p: WordParams) => `${job} failed: ${text(p.detail, 'no detail given')}`, plain: () => own.failed ?? `Something went wrong, so ${closing}. Try again.` },
+  machine: { tech: (p: WordParams) => `${job} could not run on the machine: ${text(p.detail, 'no detail given')}`, plain: () => own.machine ?? `The computer could not run the AI provider, so ${closing}. Try again.` },
+  lost: { tech: () => `${job} lost: the lease ran out before the machine answered`, plain: () => own.lost ?? `The computer stopped answering, so ${closing}. Try again.` },
+  limit: {
+    tech: (p: WordParams) => `${job} failed: the provider hit its ${text(p.window, 'usage')} limit`,
+    plain: (p: WordParams) => `The AI provider reached its usage limit, so ${closing}. Try again after ${text(p.until, 'it lifts')}.`,
+  },
+});
+
+/** Why a queued job has not been picked up. `back` and `free` are the sentences that end the two plain texts.
+ *  tech: machineName, since.  plain: machineName, since (the time of day the machine was last heard from). */
+export const jobQueued = (job: string, back: string, free: string) => ({
+  machine: {
+    tech: (p: WordParams) => `${job} queued: no heartbeat from ${text(p.machineName, 'the machine')}${since(p.since)}`,
+    plain: (p: WordParams) => {
+      const name = text(p.machineName, '');
+      return `The computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. ${back}`;
+    },
+  },
+  slots: {
+    tech: (p: WordParams) => `${job} queued: every engineer slot of ${text(p.machineName, 'the machine')} holds a job`,
+    plain: (p: WordParams) => {
+      const name = text(p.machineName, '');
+      return `All places for work on ${name ? `"${name}"` : 'the computer'} are taken. ${free}`;
+    },
+  },
+  pickup: { tech: () => `${job} queued: the machine has not claimed the job yet`, plain: () => 'The computer picks this up within a few seconds.' },
+});

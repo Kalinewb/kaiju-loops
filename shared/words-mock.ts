@@ -1,6 +1,9 @@
 // Wordings: the mock.
 import type { Template } from './words-parts.ts';
-import { text, project, since } from './words-parts.ts';
+import { text, jobGone, jobQueued } from './words-parts.ts';
+
+const MOCK_GONE = jobGone('mock', 'no mock was made');
+const MOCK_QUEUED = jobQueued('mock', 'The mock is made when it is back.', 'The mock is made when one is free.');
 
 export const MOCK_WORDS = {
   // ---------- a mock refused (server/engine/roles/mock.ts) ----------
@@ -8,30 +11,15 @@ export const MOCK_WORDS = {
   mock_unreadable: { tech: () => 'mock answer refused: not a complete set of screens, or a screen holds something that is not allowed', plain: () => 'The mock that came back could not be used. Try again.' },
   // ---------- a mock that did not come (server/engine/mock-job.ts) ----------
   // tech: detail, window.  plain: until (the time of day the limit lifts). No error text is ever plain.
-  mock_failed: { tech: (p) => `mock failed: ${text(p.detail, 'no detail given')}`, plain: () => 'Something went wrong, so no mock was made. Try again.' },
-  mock_machine: { tech: (p) => `mock could not run on the machine: ${text(p.detail, 'no detail given')}`, plain: () => 'The computer could not run the AI provider, so no mock was made. Try again.' },
-  mock_lost: { tech: () => 'mock lost: the lease ran out before the machine answered', plain: () => 'The computer stopped answering, so no mock was made. Try again.' },
-  mock_limit: {
-    tech: (p) => `mock failed: the provider hit its ${text(p.window, 'usage')} limit`,
-    plain: (p) => `The AI provider reached its usage limit, so no mock was made. Try again after ${text(p.until, 'it lifts')}.`,
-  },
+  mock_failed: MOCK_GONE.failed,
+  mock_machine: MOCK_GONE.machine,
+  mock_lost: MOCK_GONE.lost,
+  mock_limit: MOCK_GONE.limit,
   // ---------- why a queued mock has not been picked up (server/engine/mock-job.ts) ----------
   // tech: machineName, since.  plain: machineName, since.
-  mock_wait_machine: {
-    tech: (p) => `mock queued: no heartbeat from ${text(p.machineName, 'the machine')}${since(p.since)}`,
-    plain: (p) => {
-      const name = text(p.machineName, '');
-      return `The computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. The mock is made when it is back.`;
-    },
-  },
-  mock_wait_slots: {
-    tech: (p) => `mock queued: every engineer slot of ${text(p.machineName, 'the machine')} holds a job`,
-    plain: (p) => {
-      const name = text(p.machineName, '');
-      return `All places for work on ${name ? `"${name}"` : 'the computer'} are taken. The mock is made when one is free.`;
-    },
-  },
-  mock_wait_pickup: { tech: () => 'mock queued: the machine has not claimed the job yet', plain: () => 'The computer picks this up within a few seconds.' },
+  mock_wait_machine: MOCK_QUEUED.machine,
+  mock_wait_slots: MOCK_QUEUED.slots,
+  mock_wait_pickup: MOCK_QUEUED.pickup,
   // ---------- asking for a mock, or choosing on a part of it, was refused (server/routes/project-mock.ts) ----------
   mock_project_ready: { tech: () => 'mock refused: the project setup is already finished', plain: () => 'This project is already set up, so there is no mock to try. Nothing was changed.' },
   mock_no_look: { tech: () => 'mock refused: no look is chosen for the newest start talk round', plain: () => 'Choose a look first. The mock is drawn in the look you choose. Nothing was spent.' },

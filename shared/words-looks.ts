@@ -1,6 +1,9 @@
 // Wordings: choosing a look.
 import type { Template } from './words-parts.ts';
-import { text, count, project, since } from './words-parts.ts';
+import { text, count, jobGone, jobQueued } from './words-parts.ts';
+
+const LOOKS_GONE = jobGone('looks', 'no example screens were drawn');
+const LOOKS_QUEUED = jobQueued('looks', 'The example screens are drawn when it is back.', 'The example screens are drawn when one is free.');
 
 export const LOOKS_WORDS = {
   // ---------- example screens refused (server/engine/roles/looks.ts) ----------
@@ -8,30 +11,15 @@ export const LOOKS_WORDS = {
   looks_unreadable: { tech: () => 'looks answer refused: not three complete example screens, or a screen holds something that is not allowed', plain: () => 'The example screens that came back could not be used. Try again.' },
   // ---------- example screens that did not come (server/engine/looks-job.ts) ----------
   // tech: detail, window.  plain: until (the time of day the limit lifts). No error text is ever plain.
-  looks_failed: { tech: (p) => `looks failed: ${text(p.detail, 'no detail given')}`, plain: () => 'Something went wrong, so no example screens were drawn. Try again.' },
-  looks_machine: { tech: (p) => `looks could not run on the machine: ${text(p.detail, 'no detail given')}`, plain: () => 'The computer could not run the AI provider, so no example screens were drawn. Try again.' },
-  looks_lost: { tech: () => 'looks lost: the lease ran out before the machine answered', plain: () => 'The computer stopped answering, so no example screens were drawn. Try again.' },
-  looks_limit: {
-    tech: (p) => `looks failed: the provider hit its ${text(p.window, 'usage')} limit`,
-    plain: (p) => `The AI provider reached its usage limit, so no example screens were drawn. Try again after ${text(p.until, 'it lifts')}.`,
-  },
+  looks_failed: LOOKS_GONE.failed,
+  looks_machine: LOOKS_GONE.machine,
+  looks_lost: LOOKS_GONE.lost,
+  looks_limit: LOOKS_GONE.limit,
   // ---------- why queued example screens have not been picked up (server/engine/looks-job.ts) ----------
   // tech: machineName, since.  plain: machineName, since.
-  looks_wait_machine: {
-    tech: (p) => `looks queued: no heartbeat from ${text(p.machineName, 'the machine')}${since(p.since)}`,
-    plain: (p) => {
-      const name = text(p.machineName, '');
-      return `The computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. The example screens are drawn when it is back.`;
-    },
-  },
-  looks_wait_slots: {
-    tech: (p) => `looks queued: every engineer slot of ${text(p.machineName, 'the machine')} holds a job`,
-    plain: (p) => {
-      const name = text(p.machineName, '');
-      return `All places for work on ${name ? `"${name}"` : 'the computer'} are taken. The example screens are drawn when one is free.`;
-    },
-  },
-  looks_wait_pickup: { tech: () => 'looks queued: the machine has not claimed the job yet', plain: () => 'The computer picks this up within a few seconds.' },
+  looks_wait_machine: LOOKS_QUEUED.machine,
+  looks_wait_slots: LOOKS_QUEUED.slots,
+  looks_wait_pickup: LOOKS_QUEUED.pickup,
   // ---------- asking for example screens, or choosing one, was refused (server/routes/project-looks.ts) ----------
   // tech: max.  plain: max.
   looks_project_ready: { tech: () => 'looks refused: the project setup is already finished', plain: () => 'This project is already set up, so there is no look to choose. Nothing was changed.' },

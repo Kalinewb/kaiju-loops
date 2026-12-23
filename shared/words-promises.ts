@@ -1,6 +1,9 @@
 // Wordings: the promises, going back and confirming.
 import type { Template } from './words-parts.ts';
-import { text, count, plural, project, since } from './words-parts.ts';
+import { text, count, plural, jobGone, jobQueued } from './words-parts.ts';
+
+const PROMISES_GONE = jobGone('promises', 'no list of promises was written');
+const PROMISES_QUEUED = jobQueued('promises', 'The list is written when it is back.', 'The list is written when one is free.');
 
 export const PROMISES_WORDS = {
   // ---------- a list of promises refused (server/engine/roles/promises.ts) ----------
@@ -8,30 +11,15 @@ export const PROMISES_WORDS = {
   promises_unreadable: { tech: () => 'promises answer refused: not 3 to 12 promises and 0 to 8 left-out lines that are all plain sentences', plain: () => 'The list of promises that came back could not be used. Try again.' },
   // ---------- a list of promises that did not come (server/engine/promises-job.ts) ----------
   // tech: detail, window.  plain: until (the time of day the limit lifts). No error text is ever plain.
-  promises_failed: { tech: (p) => `promises failed: ${text(p.detail, 'no detail given')}`, plain: () => 'Something went wrong, so no list of promises was written. Try again.' },
-  promises_machine: { tech: (p) => `promises could not run on the machine: ${text(p.detail, 'no detail given')}`, plain: () => 'The computer could not run the AI provider, so no list of promises was written. Try again.' },
-  promises_lost: { tech: () => 'promises lost: the lease ran out before the machine answered', plain: () => 'The computer stopped answering, so no list of promises was written. Try again.' },
-  promises_limit: {
-    tech: (p) => `promises failed: the provider hit its ${text(p.window, 'usage')} limit`,
-    plain: (p) => `The AI provider reached its usage limit, so no list of promises was written. Try again after ${text(p.until, 'it lifts')}.`,
-  },
+  promises_failed: PROMISES_GONE.failed,
+  promises_machine: PROMISES_GONE.machine,
+  promises_lost: PROMISES_GONE.lost,
+  promises_limit: PROMISES_GONE.limit,
   // ---------- why a queued list of promises has not been picked up (server/engine/promises-job.ts) ----------
   // tech: machineName, since.  plain: machineName, since.
-  promises_wait_machine: {
-    tech: (p) => `promises queued: no heartbeat from ${text(p.machineName, 'the machine')}${since(p.since)}`,
-    plain: (p) => {
-      const name = text(p.machineName, '');
-      return `The computer${name ? ` "${name}"` : ''} has not answered${since(p.since)}. The list is written when it is back.`;
-    },
-  },
-  promises_wait_slots: {
-    tech: (p) => `promises queued: every engineer slot of ${text(p.machineName, 'the machine')} holds a job`,
-    plain: (p) => {
-      const name = text(p.machineName, '');
-      return `All places for work on ${name ? `"${name}"` : 'the computer'} are taken. The list is written when one is free.`;
-    },
-  },
-  promises_wait_pickup: { tech: () => 'promises queued: the machine has not claimed the job yet', plain: () => 'The computer picks this up within a few seconds.' },
+  promises_wait_machine: PROMISES_QUEUED.machine,
+  promises_wait_slots: PROMISES_QUEUED.slots,
+  promises_wait_pickup: PROMISES_QUEUED.pickup,
   promises_wait_changed: { tech: () => 'promises queued: the mock or a choice on it changed, so the job is not handed out', plain: () => 'You changed the mock or a choice since you asked. Ask for the list again.' },
   // ---------- asking for the promises, or changing a line of them, was refused (server/routes/project-promises.ts) ----------
   // tech: none.  plain: max (a number). What the owner typed is never put in.
