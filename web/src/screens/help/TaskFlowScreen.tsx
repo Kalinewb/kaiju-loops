@@ -4,14 +4,15 @@ import { Link } from 'react-router-dom';
 import { TASK_FLOW_TITLE, TASK_NOTES, TASK_STEPS, TASK_WAYS_BACK } from '../../../../shared/task-flow.ts';
 import { Page } from '../Page.tsx';
 
-// The line from the step before: from above on a phone, from the left on a wide screen.
-const JOIN = 'absolute -top-4 left-1/2 h-4 border-l border-field wide:top-1/2 wide:-left-4 wide:h-0 wide:w-4 wide:border-t wide:border-l-0';
+// The line from the step before: from above while the steps are one column, from the left once all eight stand beside
+// each other, at 80rem. It is one border width longer than the gap, so it reaches the box before and not only its edge.
+const JOIN = 'absolute -top-[calc(1rem+var(--bw))] left-1/2 h-[calc(1rem+var(--bw))] border-l border-field min-[80rem]:top-1/2 min-[80rem]:-left-[calc(1rem+var(--bw))] min-[80rem]:h-0 min-[80rem]:w-[calc(1rem+var(--bw))] min-[80rem]:border-t min-[80rem]:border-l-0';
 
 export function TaskFlowScreen() {
   return (
     <Page title={TASK_FLOW_TITLE}>
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to Now</Link>
-      <ol aria-label="Steps" className="grid gap-4 wide:grid-cols-4 min-[80rem]:grid-cols-8">
+      <ol aria-label="Steps" className="grid gap-4 wide:max-w-[40rem] min-[80rem]:max-w-none min-[80rem]:grid-cols-8">
         {TASK_STEPS.map((step, i) => (
           <li key={step.name} className="box relative min-w-0 p-3 [overflow-wrap:anywhere]">
             {i > 0 && <span aria-hidden="true" className={JOIN} />}
