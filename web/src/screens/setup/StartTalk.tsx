@@ -1,8 +1,8 @@
 // "What do you want to build?" on Add a project (PRODUCT.md "Starting a project" and "Dry run"): type an idea, answer a few
 // questions, read a plain summary. While a message still waits it can be taken back. Only the question agent runs. The summary changes nothing until "Use this summary" is
 // pressed, which fills in the project and offers Undo (UX: Tesler's Law, nothing known is typed twice). Under a summary,
-// "Choose a look" (ChooseLook.tsx) offers example screens. Nothing is read until a draft exists, and a talk left half-way is
-// picked up again (UX: Zeigarnik effect). A wait says what it is (Doherty).
+// "Choose a look" (ChooseLook.tsx) offers example screens, and once one is chosen "Try the mock" (TryMock.tsx) follows. Nothing
+// is read until a draft exists, and a talk left half-way is picked up again (UX: Zeigarnik effect). A wait says what it is (Doherty).
 import { useEffect, useId, useRef, useState } from 'react';
 import { DECIDE_FOR_ME } from '../../../../shared/start-talk.ts';
 import type { Answered, SentAnswer } from '../../../../shared/start-talk.ts';
@@ -16,6 +16,7 @@ import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { ChooseLook, costLine } from './ChooseLook.tsx';
+import { TryMock } from './TryMock.tsx';
 
 /** What GET and POST /api/projects/:id/start-talk answer (server/engine/start-job.ts). */
 interface Talk {
@@ -261,6 +262,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       )}
     </section>
     {state === 'summary' && talk?.summary && draftId && <ChooseLook key={draftId} draftId={draftId} />}
+    {state === 'summary' && talk?.summary && draftId && <TryMock key={`mock:${draftId}`} draftId={draftId} />}
     </>
   );
 }
