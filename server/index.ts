@@ -12,6 +12,7 @@ import { seedPresets } from './presets-seed.ts';
 import { safetyCopy as copyNow, listSafetyCopies } from './backup.ts';
 import { dailyCopies } from './daily-copies.ts';
 import { removeLeftoverCopies } from './leftover-copies.ts';
+import { removeOldUpdateCopies } from './old-update-copies.ts';
 import { Hub } from './stream.ts';
 import { startLeaseSweeper } from './engine/leases.ts';
 import { removeOldLogs } from './engine/old-logs.ts';
@@ -80,6 +81,8 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, () => {
     void copies.run();
   };
   keepCopies();
+  // Once is enough: a new copy from before an update is only made at a start, and this start's is whole by now.
+  removeOldUpdateCopies(dataDir);
   setInterval(keepCopies, 60 * 60_000).unref();
   // Job logs of long finished work go, now and every hour. It never throws.
   const removeLogs = () => removeOldLogs(db, dataDir, Date.now());
