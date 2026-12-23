@@ -23,8 +23,9 @@
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { removeThrowaway } from '../git.ts';
 import { addressSecrets, hiddenForms, makeLogHider, proxySecrets, redact, shortEnv } from '../process.ts';
 import type { Placed } from '../sandbox.ts';
 import type { Access, LimitSeen, ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Spawner, Usage } from './types.ts';
@@ -500,7 +501,8 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
     } catch (e) {
       return finish('env_failed', `Claude Code could not be started: ${(e as Error).message}`);
     } finally {
-      if (folder) rmSync(folder, { recursive: true, force: true });
+      // A folder that will not go must not take the place of the answer. The next start of the runner clears it.
+      if (folder) removeThrowaway(folder, (text) => r.log(hide(text)));
     }
 
     const { code } = ended;

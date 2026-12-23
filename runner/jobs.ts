@@ -9,7 +9,7 @@ import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
-import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, removeCheckout, removeKilledLocks, resumeWork, safeName, removeOpening, shownPath } from './git.ts';
+import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, removeCheckout, removeKilledLocks, resumeWork, safeName, removeOpening, removeThrowaway, shownPath } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { installAgain, installPackages } from './install.ts';
@@ -150,16 +150,6 @@ function reportRun(env: JobEnv, role: ModelRunRole, kind: string | null, r: Role
  * tells them from those of another runner on the machine.
  */
 const runPrefix = (home: RunnerHome) => `vibmngr-run-${createHash('sha256').update(home.root).digest('hex').slice(0, 12)}-`;
-
-/**
- * Removes a folder made for one run; read-only folders in it are opened (removeOpening). Never throws: the job already has
- * its answer, or its own error, so a folder that will not go is named in one line of the log and left.
- */
-function removeThrowaway(path: string, log: (text: string) => void): void {
-  try { removeOpening(path); } catch (e) {
-    log(`a temporary folder of this run could not be removed and stays at ${path}: ${(e as Error).message.replace(/[\r\n\u2028\u2029]+/g, ' ')}\n`);
-  }
-}
 
 /**
  * Has the provider do one piece of work inside the sandbox, and reports the run. When the run may not start on this

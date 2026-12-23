@@ -116,6 +116,16 @@ export function removeOpening(path: string): void {
   try { removeInPlace(path); } catch { openFolders(path); removeInPlace(path); }
 }
 
+/**
+ * Removes a folder made for one run; read-only folders in it are opened (removeOpening). Never throws: the job already has
+ * its answer, or its own error, so a folder that will not go is named in one line of the log and left.
+ */
+export function removeThrowaway(path: string, log: (text: string) => void): void {
+  try { removeOpening(path); } catch (e) {
+    log(`a temporary folder of this run could not be removed and stays at ${path}: ${(e as Error).message.replace(/[\r\n\u2028\u2029]+/g, ' ')}\n`);
+  }
+}
+
 /** Has git remove the checkout at `dir`, or removes it itself; a second try opens its folders first. A second failure is thrown. */
 async function removeCheckoutFolder(repo: string, dir: string): Promise<void> {
   const remove = async () => {
