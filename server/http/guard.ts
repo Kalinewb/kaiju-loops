@@ -11,7 +11,8 @@ import { Auth, ApiTokens, LoginLimiter, PasswordChangedError, isPrivateIp, MIN_P
 import { BUSY_WORDS, isBusy } from '../db.ts';
 import { HttpError, jsonObject, minutesLeft } from './errors.ts';
 import { refusal as wordRefusal } from './refusal.ts';
-import type { TOKEN_REFUSAL_CODES } from '../../shared/words.ts';
+import { words } from '../../shared/words.ts';
+import type { TOKEN_LEVEL_REFUSAL_CODES, TOKEN_REFUSAL_CODES } from '../../shared/words.ts';
 
 /** What the guard tells every later route about the request. */
 /** A refusal of a token route: the plain wording is the message; the code and the technical wording travel with it. */
@@ -78,15 +79,12 @@ const TOKEN_PW_FREE = 5;
 const ADDRESS_PW_FREE = 15;
 const SESSION_PW_FREE = 5; // wrong current passwords from one signed-in browser, like the login page
 
-/** Why a token was refused, and what to do next. */
-function refusal(scope: string, method: string, path: string): string {
-  if (scope === 'runner') return 'This token belongs to a machine, so it can only be used for the machine\'s own jobs. Nothing was changed.';
+/** Why a token was refused, in both wordings, with the level the call needs and the token's own. */
+function levelRefusal(scope: string, method: string, path: string) {
   const need = scopeNeeded(method, path);
-  const what = need === 'runner' ? 'This address is for machines that run jobs, and only a machine\'s own token can use it.'
-    : need === 'operate' ? 'Changing things needs an "operate" token.'
-    : need === 'read' ? 'Looking at things needs a "read" token.'
-    : 'Changing the password, access tokens, backups, settings and AI providers needs a "full" token.';
-  return `This token cannot do that. It has the "${scope}" power level and this needs "${need}". ${what} You can make a stronger token in the app, or do it in the app yourself.`;
+  const code: (typeof TOKEN_LEVEL_REFUSAL_CODES)[number] = scope === 'runner' ? 'token_machine_only' : need === 'runner' ? 'token_not_machine' : 'token_level_low';
+  const w = words(code, { scope, need });
+  return { error: w.plain, code, tech: w.tech, needs_scope: need, token_scope: scope };
 }
 
 export function createGuard(app: Hono<Env>, o: GuardOptions) {
@@ -238,7 +236,7 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
         return c.json({ error: BAD_TOKEN_WORDS }, 401);
       }
       const m = c.req.method; const path = c.req.path;
-      if (!tokenMay(tok.scope, m, path)) return c.json({ error: refusal(tok.scope, m, path), needs_scope: scopeNeeded(m, path), token_scope: tok.scope }, 403);
+      if (!tokenMay(tok.scope, m, path)) return c.json(levelRefusal(tok.scope, m, path), 403);
       c.set('scope', tok.scope); c.set('actor', 'token'); c.set('via', `${tok.name} (${tok.scope} token)`);
       c.set('agent', true); c.set('tokenId', tok.id); c.set('tokenName', tok.name);
       c.set('recheck', () => whyNotAllowed(c));

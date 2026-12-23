@@ -104,7 +104,7 @@ test('what the owner sees when a token is refused names the level it needs', asy
   const r = await s.withToken(read, 'PATCH', '/api/me/prefs', { mode: 'advanced' });
   assert.equal(r.status, 403);
   assert.equal(r.json.needs_scope, 'operate');
-  assert.match(r.json.error, /"read" power level and this needs "operate"/);
+  assert.match(r.json.error, /for "Look only", and this needs "Do the work"/);
   const p = await s.withToken(read, 'GET', '/api/tokens');
   assert.equal(p.json.needs_scope, 'full');
 });

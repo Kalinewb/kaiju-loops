@@ -79,8 +79,8 @@ test('the list says each name, level, day made and day last used, and the form o
     `LaptopEverything · Made ${day} · Never usedRemove`,
   ]);
   assert.match(m.view(), /A removed token stops working at once and cannot be brought back\./);
-  assert.match(m.view(), /Looks at everything and changes nothing\./);
-  assert.match(m.view(), /Does everything except access tokens, the password, safety copies and settings\./);
+  assert.match(m.view(), /Looks at everything except access tokens and safety copies, and changes nothing\./);
+  assert.match(m.view(), /Does everything except access tokens, the password, safety copies, sample data, an AI provider's address or key, and adding a machine\./);
   assert.match(m.view(), /Does everything you can do\./);
   assert.deepEqual(radios(m).map((n) => [props(n).value, props(n).checked]), [['read', true], ['operate', false], ['full', false]]);
   assert.equal(props(nameField(m)).maxLength, 60);

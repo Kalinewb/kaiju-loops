@@ -7,6 +7,7 @@ import { JOIN_CODE_MINUTES } from './machines.ts';
 import { boardColumnName } from './board.ts';
 import { tierWord } from './setup-schema.ts';
 import { STUCK_STAGES } from './stuck.ts';
+import { tokenLevelTitle } from './token-levels.ts';
 
 /** What a template may read. Plain texts use only the names and figures marked (plain) in each code's comment. */
 export type WordParams = Record<string, string | number | boolean | undefined>;
@@ -878,7 +879,7 @@ const T = {
       : undefined;
     return onThePlan
       ? `This token cannot undo that. Only you, or a "full" access token, can ${onThePlan}. Nothing was changed.`
-      : 'This token cannot undo that. Adding or removing an AI provider needs a "full" token, or you in the app. Nothing was changed.';
+      : 'This token cannot undo that. Changing which AI providers there are needs a token for "Everything", or you in the app. Nothing was changed.';
   } },
   // The Plan's routes refused a change. Nothing was changed in any of these.
   plan_no_goal: { tech: () => 'plan refused: the goal does not exist or is no longer open', plain: () => 'This goal is no longer on the plan. Nothing was changed.' },
@@ -929,6 +930,16 @@ const T = {
   question_holds_task: { tech: () => "question refused: dismiss on a question whose task is in stage held and whose choices include retry, drop or approve", plain: () => 'A task is on hold until you answer this, so it cannot be dismissed. Nothing was changed. Choose one of the answers instead.' },
   // The token routes and a body that is not a JSON object.
   token_text_needed: { tech: () => 'token refused: "name" or "scope" was present but not a string (400)', plain: () => 'Write the token name and power level as text, then send them again.' },
+  token_level_low: {
+    tech: (p) => `token refused: its level is ${text(p.scope, 'unknown')}, this call needs ${text(p.need, 'a higher one')} (403)`,
+    plain: (p) => {
+      const has = tokenLevelTitle(p.scope);
+      const need = tokenLevelTitle(p.need);
+      return `This token cannot do that.${has && need ? ` It is for "${has}", and this needs "${need}".` : ''} Make another token on the Account page, or do it in the app yourself. Nothing was changed.`;
+    },
+  },
+  token_machine_only: { tech: () => "token refused: a machine's token was used outside the machine addresses (403)", plain: () => "This token belongs to a machine, so it can only be used for the machine's own jobs. Nothing was changed." },
+  token_not_machine: { tech: () => "token refused: a person's token was used on a machine address (403)", plain: () => "This token cannot do that. This address is for machines that run jobs, and only a machine's own token can use it. Nothing was changed." },
   token_bad_scope: { tech: (p) => `token refused: "scope" was not one of ${text(p.levels, 'the person levels')} (400); a machine token is made by the join flow`, plain: (p) => `Unknown token power level. Use one of: ${text(p.levels, 'read, operate, full')}. A machine's token is made by adding a machine.` },
   token_revoke_self: { tech: () => 'token revoke refused: a token cannot revoke the token making the request (409)', plain: () => 'This is the token making this request, so it cannot revoke itself. Revoke it in the app.' },
   json_not_object: { tech: () => 'request refused: the body was not valid JSON, or was JSON but not an object (400)', plain: () => 'The request was not valid JSON. Send a JSON object.' },
@@ -938,7 +949,7 @@ const T = {
   backup_daily_failed: { tech: () => 'daily safety copy failed: the copy could not be written to the daily-copies folder; the unfinished file was removed, no earlier copy was deleted, and the cause is in the server log', plain: () => "Today's safety copy could not be made, so the copies from earlier days were kept. The disk may be full: ask whoever set up VibMngr to free some space." },
   // ---------- sample data (server/routes/sample.ts); tech: n (projects), count (tasks).  plain: the same numbers ----------
   sample_present: { tech: () => 'fill refused: the sample_data marker is already there (409)', plain: () => 'Sample data is already there, so nothing was added.' },
-  sample_owner_only: { tech: () => 'sample data refused: the token is not a full token (403)', plain: () => 'Only you, or a full access token, can add or remove sample data. Nothing was changed.' },
+  sample_owner_only: { tech: () => 'sample data refused: the token is not a full token (403)', plain: () => 'Only you, or an access token for "Everything", can add or remove sample data. Nothing was changed.' },
   sample_filled: {
     tech: (p) => `sample data added: ${count(p.n) ?? '?'} projects, ${count(p.count) ?? '?'} tasks`,
     plain: (p) => (count(p.n) === undefined || count(p.count) === undefined ? 'Sample data was added.' : `Sample data was added: ${count(p.n)} projects and ${count(p.count)} tasks.`),
@@ -1473,6 +1484,9 @@ export const QUESTION_REFUSAL_CODES = ['question_not_there', 'question_already_a
 
 /** The refusals of the token routes and of a body that is not a JSON object. */
 export const TOKEN_REFUSAL_CODES = ['token_text_needed', 'token_bad_scope', 'token_revoke_self', 'json_not_object'] as const satisfies readonly WordCode[];
+
+/** The three refusals of an access token that may not make a call (server/http/guard.ts). */
+export const TOKEN_LEVEL_REFUSAL_CODES = ['token_level_low', 'token_machine_only', 'token_not_machine'] as const satisfies readonly WordCode[];
 
 /** The two reasons a safety copy asked for is not made. */
 export const BACKUP_REFUSAL_CODES = ['backup_no_place', 'backup_not_copied'] as const satisfies readonly WordCode[];

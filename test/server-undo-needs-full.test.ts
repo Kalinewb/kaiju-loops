@@ -32,7 +32,7 @@ test('the refusal has a technical and a plain wording', () => {
   assert.deepEqual(words('undo_needs_full', { table: 'providers' }), {
     code: 'undo_needs_full',
     tech: 'undo refused: a change of providers needs a full token',
-    plain: 'This token cannot undo that. Adding or removing an AI provider needs a "full" token, or you in the app. Nothing was changed.',
+    plain: 'This token cannot undo that. Changing which AI providers there are needs a token for "Everything", or you in the app. Nothing was changed.',
   });
   assert.equal(words('undo_needs_full').plain, words('undo_needs_full', { table: 'providers' }).plain);
 });
@@ -98,7 +98,7 @@ test('a read token is refused by the guard before the undo is looked at', async 
   assert.equal(r.status, 403);
   assert.equal(r.json.needs_scope, 'operate');
   assert.equal(r.json.token_scope, 'read');
-  assert.equal(r.json.code, undefined);
+  assert.equal(r.json.code, 'token_level_low');
   assert.deepEqual(await listed(), [made.id]);
 });
 
@@ -108,7 +108,7 @@ test('an operate token on a provider key is told that AI providers need a full t
   const operate = await s.makeToken('operate');
   const r = await s.withToken(operate, 'PUT', `/api/providers/${made.id}/key`, { api_key: 'not-a-real-key' });
   assert.equal(r.status, 403, JSON.stringify(r.json));
-  assert.ok(r.json.error.includes('Changing the password, access tokens, backups, settings and AI providers needs a "full" token.'), r.json.error);
+  assert.ok(r.json.error.includes('It is for "Do the work", and this needs "Everything".'), r.json.error);
   assert.equal(r.json.needs_scope, 'full');
   assert.equal(r.json.token_scope, 'operate');
 });

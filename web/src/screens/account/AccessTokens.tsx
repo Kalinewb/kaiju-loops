@@ -5,6 +5,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { dayMonth } from '../../../../shared/day-month.ts';
+import { TOKEN_LEVELS, tokenLevelTitle } from '../../../../shared/token-levels.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -17,12 +18,7 @@ import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 
-const LEVELS: readonly { value: TokenLevel; title: string; line: string }[] = [
-  { value: 'read', title: 'Look only', line: 'Looks at everything and changes nothing.' },
-  { value: 'operate', title: 'Do the work', line: 'Does everything except access tokens, the password, safety copies and settings.' },
-  { value: 'full', title: 'Everything', line: 'Does everything you can do.' },
-];
-const levelName = (scope: string) => LEVELS.find((l) => l.value === scope)?.title ?? 'Unknown level';
+const levelName = (scope: string) => tokenLevelTitle(scope) ?? 'Unknown level';
 
 export function AccessTokens() {
   const [open, setOpen] = useState(false);
@@ -107,7 +103,7 @@ function MakeToken({ onMade }: { onMade: (made: { id: string; token: string }) =
       </Field>
       <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0">
         <legend className="font-medium">What it may do</legend>
-        {LEVELS.map((l) => (
+        {TOKEN_LEVELS.map((l) => (
           <SelectCard key={l.value} name={group} value={l.value} checked={level === l.value} title={l.title} onSelect={() => setLevel(l.value)}>{l.line}</SelectCard>
         ))}
       </fieldset>

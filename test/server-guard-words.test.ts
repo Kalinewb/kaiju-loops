@@ -51,7 +51,7 @@ test('a read token on a write is refused and names the level it needs', async (t
   const read = await s.makeToken('read');
   const r = await s.withToken(read, 'POST', '/api/goals', {});
   assert.equal(r.status, 403);
-  assert.ok(r.json.error.includes('Changing things needs an "operate" token.'), r.json.error);
+  assert.ok(r.json.error.includes('It is for "Look only", and this needs "Do the work".'), r.json.error);
   assert.equal(r.json.needs_scope, 'operate');
   assert.equal(r.json.token_scope, 'read');
 });
@@ -61,7 +61,7 @@ test('an operate token on the access tokens is refused and names the full level'
   const operate = await s.makeToken('operate');
   const r = await s.withToken(operate, 'POST', '/api/tokens', { name: 'x', scope: 'read' });
   assert.equal(r.status, 403);
-  assert.ok(r.json.error.includes('Changing the password, access tokens, backups, settings and AI providers needs a "full" token.'), r.json.error);
+  assert.ok(r.json.error.includes('It is for "Do the work", and this needs "Everything".'), r.json.error);
   assert.equal(r.json.needs_scope, 'full');
   assert.equal(r.json.token_scope, 'operate');
 });
