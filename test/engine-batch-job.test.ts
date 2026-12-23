@@ -130,7 +130,7 @@ test('a green finish after a red one clears red_since', (t) => {
   assert.ok(w.ctx.seen.some((m) => m.topic === 'events'));
 });
 
-test('a not_run result and an error finish end the row with no result, so a run is due again', (t) => {
+test('a not_run result and an error finish end the row with no result, so a run is due again after a rest', (t) => {
   for (const req of [{ result: { outcome: 'not_run', detail: 'no space' } }, { error: 'the machine failed' }]) {
     const w = world();
     const job = w.claim()!;
@@ -140,7 +140,8 @@ test('a not_run result and an error finish end the row with no result, so a run 
     assert.equal(b.result, null);
     assert.equal(w.project().red_since, null);
     assert.equal(w.repairs().length, 0);
-    assert.equal(isBatchDue(w.s.db, 'p1', w.c.now), true);
+    assert.equal(isBatchDue(w.s.db, 'p1', w.c.now), false);
+    assert.equal(isBatchDue(w.s.db, 'p1', w.c.now + 30 * 60_000), true);
     assert.equal(one<any>(w.s.db, 'SELECT state FROM jobs WHERE id=?', job.id).state, req.error ? 'failed' : 'done');
     w.s.close();
   }

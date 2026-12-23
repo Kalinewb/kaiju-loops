@@ -2,13 +2,15 @@
 // batch.ts (when a run is due, what red and green do); this file is the job that carries a run to a machine and back.
 import type { BatchPayload, ProjectInfo } from '../../shared/runner-api.ts';
 import type { BatchResult } from '../../shared/runner-api.ts';
-import { applyBatchResult, isBatchDue, pendingRevert, startBatch } from './batch.ts';
+import { words } from '../../shared/words.ts';
+import { applyBatchResult, isBatchDue, newestEndedRun, pendingRevert, startBatch } from './batch.ts';
 import type { BatchOutcome } from './batch.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { readCheckConfig, withInstall } from './payload.ts';
 import { hasWorkLoop } from './project-loops.ts';
+import { systemEvent } from './system-event.ts';
 
 /**
  * A run whose job is gone (the lease ran out: the machine stopped or crashed) has no one to report it. It is closed with
@@ -53,8 +55,9 @@ export function takeBatch(ctx: EngineContext, _ob: Outbox, machine: { id: string
 }
 
 /**
- * A batch job ended: the runner's result, or an error (the runner failed, so the run is not counted and is due again).
- * Tells the screens about what a red or green result changed.
+ * A batch job ended: the runner's result, or an error (the runner failed, so the run is not counted and is due again
+ * after a rest). Tells the screens about what a red or green result changed. A run that could not run is written in the
+ * project's history, once for each row of such runs.
  */
 export function finishBatch(ctx: EngineContext, ob: Outbox, job: JobRow, done: { error: string } | { result: BatchResult }): void {
   const batchId = (JSON.parse(job.payload) as { batch_id?: string }).batch_id;
@@ -66,9 +69,17 @@ export function finishBatch(ctx: EngineContext, ob: Outbox, job: JobRow, done: {
     else if (r.outcome === 'red') outcome = { result: 'red', failures: r.failures ?? [] };
   }
   const applied = applyBatchResult(ctx.db, batchId, outcome, ctx.now());
-  if (applied.outcome === 'red' || applied.outcome === 'green' && applied.turnedGreen) {
-    const { key } = ctx.db.prepare('SELECT key FROM projects WHERE id=?').get(job.project_id) as { key: string };
-    ob.add('tasks', key);
-    ob.add('events', key);
+  const changed = applied.outcome === 'red' || applied.outcome === 'green' && applied.turnedGreen;
+  // The run before this one, when it also could not run, has said it already.
+  const notRun = applied.outcome === 'not_run' && !newestEndedRun(ctx.db, job.project_id, batchId)?.couldNotRun;
+  if (!changed && !notRun) return;
+  const { key, name } = ctx.db.prepare('SELECT key, name FROM projects WHERE id=?').get(job.project_id) as { key: string; name: string };
+  if (notRun) {
+    const detail = ('error' in done ? done.error : done.result.detail)?.slice(0, 4000);
+    const { sha } = ctx.db.prepare('SELECT sha FROM batches WHERE id=?').get(batchId) as { sha: string };
+    // The same kind as a bisect that could not run (bisect-finish.ts).
+    systemEvent(ctx.db, { at: ctx.now(), projectId: job.project_id, taskId: null, kind: 'red', text: words('batch_not_run', { project: name, detail }), data: { batch_id: batchId, sha } });
   }
+  if (changed) ob.add('tasks', key);
+  ob.add('events', key);
 }

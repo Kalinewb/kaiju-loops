@@ -30,7 +30,7 @@ export const MAIN_LINE_WORDS_1 = {
 
 export const MAIN_LINE_WORDS_2 = {
   // ---------- what the whole-suite run on the main line recorded (events and the repair task's body) ----------
-  // tech: since (already formatted, optional).  plain: project (a name a person gave), nothing else.
+  // tech: since (already formatted, optional), detail (batch_not_run).  plain: project (a name a person gave), nothing else.
   green_main: {
     tech: (p) => `main line green again · was red${since(p.since)}`,
     plain: (p) => `${project(p.project)}: the tests pass again on its main line. Work goes on as usual.`,
@@ -44,6 +44,11 @@ export const MAIN_LINE_WORDS_2 = {
   red_wait_started: {
     tech: () => 'red-line wait started: the full test run on the main line is red, the task is held in waiting_red (only Critical and repair tasks start)',
     plain: (p) => `${project(p.project)}: the tests fail on its main line, so only Critical and repair tasks start until they pass again. This task waits.`,
+  },
+  // The run could not be run. detail is what the machine said, or its error: for the technical words only.
+  batch_not_run: {
+    tech: (p) => `full test run on the main line not run: ${text(p.detail, 'no reason given')}`,
+    plain: (p) => `${project(p.project)}: the full test run on the main line could not be run, so it says nothing about the code. It is tried again every 30 minutes.`,
   },
   repair_task: {
     tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',

@@ -21,6 +21,8 @@ const DEFAULT_MERGES = 5;
 const DEFAULT_AGE_S = 6 * 3600;
 /** While the main line is red and nothing merges, it is tested again after this long, in case the cause was outside the code. */
 export const RED_RETRY_MS = 6 * 3600_000;
+/** After a run that could not run, the next one waits this long: whatever stopped it is likely still there. */
+export const NOT_RUN_REST_MS = 30 * 60_000;
 
 /** One command that failed on the main line. */
 export interface BatchFailure { cmd: string; expect?: string; exit: number | null }
@@ -71,10 +73,29 @@ export function pendingRevert(db: DatabaseSync, projectId: string): { sha: strin
   return { sha: last.revert_sha, endedAt: last.ended_at };
 }
 
-/** Is it time to run the whole suite on this project's main line? Never while a run is going. */
+/**
+ * The project's newest ended run other than `except`: when it ended, and whether it could not run. That is a run with no
+ * result whose job came back, as done or failed: the machine was there and the tests could not be run. A run whose job
+ * was lost (the machine stopped), or that has no job, is not one.
+ */
+export function newestEndedRun(db: DatabaseSync, projectId: string, except = ''): { endedAt: number; couldNotRun: boolean } | undefined {
+  const run = db.prepare('SELECT id, ended_at, result FROM batches WHERE project_id=? AND ended_at IS NOT NULL AND id<>? ORDER BY ended_at DESC, started_at DESC, rowid DESC LIMIT 1')
+    .get(projectId, except) as { id: string; ended_at: number; result: string | null } | undefined;
+  if (!run) return undefined;
+  const couldNotRun = run.result === null && db.prepare("SELECT 1 FROM jobs WHERE kind='batch' AND project_id=? AND state IN ('done','failed') AND json_extract(payload, '$.batch_id') = ?")
+    .get(projectId, run.id) !== undefined;
+  return { endedAt: run.ended_at, couldNotRun };
+}
+
+/**
+ * Is it time to run the whole suite on this project's main line? Never while a run is going, and not for
+ * NOT_RUN_REST_MS after one that could not run, whatever merged since and even while the main line is red.
+ */
 export function isBatchDue(db: DatabaseSync, projectId: string, now: number): boolean {
   const project = projectRow(db, projectId);
   if (!project || running(db, projectId)) return false;
+  const newest = newestEndedRun(db, projectId);
+  if (newest?.couldNotRun && now - newest.endedAt < NOT_RUN_REST_MS) return false;
   const red = project.red_since !== null;
   // A run that could not run has no result, so it does not count: the one before it still does.
   const last = db.prepare('SELECT sha, started_at, ended_at FROM batches WHERE project_id=? AND result IS NOT NULL ORDER BY ended_at DESC, started_at DESC LIMIT 1').get(projectId) as
@@ -151,7 +172,7 @@ function createRepair(db: DatabaseSync, project: ProjectRow, batch: BatchRow, fa
 
 /**
  * Records what a run found, in one transaction. A run that could not run is closed without a result, so that it is due
- * again; the project stays as it was. A second result for the same run changes nothing.
+ * again (after a rest, see isBatchDue); the project stays as it was. A second result for the same run changes nothing.
  */
 export function applyBatchResult(db: DatabaseSync, batchId: string, outcome: BatchOutcome, now: number): Applied {
   // A red result must name what failed: the repair task's checks are those commands.
