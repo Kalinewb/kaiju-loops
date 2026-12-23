@@ -2,7 +2,7 @@
 // (shared/runner-api.ts); the runner reports it. Nothing here knows how a provider works: it talks to the
 // ProviderAdapter contract only.
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, realpathSync, rmSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { signInFor } from './adapters/index.ts';
@@ -152,6 +152,16 @@ function reportRun(env: JobEnv, role: ModelRunRole, kind: string | null, r: Role
 const runPrefix = (home: RunnerHome) => `vibmngr-run-${createHash('sha256').update(home.root).digest('hex').slice(0, 12)}-`;
 
 /**
+ * Removes a folder made for one run; read-only folders in it are opened (removeOpening). Never throws: the job already has
+ * its answer, or its own error, so a folder that will not go is named in one line of the log and left.
+ */
+function removeThrowaway(path: string, log: (text: string) => void): void {
+  try { removeOpening(path); } catch (e) {
+    log(`a temporary folder of this run could not be removed and stays at ${path}: ${(e as Error).message.replace(/[\r\n\u2028\u2029]+/g, ' ')}\n`);
+  }
+}
+
+/**
  * Has the provider do one piece of work inside the sandbox, and reports the run. When the run may not start on this
  * machine, nothing is started, and the result says why as a failure of the machine. `open` makes the sandbox; the default
  * one is for a git checkout.
@@ -173,7 +183,7 @@ async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter
     if (!(e instanceof SandboxError)) throw e;
     env.log(`${e.message}\n`);
     return { state: 'env_failed', text: e.message, usage: { tokensIn: 0, tokensOut: 0, costEstimated: false }, limitsSeen: [], durationMs: 0 };
-  } finally { rmSync(scratch, { recursive: true, force: true }); }
+  } finally { removeThrowaway(scratch, env.log); }
 }
 
 const limitOf = (res: RoleResult) => (res.limit ? { window: res.limit.window, ...(res.limit.resetsAt !== undefined ? { resets_at: res.limit.resetsAt } : {}), tech: res.limit.tech } : undefined);
@@ -597,7 +607,7 @@ async function withEmptyFolder<T>(env: JobEnv, work: (dir: string) => Promise<T>
   try {
     mkdirSync(join(own, 'work'), { recursive: true });
     return await work(realpathSync(join(own, 'work')));
-  } finally { rmSync(own, { recursive: true, force: true }); }
+  } finally { removeThrowaway(own, env.log); }
 }
 
 /**
@@ -613,7 +623,7 @@ export function removeLeftoverTalks(home: RunnerHome): void {
     return;
   }
   for (const name of names) {
-    try { rmSync(join(talks, name), { recursive: true, force: true }); } catch (e) { report(e); }
+    try { removeOpening(join(talks, name)); } catch (e) { report(e); }
   }
 }
 
