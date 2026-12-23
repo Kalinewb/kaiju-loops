@@ -33,30 +33,37 @@ async function change(method: string, path: string, body: unknown, saying: strin
 /** The machines to choose from. `list` is undefined until it has been read once; a later failed read keeps it. */
 interface Machinery { list: Option[] | undefined; problem: Snapshot<unknown>['problem']; reading: boolean; retry: () => void }
 
-/** A list that could not be read: the line, the server's reason and 'Try again', which waits while the new read runs. */
-function Unread({ role, line, problem, reading, retry }: { role: 'alert' | 'status'; line: string; problem: NonNullable<Machinery['problem']>; reading: boolean; retry: () => void }) {
+/**
+ * A list that could not be read: the line, the server's reason and 'Try again', which waits while the new read runs.
+ * `about` is the id of the card's heading: every control in a card is described by it, as each card repeats their names.
+ */
+function Unread({ role, line, about, problem, reading, retry }: { role: 'alert' | 'status'; line: string; about: string; problem: NonNullable<Machinery['problem']>; reading: boolean; retry: () => void }) {
   return (
     <div className="space-y-2">
       <div role={role}>
         <p>{line}</p>
         <p><Said {...problem} /></p>
       </div>
-      <Button disabled={reading} onClick={retry}>Try again</Button>
+      <Button aria-describedby={about} disabled={reading} onClick={retry}>Try again</Button>
     </div>
   );
 }
 
-/** "Runs on" for a project with no machine, or what stands in its place: still looking, could not be read, none joined. */
-function MachineChoice({ loop, id, machines: { list, problem, reading, retry }, busy, setBusy }: { loop: LoopEntry; id: string; machines: Machinery; busy: boolean; setBusy: (b: boolean) => void }) {
+/**
+ * "Runs on" for a project with no machine, or what stands in its place: still looking, could not be read, none joined.
+ * The failed read is one for all cards, so only the card with `announce` says it as an alert.
+ */
+function MachineChoice({ loop, about, announce, machines: { list, problem, reading, retry }, busy, setBusy }: { loop: LoopEntry; about: string; announce: boolean; machines: Machinery; busy: boolean; setBusy: (b: boolean) => void }) {
   if (!list) {
     if (!problem) return <p role="status" className="text-mut">Looking for your machines…</p>;
-    return <Unread role="alert" line="The machines could not be read." problem={problem} reading={reading} retry={retry} />;
+    return <Unread role={announce ? 'alert' : 'status'} line="The machines could not be read." about={about} problem={problem} reading={reading} retry={retry} />;
   }
   if (!list.length) return <p className="text-mut">No machine has joined yet. Add one, then choose it here.</p>;
+  const id = `${about}-machine`;
   return (
     <div className="space-y-1">
       <label htmlFor={id} className="block font-medium">Runs on</label>
-      <select id={id} value="" disabled={busy}
+      <select id={id} aria-describedby={about} value="" disabled={busy}
         onChange={(e) => e.target.value && void change('PATCH', `/projects/${encodeURIComponent(loop.project_id)}`, { machine_id: e.target.value }, `${loop.name} now runs on ${list.find((m) => m.value === e.target.value)?.label ?? 'that machine'}.`, setBusy)}>
         <option value="">Choose a machine</option>
         {list.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
@@ -90,10 +97,10 @@ const countedAs = (l: ProjectLoopEntry) => {
  * not ready to start, finished, not started yet or off until the first release: nobody paused those.
  * A list that was never read is said to be unread, as a status because every card can say it at once.
  */
-function MoreLoops({ project }: { project: string }) {
+function MoreLoops({ project, about }: { project: string; about: string }) {
   const { data, problem, refreshing, reload } = useResource<ProjectLoopsAnswer>(`/api/projects/${encodeURIComponent(project)}/loops`, ['loops']);
   if (!data) {
-    return problem && <Unread role="status" line="The other loops of this project could not be read." problem={problem} reading={refreshing} retry={reload} />;
+    return problem && <Unread role="status" line="The other loops of this project could not be read." about={about} problem={problem} reading={refreshing} retry={reload} />;
   }
   const more = data.loops.filter((l) => l.id !== l.project_id);
   if (!more.length) return null;
@@ -103,7 +110,7 @@ function MoreLoops({ project }: { project: string }) {
   return <p className="text-mut">{`${more.length} more ${more.length === 1 ? 'loop' : 'loops'}: ${counts}`}</p>;
 }
 
-function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; machines: Machinery }) {
+function LoopCard({ loop, first, announce, machines }: { loop: LoopEntry; first: boolean; announce: boolean; machines: Machinery }) {
   const [busy, setBusy] = useState(false);
   const base = `/loops/${encodeURIComponent(loop.project_id)}`;
   const heading = `loop-${loop.project_id}`;
@@ -117,18 +124,18 @@ function LoopCard({ loop, first, machines }: { loop: LoopEntry; first: boolean; 
         {team && <p className="text-mut">{team}</p>}
         {loop.ramp && <Words t={loop.ramp} />}
         <Words t={loop.reason} />
-        <MoreLoops project={loop.project_id} />
+        <MoreLoops project={loop.project_id} about={heading} />
         {!loop.machine && (
           <div className="space-y-2">
             <p>No machine is chosen for this project yet.</p>
-            <MachineChoice loop={loop} id={`${heading}-machine`} machines={machines} busy={busy} setBusy={setBusy} />
+            <MachineChoice loop={loop} about={heading} announce={announce} machines={machines} busy={busy} setBusy={setBusy} />
           </div>
         )}
         <div className="flex flex-wrap gap-2">
-          {loop.setup_state !== 'ready' && <LinkButton to="/setup">Finish the setup</LinkButton>}
-          {canStart(loop) && <Button variant={first ? 'filled' : 'plain'} disabled={busy} onClick={() => void change('POST', `${base}/start`, {}, (r) => (r?.reason.code === 'loop_sample_still' ? `${loop.name}: ${r.reason.plain}` : `${loop.name} is running.`), setBusy)}>Start</Button>}
-          {running && <Button disabled={busy} onClick={() => void change('POST', `${base}/stop`, {}, (r) => (r?.state === 'stopping' ? `${loop.name} is stopping. It finishes what it has started.` : `${loop.name} is stopped.`), setBusy)}>Stop</Button>}
-          <LinkButton to={`/loop/${encodeURIComponent(loop.project_id)}`}>Open loop</LinkButton>
+          {loop.setup_state !== 'ready' && <LinkButton aria-describedby={heading} to="/setup">Finish the setup</LinkButton>}
+          {canStart(loop) && <Button aria-describedby={heading} variant={first ? 'filled' : 'plain'} disabled={busy} onClick={() => void change('POST', `${base}/start`, {}, (r) => (r?.reason.code === 'loop_sample_still' ? `${loop.name}: ${r.reason.plain}` : `${loop.name} is running.`), setBusy)}>Start</Button>}
+          {running && <Button aria-describedby={heading} disabled={busy} onClick={() => void change('POST', `${base}/stop`, {}, (r) => (r?.state === 'stopping' ? `${loop.name} is stopping. It finishes what it has started.` : `${loop.name} is stopped.`), setBusy)}>Stop</Button>}
+          <LinkButton aria-describedby={heading} to={`/loop/${encodeURIComponent(loop.project_id)}`}>Open loop</LinkButton>
         </div>
       </section>
     </li>
@@ -141,6 +148,7 @@ export function LoopsScreen() {
   const list = loops.data?.loops ?? [];
   const machines: Machinery = { list: projects.data ? projects.data.choices?.machines ?? [] : undefined, problem: projects.problem, reading: projects.refreshing, retry: projects.reload };
   const firstStart = list.findIndex(canStart);
+  const firstWithoutMachine = list.findIndex((l) => !l.machine);
 
   if (loops.state === 'loading' || loops.state === 'error') {
     return <Page title="Loops"><LoadState error={loops.error} problem={loops.problem} onRetry={loops.reload} /></Page>;
@@ -160,7 +168,7 @@ export function LoopsScreen() {
     <Page title="Loops">
       <SampleNote />
       <ul className="space-y-4">
-        {list.map((l, i) => <LoopCard key={l.project_id} loop={l} first={i === firstStart} machines={machines} />)}
+        {list.map((l, i) => <LoopCard key={l.project_id} loop={l} first={i === firstStart} announce={i === firstWithoutMachine} machines={machines} />)}
       </ul>
       <Providers />
       <Machines />
