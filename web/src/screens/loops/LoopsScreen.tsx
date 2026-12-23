@@ -60,14 +60,18 @@ function MachineChoice({ loop, id, machines: { list, problem, reading, retry }, 
   );
 }
 
-/** The line for the loops of a project besides Build, e.g. '2 more loops: 1 running, 1 paused'; nothing when there is none. */
+/**
+ * The line for the loops of a project besides Build, e.g. '2 more loops: 1 running, 1 paused'; nothing when there is none.
+ * A stopped loop that waits for the first release is counted as that, not as paused: nobody paused it.
+ */
 function MoreLoops({ project }: { project: string }) {
   const more = useResource<ProjectLoopsAnswer>(`/api/projects/${encodeURIComponent(project)}/loops`, ['loops']).data?.loops.filter((l) => l.id !== l.project_id) ?? [];
   if (!more.length) return null;
   const running = more.filter((l) => l.state === 'running').length;
   const stopping = more.filter((l) => l.state === 'stopping').length;
-  const paused = more.length - running - stopping;
-  const counts = [running && `${running} running`, stopping && `${stopping} stopping`, paused && `${paused} paused`].filter(Boolean).join(', ');
+  const waiting = more.filter((l) => l.state !== 'running' && l.state !== 'stopping' && l.reason.code === 'loop_waits_release').length;
+  const paused = more.length - running - stopping - waiting;
+  const counts = [running && `${running} running`, stopping && `${stopping} stopping`, paused && `${paused} paused`, waiting && `${waiting} off until the first release`].filter(Boolean).join(', ');
   return <p className="text-mut">{`${more.length} more ${more.length === 1 ? 'loop' : 'loops'}: ${counts}`}</p>;
 }
 
