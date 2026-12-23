@@ -169,7 +169,7 @@ test('a pace wait shows on the waiting task, and the task is still split when th
   sample(w, 40, T0 + 3.5 * DAY);
   assert.equal(w.claim(), null);
   assert.equal(w.wait().cause_code, 'waiting_pace');
-  assert.match(w.wait().cause_plain, /^Keeping a steady pace, .*40% of the weekly limit is used.*the next task starts at /);
+  assert.match(w.wait().cause_plain, /^Keeping a steady pace, .*40% of the weekly limit is used.*the task is split at /);
   assert.match(w.wait().cause_tech, /^steady pace: 40% of 25% used/);
   assert.equal(w.splitJobs().length, 0);
   w.c.now = T0 + 2.2 * DAY;

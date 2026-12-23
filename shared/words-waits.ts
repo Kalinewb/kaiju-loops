@@ -107,7 +107,8 @@ export const WAITS_WORDS_2 = {
     },
   },
   // tech: used, share, next, window ('five_hour' paces by the 5-hour limit; without it, the weekly one).
-  // plain: used (percent of the whole limit of that window), share (percent allowed by now), next.
+  // plain: used (percent of the whole limit of that window), share (percent allowed by now), next, split (the wait is for a
+  // task the product manager splits, not for a next task).
   waiting_pace: {
     tech: (p) => `${p.window === 'five_hour' ? 'five-hour' : 'steady'} pace: ${text(p.used, '?')}% of ${text(p.share, '?')}% used${p.next ? ` · next start ${text(p.next, '')}` : ''}`,
     plain: (p) => {
@@ -119,13 +120,13 @@ export const WAITS_WORDS_2 = {
       // used is the percent of the whole weekly limit; share is the percent of it that this loop may have used by now.
       const figures = used !== undefined && share !== undefined ? ` ${used}% of the ${limit} is used, and this loop may use ${share}% by now`
         : used !== undefined ? ` ${used}% of the ${limit} is used` : ' this loop has used what it may by now';
-      return `${five ? 'Keeping a steady pace inside the 5-hour limit' : 'Keeping a steady pace, so the AI plan lasts all week'}:${figures}${next ? `, so the next task starts at ${next}` : ''}.`;
+      return `${five ? 'Keeping a steady pace inside the 5-hour limit' : 'Keeping a steady pace, so the AI plan lasts all week'}:${figures}${next ? (p.split ? `, so the task is split at ${next}` : `, so the next task starts at ${next}`) : ''}.`;
     },
   },
-  // Only the Build loop's lowered line stops it (server/engine/claim.ts). tech: reserve, job, next.  plain: job, next.
+  // Only the Build loop's lowered line stops it (server/engine/claim.ts). tech: reserve, job, next.  plain: job, next, split (as for waiting_pace).
   waiting_reserve: {
     tech: (p) => `pace: line lowered by the ${text(p.reserve, '?')}% reserve of a ${text(p.job, 'running')} loop${p.next ? ` · next start ${text(p.next, '')}` : ''}`,
-    plain: (p) => `Build waits: the rest is kept for ${p.job === undefined || p.job === 'maintain' ? 'the maintenance loop' : 'another loop'}.${p.next ? ` The next task starts at ${text(p.next, '')}.` : ''}`,
+    plain: (p) => `Build waits: the rest is kept for ${p.job === undefined || p.job === 'maintain' ? 'the maintenance loop' : 'another loop'}.${p.next ? (p.split ? ` The task is split at ${text(p.next, '')}.` : ` The next task starts at ${text(p.next, '')}.`) : ''}`,
   },
   // A new feature while only the maintenance loop runs.
   waiting_build_loop: {

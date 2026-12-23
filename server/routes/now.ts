@@ -20,6 +20,7 @@ import { localTime } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { WORK_JOBS, hasWorkLoop, taskLoopSql } from '../engine/project-loops.ts';
 import { checkDurations, median, queuedChecks } from '../engine/queue.ts';
+import { splitNotBegun } from '../engine/split.ts';
 import { limitWait, taskStuckLimitsReader } from '../engine/stuck-limits.ts';
 import { TRIAGE_JOBS } from '../engine/triage.ts';
 import type { Env } from '../http/guard.ts';
@@ -108,7 +109,7 @@ export function taskStatus(db: DatabaseSync, id: string, now: number): Words | n
   const t = db.prepare(`${TASK_COLUMNS} WHERE t.id=?`).get(id) as unknown as TaskRow | undefined;
   if (!t) return null;
   if (t.stage === 'triage') return statusOf(t, now, 0, !!db.prepare(`SELECT 1 FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS} AND state='leased'`).get(t.id));
-  if (t.stage !== 'ready') return statusOf(t, now);
+  if (t.stage !== 'ready') return statusOf(t, now, 0, false, stoppedSplitWhy(db, t));
   const queue = db.prepare(`${TASK_COLUMNS} WHERE t.stage='ready' AND t.project_id=? ORDER BY t.stage_since, t.id`).all(t.project_id) as unknown as TaskRow[];
   return statusOf(t, now, placesAhead(readyInOrder(queue)).get(t.id));
 }
@@ -133,6 +134,16 @@ export function loopWhy(t: LoopFields & { stage?: string }): Words | null {
   if (t.stage === 'ready' && t.others_run) return say('waiting_build_loop');
   const w = reasonOf({ setup_state: t.setup_state, engineers_max: t.engineers_max, code: t.loop_code, tech: t.loop_tech, plain: t.loop_plain }, (t.loop_state ?? 'setting_up') as LoopState);
   return { tech: w.tech, plain: w.plain };
+}
+
+/**
+ * Why a held task that waits to be split is not being split when no loop of its project runs: the loop's own reason, as for
+ * a ready task, since nothing happens until a loop is started. Null otherwise. A split runs under any running loop of the
+ * project (project-loops.ts `projectLoop`), so a stopped Build loop beside a running maintenance loop holds nothing.
+ * Worked out when read, never stored. Now's detail and the answer to Ask use this one rule.
+ */
+export function stoppedSplitWhy(db: DatabaseSync, t: LoopFields & { id: string; stage: string }): Words | null {
+  return t.stage === 'held' && !t.others_run && splitNotBegun(db, t.id) ? loopWhy(t) : null;
 }
 
 /** A shaping task with one of these recorded does not start when the computer is back, so it keeps its own words. */
@@ -174,10 +185,13 @@ function triageStatus(t: TaskRow, now: number, shaping: boolean): Words {
   return awayWhy(t, now) ?? (shaping ? say('status_triage') : loopWhy(t) ?? causeOf(t) ?? say('waiting_pm'));
 }
 
-/** What is happening to a task and for how long. The board adds the project's name and, once merged, the time. */
-function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false): Words {
+/**
+ * What is happening to a task and for how long. The board adds the project's name and, once merged, the time. `unsplit` is
+ * why a held task's split cannot begin (stoppedSplitWhy), which goes before what was recorded.
+ */
+function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false, unsplit: Words | null = null): Words {
   // These are not on the board, but the task's detail says them.
-  if (t.stage === 'held') return causeOf(t) ?? say('held');
+  if (t.stage === 'held') return unsplit ?? causeOf(t) ?? say('held');
   if (t.stage === 'triage') return triageStatus(t, now, shaping);
   if (t.stage === 'dropped') return say('status_dropped');
   if (t.stage === 'merged') return say('status_merged', { sha: t.merged_sha ?? undefined });

@@ -13,7 +13,7 @@ import { refusal } from '../http/refusal.ts';
 import { words } from '../../shared/words.ts';
 import type { Env } from '../http/guard.ts';
 import { projectId } from './plan.ts';
-import { LOOP_FIELDS, atWorkOf, awayWhy, boardTasks, idleWhy, loopWhy, recorded, say, startOfDay } from './now.ts';
+import { LOOP_FIELDS, atWorkOf, awayWhy, boardTasks, idleWhy, loopWhy, recorded, say, startOfDay, stoppedSplitWhy } from './now.ts';
 import type { LoopFields } from './now.ts';
 
 /** The plain text of `ask_bad_question`. */
@@ -43,14 +43,14 @@ const causeOf = (t: Row) => recorded(t.cause_code, t.cause_tech, t.cause_plain);
 const waits = (t: Row) => t.stage === 'ready' || t.stage === 'held' || causeOf(t) !== null;
 
 /** The group a waiting task belongs to, and what the group says. First match wins. */
-function reasonFor(t: Row, now: number): { key: string; text: Words; projectName: string | null } {
+function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: Words; projectName: string | null } {
   // 1. The owner keeps it: one group over all projects.
   if (t.assignee_owner) return { key: 'owner', text: say('assign_owner'), projectName: null };
   // 2. It waits for a computer that is away: one group per project.
   const away = awayWhy(t, now);
   if (away) return { key: `${t.project_id}|away`, text: away, projectName: t.project_name };
-  // 3. A ready or triage task whose loop is not running: the loop is why.
-  const loop = t.stage === 'ready' || t.stage === 'triage' ? loopWhy(t) : null;
+  // 3. A ready or triage task whose loop is not running, or a task whose split cannot begin while none runs: the loop is why.
+  const loop = t.stage === 'ready' || t.stage === 'triage' ? loopWhy(t) : stoppedSplitWhy(db, t);
   if (loop) return { key: `${t.project_id}|loop|${loop.plain}`, text: loop, projectName: t.project_name };
   // 4. What was recorded. A ready task with no open phase waits for its turn, a held one with no cause is held.
   const cause = causeOf(t);
@@ -64,7 +64,7 @@ function reasonFor(t: Row, now: number): { key: string; text: Words; projectName
 function waitingGroups(db: DatabaseSync, now: number, project: string | null): AskGroup[] {
   const by = new Map<string, { text: Words; projectName: string | null; tasks: AskTask[] }>();
   for (const t of candidates(db, project).filter(waits)) {
-    const r = reasonFor(t, now);
+    const r = reasonFor(db, t, now);
     const g = by.get(r.key) ?? { text: r.text, projectName: r.projectName, tasks: [] };
     g.tasks.push({ id: t.id, title: t.title, projectName: t.project_name, at: t.phase_since ?? t.stage_since });
     by.set(r.key, g);

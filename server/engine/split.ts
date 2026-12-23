@@ -79,13 +79,21 @@ export function splitHold(db: DatabaseSync, task: { id: string }, now: number): 
 }
 
 /**
- * Every task of the project that waits for a split job to be made, oldest first: not those the owner keeps, and not those
- * whose split job is open.
+ * A task `t` that waits for a split that has not begun: held with one of the split's waits, not one the owner keeps, not a
+ * part of another task, and none whose split job is open.
  */
-export function splitWaitingTasks(db: DatabaseSync, projectId: string): TaskRow[] {
-  return db.prepare(`SELECT t.* FROM tasks t WHERE t.project_id=? AND t.stage='held' AND t.parent_id IS NULL AND t.assignee_owner=0
+const NOT_BEGUN = `t.stage='held' AND t.parent_id IS NULL AND t.assignee_owner=0
     AND EXISTS (SELECT 1 FROM phases p WHERE p.task_id=t.id AND p.ended_at IS NULL AND p.cause_code IN (${WAITS}))
-    AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.task_id=t.id AND ${SPLIT_JOBS} AND jobs.state IN ('queued','leased'))
+    AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.task_id=t.id AND ${SPLIT_JOBS} AND jobs.state IN ('queued','leased'))`;
+
+/** Is the task held waiting for a split that has not begun? */
+export function splitNotBegun(db: DatabaseSync, taskId: string): boolean {
+  return db.prepare(`SELECT 1 FROM tasks t WHERE t.id=? AND ${NOT_BEGUN}`).get(taskId) !== undefined;
+}
+
+/** Every task of the project whose split has not begun (splitNotBegun), oldest first. */
+export function splitWaitingTasks(db: DatabaseSync, projectId: string): TaskRow[] {
+  return db.prepare(`SELECT t.* FROM tasks t WHERE t.project_id=? AND ${NOT_BEGUN}
     ORDER BY t.stage_since, t.seq, t.id`).all(projectId) as TaskRow[];
 }
 

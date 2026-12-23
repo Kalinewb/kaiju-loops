@@ -450,14 +450,16 @@ function takeTriage(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: 
 /**
  * Writes on each task of the project that waits for a split what holds it: the longer of the hold of the product manager's
  * provider (`hold`) and the task's own rest after a failure of the machine. With neither, a task that still shows a limit, a
- * pace wait or a rest waits for its split again, so that no wait names a time that has passed. Nothing is written when the
- * text is the same.
+ * pace wait or a rest waits for its split again, so that no wait names a time that has passed. A pace wait speaks of the
+ * split, not of a next task. Nothing is written when the text is the same.
  */
 function showSplitWaits(ctx: EngineContext, ob: Outbox, projectId: string, hold: Hold | undefined): void {
   const { db } = ctx;
   const now = ctx.now();
   for (const task of splitWaitingTasks(db, projectId)) {
-    const spec = longer(hold, splitHold(db, task, now))?.phase ?? splitWaiting(task.attempts_count);
+    const held = longer(hold, splitHold(db, task, now))?.phase;
+    const spec = !held ? splitWaiting(task.attempts_count)
+      : { ...held, cause: held.cause && { ...held.cause, params: { ...held.cause.params, split: true } } };
     if (setPhase(db, task, spec, now)) ob.add('tasks', (db.prepare('SELECT key FROM projects WHERE id=?').get(projectId) as { key: string }).key);
   }
 }
@@ -466,9 +468,10 @@ function showSplitWaits(ctx: EngineContext, ob: Outbox, projectId: string, hold:
  * Gives the oldest task that used up its tries to the product manager to be split, as a job that takes an engineer slot. The
  * rules are triage's: a project with a running loop on this machine, not while the project has a split job open, while its engineers are all
  * busy, or while the product manager's provider is held by a usage limit or by the pace. The waiting tasks of every such
- * project say what holds them, also when no job can be given.
+ * project say what holds them, also when no job can be given. With `free` false no engineer can start: no job is made, and
+ * the waiting tasks still say what holds them.
  */
-function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>): JobRow | null {
+function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: ProviderHold[], held: Set<string>, free = true): JobRow | null {
   const { db } = ctx;
   let job: JobRow | null = null;
   for (const loop of runningProjects(db, machine.id)) {
@@ -477,7 +480,7 @@ function takeSplit(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds: P
     const hold = longer(providerHold(holds, provider), paceHold(ctx, loop.id, provider));
     // Before anything that passes the project over, so that no old text is left standing.
     showSplitWaits(ctx, ob, loop.project_id, hold);
-    if (job || hold || openSplitJobs(db, loop.project_id) > 0 || noEngineer(ctx, loop, machine, held, 'split')) continue;
+    if (!free || job || hold || openSplitJobs(db, loop.project_id) > 0 || noEngineer(ctx, loop, machine, held, 'split')) continue;
     const task = nextSplitTask(db, loop.project_id, ctx.now());
     if (task) job = startSplitJob(ctx, ob, task, machine.id);
   }
@@ -698,11 +701,13 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
         ?? startPlainJob(ctx, machineId, (loopId, work) => !!(providerHold(holds, work) ?? paceHold(ctx, loopId, work)));
     }
     // No engineer can start: the stored slots are used up (the owner lowered them) or the runner itself reports none free. The
-    // queued reviews and the ready tasks still say why they wait. A runner with no free slot has every one of the machine's slots busy.
+    // queued reviews, the tasks waiting for a split and the ready tasks still say why they wait. A runner with no free slot has every
+    // one of the machine's slots busy.
     if (!job && !engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
       takeReview(ctx, machineId, holds, held, false);
+      takeSplit(ctx, ob, machine, holds, held, false);
       startAttempt(ctx, ob, machine, holds, held, req.free_engineer_slots > 0 ? engineerLeased : Math.max(engineerLeased, machine.engineer_slots));
     }
     if (job) db.prepare("UPDATE machines SET state='running' WHERE id=?").run(machineId);
