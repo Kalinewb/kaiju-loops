@@ -5,7 +5,7 @@
 // No plain wording is written here. The server writes it from the `guard_blocked` words with the rule and the path.
 
 export type GuardRule =
-  | 'owner_only_path' | 'protected_path' | 'test_deleted' | 'test_lines_removed' | 'ledger_removed'
+  | 'owner_only_path' | 'protected_path' | 'test_deleted' | 'test_lines_removed' | 'test_switched_off' | 'ledger_removed'
   | 'version_changed' | 'dotfile_committed' | 'append_only_lost' | 'append_only_exit' | 'uncommitted';
 
 /** One file of the attempt's diff against its base, with renames off. A change of file type counts as 'M'. */
@@ -13,7 +13,10 @@ export interface GuardChange {
   status: 'A' | 'M' | 'D';
   /** As git stores it, never quoted or escaped (read the diff with -z). */
   path: string;
-  /** Of a modified file, the lines `git diff -U0` shows as removed and added, without their leading - or +. */
+  /**
+   * Of a modified file, the lines `git diff -U0` shows as removed and added, without their leading - or +.
+   * A new test file has its added lines too.
+   */
   removedLines?: string[];
   addedLines?: string[];
 }
@@ -41,6 +44,129 @@ export interface Block { rule: GuardRule; path?: string; tech: string }
 const LEDGER = 'UPSTREAM-LEDGER.md';
 /** Home dotfiles a tool can drop into a worktree. Only at the top of the repository. */
 const HOME_DOTFILES = ['.bashrc', '.bash_profile', '.profile', '.gitconfig', '.mcp.json', '.npmrc', '.claude/*', '.cache/*', '.npm/*', '.local/*'];
+
+/** One way to switch a test off. `narrows`: it leaves only some tests running, so a new test file may not hold it either. */
+interface Switch { form: RegExp; narrows?: true }
+interface Language {
+  files: RegExp;
+  /** What starts a comment: `//` and `/* *\/`, or `#`. */
+  comments: 'slash' | 'hash';
+  /** A quoted run that is a string. Left out: any run between two ', " or ` signs. */
+  strings?: RegExp;
+  switches: Switch[];
+  /** The language writes patterns between slashes, whose quotes open no string. */
+  patterns?: true;
+}
+
+/** A test call of JavaScript, with what may be chained to it, as in `test.describe` or `it.concurrent`. */
+const JS_CALL = String.raw`(?<![\w$])(?:test|it|describe|suite)(?:\s*\.\s*\w+)*?`;
+const jsOption = (names: string) => String.raw`['"]?(?:${names})['"]?\s*`;
+/** The option on the line of its test call, set or in short form, or on a line of its own among the call's options. */
+const jsOptions = (names: string): RegExp[] => [
+  new RegExp(String.raw`${JS_CALL}\s*\(.*[{,]\s*${jsOption(names)}(?::(?!\s*false\b)|(?=[,}]))`),
+  new RegExp(String.raw`^\s*\{?\s*${jsOption(names)}:(?!\s*false\b)`),
+];
+
+/** What switches a test off, by language. A file of another kind is not read. */
+const LANGUAGES: Language[] = [
+  { // JavaScript and TypeScript
+    files: /\.[cm]?[jt]sx?$/,
+    comments: 'slash',
+    patterns: true,
+    switches: [
+      { form: new RegExp(String.raw`${JS_CALL}\s*\.\s*(?:skip|skipIf|runIf|todo)\b`) },
+      { form: new RegExp(String.raw`${JS_CALL}\s*\.\s*only\b`), narrows: true },
+      // Inside a test body, node:test's `t.skip()` lets a failure pass.
+      { form: /(?<![.\w$])t\.(?:skip|todo)\s*\(/ },
+      { form: /(?<![.\w$]|function )x(?:test|it|describe|suite)\s*[.(]/ },
+      { form: /(?<![.\w$]|function )f(?:test|it|describe|suite)\s*[.(]/, narrows: true },
+      ...jsOptions('skip|todo').map((form): Switch => ({ form })),
+      ...jsOptions('only').map((form): Switch => ({ form, narrows: true })),
+    ],
+  },
+  { // Python
+    files: /\.py$/,
+    comments: 'hash',
+    switches: [
+      { form: /\bpytest\s*\.\s*(?:mark\s*\.\s*)?(?:skip|skipif|xfail)\b/ },
+      { form: /\bunittest\s*\.\s*(?:skip\w*|SkipTest)\b|\.skipTest\s*\(|^\s*@skip(?:If|Unless)?\b/ },
+    ],
+  },
+  { // Go
+    files: /\.go$/,
+    comments: 'slash',
+    switches: [{ form: /\b(?:t|b|f|tb)\.Skip(?:Now|f)?\b/ }],
+  },
+  { // Rust
+    files: /\.rs$/,
+    comments: 'slash',
+    // A single ' also starts a lifetime, so only one character between two of them is a string.
+    strings: /^(?:"(?:\\.|[^"\\])*"|'(?:\\.[^']*|[^'\\])')/,
+    switches: [{ form: /#!?\[\s*(?:ignore\b|cfg_attr\b.*\bignore\b)/ }],
+  },
+  { // Java and Kotlin
+    files: /\.(?:java|kts?)$/,
+    comments: 'slash',
+    switches: [{ form: /@(?:[\w.]+\.)?(?:Disabled\w*|Ignore)\b/ }],
+  },
+  { // Ruby
+    files: /\.rb$/,
+    comments: 'hash',
+    switches: [
+      // The word as a call of its own, not a name that is set, read or passed on.
+      { form: /(?<![.\w:@$])(?:skip|pending)(?![\w?!])(?!\s*(?:=(?!=)|[.:,)\]]))/ },
+      { form: /(?<![.\w:@$])x(?:it|describe|context|specify)(?![\w?!])(?!\s*=)/ },
+      { form: /(?<![.\w:@$])f(?:it|describe|context)(?![\w?!])(?!\s*=)/, narrows: true },
+      { form: /^\s*(?:RSpec\.)?(?:it|describe|context|specify)\b.*,\s*(?::(?:skip|pending)\b|(?:skip|pending):(?!\s*false\b))/ },
+    ],
+  },
+];
+
+const QUOTED = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/;
+
+/** A pattern between slashes, where one can start: a `/` after a value divides. */
+const PATTERN = /^\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])+\//;
+const BEFORE_PATTERN = /(?:^|[(,=:[!&|?{};]|\breturn)\s*$/;
+
+/**
+ * The line with its comments and the insides of its strings taken out, as far as the one line tells. A string or comment
+ * that began on an earlier line cannot be seen, and a quote that never closes stays: what is in doubt counts.
+ */
+function codeOf(line: string, { comments, strings = QUOTED, patterns }: Language): string {
+  let code = '';
+  for (let i = 0; i < line.length; i++) {
+    const rest = line.slice(i);
+    if (comments === 'hash' ? rest[0] === '#' : rest.startsWith('//')) break;
+    if (comments === 'slash' && rest.startsWith('/*')) {
+      const end = line.indexOf('*/', i + 2);
+      if (end < 0) break;
+      code += ' ';
+      i = end + 1;
+      continue;
+    }
+    if (rest[0] === '\\') { code += rest.slice(0, 2); i++; continue; }
+    const pattern = patterns && rest[0] === '/' && BEFORE_PATTERN.test(code) ? PATTERN.exec(rest)?.[0] : undefined;
+    if (pattern) { code += '//'; i += pattern.length - 1; continue; }
+    const string = strings.exec(rest)?.[0];
+    if (!string) { code += rest[0]; continue; }
+    // A quoted name of an option stays readable: `{ 'skip': true }`.
+    const inside = string.slice(1, -1);
+    code += /^(?:skip|only|todo)$/.test(inside) && /^\s*:/.test(rest.slice(string.length)) ? string : string[0] + string.at(-1);
+    i += string.length - 1;
+  }
+  return code;
+}
+
+/** The added lines that switch a test off; in a new file, only those that leave other tests out of the run. */
+function switchedOff(path: string, addedLines: string[], isNew: boolean): string[] {
+  const language = LANGUAGES.find((l) => l.files.test(path));
+  if (!language) return [];
+  const switches = isNew ? language.switches.filter((s) => s.narrows) : language.switches;
+  return addedLines.filter((line) => {
+    const code = codeOf(line, language);
+    return switches.some((s) => s.form.test(code));
+  });
+}
 
 /** Every rule the attempt breaks, in the order of its changes. An empty list means it is clean. */
 export function checkGuard({ changes, versions = [], uncommitted, task, config }: GuardInput): Block[] {
@@ -70,10 +196,16 @@ export function checkGuard({ changes, versions = [], uncommitted, task, config }
       block('protected_path', path, `protected path changed (${status}): ${path}`);
     }
 
-    // An existing test stays whole. A test file the owner opened may be rewritten.
-    if (status !== 'A' && !ownerOpened && task.allowTestEdits !== true && matchesAny(path, config.testGlobs)) {
+    // An existing test stays whole and stays on. A test file the owner opened may be rewritten.
+    if (!ownerOpened && task.allowTestEdits !== true && matchesAny(path, config.testGlobs)) {
       if (status === 'D') block('test_deleted', path, `existing test deleted: ${path}`);
-      else if (removed > 0) block('test_lines_removed', path, `existing test lost ${removed} line(s): ${path}${lost(removedLines)}`);
+      else if (status === 'M' && removed > 0) block('test_lines_removed', path, `existing test lost ${removed} line(s): ${path}${lost(removedLines)}`);
+
+      const off = status === 'D' ? [] : switchedOff(path, addedLines, status === 'A');
+      if (off.length) {
+        const what = status === 'A' ? 'new test file runs only some tests' : 'existing test file switches tests off';
+        block('test_switched_off', path, `${what}: ${path}${quoted('added', off)}`);
+      }
     }
 
     if (matchesAny(path, HOME_DOTFILES)) block('dotfile_committed', path, `home dotfile committed: ${path}`);
@@ -95,8 +227,9 @@ export function checkGuard({ changes, versions = [], uncommitted, task, config }
   return blocks;
 }
 
-/** The first removed lines, under the reason: the next attempt reads them to put them back. */
-const lost = (lines: string[]) => lines.slice(0, 8).map((line) => `\n  lost: ${line.slice(0, 200)}`).join('');
+/** The first lines at fault, under the reason: the next attempt reads them to put them right. */
+const quoted = (what: 'lost' | 'added', lines: string[]) => lines.slice(0, 8).map((line) => `\n  ${what}: ${line.slice(0, 200)}`).join('');
+const lost = (lines: string[]) => quoted('lost', lines);
 
 const matchesAny = (path: string, globs: readonly string[] = []) => globs.some((glob) => matchesGlob(path, glob));
 

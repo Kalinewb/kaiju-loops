@@ -3,6 +3,7 @@
 // attempt that could not be read is never taken for a clean one.
 import { execFile } from 'node:child_process';
 import type { ChecksPayload } from '../shared/runner-api.ts';
+import { matchesGlob } from '../shared/guard.ts';
 import type { GuardChange, GuardInput } from '../shared/guard.ts';
 import { GitError, gitEnv } from './git.ts';
 
@@ -56,7 +57,11 @@ export async function readGuardInput(dir: string, head: string, p: ChecksPayload
   const changes: GuardChange[] = [];
   const versions: NonNullable<GuardInput['versions']> = [];
   for (const { status, path } of parseNameStatus(await readText(dir, [...DIFF, '--name-status', '-z', base, head], signal))) {
-    changes.push(status === 'M' ? { status, path, ...await changedLines(dir, base, head, path, signal) } : { status, path });
+    if (status === 'M') changes.push({ status, path, ...await changedLines(dir, base, head, path, signal) });
+    // A new test file is read for what would leave other tests out. As text, so that no attribute can hide its lines.
+    else if (status === 'A' && config.testGlobs.some((glob) => matchesGlob(path, glob))) {
+      changes.push({ status, path, addedLines: (await changedLines(dir, base, head, path, signal, ['--text'])).addedLines });
+    } else changes.push({ status, path });
     if (path === 'manifest.json' || path.endsWith('/manifest.json')) {
       versions.push({
         path,
@@ -88,9 +93,9 @@ type Lines = Required<Pick<GuardChange, 'removedLines' | 'addedLines'>>;
 /** A change whose lines cannot be shown counts as one that lost a line: nobody can tell that it did not. */
 const unseen = (): Lines => ({ removedLines: ['(the lines of this file cannot be shown: it is binary or too big)'], addedLines: [] });
 
-async function changedLines(dir: string, base: string, head: string, path: string, signal?: AbortSignal): Promise<Lines> {
+async function changedLines(dir: string, base: string, head: string, path: string, signal?: AbortSignal, extra: string[] = []): Promise<Lines> {
   try {
-    return parsePatch(await readText(dir, [...DIFF, '-U0', base, head, '--', path], signal));
+    return parsePatch(await readText(dir, [...DIFF, ...extra, '-U0', base, head, '--', path], signal));
   } catch (e) {
     if (e instanceof TooLong) return unseen();
     throw e;
