@@ -58,6 +58,16 @@ function earlierOf(job: JobRow): NonNullable<MockState['earlier']> {
   return [...kept, ...removed].map((text, n) => ({ n, text, kept: n in later ? later[n]! : n < kept.length }));
 }
 
+/**
+ * The entries of `earlier` that are in the app now and were not when this mock was asked for, or the other way round: true
+ * for one that is in now, by `earlier:<n>`. No part id holds a ":", so these never meet the parts in a list of choices. It
+ * is empty without such a later choice.
+ */
+export function earlierChanged(job: JobRow, earlier: NonNullable<MockState['earlier']>): Record<string, boolean> {
+  const wasIn = stored(job).kept.length; // the kept ones come first
+  return Object.fromEntries(earlier.flatMap((e) => ((e.kept === true) === e.n < wasIn ? [] : [[`earlier:${e.n}`, e.kept === true] as const])));
+}
+
 interface Chosen { looksJob: string; talkJob: string; index: number; look: Looks['looks'][number] }
 
 /** The look the owner chose for the newest round of the start talk. */

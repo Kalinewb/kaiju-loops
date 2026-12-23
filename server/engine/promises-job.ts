@@ -13,7 +13,7 @@ import type { EngineContext, Outbox } from './context.ts';
 import { limitHold } from './hold.ts';
 import { createJob, getJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
-import { currentMockJob, projectMock } from './mock-job.ts';
+import { currentMockJob, earlierChanged, projectMock } from './mock-job.ts';
 import { PROMISES_SCHEMA, promisesPrompt, readPromises } from './roles/promises.ts';
 import { START_SETTING_UP, machinesFor, placeFor, queuedWait, startTalk } from './start-job.ts';
 import type { WaitCodes } from './start-job.ts';
@@ -35,7 +35,8 @@ const PROMISES_WAITS: WaitCodes = { machine: 'promises_wait_machine', slots: 'pr
 export type StoredLine = PromiseLine & { place: number };
 
 /**
- * `mock_job` and `choices` are what the list is written from. `carried` are the owner's own lines of the lists before.
+ * `mock_job` and `choices` are what the list is written from: the choices on that mock's parts, and each later change of what
+ * earlier mocks left in the app. `carried` are the owner's own lines of the lists before.
  * `lines` and `next_place` are there from the owner's first change of this list.
  */
 type Stored = PromisesPayload & {
@@ -57,12 +58,12 @@ const newestJob = (db: DatabaseSync, projectId: string): JobRow | undefined =>
 /** The mock of a project as far as the list is concerned: whether it is done, what is undecided and what was chosen. */
 function mockNow(db: DatabaseSync, projectId: string) {
   const mock = projectMock(db, projectId);
-  const done = mock.state === 'done';
-  const choices = Object.fromEntries(mock.added.flatMap((a) => (a.kept === null ? [] : [[a.part, a.kept] as const])));
+  const job = mock.state === 'done' ? currentMockJob(db, projectId)! : null;
+  const onParts = mock.added.flatMap((a) => (a.kept === null ? [] : [[a.part, a.kept] as const]));
   return {
-    jobId: done ? currentMockJob(db, projectId)!.id : null,
+    jobId: job?.id ?? null,
     undecided: mock.added.filter((a) => a.kept === null).length,
-    choices,
+    choices: { ...Object.fromEntries(onParts), ...(job && earlierChanged(job, mock.earlier ?? [])) },
     kept: [...mock.screens.map((s) => s.title), ...[...mock.added, ...(mock.earlier ?? [])].filter((a) => a.kept === true).map((a) => a.text)],
   };
 }

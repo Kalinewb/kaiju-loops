@@ -236,8 +236,8 @@ test('a kept earlier thing is in the promises and in the plan, and in neither on
 
   for (const kept of [false, null]) {
     await w.change(0, kept);
-    assert.deepEqual(await w.aiParts(), [], String(kept));
     assert.deepEqual(await w.write(), screens, String(kept));
+    assert.deepEqual(await w.aiParts(), [], String(kept));
   }
   // One that was removed before and is kept now counts too.
   await w.change(1, true);
@@ -251,6 +251,34 @@ test('a kept earlier thing is in the promises and in the plan, and in neither on
       .map((i) => [i.text, i.asked_by]),
     [[TIMER, 'ai'], [SHARE, 'ai']],
   );
+});
+
+test('a change of what an earlier mock left in the app marks the promises as written before it, until it is undone', async (t) => {
+  const w = await remade(t);
+  await w.write();
+  const outdated = async () => (await w.s.call('GET', `/api/projects/${w.id}/promises`)).json.outdated as boolean;
+  const confirm = async () => (await w.s.call('GET', `/api/projects/${w.id}/confirm`)).json.state as string;
+
+  // The kept one removed or taken back, and the removed one kept.
+  for (const [n, kept] of [[0, false], [0, null], [1, true]] as const) {
+    const changeId = (await w.change(n, kept)).headers.get('x-change-id')!;
+    assert.deepEqual([await outdated(), await confirm()], [true, 'not_ready'], `${n} ${kept}`);
+    assertRefused(await w.s.call('POST', `/api/projects/${w.id}/confirm`, {}), 409, 'confirm_outdated');
+    assert.equal((await w.undo(changeId)).status, 200);
+    assert.deepEqual([await outdated(), await confirm()], [false, 'ready'], `${n} ${kept} undone`);
+  }
+  // Removed or neither: the app holds it in neither case.
+  await w.change(1, null);
+  assert.deepEqual([await outdated(), await confirm()], [false, 'ready']);
+
+  // A list that still waits is not handed out with what was chosen before.
+  await w.post('promises', {});
+  const changeId = (await w.change(0, false)).headers.get('x-change-id')!;
+  assert.equal(w.claim(), null);
+  const waiting = (await w.s.call('GET', `/api/projects/${w.id}/promises`)).json;
+  assert.deepEqual([waiting.state, waiting.wait], ['waiting', words('promises_wait_changed')]);
+  assert.equal((await w.undo(changeId)).status, 200);
+  assert.deepEqual(promptData(w.claim().payload as unknown as PromisesPayload).kept, ['Recipes', 'Add a recipe', TIMER]);
 });
 
 test('a new round of the start talk starts with no earlier entries', async (t) => {
