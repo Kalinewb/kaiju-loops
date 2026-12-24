@@ -170,7 +170,7 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
   }));
 
   app.post('/api/auth/login', async (c) => {
-    if (!auth.hasPassword()) return c.json({ error: 'No password has been set yet. Run the set-password command on the server.' }, 503);
+    if (!auth.hasPassword()) throw wordRefusal(503, 'login_no_password');
     const ip = clientIp(c);
     if (!isHttps(c) && !isPrivateIp(ip))
       return c.json({ error: 'Login is only allowed over HTTPS when you are not on your home network. Open VibMngr at its https:// address, or connect from your home network, then log in again.' }, 403);

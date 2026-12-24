@@ -23,6 +23,8 @@ export const ACCESS_WORDS_1 = {
 } satisfies Record<string, Template>;
 
 export const ACCESS_WORDS_2 = {
+  // A login attempt where no password is stored (server/http/guard.ts). The login page knows this code.
+  login_no_password: { tech: () => 'login refused: no password is stored yet; run set-password on the server (503)', plain: () => 'No password has been set yet. Choose one on the computer that runs VibMngr. The login page shows how.' },
   // The token routes and a body that is not a JSON object.
   token_text_needed: { tech: () => 'token refused: "name" or "scope" was present but not a string (400)', plain: () => 'The token needs a name and a level, both written as text. Nothing was changed.' },
   token_level_low: {

@@ -7,11 +7,13 @@ import { PASSWORD, setup } from './helpers/server.ts';
 
 const OUTSIDE = { 'x-forwarded-for': '203.0.113.9' };
 
-test('login with no password set says to run the set-password command', async (t) => {
+test('login with no password set points to the steps on the login page', async (t) => {
   const s = setup({ password: null }); t.after(s.close);
   const r = await s.call('POST', '/api/auth/login', { password: 'anything at all' });
   assert.equal(r.status, 503);
-  assert.equal(r.json.error, 'No password has been set yet. Run the set-password command on the server.');
+  assert.equal(r.json.error, 'No password has been set yet. Choose one on the computer that runs VibMngr. The login page shows how.');
+  assert.equal(r.json.code, 'login_no_password');
+  assert.match(r.json.tech, /set-password/);
 });
 
 test('login over plain HTTP from outside the home network says to use HTTPS', async (t) => {

@@ -1,10 +1,10 @@
 // The login screen (lifted from Kaiju Planner, restyled with the tokens). A 401 from GET /api/me shows it; when the login
-// runs out during use it comes up over the app and the screens under it keep what was typed. Where no password exists yet
-// it shows how to set one in place of a field that cannot work.
+// runs out during use it comes up over the app and the screens under it keep what was typed. Where no password exists yet,
+// as the status says or a refused login attempt does, it shows how to set one in place of a field that cannot work.
 import { useEffect, useState } from 'react';
 import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
-import { api } from '../lib/api.ts';
+import { api, ApiError } from '../lib/api.ts';
 import { useTabTitle } from '../lib/ui.ts';
 import * as help from '../../../shared/passwordHelp.ts';
 
@@ -51,9 +51,10 @@ export function Login({ onDone, ranOut }: { onDone: () => void; ranOut?: boolean
   const [pw, setPw] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const [unset, setUnset] = useState(false);
   useTabTitle('Log in');
-  // Read once. Until it answers, and when it cannot, the usual form stays. A login that ran out had a password.
+  // Read once. Until it answers, and when it cannot, the usual form stays. A login that ran out had a password, so it
+  // is not read there. An answer that comes late never takes the steps away from a refused attempt.
   useEffect(() => {
-    if (!ranOut) api.authStatus().then((s) => setUnset(s.passwordSet === false), () => {});
+    if (!ranOut) api.authStatus().then((s) => { if (s.passwordSet === false) setUnset(true); }, () => {});
   }, []);
   if (unset) return (
     <main className="flex min-h-screen items-center justify-center p-4">
@@ -63,7 +64,16 @@ export function Login({ onDone, ranOut }: { onDone: () => void; ranOut?: boolean
   return (
     <main className="flex min-h-screen items-center justify-center p-4">
       <form className="box w-full max-w-sm space-y-4 p-6"
-        onSubmit={async (e) => { e.preventDefault(); setBusy(true); setErr(''); try { await api.login(pw); onDone(); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } }}>
+        onSubmit={async (e) => {
+          e.preventDefault(); setBusy(true); setErr('');
+          try { await api.login(pw); onDone(); }
+          catch (x) {
+            // No password is stored: the form cannot work, whatever the status said or did not say.
+            if (x instanceof ApiError && (x.body as { code?: unknown } | null)?.code === 'login_no_password') setUnset(true);
+            else setErr((x as Error).message);
+          }
+          finally { setBusy(false); }
+        }}>
         <div><h1 className="text-xl">VibMngr</h1><p className="text-mut">Log in to continue</p></div>
         {ranOut && <p id="ran-out" className="rounded-ui border border-warn bg-warns px-3 py-2 text-warn">{RAN_OUT}</p>}
         <Field label="Password" error={err}>
