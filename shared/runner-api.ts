@@ -91,7 +91,11 @@ export interface HeartbeatResponse extends MachineSlots { commands: Command[] }
  * POST /api/runner/worktrees, with each heartbeat when there is something to ask: `kept` names the attempts whose worktrees
  * are on the runner's disk and that no running job uses, and the answer names those that are over.
  */
-export interface WorktreesRequest { kept: KeptAttempt[] }
+export interface WorktreesRequest {
+  kept: KeptAttempt[];
+  /** The ended attempts whose files cannot be removed: all of them, sent only when the list has changed. */
+  stuck?: KeptAttempt[];
+}
 /** A kept attempt that is over: the runner keeps its commits under refs/attempts and removes its worktree and branch. */
 export interface DiscardAttempt { project: { key: string; main_branch: string }; task_id: string; n: number }
 export interface WorktreesResponse { discard: DiscardAttempt[] }
@@ -825,11 +829,15 @@ export function parseHeartbeat(raw: unknown): Parsed<HeartbeatRequest> {
 /** A name that is not in the right shape is left out: the server only answers about attempts it can find. */
 export function parseWorktrees(raw: unknown): Parsed<WorktreesRequest> {
   if (!isObj(raw) || !Array.isArray(raw.kept)) return bad('"kept" must list the attempts whose files are still on the computer.');
-  const kept: KeptAttempt[] = [];
-  for (const k of raw.kept.slice(0, MAX_KEPT_ATTEMPTS)) {
-    if (isObj(k) && str(k.project, 200) && str(k.task_id, 200) && num(k.n)) kept.push({ project: k.project as string, task_id: k.task_id as string, n: k.n as number });
+  return { ok: true, value: { kept: attemptList(raw.kept), ...(Array.isArray(raw.stuck) ? { stuck: attemptList(raw.stuck) } : {}) } };
+}
+
+function attemptList(raw: unknown[]): KeptAttempt[] {
+  const list: KeptAttempt[] = [];
+  for (const k of raw.slice(0, MAX_KEPT_ATTEMPTS)) {
+    if (isObj(k) && str(k.project, 200) && str(k.task_id, 200) && num(k.n)) list.push({ project: k.project as string, task_id: k.task_id as string, n: k.n as number });
   }
-  return { ok: true, value: { kept } };
+  return list;
 }
 
 export function parseClaim(raw: unknown): Parsed<ClaimRequest> {

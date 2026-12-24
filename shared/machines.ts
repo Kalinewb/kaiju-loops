@@ -33,6 +33,8 @@ export interface MachineEntry {
   outdated?: Words & { code: string };
   /** Present only when nothing keeps the AI inside the project folder on this computer (machine_sandbox_<state>). */
   limits?: Words & { code: string };
+  /** Present only while the computer cannot clear away the files of ended attempts (machine_leftovers). */
+  leftovers?: Words & { code: string };
 }
 export interface MachinesAnswer { machines: MachineEntry[] }
 

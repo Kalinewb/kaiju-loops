@@ -10,7 +10,7 @@ import { MAX_EVENTS, parseClaim, parseHeartbeat, parseHello, parseJoin, parseWor
 import type { ClaimResponse, EventsResponse, FinishRequest, HeartbeatResponse, HelloResponse, LogResponse, WorktreesResponse } from '../../shared/runner-api.ts';
 import { claimWork } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { endedAttempts, hello, heartbeat, machineOfToken, registerMachine, spendJoinCode } from '../engine/machines.ts';
+import { endedAttempts, hello, heartbeat, keepLeftovers, machineOfToken, registerMachine, spendJoinCode } from '../engine/machines.ts';
 import { appendLog, finishWork, storeEvents } from '../engine/report.ts';
 
 const joinKey = (ip: string) => `join:${ip}`;
@@ -67,11 +67,12 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
   });
 
   // Which of the worktrees the machine still has are of attempts that are over (a task stopped or dropped while its change
-  // waited for a review): it keeps their commits and removes the files.
+  // waited for a review): it keeps their commits and removes the files. It may also say which it cannot remove.
   app.post('/api/runner/worktrees', async (c) => {
     const id = machine(c);
     const body = parseWorktrees(await jsonObject(c));
     if (!body.ok) throw refusal(400, 'runner_worktrees_bad_body', { problem: body.problem });
+    if (body.value.stuck && keepLeftovers(ctx.db, id, body.value.stuck)) ctx.publish({ topic: 'machines' });
     return c.json({ discard: endedAttempts(ctx.db, id, body.value.kept) } satisfies WorktreesResponse);
   });
 

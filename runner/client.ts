@@ -221,7 +221,7 @@ export class RunnerClient {
 
   hello(req: HelloRequest) { return this.request<HelloResponse>('POST', '/api/runner/hello', req); }
   heartbeat(running: string[]) { return this.request<HeartbeatResponse>('POST', '/api/runner/heartbeat', { running }); }
-  worktrees(kept: KeptAttempt[]) { return this.request<WorktreesResponse>('POST', '/api/runner/worktrees', { kept }); }
+  worktrees(kept: KeptAttempt[], stuck?: KeptAttempt[]) { return this.request<WorktreesResponse>('POST', '/api/runner/worktrees', { kept, stuck }); }
   claim(req: ClaimRequest) { return this.request<ClaimResponse>('POST', '/api/runner/claim', req); }
 
   // ---------- what a job reports: sent now, or kept when the server is away ----------

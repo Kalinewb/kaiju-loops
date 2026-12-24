@@ -153,8 +153,12 @@ export class Runner {
   private now: () => number;
   /** When old kept attempts were last looked for, by this runner's own clock. */
   private prunedAt: number;
-  /** The ended attempts already reported as not removable, so that each is said once. */
-  private stuck = new Set<string>();
+  /** The ended attempts that cannot be removed now, by name. Each is said on the console once. */
+  private stuck = new Map<string, KeptAttempt>();
+  /** The list of them the server was last told, as JSON. */
+  private told = '[]';
+  /** How often a hello has made the server forget that list. */
+  private forgotten = 0;
   private active = new Map<string, Active>();
   private connected = false;
   /** Where the server keeps its data: the last usable folder from a hello or a claimed job. Hidden from every job, never written anywhere. */
@@ -192,6 +196,8 @@ export class Runner {
       in_flight: this.held().map((job_id) => ({ job_id })), sandbox: this.sandboxReport(),
     };
     const res = await this.client.hello(req);
+    this.told = '[]'; // a hello clears the list of stuck attempts on the server
+    this.forgotten++;
     for (const id of res.discard) this.active.get(id)?.abort.abort();
     this.keepServerData(res.data_folder);
     this.keepSlots(res);
@@ -240,6 +246,11 @@ export class Runner {
    * committed when the attempt was still being built: a runner that was killed then had no chance to keep it.
    */
   private async clearEnded(): Promise<void> {
+    await this.removeEnded();
+    await this.tellStuck();
+  }
+
+  private async removeEnded(): Promise<void> {
     const kept = this.idleAttempts();
     if (!kept.length) return;
     const { discard = [] } = await this.client.worktrees(kept);
@@ -248,12 +259,30 @@ export class Runner {
       // Each heartbeat tries a stuck one again, and what went wrong is said the first time only.
       const log = (text: string) => { if (!this.stuck.has(which)) printError(text.trim()); };
       // Each on its own: one that cannot be removed must not keep the others on the disk.
-      try { await discardAttempt(this.home, { id: '', repo_url: null, ...d.project }, d.task_id, d.n, this.now(), log); } catch (e) {
+      try {
+        await discardAttempt(this.home, { id: '', repo_url: null, ...d.project }, d.task_id, d.n, this.now(), log);
+        this.stuck.delete(which);
+      } catch (e) {
         if (this.stuck.has(which)) continue;
-        this.stuck.add(which);
+        this.stuck.set(which, { project: d.project.key, task_id: d.task_id, n: d.n });
         printError(`could not remove the worktree of task ${d.task_id}, attempt ${d.n} (project ${d.project.key}): ${(e as Error).message}`);
       }
     }
+  }
+
+  /** Tells the server which attempts cannot be removed, when that differs from what it was last told. */
+  private async tellStuck(): Promise<void> {
+    if (this.stuck.size) {
+      // One whose folder has gone some other way is not stuck any more.
+      const there = new Set(keptAttempts(this.home).map((k) => `${k.project}/${attemptName(k.task_id, k.n)}`));
+      for (const which of this.stuck.keys()) if (!there.has(which)) this.stuck.delete(which);
+    }
+    const list = [...this.stuck.keys()].sort().slice(0, MAX_KEPT_ATTEMPTS).map((which) => this.stuck.get(which)!);
+    const said = JSON.stringify(list);
+    if (said === this.told) return;
+    const before = this.forgotten;
+    await this.client.worktrees([], list); // nothing is asked about, so the answer names nothing to remove
+    if (before === this.forgotten) this.told = said;
   }
 
   /** Removes old kept attempts again once a day has passed: a runner can run for weeks. */

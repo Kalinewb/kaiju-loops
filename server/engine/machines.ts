@@ -80,6 +80,20 @@ export const editsKey = (machineId: string, kind: string): string => `provider_e
 /** The settings key that holds what a machine last said about its sandbox. */
 export const sandboxKey = (machineId: string): string => `machine_sandbox:${machineId}`;
 
+/** The settings key that holds the ended attempts whose files a machine says it cannot remove. */
+export const leftoversKey = (machineId: string): string => `machine_leftovers:${machineId}`;
+
+/** Stores that list, or removes it when it is empty. True when this differs from before. */
+export function keepLeftovers(db: DatabaseSync, machineId: string, stuck: KeptAttempt[]): boolean {
+  const key = leftoversKey(machineId);
+  const before = (db.prepare('SELECT value FROM settings WHERE key=?').get(key) as { value: string } | undefined)?.value;
+  const next = stuck.length ? JSON.stringify(stuck) : undefined;
+  if (next === before) return false;
+  if (next) db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, next);
+  else db.prepare('DELETE FROM settings WHERE key=?').run(key);
+  return true;
+}
+
 /** Stores the report, or removes it when the machine said nothing, for then nothing is known. True when this differs from before. */
 function keepSandbox(db: DatabaseSync, machineId: string, report: HelloRequest['sandbox']): boolean {
   const key = sandboxKey(machineId);
@@ -125,9 +139,11 @@ export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, no
     const state = machineState(db, machineId);
     db.prepare('UPDATE machines SET state=? WHERE id=?').run(state, machineId);
     const sandboxChanged = keepSandbox(db, machineId, req.sandbox);
+    // A runner that says hello is asked to say again what it cannot remove.
+    const leftoversChanged = keepLeftovers(db, machineId, []);
     const slots = savedSlots(db, machineId);
     toldOn(db).set(machineId, JSON.stringify(slots));
-    return { response: { machine_id: machineId, heartbeat_s: HEARTBEAT_SECONDS, lease_s: Math.round(leaseMs / 1000) || LEASE_SECONDS, resume, discard, ...slots }, stateChanged: before.state !== state || sandboxChanged, versionChanged: before.version !== req.version };
+    return { response: { machine_id: machineId, heartbeat_s: HEARTBEAT_SECONDS, lease_s: Math.round(leaseMs / 1000) || LEASE_SECONDS, resume, discard, ...slots }, stateChanged: before.state !== state || sandboxChanged || leftoversChanged, versionChanged: before.version !== req.version };
   });
 }
 

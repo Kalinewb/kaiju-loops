@@ -4,10 +4,10 @@
 import type { Hono } from 'hono';
 import { SLOT_REFUSAL_CODE, isSlotCount } from '../../shared/machines.ts';
 import type { JoinCodeAnswer, MachineEntry, MachineSettings, MachineState, MachinesAnswer } from '../../shared/machines.ts';
-import { sandboxReport } from '../../shared/runner-api.ts';
+import { parseWorktrees, sandboxReport } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { createJoinCode, sandboxKey } from '../engine/machines.ts';
+import { createJoinCode, leftoversKey, sandboxKey } from '../engine/machines.ts';
 import type { Env } from '../http/guard.ts';
 import { sampleMachines } from '../engine/start-job.ts';
 import { servedCodeMark } from './runner-package.ts';
@@ -53,6 +53,18 @@ function limits(db: DatabaseSync, id: string): MachineEntry['limits'] {
   return report && report.state !== 'on' ? words(`machine_sandbox_${report.state}`, { tech: report.tech }) : undefined;
 }
 
+/** The ended attempts the computer says it cannot clear away. A stored value that cannot be read says nothing. */
+function leftovers(db: DatabaseSync, id: string): MachineEntry['leftovers'] {
+  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(leftoversKey(id)) as { value: string } | undefined;
+  if (!row) return undefined;
+  let stored: unknown;
+  try { stored = JSON.parse(row.value); } catch { return undefined; }
+  const read = parseWorktrees({ kept: stored });
+  if (!read.ok || !read.value.kept.length) return undefined;
+  const attempts = read.value.kept.map((k) => `${k.project}/${k.task_id}-a${k.n}`);
+  return words('machine_leftovers', { count: attempts.length, attempts: attempts.join(', ') });
+}
+
 const readMachine = (db: DatabaseSync, id: string): ChangeRow | null => {
   const row = db.prepare('SELECT name, engineer_slots, test_slots FROM machines WHERE id=?').get(id) as ChangeRow | undefined;
   return row ? { ...row } : null;
@@ -84,6 +96,7 @@ export function machineRoutes(app: Hono<Env>, ctx: EngineContext): void {
       lastSeenAt: r.last_seen_at, engineerSlots: r.engineer_slots, testSlots: r.test_slots,
       outdated: isSample(r.id) ? undefined : outdated(r.version, mark),
       limits: isSample(r.id) ? undefined : limits(db, r.id),
+      leftovers: isSample(r.id) ? undefined : leftovers(db, r.id),
     }));
     const answer: MachinesAnswer = { machines };
     return c.json(answer);

@@ -1,7 +1,7 @@
 // Wordings: computers: states, names, places, joining.
 import { JOIN_CODE_MINUTES } from './machines.ts';
 import type { Template } from './words-parts.ts';
-import { text } from './words-parts.ts';
+import { count, plural, text } from './words-parts.ts';
 
 export const MACHINES_WORDS_1 = {
   // A machine's state on the Machines screen. tech: the state name.  plain: none.
@@ -30,6 +30,20 @@ export const MACHINES_WORDS_1 = {
   machine_sandbox_open: {
     tech: (p) => text(p.tech, 'no sandbox: processes start directly'),
     plain: () => 'On this computer nothing keeps the AI inside the project folder. Only the AI\'s own permissions limit it.',
+  },
+  // A computer that cannot remove the folders of ended attempts. tech: count, attempts (names, ", " between).  plain: count.
+  machine_leftovers: {
+    tech: (p) => {
+      const names = text(p.attempts, '').split(', ').filter(Boolean);
+      const n = count(p.count) ?? names.length;
+      const shown = names.slice(0, 10);
+      const more = n > shown.length && shown.length ? `, and ${n - shown.length} more` : '';
+      return `${plural(n, 'ended attempt', 'ended attempts')} could not be cleared${shown.length ? `: ${shown.join(', ')}${more}` : ''}. The cause is in the runner's log on that machine.`;
+    },
+    plain: (p) => {
+      const n = count(p.count);
+      return `This computer could not clear away the files of ${n === 1 ? 'a finished try' : `${n ?? 'some'} finished tries`}. No work is lost, but they take up space. The cause is in the log of VibMngr on that computer.`;
+    },
   },
   // Shown with the one-time line for adding a machine.
   // Refused before any join code is made: the address in the request could not be pasted safely into a shell.
