@@ -169,18 +169,25 @@ function giveSetup(db: DatabaseSync, id: string, firstFinish: boolean): void {
 /** The undo log's table for what goes with a removed project. Nothing registers it, so it is never undone by itself. */
 const KEPT = 'project_start';
 type Stored = Record<string, SQLInputValue>;
-interface Kept { areas: Stored[]; loop: Stored | null }
+/** `jobs` is missing from a copy written before the setup's jobs were kept. `runs` are the ids of a job's model runs. */
+interface Kept { areas: Stored[]; loop: Stored | null; jobs?: { row: Stored; runs: string[] }[] }
 
-/** Keeps the areas and the Build loop of a project that is about to be removed, each row whole. */
+/**
+ * Keeps the areas, the Build loop and the setup's jobs of a project that is about to be removed, each row whole, and
+ * which model runs were each job's. Call before removeStartTalk takes the jobs away.
+ */
 function keepStart(db: DatabaseSync, id: string): void {
+  const runs = db.prepare('SELECT id FROM model_runs WHERE job_id=? ORDER BY rowid');
+  const jobs = db.prepare(`SELECT * FROM jobs WHERE project_id=? AND ${SETUP_JOBS} ORDER BY rowid`).all(id) as Stored[];
   const kept: Kept = {
+    jobs: jobs.map((row) => ({ row, runs: (runs.all(row.id!) as { id: string }[]).map((r) => r.id) })),
     areas: db.prepare('SELECT * FROM sensitive_areas WHERE project_id=? ORDER BY sort, rowid').all(id) as Stored[],
     loop: (db.prepare('SELECT * FROM loops WHERE id=?').get(id) ?? null) as Stored | null,
   };
   record(db, { actor: 'system', via: 'engine', table: KEPT, rowId: id, before: { ...kept }, after: null });
 }
 
-function insertRow(db: DatabaseSync, table: 'sensitive_areas' | 'loops', row: Stored): void {
+function insertRow(db: DatabaseSync, table: 'sensitive_areas' | 'loops' | 'jobs', row: Stored): void {
   const columns = Object.keys(row);
   db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(',')})`).run(...Object.values(row));
 }
@@ -190,7 +197,13 @@ function putStartBack(db: DatabaseSync, id: string): boolean {
   const line = db.prepare('SELECT before FROM changes WHERE table_name=? AND row_id=? ORDER BY rowid DESC LIMIT 1')
     .get(KEPT, id) as { before: string } | undefined;
   if (!line) return false;
-  const { areas, loop } = JSON.parse(line.before) as Kept;
+  const { areas, loop, jobs = [] } = JSON.parse(line.before) as Kept;
+  // In the order they were made in: the newest job of a kind is found by created_at and then rowid.
+  const giveBack = db.prepare('UPDATE model_runs SET job_id=?, project_id=? WHERE id=? AND job_id IS NULL AND project_id IS NULL');
+  for (const { row, runs } of jobs) {
+    insertRow(db, 'jobs', row);
+    for (const run of runs) giveBack.run(row.id!, id, run);
+  }
   for (const area of areas) insertRow(db, 'sensitive_areas', area);
   if (loop) {
     // A team that was removed since then cannot be named any more.
@@ -212,8 +225,8 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
     if (!loopsAreUntouched(db, id)) throw refusal(409, 'project_has_loop');
     if (has('people') && !teamIsUntouched(db, id)) throw refusal(409, 'project_has_work');
     // A later refusal rolls these two back with the rest of the Undo.
-    removeStartTalk(db, id);
     keepStart(db, id);
+    removeStartTalk(db, id);
     try {
       // By project_id on purpose: removing a project removes every loop it has, not only its Build loop. None is the owner's.
       db.prepare('DELETE FROM loops WHERE project_id=?').run(id);

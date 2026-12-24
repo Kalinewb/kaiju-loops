@@ -212,9 +212,9 @@ test('Undo of the draft after a finished talk removes the project and keeps what
   for (const table of ['projects', 'loops', 'jobs']) assert.equal(count(w, table), 0, table);
   assert.deepEqual(runs(w), [{ job_id: null, project_id: null, provider_id: 'cli1', cost_usd: 0.02 }]);
 
-  // Doing it again brings the draft back; the talk itself is gone.
+  // Doing it again brings the draft back, and the talk with it.
   assert.equal((await w.s.call('POST', `/api/undo/${undone.json.changeId}`)).status, 200);
-  assert.equal((await w.view()).state, 'none');
+  assert.equal((await w.view()).state, 'summary');
 });
 
 test('Undo of the draft removes rounds that are queued, failed or lost', async (t) => {
