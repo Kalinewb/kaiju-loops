@@ -116,7 +116,9 @@ function failureRest(db: DatabaseSync, projectId: string, goals: Goal[], now: nu
  * Is the product manager of this project to be asked for tasks now? Never for a sample project. The product manager is working
  * and may do more than read; the project has an open goal, no goals job is open and no task waits to be sorted; the person's
  * schedule says it is time (a person who runs always or when asked is never scheduled); there is something new to ask; and the
- * planning does not rest after runs that failed.
+ * planning does not rest after runs that failed. A task in triage waits to be sorted, and holds the planning back, only while
+ * it is not the owner's: the product manager never sorts one the owner keeps (triage.ts), so waiting for it would stop all
+ * planning for as long as the owner keeps it.
  */
 export function goalsDue(db: DatabaseSync, projectId: string, now: number): boolean {
   if (readSampleMarker(db)?.projects.includes(projectId)) return false;
@@ -126,7 +128,7 @@ export function goalsDue(db: DatabaseSync, projectId: string, now: number): bool
   if (p.working !== 1 || p.may === 'read') return false;
   const goals = openGoals(db, projectId);
   if (!goals.length || openGoalsJobs(db, projectId) > 0) return false;
-  if (db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND stage='triage' LIMIT 1").get(projectId)) return false;
+  if (db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND stage='triage' AND assignee_owner=0 LIMIT 1").get(projectId)) return false;
   const last = db.prepare(`SELECT state, payload, result, created_at FROM jobs WHERE project_id=? AND ${GOALS_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
     .get(projectId) as LastJob | undefined;
   if (!scheduleDue({ runs: p.runs as Runs, runs_arg: p.runs_arg }, scheduleFacts(db, projectId, now, last?.created_at ?? null))) return false;
