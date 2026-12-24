@@ -87,15 +87,22 @@ export const LOOPS_WORDS_1 = {
     tech: () => 'running · due; another look job of this project is open',
     plain: () => 'Running. It is time to look around, but a look around this project is still open. The next one starts after that.',
   },
-  // tech: until, provider.  plain: until, provider (only a named provider that is not an AI plan).
+  // tech: until, provider, notDue.  plain: the same; provider only when it is a named one that is not an AI plan. `notDue` says
+  // that nobody in the loop is due yet, here and in loop_check_pace.
   loop_check_limit: {
-    tech: (p) => `running · due; provider limit${p.provider ? ` (${text(p.provider, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}`,
-    plain: (p) => `Running. It is time to look around, but ${limitOf(p.provider, 'the AI plan')} has reached its usage limit${p.until ? ` until ${text(p.until, '')}` : ''}.`,
+    tech: (p) => `running · ${p.notDue ? 'checking loop' : 'due'}; provider limit${p.provider ? ` (${text(p.provider, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}`,
+    plain: (p) => {
+      const who = p.notDue ? limitOf(p.provider, 'The AI plan') : `It is time to look around, but ${limitOf(p.provider, 'the AI plan')}`;
+      return `Running. ${who} has reached its usage limit${p.until ? ` until ${text(p.until, '')}` : ''}.`;
+    },
   },
-  // tech: next.  plain: next.
+  // tech: next, notDue.  plain: the same.
   loop_check_pace: {
-    tech: (p) => `running · due; held by the loop's pace${p.next ? ` until ${text(p.next, '')}` : ''}`,
-    plain: (p) => `Running. It is time to look around, but the loop's pace holds it back${p.next ? ` until ${text(p.next, '')}` : ' for now'}.`,
+    tech: (p) => `running · ${p.notDue ? 'checking loop' : 'due'}; held by the loop's pace${p.next ? ` until ${text(p.next, '')}` : ''}`,
+    plain: (p) => {
+      const what = p.notDue ? "The loop's pace holds the next look back" : "It is time to look around, but the loop's pace holds it back";
+      return `Running. ${what}${p.next ? ` until ${text(p.next, '')}` : ' for now'}.`;
+    },
   },
   loop_check_full: {
     tech: () => 'running · due; every engineer slot of the machine is used',
@@ -127,9 +134,10 @@ export const LOOPS_WORDS_1 = {
     tech: () => 'running · asked; due, starts when a claim can take it',
     plain: () => 'Running. You asked it to look around. It looks as soon as there is room.',
   },
+  // tech: own (the loop looks by itself; nobody asked).  plain: the same.
   loop_check_looking: {
-    tech: () => 'running · asked; a look job of this loop is open',
-    plain: () => 'Running. You asked it to look around, and it is looking now.',
+    tech: (p) => `running · ${p.own ? 'checking loop' : 'asked'}; a look job of this loop is open`,
+    plain: (p) => (p.own ? 'Running. It is looking around now.' : 'Running. You asked it to look around, and it is looking now.'),
   },
   // tech: cause ('limit' or 'machine'), provider, until.  plain: the same; provider as for loop_check_limit.
   loop_check_ask_retry: {

@@ -24,10 +24,10 @@ import type { PROJECT_LOOP_REFUSAL_CODES } from '../../shared/words.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
-import { heldReviews, localTime, lookBlock } from '../engine/claim.ts';
+import { heldReviews, localTime, lookBlock, paceHold } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { limitedJobHold, personProvider, providerHold, providerHolds } from '../engine/hold.ts';
-import { askedLookers, dueLookers, nextLook, nextTry, openLookJobs, retryLookers } from '../engine/look-job.ts';
+import { LOOK_JOBS, askedLookers, dueLookers, nextLook, nextTry, openLookJobs, retryLookers } from '../engine/look-job.ts';
 import { addLoopPerson, insertLoop, looksAround } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
@@ -266,12 +266,17 @@ const SELECT = `SELECT l.*, p.setup_state, p.machine_id, m.name AS machine, m.en
   l.state_reason_code AS code, l.state_reason_tech AS tech, l.state_reason_plain AS plain
   FROM loops l JOIN projects p ON p.id=l.project_id LEFT JOIN machines m ON m.id=p.machine_id`;
 
-/** Is there a working person in the loop who may look around? */
-const hasLooker = (db: DatabaseSync, projectId: string, loopId: string): boolean =>
-  (db.prepare('SELECT may, template FROM people WHERE project_id=? AND loop_id=? AND working=1')
-    .all(projectId, loopId) as { may: string; template: string }[]).some(looksAround);
+/** The working people in the loop who may look around. */
+const lookersOf = (db: DatabaseSync, projectId: string, loopId: string): { id: string }[] =>
+  (db.prepare('SELECT id, may, template FROM people WHERE project_id=? AND loop_id=? AND working=1')
+    .all(projectId, loopId) as { id: string; may: string; template: string }[]).filter(looksAround);
 
 const looksOnAsk = (loop: Pick<StoredLoop, 'job' | 'wakes'>): boolean => loop.job === 'check' && loop.wakes === 'on_ask';
+
+/** Is a look of one of the loop's own people queued or running? */
+const lookOpen = (db: DatabaseSync, projectId: string, loopId: string): boolean =>
+  db.prepare(`SELECT 1 FROM jobs WHERE project_id=? AND ${LOOK_JOBS} AND state IN ('queued','leased')
+    AND json_extract(payload,'$.person_id') IN (SELECT id FROM people WHERE loop_id=?) LIMIT 1`).get(projectId, loopId) !== undefined;
 
 /** The people who still have to look for the loop's last ask; none for a loop with another moment. */
 const askOpen = (db: DatabaseSync, loop: StoredLoop) =>
@@ -301,19 +306,40 @@ function retryParams(db: DatabaseSync, r: ViewRow, waiting: { id: string }[], no
 
 /**
  * What a checking loop with nobody due says about its next look: the time, or what has to happen first, and that the last
- * look of that person brought no answer. A limit on their provider delays the time; when its end is not known, neither a
- * time nor a moment is named. Reads only.
+ * look of that person brought no answer. A limit on their provider or the pace of the loop delays the time, as the claim
+ * would (lookBlock): when the pace is what delays it, the pace is named, or the limit while one is on too. A limit whose end
+ * is not known allows neither a time nor a moment; it is named when it holds everyone who can look and the last look did not
+ * fail by itself. Reads only.
  */
-function nextReason(db: DatabaseSync, r: ViewRow, now: number) {
+function nextReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow, now: number) {
+  const { db } = ctx;
   const holds = providerHolds(db, r.machine_id!, now);
+  const blocks = (id: string) => {
+    const work = personProvider(db, id);
+    const limit = providerHold(holds, work);
+    return { limit, pace: paceHold(ctx, r.id, work), endless: !!limit && limit.phase.cause?.params?.until === undefined };
+  };
   const look = nextLook(db, r.project_id, r.id, now, (id) => {
-    const hold = providerHold(holds, personProvider(db, id));
-    if (!hold) return 0;
-    return hold.phase.cause?.params?.until === undefined ? Infinity : hold.until;
+    const { limit, pace, endless } = blocks(id);
+    return endless ? Infinity : Math.max(limit?.until ?? 0, pace?.until ?? 0);
   });
   if (!look) return words('loop_check_waiting');
+  const failed = !!nextTry(db, r.project_id, look.id);
+  const { limit, pace, endless } = blocks(look.id);
+  /** The usage limit that the claim's own hold `hold` stands for, with its end when that is known. */
+  const limitReason = (hold: NonNullable<typeof limit>) => {
+    const { provider, until } = hold.phase.cause!.params ?? {};
+    return words('loop_check_limit', { provider, until: until === undefined ? undefined : localTime(hold.until, now), notDue: true });
+  };
+  if (endless && !failed && lookersOf(db, r.project_id, r.id).every((p) => blocks(p.id).endless)) return limitReason(limit!);
+  // A time that is not past the pace's end is the pace's: the person's own time, and any limit, are over before it.
+  if (!endless && pace && look.at !== undefined && look.at <= pace.until) {
+    const hold = limit ?? pace;
+    if (hold.phase.cause?.code === 'waiting_limit') return limitReason(hold);
+    return words('loop_check_pace', { next: hold.phase.cause?.params?.next, notDue: true });
+  }
   const when = look.at === Infinity ? {} : { wakes: look.wakes, n: look.n, next: look.at === undefined ? undefined : localTime(look.at, now) };
-  if (!nextTry(db, r.project_id, look.id)) return words('loop_check_waiting', when);
+  if (!failed) return words('loop_check_waiting', when);
   const { cause, provider } = retryParams(db, r, [look], now)!;
   return words('loop_check_missed', { cause, provider, ...when });
 }
@@ -321,15 +347,17 @@ function nextReason(db: DatabaseSync, r: ViewRow, now: number) {
 /**
  * What a running checking loop says about itself: why nobody has looked yet, asked as takeLook asks it
  * (server/engine/claim.ts). A wait is named only when none of the due people could start. A loop that looks when asked
- * says first whether an ask is open. Without a machine nobody can look, whoever is due. Reads only.
+ * says first whether an ask is open; one that looks by itself, whether its look is open. Without a machine nobody can
+ * look, whoever is due. Reads only.
  */
 function checkReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow) {
   const { db } = ctx;
-  if (!hasLooker(db, r.project_id, r.id)) return words('loop_check_nobody');
+  if (!lookersOf(db, r.project_id, r.id).length) return words('loop_check_nobody');
   const onAsk = looksOnAsk(r);
   const asked = askOpen(db, r);
   if (onAsk && !asked.length) return words('loop_check_on_ask');
   if (asked.some((p) => p.looking)) return words('loop_check_looking');
+  if (!onAsk && lookOpen(db, r.project_id, r.id)) return words('loop_check_looking', { own: true });
   if (r.machine_id === null) return words('loop_check_no_machine');
   const now = ctx.now();
   const due = dueLookers(db, r.project_id, now).filter((p) => p.check.loop === r.id);
@@ -338,7 +366,7 @@ function checkReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow) {
     // Asked and not due: the last look brought no answer, and the wait after it has not passed.
     if (onAsk) return words('loop_check_ask_retry', retryParams(db, r, asked, now));
     const waiting = retryLookers(db, r.project_id, r.id, now);
-    return waiting.length ? words('loop_check_retry', retryParams(db, r, waiting, now)) : nextReason(db, r, now);
+    return waiting.length ? words('loop_check_retry', retryParams(db, r, waiting, now)) : nextReason(ctx, r, now);
   }
   if (openLookJobs(db, r.project_id) > 0) return words('loop_check_open');
 
@@ -457,7 +485,7 @@ export function projectLoopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' 
       const loop = find(db, id);
       if (!looksOnAsk(loop)) throw refusal(409, 'loop_ask_moment');
       if (loop.state !== 'running') throw refusal(409, 'loop_ask_paused');
-      if (!hasLooker(db, loop.project_id, id)) throw refusal(409, 'loop_ask_nobody');
+      if (!lookersOf(db, loop.project_id, id).length) throw refusal(409, 'loop_ask_nobody');
       // Somebody still has to look for the last ask, so asking again adds nothing.
       if (askOpen(db, loop).length) return null;
       // The ask covers who works here now; somebody who joins or is switched on later waits for the next one.

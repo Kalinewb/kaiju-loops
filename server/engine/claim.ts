@@ -161,7 +161,7 @@ const isPaceMode = (goal: string): goal is PaceMode => (PACE_MODES as readonly s
  * So that Build cannot use up what another loop needs, the Build loop's line is lowered by the largest `reserve_pct` of the
  * project's other running loops. A wait that only the lowered line makes says that the rest is kept.
  */
-function paceHold(ctx: Pick<EngineContext, 'db' | 'now'>, loopId: string, work: WorkProvider): Hold | undefined {
+export function paceHold(ctx: Pick<EngineContext, 'db' | 'now'>, loopId: string, work: WorkProvider): Hold | undefined {
   const { db } = ctx;
   const loop = db.prepare('SELECT project_id, job, goal, week_share FROM loops WHERE id=?').get(loopId) as PacedLoop | undefined;
   if (!loop) return undefined;
