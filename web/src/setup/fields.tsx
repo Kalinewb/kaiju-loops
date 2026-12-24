@@ -104,11 +104,13 @@ export interface SettingsStore {
   /** The cards a folded list showed last, by field, and the fields whose lists were opened in full. */
   three: Map<string, Option['value'][]>;
   open: Set<string>;
+  /** The id of the step the guided view is on; none until it was opened. */
+  step: string | null;
 }
 
 export const newSettingsStore = (typed: TypedText = new Map()): SettingsStore => ({
   typed, sent: new Map(), kept: new Map(), values: {}, errors: new Map(), newest: new Map(), pending: new Set(),
-  failed: new Set(), reasons: new Map(), redraw: () => {}, three: new Map(), open: new Set(),
+  failed: new Set(), reasons: new Map(), redraw: () => {}, three: new Map(), open: new Set(), step: null,
 });
 
 const lastReason = (store: SettingsStore, of: { has: (key: string) => boolean }): SaveRefusal | null =>
@@ -255,6 +257,8 @@ export function useSettings({ kind, values, choices, onChange, typed, store: hel
     pending: (): Promise<unknown> | null => (store.pending.size ? Promise.all(store.pending) : null),
     /** Why one of the saves that failed since `allSaved` was last asked was not made, when one said. */
     why: () => lastReason(store, store.failed),
+    /** Why the text these fields still hold as not saved was not saved, when one said. */
+    whyUnsaved: (fields: readonly SetupField[]) => lastReason(store, new Set(fields.map((f) => f.key).filter((key) => store.kept.has(key)))),
     /** False when a save failed since the last time this was asked, and no newer one of that field took its place. */
     allSaved(): boolean {
       const fine = store.failed.size === 0;

@@ -2,15 +2,19 @@
 // same controls and the same checks (fields.tsx), and each step is saved as it is filled in, so it can be left and
 // resumed. Next and Finish wait for the saves on their way, and stay when one failed, saying why: the reason onChange
 // answered, in both wordings, or else to check the connection. Text that was not saved stays in its box, and the next
-// press of Next or Finish sends it again. UX: one question first; progress
-// towards an end is shown; one filled button; a wait says what it is (Doherty Threshold); the end is true (Peak-End Rule).
+// press of Next or Finish sends it again. The last button goes back to an earlier step that still holds such text, and
+// finishes nothing. With a `store`, the step is kept there, so the next wizard given it opens where this one was. UX: one
+// question first; progress towards an end is shown; one filled button; a wait says what it is (Doherty Threshold); the
+// place reached is kept (Zeigarnik effect); the end is true (Peak-End Rule).
 // A screen may name the form, word the last button and the wait, leave fields out and draw something above the first
 // step's fields.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { SETUP } from '../../../shared/setup-schema.ts';
+import { words } from '../../../shared/words.ts';
 import { Button } from '../components/Button.tsx';
 import { Refusal } from '../components/Refusal.tsx';
+import { useMode } from '../lib/mode.ts';
 import { cx } from '../lib/ui.ts';
 import { FieldList, useSettings } from './fields.tsx';
 import type { SaveRefusal, Settings, SettingsProps } from './fields.tsx';
@@ -40,22 +44,33 @@ interface WizardProps extends SettingsProps {
 
 export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, waitWords = 'Saving…', sending = false, onTold, ...props }: WizardProps) {
   const settings = useSettings(props);
+  const simple = useMode() === 'simple';
+  // Without a store the step lasts as long as this wizard. With one, the failures it already holds were reported by the
+  // form that was left, so they do not hold Next back. Text that was not saved keeps its mark.
+  const [ownPlace] = useState(() => { props.store?.failed.clear(); return { step: null as string | null }; });
+  const place = props.store ?? ownPlace;
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   const [reason, setReason] = useState<SaveRefusal | null>(null);
   const { steps } = SETUP[props.kind];
   const fields = SETUP[props.kind].fields.filter((f) => !omit.includes(f.key));
   // A step whose every field is out of the picture is not counted.
   const shownSteps = steps.filter((s) => fields.some((f) => f.step === s.id && settings.shown(f)));
-  const [index, setIndex] = useState(0);
-  const at = Math.min(index, shownSteps.length - 1);
+  let at = shownSteps.findIndex((s) => s.id === place.step);
+  if (at < 0) {
+    // The step is no longer shown: the nearest one before it. With no step yet, the first.
+    const was = steps.findIndex((s) => s.id === place.step);
+    at = Math.max(0, shownSteps.filter((s) => steps.indexOf(s) < was).length - 1);
+  }
   const step = shownSteps[at];
+  place.step = step.id; // so a step that comes back does not pull the person along
   const own = fields.filter((f) => f.step === step.id);
   const last = at === shownSteps.length - 1;
 
   // The keyboard and screen readers start at the new step's heading, not where the old button was.
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
-  useEffect(() => { if (moved.current) heading.current?.focus(); }, [at]);
-  const go = (to: number) => { moved.current = true; setIndex(to); };
+  useEffect(() => { if (moved.current) heading.current?.focus(); }, [step.id]);
+  const go = (to: number) => { moved.current = true; place.step = shownSteps[to].id; redraw(); };
 
   const [press, setPress] = useState<Press>('none');
   // Refs, not state: a second press, or a change, can arrive before the next draw.
@@ -84,8 +99,26 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
   };
   useEffect(() => { if (press === 'refused') onTold?.(); }, [press, reason]);
 
+  /**
+   * On the last step: goes to the first earlier step that holds text marked as not saved, and says why it was not.
+   * False when there is none.
+   */
+  const backToUnsaved = () => {
+    if (!last) return false;
+    const unsaved = (id: string) => fields.filter((f) => f.step === id && settings.shown(f) && settings.unsaved(f));
+    const to = shownSteps.findIndex((s, i) => i < at && unsaved(s.id).length > 0);
+    if (to < 0) return false;
+    settings.flush(own); // what is typed here is sent, as with Back
+    settings.allSaved(); // what failed is marked at its field, and told now
+    setReason(settings.whyUnsaved(unsaved(shownSteps[to].id)));
+    setPress('refused');
+    go(to);
+    return true;
+  };
+
   const advance = () => {
     if (!last) { go(at + 1); return; }
+    if (backToUnsaved()) return;
     // Finishing may take a while too, and must not be asked for twice.
     const finishing = onDone();
     if (finishing instanceof Promise) waitFor(finishing, () => 'none');
@@ -94,9 +127,17 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
   const next = () => {
     if (busy.current || (last && sending)) return;
     overtaken.current = false;
+    if (backToUnsaved()) return;
     const complete = settings.complete(own);
     const pending = settings.pending();
-    if (complete && pending) { waitFor(pending, () => (allSaved() ? 'saved' : 'refused')); return; }
+    if (complete && pending) {
+      waitFor(pending, () => {
+        if (allSaved()) return 'saved';
+        if (!overtaken.current) backToUnsaved(); // an earlier step's text may have failed during the wait
+        return 'refused';
+      });
+      return;
+    }
     const saved = allSaved();
     setPress(saved ? 'none' : 'refused');
     if (complete && saved) advance();
@@ -126,6 +167,8 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
     enter: (field) => byHand.commit(field),
   };
   const waiting = press === 'waiting' || press === 'saved';
+  // Text that was not saved is still in its box, so only a choice, which went back, has to be made again.
+  const notSaved = words('setup_not_saved', { again: !own.some((f) => settings.shown(f) && settings.unsaved(f)), button: last ? finishLabel : 'Next' });
 
   return (
     <form noValidate className="box space-y-4 p-4" aria-label={label} onSubmit={(e) => { e.preventDefault(); next(); }}>
@@ -142,10 +185,7 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
         <FieldList fields={own} settings={byHand} />
       </div>
       {press === 'refused' && !reason && (
-        <p role="alert" className="text-sm text-bad">
-          {/* Text that was not saved is still in its box, so only a choice, which went back, has to be made again. */}
-          That could not be saved. Check the connection{own.some((f) => settings.shown(f) && settings.unsaved(f)) ? '' : ', make the change again'} and press {last ? finishLabel : 'Next'}.
-        </p>
+        <p role="alert" className="text-sm text-bad">{simple ? notSaved.plain : notSaved.tech}</p>
       )}
       <Refusal words={press === 'refused' ? reason : null} />
       <div className="flex justify-between gap-3">

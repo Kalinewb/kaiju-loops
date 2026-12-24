@@ -183,7 +183,10 @@ export function SetupScreen() {
     let step: Step | null = null;
     try {
       const ready = await s.finish(() => { if (step) back(step); });
-      if (ready) setFinished(step = { ...ready, name, values });
+      if (ready) {
+        if (held.current) held.current.store.step = null; // a setup that comes back by Undo starts at step 1
+        setFinished(step = { ...ready, name, values });
+      }
     } finally { setBusy(false); }
   };
   // What is typed, refused, on its way or not saved. One for both views, so switching loses nothing. It belongs to one
