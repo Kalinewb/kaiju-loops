@@ -413,6 +413,18 @@ const MAX_DIFF = 120_000;
 const READ_DIFF_BYTES = 64 * 1024 * 1024;
 /** The longest summary the server accepts with a verdict (shared/runner-api.ts). */
 const SUMMARY_MAX = 4000;
+/** The most characters the server takes in the text and in the path of a finding (parseResult in shared/runner-api.ts). */
+const FINDING_TEXT_MAX = 4000, FINDING_PATH_MAX = 1000;
+
+/**
+ * What a reviewer wrote, with the passwords of the addresses it quotes hidden. The known keys are hidden when the report
+ * is sent (hideResult). The server's limit judges the text as it did before: one within it stays within it, and one over
+ * it stays over it, also when hiding made it shorter.
+ */
+function hiddenInReview(text: string, max: number): string {
+  const safe = hideInAddresses(text);
+  return text.length > max ? safe.padEnd(max + 1) : safe.slice(0, max);
+}
 
 const kb = (n: number) => `${Math.ceil(n / 1000).toLocaleString('en-US')} KB`;
 
@@ -589,10 +601,14 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
     const v = res.structured as Partial<ReviewVerdict> | undefined;
     if (!v || typeof v.pass !== 'boolean' || !Array.isArray(v.findings)) result = { outcome: 'error', detail: 'The reviewer did not answer with a verdict.' };
     else {
-      const findings = v.findings.filter((f) => f && typeof f.text === 'string' && (f.severity === 'blocking' || f.severity === 'follow_up'));
+      // Copies: nothing is written into what the adapter gave.
+      const findings = v.findings.filter((f) => f && typeof f.text === 'string' && (f.severity === 'blocking' || f.severity === 'follow_up'))
+        .map((f) => ({ ...f, text: hiddenInReview(f.text, FINDING_TEXT_MAX), ...(typeof f.path === 'string' ? { path: hiddenInReview(f.path, FINDING_PATH_MAX) } : {}) }));
       const blocking = findings.filter((f) => f.severity === 'blocking').length;
-      result = { outcome: 'ok', verdict: { pass: v.pass && blocking === 0, blocking, findings, summary: typeof v.summary === 'string' ? v.summary : '' } };
-      if (sources) result.verdict!.summary = sourcesSummary(result.verdict!.summary, sources, env.hide);
+      const said = typeof v.summary === 'string' ? v.summary : '';
+      // With lock files left out, the summary is hidden and cut together with the sentence put in front of it.
+      const summary = sources ? sourcesSummary(said, sources, env.hide) : hiddenInReview(said, SUMMARY_MAX);
+      result = { outcome: 'ok', verdict: { pass: v.pass && blocking === 0, blocking, findings, summary } };
     }
   }
   // Only a refusal throws the change away. After a limit, a failure or a stop it is kept, and the server has the same commit
