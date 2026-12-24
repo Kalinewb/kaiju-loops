@@ -178,6 +178,31 @@ test('Finish goes back to an earlier step with text that was not saved, at every
   }
 });
 
+test('Finish goes back to an earlier step with typed text that fails its check, and finishes once it is put right', async (t) => {
+  for (const [label, bad, good, its] of [['Name', '', 'Better thing', 2], [ADDRESS, 'not an address', '/srv/thing', 1]] as const) {
+    const m = await page(t, 'guided');
+    await goTo(m, 4);
+    await to(m, 'all');
+    await type(m, bad, label);
+    await blur(m, label);
+    await m.settle();
+    await to(m, 'guided');
+    for (const nth of ['first press', 'second press']) {
+      await next(m);
+      assert.equal(m.finishes(), 0, nth);
+      assert.equal(step(m), its, nth);
+      assert.equal(value(m, label), bad);
+      assert.equal(control(m, label).attributes['aria-invalid'], 'true');
+      assert.ok(!alerts(m).some((a) => a.startsWith(OWN.slice(0, 24))), alerts(m).join('|'));
+    }
+    assert.deepEqual(m.saves(), []);
+    await type(m, good, label);
+    await goTo(m, 4);
+    await next(m);
+    assert.equal(m.finishes(), 1);
+  }
+});
+
 test('an earlier step whose save fails while Finish waits is gone to, and nothing is finished', async (t) => {
   const waiting: ((k: Kind) => void)[] = [];
   const m = await page(t, 'guided');

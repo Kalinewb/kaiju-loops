@@ -2,10 +2,10 @@
 // same controls and the same checks (fields.tsx), and each step is saved as it is filled in, so it can be left and
 // resumed. Next and Finish wait for the saves on their way, and stay when one failed, saying why: the reason onChange
 // answered, in both wordings, or else to check the connection. Text that was not saved stays in its box, and the next
-// press of Next or Finish sends it again. The last button goes back to an earlier step that still holds such text, and
-// finishes nothing. With a `store`, the step is kept there, so the next wizard given it opens where this one was. UX: one
-// question first; progress towards an end is shown; one filled button; a wait says what it is (Doherty Threshold); the
-// place reached is kept (Zeigarnik effect); the end is true (Peak-End Rule).
+// press of Next or Finish sends it again. The last button goes back to an earlier step that still holds such text, or
+// typed text that fails its check, and finishes nothing. With a `store`, the step is kept there, so the next wizard given
+// it opens where this one was. UX: one question first; progress towards an end is shown; one filled button; a wait says
+// what it is (Doherty Threshold); the place reached is kept (Zeigarnik effect); the end is true (Peak-End Rule).
 // A screen may name the form, word the last button and the wait, leave fields out and draw something above the first
 // step's fields.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
@@ -100,18 +100,21 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
   useEffect(() => { if (press === 'refused') onTold?.(); }, [press, reason]);
 
   /**
-   * On the last step: goes to the first earlier step that holds text marked as not saved, and says why it was not.
-   * False when there is none.
+   * On the last step: applies what is still typed in the earlier steps, and goes to the first of them that holds text
+   * which failed its check (its field says why) or is marked as not saved (the line says why). False when none does.
    */
   const backToUnsaved = () => {
     if (!last) return false;
-    const unsaved = (id: string) => fields.filter((f) => f.step === id && settings.shown(f) && settings.unsaved(f));
-    const to = shownSteps.findIndex((s, i) => i < at && unsaved(s.id).length > 0);
+    const of = (id: string) => fields.filter((f) => f.step === id && settings.shown(f));
+    settings.flush(shownSteps.slice(0, at).flatMap((s) => of(s.id)));
+    const left = (f: (typeof fields)[number]) => settings.typing(f) || settings.unsaved(f);
+    const to = shownSteps.findIndex((s, i) => i < at && of(s.id).some(left));
     if (to < 0) return false;
     settings.flush(own); // what is typed here is sent, as with Back
     settings.allSaved(); // what failed is marked at its field, and told now
-    setReason(settings.whyUnsaved(unsaved(shownSteps[to].id)));
-    setPress('refused');
+    const unsaved = of(shownSteps[to].id).filter(settings.unsaved);
+    setReason(settings.whyUnsaved(unsaved));
+    setPress(unsaved.length ? 'refused' : 'none');
     go(to);
     return true;
   };
