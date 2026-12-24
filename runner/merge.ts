@@ -4,7 +4,8 @@
 // rebased commit first, so two changes that each pass alone cannot break the main line together. They run as the
 // ordinary tests do: under the project's time limit, and a command that failed is run again up to twice.
 // Merges to a project's main line happen only on the project's one machine, one at a time per repository (serial()),
-// which is why no lock across machines is needed. Nothing is forced. Only files that clash are reported as a conflict: any
+// which is why no lock across machines is needed. Nothing is forced. A conflict is answered when files clash, when the
+// checks fail on the combined commit, and when the change was on the main line and has been taken back out since: any
 // other failure of git, in a rebase or a push, is an error that carries git's own reason.
 // A stop (the job's signal: the runner is closing, or the server dropped the job) ends a test run or an install that is
 // under way, starts no new one and pushes nothing from then on. The answer is an error, never a conflict, so the attempt
@@ -12,8 +13,11 @@
 // merged, and a push that has started is not cut off and is answered as what it did. A push can arrive and still end with
 // an error, so every commit this job tried to push is looked for on the main line after each later fetch, and after the
 // last push before the answer says it failed. The answer names that commit, whatever landed on top of it. A later job
-// has no such record: when its rebase leaves nothing, it names the newest commit on the main line that makes the same
-// change as one of the attempt's commits, and the newest commit of all when none does.
+// has no such record. git skips a commit whose change the main line already has, also when a later commit took it back
+// out, so a rebase that leaves nothing does not show that the change is there (stillThere). When it was taken out,
+// nothing is pushed, as it may have been taken out for breaking the tests. When it is there, the answer names the newest
+// commit on the main line that makes the same change as one of the attempt's commits, and the newest commit of all when
+// none does.
 import { posix } from 'node:path';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { runChecks } from './checks.ts';
@@ -63,6 +67,17 @@ function nearby(mainFiles: string[], ownFiles: string[]): string[] {
 async function sameChange(repo: string, head: string, tip: string): Promise<string | null> {
   const list = await gitList(repo, ['log', '-z', '--topo-order', '--no-show-signature', '--cherry-mark', '--right-only', '--no-merges', '--format=%m%H', `${head}...${tip}`]).catch(() => []);
   return list.find((entry) => entry.startsWith('='))?.slice(1) ?? null;
+}
+
+/**
+ * Does `tip`, on the main line, still have the change of `head`? merge-tree works out, without touching a file, what
+ * merging `head` into `tip` would give: the tip's own tree when all of the change is there, another one when some of it is
+ * missing. The limit: a conflict means that later work changed the same lines, and whether the change was taken out under
+ * that work cannot be told. It counts as still there, and so does any other failure of the command.
+ */
+async function stillThere(repo: string, tip: string, head: string): Promise<boolean> {
+  const merged = await git(repo, ['merge-tree', '--write-tree', '--no-messages', tip, head], { allowFail: true });
+  return merged.code !== 0 || merged.out === (await git(repo, ['rev-parse', `${tip}^{tree}`])).out;
 }
 
 /** Puts the attempt's worktree back to exactly `sha`: checks may leave files behind, and a rebase needs a clean tree. */
@@ -135,6 +150,19 @@ export async function mergeAttempt(
     return { outcome: 'error', detail: STOPPED };
   };
 
+  /** The answer when the change, which was on the main line, is not in `tip` any more; null when it is there. */
+  const takenOut = async (tip: string, base: string): Promise<MergeResult | null> => {
+    if (await stillThere(repo, tip, p.head_sha)) return null;
+    // Not a conflict after a stop: that answer throws the attempt away.
+    if (signal?.aborted) return stopped();
+    const files = (await changedFiles(repo, base, p.head_sha)).slice(0, 5000);
+    // The rebase left the branch at the tip. A discard keeps what the branch holds, which must be the attempt's commits.
+    await restore(wt.dir, p.head_sha);
+    const detail = `This change was already on ${main} and has been taken back out since, so it was not merged.`;
+    log(`${detail}\n`);
+    return { outcome: 'conflict', files, base: `origin/${main}`, detail };
+  };
+
   /** Every commit this job tried to push: any of them may have arrived although its answer was lost. */
   const sent: string[] = [];
   /** The answer when one of those is in the history of `tip`, tidied and logged; null when none is. */
@@ -202,8 +230,10 @@ export async function mergeAttempt(
         }
         // The one commit that may be pushed: what is checked below, whatever the checks then do in the worktree.
         const sha = (await git(wt.dir, ['rev-parse', 'HEAD'])).out;
-        // Nothing is left after the rebase: the change was pushed rebased before, so there is nothing to check or push.
+        // Nothing is left after the rebase: the main line has had the change, so there is nothing to check or push.
         if (sha === tip) {
+          const gone = await takenOut(tip, base);
+          if (gone) return gone;
           log(`already on ${main}\n`);
           const own = await sameChange(repo, p.head_sha, tip);
           await tidy(drop);
