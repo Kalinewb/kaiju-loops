@@ -1,5 +1,7 @@
 // Which ready task is claimed next, and which tasks must wait because they touch the same files as one that is running.
-// Ported in small from the loop's pick.py (docs/ARCHITECTURE.md section 5); the full port of its test cases is a later task.
+// Ported in small from the loop's pick.py (docs/ARCHITECTURE.md section 5). Its red main line cases are ported in
+// test/engine-claim-red-needed.test.ts. Its shares between tracks and its one-feature-at-a-time rule are not part of this
+// product.
 // Pure: no I/O.
 export type Priority = 'critical' | 'high' | 'medium' | 'low';
 

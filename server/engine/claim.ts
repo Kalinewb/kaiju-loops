@@ -39,6 +39,7 @@ import { busyEngineers } from './busy.ts';
 import { endLostBatches, takeBatch } from './batch-job.ts';
 import { takeDeploy } from './deploy-job.ts';
 import { openDeps } from './open-deps.ts';
+import { neededWhileRed } from './red-line.ts';
 import { finishDueLoops } from './finish-by.ts';
 import { goalsDue, startGoalsJob } from './goals-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
@@ -586,9 +587,11 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     const loops = loopsOf(db, projectId);
     const all = db.prepare(`SELECT t.*, g.rank AS goal_rank FROM tasks t LEFT JOIN goals g ON g.id = t.goal_id
       WHERE t.project_id=? AND t.stage='ready' AND t.assignee_owner=0`).all(projectId) as ReadyRow[];
-    // While the main line is red, a project in development or maintained starts only Critical and repair tasks.
+    // While the main line is red, a project in development or maintained starts only Critical and repair tasks, and what
+    // those wait for (red-line.ts).
     const proj = db.prepare('SELECT name, stage, red_since FROM projects WHERE id=?').get(projectId) as { name: string; stage: string; red_since: number | null };
     const redHeld = proj.red_since !== null && proj.stage !== 'prototype';
+    const needed = redHeld ? neededWhileRed(db, projectId) : new Set<string>();
     // Held tasks are set aside first, so no other wait is written over theirs.
     const ready: ReadyRow[] = [];
     /** The id of the loop that takes each ready task. */
@@ -600,7 +603,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
         setPhase(db, t, { phase: 'waiting_start', cause: { code: 'waiting_build_loop', params: {} } }, ctx.now());
         continue;
       }
-      if (redHeld && t.priority !== 'critical' && t.kind !== 'repair') {
+      if (redHeld && t.priority !== 'critical' && t.kind !== 'repair' && !needed.has(t.id)) {
         const started = setPhase(db, t, { phase: 'waiting_red', cause: { code: 'waiting_red', params: { project: proj.name, since: localTime(proj.red_since!, ctx.now()) } } }, ctx.now());
         // The wait really began now (not a repeat claim): its own history shows it, as it shows its end.
         if (started) eventRow(db, { at: ctx.now(), projectId: t.project_id, taskId: t.id, actorKind: 'system', actorId: null, kind: 'red', text: { code: 'red_wait_started', params: { project: proj.name } }, data: { red_since: proj.red_since } });

@@ -15,6 +15,7 @@ import type { EngineContext } from './context.ts';
 import { Outbox } from './context.ts';
 import { createJob } from './jobs.ts';
 import { insertEvent } from './system-event.ts';
+import { neededWhileRed } from './red-line.ts';
 import { WORK_JOBS, builtBySql } from './project-loops.ts';
 import { createFollowUpTasks } from './review-followups.ts';
 import { assessAttempt, buildPayload, countLessonsUsed, jobPriority } from './payload.ts';
@@ -185,7 +186,10 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
     ? needsApproval(readApprovals((db.prepare('SELECT approvals FROM projects WHERE id=?').get(project.id) as { approvals: string }).approvals),
       { risk: (before.risk as Risk | null) ?? 'medium', sensitive: assessed.hits.length > 0 }) ?? undefined
     : undefined;
-  const red = event.type === 'checks_done' && project.red_since !== null ? redMain(db, project.id, project.stage) : undefined;
+  // A task that a Critical or repair task waits for is not held for a red main line (red-line.ts), so its failed checks count:
+  // sent back uncounted, it would start again at once, for ever.
+  const red = event.type === 'checks_done' && project.red_since !== null && !neededWhileRed(db, project.id).has(taskId)
+    ? redMain(db, project.id, project.stage) : undefined;
   // Tests, a review or a merge that did not finish are run again: how often that has happened, and until when the next rests.
   const keeping = attempt !== null && isKeptStage(before.stage) ? { failed: stepRunsFailed(db, attempt.id), wait: keptHold(now, KEPT_STEPS[before.stage].step).phase } : undefined;
   const t = next(
