@@ -1,7 +1,7 @@
 // Loops: one card per project with its loop's state and why, and the one button that moves it on. Start and Stop act at
 // once and offer Undo (no confirmation). A project with no machine says so and offers the choice, saved like any setting.
 // "No machine has joined yet" is said only once the list of machines has been read; before that the card says why not.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { LoopEntry, LoopsAnswer, ProjectLoopEntry, ProjectLoopsAnswer } from '../../../../shared/loops.ts';
 import type { Option } from '../../../../shared/setup-schema.ts';
 import { Button, LinkButton } from '../../components/Button.tsx';
@@ -10,6 +10,7 @@ import { LoadState } from '../../components/LoadState.tsx';
 import { SampleNote } from '../../components/SampleNote.tsx';
 import { Said, Words } from '../../components/Words.tsx';
 import { recorded, rereadIfUnanswered } from '../../lib/api.ts';
+import { useHandOver } from '../../lib/hand-over.ts';
 import { loopSaid } from '../../lib/loop-said.ts';
 import { useResource, type Snapshot } from '../../lib/resource.ts';
 import { tellChange, tellRefusal } from '../../lib/tell.ts';
@@ -56,7 +57,7 @@ function Unread({ role, line, about, problem, reading, retry }: { role: 'alert' 
  * The read is one for all cards, so only the card with `announce` announces it: the search as a status, a failure as an alert.
  * Where none has joined, the card offers the way to 'Add a machine' further down (Law of Proximity, Fitts's Law).
  */
-function MachineChoice({ loop, about, announce, machines: { list, problem, reading, retry }, toAddMachine, busy, setBusy }: { loop: LoopEntry; about: string; announce: boolean; machines: Machinery; toAddMachine: () => void; busy: boolean; setBusy: (b: boolean) => void }) {
+function MachineChoice({ loop, about, announce, machines: { list, problem, reading, retry }, toAddMachine, busy, setBusy, note }: { note: () => void; loop: LoopEntry; about: string; announce: boolean; machines: Machinery; toAddMachine: () => void; busy: boolean; setBusy: (b: boolean) => void }) {
   if (!list) {
     if (!problem) return <p role={announce ? 'status' : undefined} className="text-mut">Looking for your machines…</p>;
     return <Unread role={announce ? 'alert' : 'status'} line="The machines could not be read." about={about} problem={problem} reading={reading} retry={retry} />;
@@ -74,7 +75,7 @@ function MachineChoice({ loop, about, announce, machines: { list, problem, readi
     <div className="space-y-1">
       <label htmlFor={id} className="block font-medium">Runs on</label>
       <select id={id} aria-describedby={about} value="" disabled={busy}
-        onChange={(e) => e.target.value && void change('PATCH', `/projects/${encodeURIComponent(loop.project_id)}`, { machine_id: e.target.value }, `${loop.name} now runs on ${list.find((m) => m.value === e.target.value)?.label ?? 'that machine'}.`, setBusy)}>
+        onChange={(e) => e.target.value && (note(), void change('PATCH', `/projects/${encodeURIComponent(loop.project_id)}`, { machine_id: e.target.value }, `${loop.name} now runs on ${list.find((m) => m.value === e.target.value)?.label ?? 'that machine'}.`, setBusy))}>
         <option value="">Choose a machine</option>
         {list.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
       </select>
@@ -123,6 +124,32 @@ function MoreLoops({ project, about }: { project: string; about: string }) {
 
 function LoopCard({ loop, first, announce, machines, toAddMachine }: { loop: LoopEntry; first: boolean; announce: boolean; machines: Machinery; toAddMachine: () => void }) {
   const [busy, setBusy] = useState(false);
+  // A pressed control leaves the page once the list says what it did, so the keyboard goes to the card's next step:
+  // where the person already is (Law of Proximity, Fitts's Law).
+  const keep = useHandOver();
+  const title = useRef<HTMLHeadingElement>(null);
+  const start = useRef<HTMLButtonElement>(null);
+  const stop = useRef<HTMLButtonElement>(null);
+  const finish = useRef<HTMLAnchorElement>(null);
+  const nextStep = () => {
+    const step = start.current ?? stop.current ?? finish.current;
+    // A button is off only while the request runs, so it is waited for.
+    return step ? (step.matches(':disabled') ? undefined : step) : title.current;
+  };
+  const pressed = useRef<HTMLElement | null>(null);
+  /** Called before the request disables the control, which in a browser takes the keyboard off it. */
+  const note = () => {
+    pressed.current = document.activeElement as HTMLElement | null;
+    keep(nextStep);
+  };
+  // A control that is still there after the request (Stop that is now Stop now, or a refusal) gets the keyboard back.
+  useEffect(() => {
+    if (busy) return;
+    const was = pressed.current;
+    pressed.current = null;
+    const at = document.activeElement;
+    if (was?.isConnected && (!at || at === document.body)) was.focus();
+  }, [busy]);
   const base = `/loops/${encodeURIComponent(loop.project_id)}`;
   const heading = `loop-${loop.project_id}`;
   const running = loop.state === 'running' || loop.state === 'stopping';
@@ -130,7 +157,7 @@ function LoopCard({ loop, first, announce, machines, toAddMachine }: { loop: Loo
   return (
     <li>
       <section aria-labelledby={heading} className="box space-y-3 p-5">
-        <h2 id={heading} className="text-lg">{loop.name}</h2>
+        <h2 id={heading} ref={title} tabIndex={-1} className="text-lg">{loop.name}</h2>
         <p className="text-mut">{STAGE[loop.stage]}{loop.machine ? ` · Runs on ${loop.machine}` : ''}</p>
         {team && <p className="text-mut">{team}</p>}
         {loop.ramp && <Words t={loop.ramp} about={heading} />}
@@ -139,15 +166,15 @@ function LoopCard({ loop, first, announce, machines, toAddMachine }: { loop: Loo
         {!loop.machine && (
           <div className="space-y-2">
             <p>No machine is chosen for this project yet.</p>
-            <MachineChoice loop={loop} about={heading} announce={announce} machines={machines} toAddMachine={toAddMachine} busy={busy} setBusy={setBusy} />
+            <MachineChoice loop={loop} about={heading} announce={announce} machines={machines} toAddMachine={toAddMachine} busy={busy} setBusy={setBusy} note={note} />
           </div>
         )}
         {/* What the setup left unsent is said where the loop is started (Zeigarnik Effect). */}
         {loop.start_note && <p className="text-mut"><Words t={loop.start_note} about={heading} /></p>}
         <div className="flex flex-wrap gap-2">
-          {loop.setup_state !== 'ready' && <LinkButton aria-describedby={heading} to="/setup">Finish the setup</LinkButton>}
-          {canStart(loop) && <Button aria-describedby={heading} variant={first ? 'filled' : 'plain'} disabled={busy} onClick={() => void change('POST', `${base}/start`, {}, (r) => loopSaid(loop.name, r, `${loop.name} is running.`), setBusy)}>Start</Button>}
-          {running && <Button aria-describedby={heading} disabled={busy} onClick={() => void change('POST', `${base}/stop`, {}, (r) => loopSaid(loop.name, r, r?.state === 'stopping' ? `${loop.name} is stopping. It finishes what it has started.` : `${loop.name} is stopped.`), setBusy)}>{loop.state === 'stopping' ? 'Stop now' : 'Stop'}</Button>}
+          {loop.setup_state !== 'ready' && <LinkButton ref={finish} aria-describedby={heading} to="/setup">Finish the setup</LinkButton>}
+          {canStart(loop) && <Button ref={start} aria-describedby={heading} variant={first ? 'filled' : 'plain'} disabled={busy} onClick={() => (note(), void change('POST', `${base}/start`, {}, (r) => loopSaid(loop.name, r, `${loop.name} is running.`), setBusy))}>Start</Button>}
+          {running && <Button ref={stop} aria-describedby={heading} disabled={busy} onClick={() => (note(), void change('POST', `${base}/stop`, {}, (r) => loopSaid(loop.name, r, r?.state === 'stopping' ? `${loop.name} is stopping. It finishes what it has started.` : `${loop.name} is stopped.`), setBusy))}>{loop.state === 'stopping' ? 'Stop now' : 'Stop'}</Button>}
           <LinkButton aria-describedby={heading} to={`/loop/${encodeURIComponent(loop.project_id)}`}>Open loop</LinkButton>
         </div>
       </section>
