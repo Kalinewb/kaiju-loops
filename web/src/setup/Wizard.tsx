@@ -162,7 +162,10 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
         <FieldList fields={own} settings={byHand} />
       </div>
       {press === 'refused' && !reason && (
-        <p role="alert" className="text-sm text-bad">That could not be saved. Check the connection, make the change again and press {last ? finishLabel : 'Next'}.</p>
+        <p role="alert" className="text-sm text-bad">
+          {/* Text that was not saved is still in its box, so only a choice, which went back, has to be made again. */}
+          That could not be saved. Check the connection{own.some((f) => settings.shown(f) && settings.unsaved(f)) ? '' : ', make the change again'} and press {last ? finishLabel : 'Next'}.
+        </p>
       )}
       <Refusal words={press === 'refused' ? reason : null} />
       <div className="flex justify-between gap-3">

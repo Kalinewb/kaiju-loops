@@ -23,7 +23,7 @@ interface Projects {
 }
 
 function Fields({ project, values, choices, reload }: { project: string; values: Record<string, unknown>; choices: Choices; reload: () => void }) {
-  // A refusal says why and returns false, so the stored value comes back.
+  // A refusal says why and returns false: a choice goes back to the stored one, typed text stays in its box.
   const change = async (what: SettingsChange): Promise<boolean> => {
     try {
       const { changeId } = await recorded('PATCH', `/projects/${encodeURIComponent(project)}`, what);

@@ -14,7 +14,7 @@ const { setMe } = await import('../web/src/lib/me.ts');
 
 type Mode = 'simple' | 'advanced';
 const REASON = { plain: 'That folder has no code in it.', tech: 'repo_url: not a git repository' };
-const CONNECTION = 'That could not be saved. Check the connection, make the change again and press Next.';
+const CONNECTION = 'That could not be saved. Check the connection and press Next.';
 
 async function draw(t: TestContext, mode: Mode, element: () => ReturnType<typeof createElement>, serve?: (m: Mounted) => void) {
   let show: (on: boolean) => void = () => {};
