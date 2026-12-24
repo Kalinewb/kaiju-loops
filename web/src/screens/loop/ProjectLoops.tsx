@@ -10,7 +10,7 @@ import type { LoopJob } from '../../../../shared/loop-work.ts';
 import type { LoopWakes, ProjectLoopEntry, ProjectLoopsAnswer } from '../../../../shared/loops.ts';
 import { defaultsOf, validateChange } from '../../../../shared/setup-schema.ts';
 import type { Choices, SettingsChange } from '../../../../shared/setup-schema.ts';
-import { Button } from '../../components/Button.tsx';
+import { Button, LinkButton } from '../../components/Button.tsx';
 import { Chip } from '../../components/Chip.tsx';
 import type { Tone } from '../../components/Chip.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -293,6 +293,7 @@ export function ProjectLoops({ project, ready, startNote, onChooseMachine }: { p
       <h2 id={heading} className="text-lg">Loops</h2>
       {/* The next step stands where the rows say what is missing (Law of Proximity), once for all of them. */}
       {onChooseMachine && <Button onClick={onChooseMachine}>Choose a machine</Button>}
+      {ready === false && <LinkButton to={`/setup?project=${encodeURIComponent(project)}`}>Finish the setup</LinkButton>}
       {(answer.error || !loops) && (
         <LoadState what="the loops" error={answer.error} problem={answer.problem}>
           {/* Its own words: this section is above others that offer "Try again" too. */}

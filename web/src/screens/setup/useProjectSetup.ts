@@ -1,7 +1,9 @@
 // The data side of "Add a project": finds the draft to resume (or makes one only when something is first entered),
-// lets the owner take up another one or start from nothing, saves each change, and finishes.
+// lets the owner take up another one or start from nothing, saves each change, and finishes. A link that stands on one
+// project names it in the address ('/setup?project=<id>'), and that one is taken up (Jakob's Law).
 // The server's routes: GET/POST /api/projects, PATCH /api/projects/:id, POST /api/projects/:id/finish.
 import { useEffect, useRef, useState } from 'react';
+import { useInRouterContext, useLocation } from 'react-router-dom';
 import type { Words } from '../../../../shared/api.ts';
 import type { SettingsChange } from '../../../../shared/setup-schema.ts';
 import { words } from '../../../../shared/words.ts';
@@ -24,7 +26,16 @@ async function ask<T>(method: string, path: string, body: unknown) {
 /** Whether a change ended without an answer, so that it may or may not have been done. */
 const unanswered = (x: unknown) => x instanceof ApiError && (x.body as { code?: unknown } | undefined)?.code === 'action_no_answer';
 
+/** The project the page's address named when the page opened. A later change of the address is not followed. */
+function useNamedProject(): string | null {
+  // The hook is also used on its own, where there is no address. That does not change while it is in use.
+  const search = useInRouterContext() ? useLocation().search : '';
+  const [named] = useState(() => new URLSearchParams(search).get('project'));
+  return named;
+}
+
 export function useProjectSetup() {
+  const named = useNamedProject();
   const list = useResource<Answer>('/api/projects', ['loops', 'machines']);
   const [error, setError] = useState<Words | null>(null);
   // The draft in use. Set when the first change makes one, or when the owner picks one with "Continue".
@@ -36,7 +47,7 @@ export function useProjectSetup() {
   const failed = useRef<{ reason: Words } | null>(null);
   // The same for the saves sent past the form ("Use this stage"): no field holds them, so only this remembers them.
   const failedOutside = useRef<{ reason: Words } | null>(null);
-  // How often the owner has switched drafts while the page is open. After the first time the newest is not resumed by itself.
+  // How often the owner has switched drafts while the page is open. After the first time none is resumed by itself.
   const [form, setForm] = useState(0);
   // After a first change that got no answer: the projects there were before it. One that is not among them may be its.
   const lost = useRef<Set<string> | null>(null);
@@ -49,7 +60,8 @@ export function useProjectSetup() {
   const all = useRef(projects); // for what runs after a wait, which may be of an earlier draw
   all.current = projects;
   const settingUp = projects.filter((p) => p.setup_state === 'setting_up'); // the list is newest first
-  const resumed = form === 0 ? settingUp[0] : undefined;
+  // The one the address names, while it is unfinished; else the newest.
+  const resumed = form === 0 ? settingUp.find((p) => p.id === named) ?? settingUp[0] : undefined;
   const listed = made.current ? projects.find((p) => p.id === made.current!.id) : undefined;
   // Once the list has shown the draft, a later list without it means Undo removed it: start again from nothing.
   if (listed) seen.current = true;

@@ -172,7 +172,7 @@ function LoopCard({ loop, first, announce, machines, toAddMachine }: { loop: Loo
         {/* What the setup left unsent is said where the loop is started (Zeigarnik Effect). */}
         {loop.start_note && <p className="text-mut"><Words t={loop.start_note} about={heading} /></p>}
         <div className="flex flex-wrap gap-2">
-          {loop.setup_state !== 'ready' && <LinkButton ref={finish} aria-describedby={heading} to="/setup">Finish the setup</LinkButton>}
+          {loop.setup_state !== 'ready' && <LinkButton ref={finish} aria-describedby={heading} to={`/setup?project=${encodeURIComponent(loop.project_id)}`}>Finish the setup</LinkButton>}
           {canStart(loop) && <Button ref={start} aria-describedby={heading} variant={first ? 'filled' : 'plain'} disabled={busy} onClick={() => (note(), void change('POST', `${base}/start`, {}, (r) => loopSaid(loop.name, r, `${loop.name} is running.`), setBusy))}>Start</Button>}
           {running && <Button ref={stop} aria-describedby={heading} disabled={busy} onClick={() => (note(), void change('POST', `${base}/stop`, {}, (r) => loopSaid(loop.name, r, r?.state === 'stopping' ? `${loop.name} is stopping. It finishes what it has started.` : `${loop.name} is stopped.`), setBusy))}>{loop.state === 'stopping' ? 'Stop now' : 'Stop'}</Button>}
           <LinkButton aria-describedby={heading} to={`/loop/${encodeURIComponent(loop.project_id)}`}>Open loop</LinkButton>

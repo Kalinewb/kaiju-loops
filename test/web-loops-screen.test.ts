@@ -71,7 +71,7 @@ test('a project whose setup is not finished links to the setup and has no Start'
   const m = await loops(t, [entry('p1', 'Draft', { setup_state: 'setting_up', machine: null, reason: w('loop_setting_up', 'setting up · not started', 'Being set up. Finish the setup, then start it.') })]);
   const link = byText(m.box, 'a', 'Finish the setup');
   assert.ok(link);
-  assert.equal(link!.attributes.href, '/setup');
+  assert.equal(link!.attributes.href, '/setup?project=p1');
   assert.equal(button(m, 'Start'), undefined);
 });
 
