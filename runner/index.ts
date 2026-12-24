@@ -20,6 +20,7 @@ import { hideEvents, hideResult } from './hide-report.ts';
 import { hiddenForms, makeLogHider, redact, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { words } from '../shared/words.ts';
+import { RUNNER_WORDS } from '../shared/words-runner.ts';
 import { sandboxStatus } from './sandbox.ts';
 import { HEARTBEAT_SECONDS, MAX_KEPT_ATTEMPTS, MAX_LOG_CHUNK, MAX_SANDBOX_TECH } from '../shared/runner-api.ts';
 import type { BuildPayload, ClaimedJob, FinishRequest, HelloRequest, JobPayload, KeptAttempt, JobResult, MachineSlots, ProviderReport, RunnerEvent, SandboxReport } from '../shared/runner-api.ts';
@@ -49,6 +50,12 @@ const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
 const SAY_AWAY_AFTER_MS = 5 * 60 * 1000;
 /** The answers client.ts counts as no answer: the server is not ready. */
 const NOT_READY = new Set([502, 503, 504]);
+/** A 404 that carries neither a word code of VibMngr's nor a text naming it: another web service, or a wrong path. */
+function notVibMngr(e: unknown): boolean {
+  if (!(e instanceof ApiError) || e.status !== 404) return false;
+  const { code } = e.extra;
+  return !(typeof code === 'string' && Object.hasOwn(RUNNER_WORDS, code)) && !e.message.includes('VibMngr');
+}
 /** The server's address as it may be printed: without a user name or password in it, however badly it was typed. */
 const shownAddress = (server: string) => server.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/i, '$1').replace(/\/+$/, '');
 
@@ -211,6 +218,8 @@ export class Runner {
   private tokenRefused = false;
   /** The text of the lasting refusal (403) that was last met, until a claim or heartbeat is answered normally. */
   private forbidden?: string;
+  /** The call that was answered by something that is not VibMngr, once that was said and while that answer stands. */
+  private wrongAddress?: 'hello' | 'claim';
   /** When the first request failed since the server last answered one, and whether that absence has been said. */
   private awaySince?: number;
   private awaySaid = false;
@@ -276,6 +285,8 @@ export class Runner {
       in_flight: this.held().map((job_id) => ({ job_id })), sandbox: this.sandboxReport(),
     };
     const res = await this.client.hello(req);
+    // A hello that goes through ends this only when it was hello that was refused: one precedes every claim that is tried again.
+    if (this.wrongAddress === 'hello') this.wrongAddress = undefined;
     this.told = '[]'; // a hello clears the list of stuck attempts on the server
     this.forgotten++;
     for (const id of res.discard) this.active.get(id)?.abort.abort();
@@ -408,10 +419,25 @@ export class Runner {
     return said || !!this.config.quietWhenRefused;
   }
 
+  /**
+   * An address where something else answers is said once while that stands, in place of the raw line. True when nothing
+   * more is to be printed. Any other outcome ends it. A quiet runner is told nothing new.
+   */
+  private saidWrongAddress(e: unknown, call: 'hello' | 'claim'): boolean {
+    if (!notVibMngr(e) || this.config.quietWhenRefused) {
+      this.wrongAddress = undefined;
+      return false;
+    }
+    if (!this.wrongAddress) printError(words('runner_wrong_address', { address: shownAddress(this.config.server) }).plain);
+    this.wrongAddress = call;
+    return true;
+  }
+
   /** A claim or heartbeat was answered normally: a refusal from before is over. */
   private accepted() {
     this.tokenRefused = false;
     this.forbidden = undefined;
+    this.wrongAddress = undefined;
   }
 
   /** One heartbeat: keeps the leases of the jobs it holds, obeys what the server says (stop a job), and tidies up. */
@@ -425,6 +451,7 @@ export class Runner {
       await this.client.flush();
       await this.clearEnded(); // what is left over is asked about again at the next heartbeat
     } catch (e) {
+      if (!notVibMngr(e)) this.wrongAddress = undefined;
       if (e instanceof Unreachable) this.connected = false; // the next claim says hello again
       else if (!this.refusedToken(e) && !this.saidForbidden(e)) printError(`heartbeat: ${(e as Error).message}`);
     }
@@ -580,8 +607,9 @@ export class Runner {
           const a = await this.claimOne();
           if (!a) await sleep(this.config.pollMs, this.stopSignal.signal);
         } catch (e) {
+          const wrong = this.saidWrongAddress(e, this.connected ? 'claim' : 'hello');
           this.connected = false;
-          if (!(e instanceof Unreachable) && !this.refusedToken(e) && !this.saidForbidden(e)) printError((e as Error).message);
+          if (!wrong && !(e instanceof Unreachable) && !this.refusedToken(e) && !this.saidForbidden(e)) printError((e as Error).message);
           await sleep(Math.min(this.config.pollMs * 4, 30_000), this.stopSignal.signal);
         }
       }
