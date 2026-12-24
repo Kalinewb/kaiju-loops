@@ -145,7 +145,8 @@ LINGER_ON_SAID="The runner keeps running after you log out."
 NO_MANAGER_SAID="This machine has no service manager I know, so the runner is not started."
 found_line() { printf 'Found the runner that is already on this computer, in %s. This updates it.' "$HOME_DIR"; }
 STOP_OLD_SAID="If the runner is running now, stop it first: it still runs the older version."
-by_hand_line() { printf 'Start it by hand with: "%s" "%s/runner/index.ts" --server "%s" --home "%s"' "$NODE_PATH_FULL" "$APP" "$SERVER" "$HOME_DIR"; }
+# A line the owner pastes into a shell: each value is quoted (%q), so nothing in a folder name is expanded or run.
+by_hand_line() { printf 'Start it by hand with: %q %q --server %q --home %q' "$NODE_PATH_FULL" "$APP/runner/index.ts" "$SERVER" "$HOME_DIR"; }
 linger_manual_line() { printf 'The runner will stop when you log out. To keep it running, run this once: loginctl enable-linger %s' "$1"; }
 
 if [ "$DRY" = 1 ]; then
@@ -213,7 +214,7 @@ else
   [ -s "$TOKEN" ] || fail "VibMngr answered, but no token was saved." "Make a new line with \"Add a machine\" and run it again."
   say "Joined $SERVER as \"$NAME\"."
 fi
-chmod 600 "$TOKEN" || fail "I could not make the token private." "Run: chmod 600 \"$TOKEN\""
+chmod 600 "$TOKEN" || fail "I could not make the token private." "Run: chmod 600 $(printf '%q' "$TOKEN")"
 
 # The service: no code and no token in it, the runner reads its own token file.
 mkdir -p "$UNIT_DIR" || fail "I could not make the folder $UNIT_DIR." "Check that you may write there."
