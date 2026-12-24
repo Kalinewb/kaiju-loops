@@ -10,14 +10,17 @@ import { getJob } from '../server/engine/jobs.ts';
 import { heartbeat, hello } from '../server/engine/machines.ts';
 import { finishWork } from '../server/engine/report.ts';
 import type { FinishRequest } from '../shared/runner-api.ts';
+import { LEASE_SECONDS } from '../shared/runner-api.ts';
 import { setup } from './helpers/server.ts';
 import { clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 
 const EVERY_MS = 15_000;
+/** The server comes back with one second of the job's lease left. */
+const NEARLY_OUT = LEASE_SECONDS * 1000 - 1000;
 const BUILT: FinishRequest = { result: { outcome: 'ok', head_sha: 'abc1234', base_sha: 'def5678', files_changed: ['built.txt'] } };
 
-/** A claimed job, then the server off for longer than the lease. The sweeper is not started yet. */
-function world(t: TestContext) {
+/** A claimed job, then the server off for `away`, by default longer than the lease. The sweeper is not started yet. */
+function world(t: TestContext, away?: number) {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const s = setup(); t.after(s.close);
   const c = clock(); const ctx = makeCtx(s.db, c);
@@ -26,7 +29,7 @@ function world(t: TestContext) {
   s.db.prepare("UPDATE machines SET state='ready'").run();
   const job = claimWork(ctx, machineId, { free_engineer_slots: 1, free_test_slots: 1 })!;
   s.db.prepare("UPDATE machines SET state='running'").run();
-  c.tick(ctx.leaseMs + 60_000);
+  c.tick(away ?? ctx.leaseMs + 60_000);
   const start = () => t.after(startLeaseSweeper(ctx));
   /** Moves the clock on, and lets the sweeper's timer fire once at the new time. */
   const later = (ms: number) => { c.tick(ms); t.mock.timers.tick(EVERY_MS); };
@@ -114,4 +117,48 @@ test('(5) a job ended by putting a safety copy back is lost the moment the sweep
   assert.deepEqual(finishWork(w.ctx, w.machineId, w.job.id, BUILT), { ok: true, ignored: true });
   assert.equal(w.jobState(), 'lost');
   assert.equal(w.stage(), 'ready');
+});
+
+test('a job with one second left at the start is still leased after the first timer sweep', (t) => {
+  const w = world(t, NEARLY_OUT);
+  w.start();
+  w.later(EVERY_MS);
+  assert.equal(w.jobState(), 'leased');
+  assert.equal(w.stage(), 'building');
+  assert.equal(w.attempt().outcome, null);
+  assert.equal(w.machineState(), 'running');
+});
+
+test('the finished report of a job that had one second left at the start is applied', (t) => {
+  const w = world(t, NEARLY_OUT);
+  w.start();
+  w.later(EVERY_MS);
+  assert.deepEqual(finishWork(w.ctx, w.machineId, w.job.id, BUILT), { ok: true, ignored: false });
+  assert.equal(w.jobState(), 'done');
+  assert.notEqual(w.stage(), 'building');
+  assert.notEqual(w.stage(), 'ready');
+});
+
+test('without any word a job that had one second left is lost once one lease length has passed since the start', (t) => {
+  const w = world(t, NEARLY_OUT);
+  w.start();
+  w.later(w.ctx.leaseMs);
+  assert.equal(w.jobState(), 'leased', 'one lease length has not yet passed');
+  w.later(1);
+  assert.equal(w.jobState(), 'lost');
+  assert.deepEqual({ ...w.attempt() }, { outcome: 'lost', counted: 0 });
+  assert.equal(w.stage(), 'ready');
+  assert.equal(w.machineState(), 'asleep');
+});
+
+test('a lease that lasts longer than one lease length from the start keeps its own time', (t) => {
+  const w = world(t, NEARLY_OUT);
+  const until = w.c.now + w.ctx.leaseMs + 60_000;
+  w.s.db.prepare('UPDATE jobs SET lease_until=?').run(until);
+  w.start();
+  assert.equal(getJob(w.s.db, w.job.id)!.lease_until, until);
+  w.later(w.ctx.leaseMs + 60_000);
+  assert.equal(w.jobState(), 'leased');
+  w.later(1);
+  assert.equal(w.jobState(), 'lost');
 });

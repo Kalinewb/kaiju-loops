@@ -12,7 +12,7 @@ import { openDb } from '../server/db.ts';
 import { claimWork } from '../server/engine/claim.ts';
 import { getJob } from '../server/engine/jobs.ts';
 import { BUILTIN_PRESETS } from '../shared/presets.ts';
-import { all, clock, joinMachine, makeCtx, seedProject } from './helpers/engine.ts';
+import { all, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(root, 'server', 'index.ts');
@@ -131,6 +131,32 @@ test('a started server adds the built-in teams, marks a lost job, and keeps and 
   assert.equal(made.status, 201);
   const { name } = await made.json() as { name: string };
   assert.deepEqual((await backups()).manual.map((m) => m.name), [name]);
+});
+
+test('a started server still takes the finished report of a job whose lease ran out while it was off', async (t) => {
+  const data = freshData(t);
+  const db = openDb(join(data.dir, 'vibmngr.db'));
+  data.stopAll.push(() => db.close());
+  const c = clock(Date.now() - 10 * 60_000);
+  const machine = joinMachine(db, 'Laptop', c.now);
+  seedProject(db, machine.machine_id);
+  const job = claimWork(makeCtx(db, c), machine.machine_id, { free_engineer_slots: 1, free_test_slots: 1 })!;
+  const ranOut = getJob(db, job.id)!.lease_until!;
+  assert.ok(ranOut > 0 && ranOut < Date.now(), 'an ordinary lease that has run out');
+
+  const s = await start(data);
+  assert.equal(getJob(db, job.id)!.state, 'leased');
+  assert.ok(getJob(db, job.id)!.lease_until! > Date.now());
+
+  const res = await fetch(`${s.url}/api/runner/jobs/${job.id}/finish`, {
+    method: 'POST', headers: { authorization: `Bearer ${machine.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ result: { outcome: 'ok', head_sha: 'abc1234', base_sha: 'def5678', files_changed: ['built.txt'] } }),
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, ignored: false });
+  assert.equal(getJob(db, job.id)!.state, 'done');
+  const { stage } = one<{ stage: string }>(db, "SELECT stage FROM tasks WHERE id='N-1'");
+  assert.ok(stage !== 'building' && stage !== 'ready', `the task moved on, not ${stage}`);
 });
 
 test('a started server makes a new daily copy from its hourly timer', async (t) => {
