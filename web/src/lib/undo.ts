@@ -2,9 +2,13 @@
 // whoever made the change, so each one restores exactly what it changed.
 import { ApiError, bothWords, req, rereadIfUnanswered } from './api.ts';
 import { toast } from './toast.ts';
+import type { Sentence } from './toast.ts';
 
-/** Says what changed and offers Undo for ten seconds. A failed Undo says why and, when trying again could work, offers that. */
-export function offerUndo(text: string, undo: () => Promise<unknown>, done = 'Undone.') {
+/**
+ * Says what changed and offers Undo for ten seconds. Of a note with two wordings only the one of the person's mode is shown:
+ * the message is short-lived and already has two buttons. A failed Undo says why and, when trying again could work, offers that.
+ */
+export function offerUndo(text: Sentence, undo: () => Promise<unknown>, done = 'Undone.') {
   const run = async (): Promise<void> => {
     try { await undo(); toast(done); }
     catch (x) {
@@ -16,7 +20,7 @@ export function offerUndo(text: string, undo: () => Promise<unknown>, done = 'Un
       toast({ plain: lead + plain, tech: lead + tech }, { tone: 'bad', action: retry ? { label: 'Try again', run } : undefined });
     }
   };
-  return toast(text, { action: { label: 'Undo', run } });
+  return toast(text, { action: { label: 'Undo', run }, oneWording: true });
 }
 
 /** Undo for a change the server recorded (POST /api/undo/:changeId). */
