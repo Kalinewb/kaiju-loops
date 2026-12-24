@@ -20,8 +20,8 @@ export const MAIN_LINE_WORDS_1 = {
   // tech: since, failing, checks, repair.  plain: project, since, failing, repair. repair is 'merged' when a repair
   // merged that the run which found the failure did not test, and 'none' when no repair is open or waiting for that
   // test; without it one is being built. search (red_main_maintained and red_main_why): see SEARCH_OVER.
-  // idle (prototype and development): no loop that takes tasks is running; repair may then be 'waits', for an open repair
-  // that nobody is building.
+  // idle (all three red_main_ lines): no loop that takes tasks is running; in development repair may then be 'waits', for
+  // an open repair that nobody is building.
   red_main_prototype: {
     tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · ${p.idle ? 'stage prototype: holds nothing back · no loop that takes tasks is running' : 'stage prototype: work continues'}`,
     plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. ${p.idle ? 'Nothing new is started while the loop is not running. When it runs, work goes on' : 'Work goes on'}, because this project is only a prototype.`,
@@ -31,8 +31,8 @@ export const MAIN_LINE_WORDS_1 = {
     plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}.${count(p.failing) === undefined ? '' : ` ${plural(count(p.failing)!, 'check fails', 'checks fail')}.`} ${p.idle ? 'Nothing new is started while the loop is not running. When it runs, only Critical tasks run until the tests pass' : 'Only Critical tasks run until it works again'}; ${p.repair === 'merged' ? 'a repair has just been merged and the next test run checks it' : p.repair === 'none' ? 'no repair is being built yet' : p.repair === 'waits' ? 'the repair starts then' : 'a repair is being built'}.`,
   },
   red_main_maintained: {
-    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · new tasks wait except Critical and repair tasks · changes already being built may merge · ${searchOver(p.search)?.tech ?? 'the culprit is reverted if it can be found'}`,
-    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. New tasks wait, except Critical ones and repairs. Changes already being built can still be merged. ${searchOver(p.search)?.plain ?? 'The change that broke it is looked for, and taken out when it can be found.'}`,
+    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · ${p.idle ? 'only Critical and repair tasks start once a loop runs' : 'new tasks wait except Critical and repair tasks'} · changes already being built may merge${p.idle ? ' · no loop that takes tasks is running' : ''} · ${searchOver(p.search)?.tech ?? 'the culprit is reverted if it can be found'}`,
+    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. ${p.idle ? 'Nothing new is started while the loop is not running. When it runs, only Critical tasks and repairs start' : 'New tasks wait, except Critical ones and repairs'}. Changes already being built can still be merged. ${searchOver(p.search)?.plain ?? 'The change that broke it is looked for, and taken out when it can be found.'}`,
   },
 
   // Behind "Why?" on the red line. tech: minutes, other.  plain: minutes, otherTitle, stage. A maintained project gets

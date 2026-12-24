@@ -165,8 +165,8 @@ export function startBatch(db: DatabaseSync, projectId: string, sha: string, now
  * The red line of a project as things stand now, or null when it is not red or has no red run on record. The failing
  * commands come from its newest red run. In development it also says where the repair is: being built while one is
  * open; merged when one merged that the run did not test; otherwise there is none. What applyBatchResult stores is
- * this, at the moment of the run; a repair that merges or is dropped later changes what it says. In development and for a
- * prototype it also says when no loop that takes tasks is running; an open repair that nobody is building then waits.
+ * this, at the moment of the run; a repair that merges or is dropped later changes what it says. It also says when no loop
+ * that takes tasks is running; in development an open repair that nobody is building then waits.
  */
 export function redMainWords(db: DatabaseSync, projectId: string): (Words & { code: string }) | null {
   const project = projectRow(db, projectId);
@@ -175,7 +175,7 @@ export function redMainWords(db: DatabaseSync, projectId: string): (Words & { co
     { sha: string; started_at: number; failures: string } | undefined;
   if (!run) return null;
   const failures = JSON.parse(run.failures) as BatchFailure[];
-  const idle = project.stage !== 'maintained' && !workLoopIn(db, projectId, "'running'");
+  const idle = !workLoopIn(db, projectId, "'running'");
   const repair = project.stage !== 'development' ? undefined
     : openRepair(db, projectId) ? (idle && !repairBeingBuilt(db, projectId) ? 'waits' : undefined)
     : mergedRepair(db, projectId, run) ? 'merged' : 'none';
