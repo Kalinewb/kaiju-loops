@@ -1,7 +1,7 @@
 // Wordings: access tokens and their levels, preferences, safety copies, sample data.
 import { TOKEN_LEVELS, tokenLevelTitle } from './token-levels.ts';
 import type { Template, WordParams } from './words-parts.ts';
-import { text, count } from './words-parts.ts';
+import { text, count, plural } from './words-parts.ts';
 
 /** The preference key a refusal names, cut to 40 characters so a long one cannot fill the screen. */
 const prefKey = (p: WordParams): string => String(p.key ?? '').slice(0, 40);
@@ -25,6 +25,20 @@ export const ACCESS_WORDS_1 = {
 export const ACCESS_WORDS_2 = {
   // A login attempt where no password is stored (server/http/guard.ts). The login page knows this code.
   login_no_password: { tech: () => 'login refused: no password is stored yet; run set-password on the server (503)', plain: () => 'No password has been set yet. Choose one on the computer that runs VibMngr. The login page shows how.' },
+  // The other refusals of the login and of changing the password (server/http/guard.ts). No text holds what was typed.
+  login_needs_https: { tech: () => 'login refused: not HTTPS and not from a home network address (403)', plain: () => 'Login is only allowed over HTTPS when you are not on your home network. Open VibMngr at its https:// address, or connect from your home network, then log in again.' },
+  login_wrong_password: { tech: () => 'login refused: wrong password; the try counts toward the lockout (401)', plain: () => 'Wrong password.' },
+  // tech and plain: minutes (the wait left, rounded up).
+  password_tries_locked: {
+    tech: (p) => `login or password change refused: locked out after wrong passwords${count(p.minutes) === undefined ? '' : ` for another ${count(p.minutes)} min`} (429)`,
+    plain: (p) => { const n = count(p.minutes); return `Too many wrong passwords. Try again in ${n === undefined ? 'a few minutes' : plural(n, 'minute', 'minutes')}.`; },
+  },
+  password_current_wrong: { tech: () => 'password change refused: the current password is wrong; the try counts toward the lockout (401)', plain: () => 'Your current password is wrong.' },
+  // tech and plain: min (the fewest characters allowed).
+  password_too_short: {
+    tech: (p) => `password change refused: the new password is missing or shorter than ${count(p.min) ?? 'the minimum'} characters (400)`,
+    plain: (p) => (count(p.min) === undefined ? 'The new password is too short.' : `The new password must be at least ${count(p.min)} characters.`),
+  },
   // The token routes and a body that is not a JSON object.
   token_text_needed: { tech: () => 'token refused: "name" or "scope" was present but not a string (400)', plain: () => 'The token needs a name and a level, both written as text. Nothing was changed.' },
   token_level_low: {
@@ -81,6 +95,8 @@ export const ACCESS_WORDS_2 = {
 
 /** The four reasons the preferences route refuses a change. */
 export const PREFS_REFUSAL_CODES = ['prefs_bad_body', 'prefs_unknown_key', 'prefs_bad_mode', 'prefs_bad_setup'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
+/** The refusals of the login and of changing the password, apart from a server with no password yet. */
+export const LOGIN_REFUSAL_CODES = ['login_needs_https', 'login_wrong_password', 'password_tries_locked', 'password_current_wrong', 'password_too_short'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
 /** The refusals of the token routes and of a body that is not a JSON object. */
 export const TOKEN_REFUSAL_CODES = ['token_text_needed', 'token_bad_scope', 'token_revoke_self', 'json_not_object'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
 /** The three refusals of an access token that may not make a call (server/http/guard.ts). */

@@ -14,12 +14,12 @@ import { refusal as wordRefusal } from './refusal.ts';
 import { words } from '../../shared/words.ts';
 import type { TOKEN_LEVEL_REFUSAL_CODES, TOKEN_REFUSAL_CODES } from '../../shared/words.ts';
 
-/** What the guard tells every later route about the request. */
 /** A refusal of a token route: the plain wording is the message; the code and the technical wording travel with it. */
 function tokenRefusal(status: number, code: (typeof TOKEN_REFUSAL_CODES)[number], params?: Record<string, string>): HttpError {
   return wordRefusal(status, code, params);
 }
 
+/** What the guard tells every later route about the request. */
 export interface Env {
   Variables: {
     /** `owner` for a signed-in browser, otherwise the token's level. */
@@ -85,6 +85,11 @@ function levelRefusal(scope: string, method: string, path: string) {
   const code: (typeof TOKEN_LEVEL_REFUSAL_CODES)[number] = scope === 'runner' ? 'token_machine_only' : need === 'runner' ? 'token_not_machine' : 'token_level_low';
   const w = words(code, { scope, need });
   return { error: w.plain, code, tech: w.tech, needs_scope: need, token_scope: scope };
+}
+
+/** A try refused while a wrong-password lockout runs; the wait left is rounded up to whole minutes, as in minutesLeft. */
+function passwordLocked(wait: number): HttpError {
+  return wordRefusal(429, 'password_tries_locked', { minutes: Math.ceil(wait / 60) });
 }
 
 export function createGuard(app: Hono<Env>, o: GuardOptions) {
@@ -173,11 +178,11 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
     if (!auth.hasPassword()) throw wordRefusal(503, 'login_no_password');
     const ip = clientIp(c);
     if (!isHttps(c) && !isPrivateIp(ip))
-      return c.json({ error: 'Login is only allowed over HTTPS when you are not on your home network. Open VibMngr at its https:// address, or connect from your home network, then log in again.' }, 403);
+      throw wordRefusal(403, 'login_needs_https');
     const wait = limiter.retryAfter(ip);
-    if (wait) return c.json({ error: `Too many wrong passwords. Try again in ${minutesLeft(wait)}.` }, 429);
+    if (wait) throw passwordLocked(wait);
     const body = await jsonObject(c);
-    const wrong = () => { limiter.fail(ip); return c.json({ error: 'Wrong password.' }, 401); };
+    const wrong = () => { limiter.fail(ip); throw wordRefusal(401, 'login_wrong_password'); };
     const matched = typeof body.password === 'string' ? auth.match(body.password) : null;
     if (matched === null) return wrong();
     let session: ReturnType<Auth['createSession']>;
@@ -264,15 +269,15 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
     const sessionKey = agent ? tokenSignIn.get(c.get('tokenId')) ?? '' : sessionPwKey(getCookie(c, COOKIE) ?? '');
     if (agent) {
       const wait = Math.max(limiter.retryAfter(tokenKey), limiter.retryAfter(addressKey)) || (sessionKey ? limiter.retryAfter(sessionKey) : 0);
-      if (wait) return c.json({ error: `Too many wrong passwords. Try again in ${minutesLeft(wait)}.` }, 429);
+      if (wait) throw passwordLocked(wait);
     } else {
       const wait = limiter.retryAfter(sessionKey);
-      if (wait) return c.json({ error: `Too many wrong passwords. Try again in ${minutesLeft(wait)}.` }, 429);
+      if (wait) throw passwordLocked(wait);
     }
     const wrong = () => {
       if (agent) { limiter.fail(tokenKey, TOKEN_PW_FREE); limiter.fail(addressKey, ADDRESS_PW_FREE, c.get('tokenId')); }
       if (sessionKey) limiter.fail(sessionKey, SESSION_PW_FREE);
-      return c.json({ error: 'Your current password is wrong.' }, 401);
+      throw wordRefusal(401, 'password_current_wrong');
     };
     const matched = typeof b.current === 'string' ? auth.match(b.current) : null;
     if (matched === null) return wrong();
@@ -285,7 +290,7 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
     };
     if (typeof b.next !== 'string' || b.next.length < MIN_PASSWORD) {
       startAfresh();
-      return c.json({ error: `The new password must be at least ${MIN_PASSWORD} characters.` }, 400);
+      throw wordRefusal(400, 'password_too_short', { min: MIN_PASSWORD });
     }
     // A token gets no login and no cookie; you log in again with the new password. A browser's new login is saved
     // together with the password, and its cookie is set only once both are. Nothing is saved if the password that was

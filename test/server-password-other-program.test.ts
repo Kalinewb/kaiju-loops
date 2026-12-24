@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openData } from '../server/db.ts';
 import { Auth } from '../server/auth.ts';
+import { words } from '../shared/words.ts';
 import { PASSWORD, setup } from './helpers/server.ts';
 
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'server', 'cli.ts');
@@ -61,7 +62,7 @@ test('a login with the old password during which the password is changed is refu
   const r = await tryLogin(PASSWORD);
   assert.ok(acted());
   assert.equal(r.status, 401);
-  assert.deepEqual(r.json, { error: 'Wrong password.' });
+  assert.deepEqual(r.json, { error: 'Wrong password.', code: 'login_wrong_password', tech: words('login_wrong_password').tech });
   assert.equal(r.headers.get('set-cookie'), null);
   assertOtherPasswordStays(s);
   assert.equal((await tryLogin(OTHER)).status, 429, 'it was the fifth wrong try, so the count was not cleared');
@@ -82,7 +83,7 @@ for (const [nth, when] of [[1, 'the current password is checked'], [2, 'the new 
       const r = await change(PASSWORD);
       assert.ok(acted());
       assert.equal(r.status, 401);
-      assert.deepEqual(r.json, { error: 'Your current password is wrong.' });
+      assert.deepEqual(r.json, { error: 'Your current password is wrong.', code: 'password_current_wrong', tech: words('password_current_wrong').tech });
       assert.equal(r.headers.get('set-cookie'), null);
       assertOtherPasswordStays(s);
       // It was the fifth wrong try, so the count was not cleared. A browser's login ended, so it is asked to log in.
