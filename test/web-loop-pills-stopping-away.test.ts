@@ -67,10 +67,10 @@ test('the sentence names no button', () => {
   assert.ok(!away.plain.includes('Press'), away.plain);
 });
 
-test('on Loops the sentence stands with a button that reads Stop', async (t) => {
+test('on Loops the sentence stands with a button that reads Stop now', async (t) => {
   const m = await app(t, '/loops', () => ({ loops: [loop('p1', 'Notch', 'stopping', 'loop_stopping_away', away.plain)] }));
   assert.ok(m.view().includes(away.plain), m.view());
-  assert.ok(button(m, 'Stop'), 'Stop');
+  assert.ok(button(m, 'Stop now'), 'Stop now');
 });
 
 test('on the project\'s page the same sentence stands with a button that reads Stop now', async (t) => {

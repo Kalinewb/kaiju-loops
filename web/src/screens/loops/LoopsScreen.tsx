@@ -135,7 +135,7 @@ function LoopCard({ loop, first, announce, machines }: { loop: LoopEntry; first:
         <div className="flex flex-wrap gap-2">
           {loop.setup_state !== 'ready' && <LinkButton aria-describedby={heading} to="/setup">Finish the setup</LinkButton>}
           {canStart(loop) && <Button aria-describedby={heading} variant={first ? 'filled' : 'plain'} disabled={busy} onClick={() => void change('POST', `${base}/start`, {}, (r) => loopSaid(loop.name, r, `${loop.name} is running.`), setBusy)}>Start</Button>}
-          {running && <Button aria-describedby={heading} disabled={busy} onClick={() => void change('POST', `${base}/stop`, {}, (r) => loopSaid(loop.name, r, r?.state === 'stopping' ? `${loop.name} is stopping. It finishes what it has started.` : `${loop.name} is stopped.`), setBusy)}>Stop</Button>}
+          {running && <Button aria-describedby={heading} disabled={busy} onClick={() => void change('POST', `${base}/stop`, {}, (r) => loopSaid(loop.name, r, r?.state === 'stopping' ? `${loop.name} is stopping. It finishes what it has started.` : `${loop.name} is stopped.`), setBusy)}>{loop.state === 'stopping' ? 'Stop now' : 'Stop'}</Button>}
           <LinkButton aria-describedby={heading} to={`/loop/${encodeURIComponent(loop.project_id)}`}>Open loop</LinkButton>
         </div>
       </section>
