@@ -372,7 +372,13 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
         if (failsOnMainLine(task, policy.redMain, cmd)) return ended(task, attempt, policy, { outcome: 'requeued_red', code: 'requeued_red', params: { cmd }, counted: false });
         return ended(task, attempt, policy, { outcome: 'checks_failed', code: 'checks_failed', params: { cmd, exit: r.failed?.exit ?? undefined }, counted: true });
       }
-      if (r.outcome === 'blocked') return ended(task, attempt, policy, { outcome: 'guard_blocked', code: 'guard_blocked', params: { rule: r.blocks?.[0]?.rule, path: r.blocks?.[0]?.path }, counted: true });
+      if (r.outcome === 'blocked') {
+        // One sentence is said about a refused change: tests switched off matter most, then tests removed.
+        const block = r.blocks?.find((b) => b.rule === 'test_switched_off')
+          ?? r.blocks?.find((b) => b.rule === 'test_deleted' || b.rule === 'test_lines_removed')
+          ?? r.blocks?.[0];
+        return ended(task, attempt, policy, { outcome: 'guard_blocked', code: 'guard_blocked', params: { rule: block?.rule, path: block?.path }, counted: true });
+      }
       return r.stopped ? stepStopped('tests', attempt) : stepFailed('tests', task, attempt, policy, r.detail ?? 'the checks could not run', undefined, r.cause);
     }
 
