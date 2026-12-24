@@ -74,7 +74,11 @@ async function pressFinish(m: Page, view: 'guided' | 'all') {
   if (view === 'all') await press(button(m, 'Finish'));
   else {
     const form = find(m.box, (n) => n.nodeName === 'FORM' && !!byText(n, 'button', 'Finish'))!;
-    await act(async () => props(form).onSubmit({ preventDefault() {} }));
+    await act(async () => {
+      // As the browser does: what listens on the way in comes first.
+      for (let n = form.parentNode as Node_ | null; n && n.nodeType === 1; n = n.parentNode as Node_ | null) props(n)?.onSubmitCapture?.({});
+      props(form).onSubmit({ preventDefault() {} });
+    });
   }
 }
 
@@ -181,6 +185,29 @@ for (const view of ['all', 'guided'] as const) {
     await pressFinish(m, view);
     assert.deepEqual(m.writes(), [FINISH]);
     await m.idle();
+    assert.ok(finished(m), m.view());
+  });
+}
+
+for (const view of ['all', 'guided'] as const) {
+  test(`${view}: a suggestion refused while Finish still waits for the form holds the finish back`, async (t) => {
+    const m = await page(t, { view });
+    if (view === 'guided') await toLastStep(m);
+    await press(button(m, 'Use this stage'));
+    await choose(radio(m, 'prototype')); // a save of the form, on the guided view's last step too
+    await pressFinish(m, view);
+    await m.slow.give(json(400, { error: REASON, tech: 'stage: refused' })); // the suggestion, first
+    await m.idle();
+    await m.slow.give(); // then the form's save
+    await m.idle();
+    assert.ok(!m.writes().includes(FINISH), m.writes().join('\n'));
+    assert.ok(!finished(m));
+    assert.equal(alerts(m).length, 1, m.view());
+    assert.ok(alerts(m)[0]!.textContent.startsWith(REASON), alerts(m)[0]!.textContent);
+    await pressFinish(m, view);
+    await m.idle();
+    for (let i = 0; i < 3 && m.slow.held(); i++) { await m.slow.give(); await m.idle(); }
+    assert.equal(m.writes().filter((w) => w === FINISH).length, 1, m.writes().join('\n'));
     assert.ok(finished(m), m.view());
   });
 }

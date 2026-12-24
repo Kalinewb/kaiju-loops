@@ -176,6 +176,10 @@ export function SetupScreen() {
   }, [finished, loops.data]);
   const valuesNow = useRef(s.values); // `done` may be of an earlier draw, from before the last answer was saved
   valuesNow.current = s.values;
+  // What had failed when Finish was last pressed. Both views wait for their own saves before `done`, and a suggestion
+  // that is refused during that wait must still hold the finish back.
+  const pressedAt = useRef<ReturnType<typeof s.mark>>(null);
+  const pressed = () => { pressedAt.current = s.mark(); };
   // No switching while a finish is on its way: its answer belongs to the project it was asked for.
   const done = async (saved: unknown = s.values.name) => {
     const name = textOf(saved) || 'The project';
@@ -183,7 +187,7 @@ export function SetupScreen() {
     const values = valuesNow.current;
     let step: Step | null = null;
     try {
-      const ready = await s.finish(() => { if (step) back(step); });
+      const ready = await s.finish(() => { if (step) back(step); }, pressedAt.current);
       if (ready) {
         if (held.current) held.current.store.step = null; // a setup that comes back by Undo starts at step 1
         setFinished(step = { ...ready, name, values });
@@ -264,11 +268,12 @@ export function SetupScreen() {
         {s.waiting
           ? <LoadState error={s.loadError} problem={s.loadProblem} onRetry={s.reload} />
           : view === 'guided'
-            ? <Wizard {...props} onTold={told} onDone={done} />
+            // The guided steps say nothing of a press, so it is seen on its way in, before the form acts on it.
+            ? <div onSubmitCapture={pressed}><Wizard {...props} onTold={told} onDone={done} /></div>
             : (
               <SettingsForm {...props} below={(settings) => (
                 <FinishRow settings={settings} off={!hasDraft || busy} sayNeeds={!hasDraft && !busy} onFinish={done}
-                  onPress={() => { why.current = null; setStayed(null); }} onStayed={() => setStayed(why.current)}
+                  onPress={() => { pressed(); why.current = null; setStayed(null); }} onStayed={() => setStayed(why.current)}
                   onEnd={() => setEnded({})} />
               )} />
             )}

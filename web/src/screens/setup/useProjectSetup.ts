@@ -25,6 +25,8 @@ export function useProjectSetup() {
   // The saves of `change` that are on their way, and the last failure of one: a new object for each failure.
   const onWay = useRef(new Set<Promise<boolean>>());
   const failed = useRef<{ reason: Words } | null>(null);
+  // The same for the saves sent past the form ("Use this stage"): no field holds them, so only this remembers them.
+  const failedOutside = useRef<{ reason: Words } | null>(null);
   // How often the owner has switched drafts while the page is open. After the first time the newest is not resumed by itself.
   const [form, setForm] = useState(0);
 
@@ -101,12 +103,16 @@ export function useProjectSetup() {
       return true;
     } catch (x) {
       failed.current = { reason: bothWords(x) };
+      if (!why) failedOutside.current = failed.current;
       why?.(failed.current.reason, !(x instanceof ApiError && x.status === 0));
       return fail(x);
     }
   }
 
-  /** Saves one change. `why` is told the reason of a failure, and whether the server was reached at all. */
+  /**
+   * Saves one change. `why` is told the reason of a failure, and whether the server was reached at all. A caller that
+   * passes it judges its own failures (the form does, field by field); `finish` remembers the others from the press on.
+   */
   function change(c: SettingsChange, why?: (reason: Words, reached: boolean) => void): Promise<boolean> {
     const saving = send(c, why);
     onWay.current.add(saving);
@@ -114,17 +120,21 @@ export function useProjectSetup() {
     return saving;
   }
 
+  /** Take this when Finish is pressed, before anything is waited for, and hand it to `finish`. */
+  const mark = () => failedOutside.current;
+
   /**
-   * Finishes the setup, after the saves on their way. When one of them failed, nothing is finished and its reason is
-   * shown. The project's id when it is ready, with the server's note if it sent one; null when it could not be finished.
+   * Finishes the setup, after the saves on their way. When one of them failed, or one sent past the form since the
+   * press (`since`), nothing is finished and its reason is shown. The project's id when it is ready, with the server's note if it sent one; null when it could not be finished.
    * `undone` is called when the Undo offered for this finish has worked.
    */
-  async function finish(undone?: () => void): Promise<{ id: string; note?: Words } | null> {
+  async function finish(undone?: () => void, since = mark()): Promise<{ id: string; note?: Words } | null> {
     if (making.current) await making.current.catch(() => {});
     const before = failed.current;
     while (onWay.current.size) await Promise.all(onWay.current); // also one that begins during the wait
-    if (failed.current !== before) {
-      setError(failed.current!.reason); // a save that went through meanwhile has cleared it
+    const lost = failed.current !== before ? failed.current : failedOutside.current !== since ? failedOutside.current : null;
+    if (lost) {
+      setError(lost.reason); // a save that went through meanwhile has cleared it
       return null;
     }
     const id = made.current?.id ?? draftId.current;
@@ -154,6 +164,6 @@ export function useProjectSetup() {
     unfinished, switchTo,
     /** Changes with each switch: key what holds typed text by it, so nothing typed moves to another project. */
     form,
-    error, clearError: () => setError(null), change, finish, ensureDraft,
+    error, clearError: () => setError(null), change, mark, finish, ensureDraft,
   };
 }
