@@ -14,7 +14,7 @@ import { hasWorkLoop } from './project-loops.ts';
 /** The most bisect jobs one red commit gets, in any state: a job that gave no answer is followed by another, up to here. */
 const MAX_BISECT_JOBS = 3;
 
-/** How long after a search that could not run the next one waits, so a short outage does not use up every job. */
+/** How long after a search with no answer the next one waits, so a short outage does not use up every job. */
 const BISECT_REST_MS = 30 * 60 * 1000;
 
 interface RedBatch { sha: string; from_sha: string | null; failures: string }
@@ -22,8 +22,10 @@ interface RedBatch { sha: string; from_sha: string | null; failures: string }
 interface PastJob { state: string; result: string | null; ended_at: number | null }
 
 /**
- * Whether a finished job's search never got an answer: it was not run, or it ended on tests or an install that could not
- * run. A job with no stored result, or one that cannot be read, counts as answered.
+ * Whether a finished job's search never got an answer: it was not run, it ended on tests or an install that could not
+ * run ('could_not_run'), or it was broken off by a fault of the computer or the network ('error', for example a fetch that
+ * failed). Only the last step counts; every other ending, 'push_failed' among them, is an answer. A job with no stored
+ * result, or one that cannot be read, counts as answered.
  */
 function couldNotRun(job: PastJob): boolean {
   if (job.state !== 'done' || job.result === null) return false;
@@ -31,7 +33,7 @@ function couldNotRun(job: PastJob): boolean {
     const r = JSON.parse(job.result) as { outcome?: unknown; outcomes?: unknown } | null;
     if (r?.outcome === 'not_run') return true;
     const last = Array.isArray(r?.outcomes) ? r.outcomes.at(-1) as { code?: unknown } | null | undefined : undefined;
-    return last?.code === 'could_not_run';
+    return last?.code === 'could_not_run' || last?.code === 'error';
   } catch { return false; }
 }
 
@@ -39,7 +41,8 @@ function couldNotRun(job: PastJob): boolean {
  * For each Maintained project on this machine whose loop is running and whose main line is red, with no whole-suite run
  * going: makes the bisect job of its latest red run for this machine, leases it and returns it. One red commit has at most
  * one job queued or leased, and at most 3 jobs in all. A done job that answered ends the search. A lost or failed job is
- * followed by the next one at once, a done job whose search could not run only 30 minutes after it ended.
+ * followed by the next one at once, a done job with no answer (not run, or a last step 'could_not_run' or 'error') only
+ * 30 minutes after it ended.
  */
 export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string }): JobRow | null {
   const { db } = ctx;
