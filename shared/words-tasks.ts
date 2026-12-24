@@ -181,6 +181,20 @@ export const TASKS_WORDS_4 = {
   action_no_answer: { tech: (p) => `no answer to the request within the time limit of ${count(p.seconds) ?? 'some'} seconds; the server may have processed the request`, plain: () => 'VibMngr did not answer in time. It may still have been done, so look before you do it again.' },
   // Said by the screen itself (web/src/screens/now/NowScreen.tsx): another change of the same card has no answer yet.
   hint_not_sent_busy: { tech: () => 'hint not sent: another change from this card is still waiting for its answer', plain: () => 'Another change is still on its way. Press Send again in a moment.' },
+  // Said by the same screen for every other change that was not sent for that reason: a task's buttons and a question's answers.
+  action_not_sent_busy: { tech: () => 'not sent: an earlier request of this screen has no answer yet', plain: () => 'Another change is still on its way, so this was not done. Try again in a moment.' },
+  // What the same screen says once a question's answer or dismissal was taken. tech: choice.  plain: choice.
+  question_answered: { tech: (p) => `question closed: the choice "${text(p.choice, 'unknown')}" was recorded as its answer`, plain: (p) => `Answered: ${text(p.choice, 'your choice')}.` },
+  question_dismissed: { tech: () => 'question closed: recorded as dismissed, with no answer', plain: () => 'Question dismissed.' },
+  // The line below the box of "Give a hint" (web/src/screens/now/Detail.tsx), near and over the limit. tech: n.  plain: n.
+  hint_room: {
+    tech: (p) => `hint length: ${plural(count(p.n) ?? 0, 'character', 'characters')} left after trimming`,
+    plain: (p) => `You have ${plural(count(p.n) ?? 0, 'character', 'characters')} left.`,
+  },
+  hint_over: {
+    tech: (p) => `hint length: ${plural(count(p.n) ?? 0, 'character', 'characters')} over the limit after trimming; sending is off`,
+    plain: (p) => `That is ${plural(count(p.n) ?? 0, 'character', 'characters')} too long. Shorten it to send it.`,
+  },
   // The line in a task's story when a build is sent the owner's hint (server/engine/apply.ts). tech: n.  plain: n (the attempt number).
   hint_read: {
     tech: (p) => `hint read: sent to the build of ${attempt(p.n).toLowerCase()} in the job payload`,

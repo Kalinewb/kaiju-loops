@@ -4,6 +4,7 @@
 // first and what is broken right after it (Serial Position Effect: the first thing on a small screen is what is seen).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
+import type { Words as Wording } from '../../../../shared/api.ts';
 import type { NowAnswer } from '../../../../shared/now.ts';
 import { STOPPABLE } from '../../../../shared/flow.ts';
 import type { TaskDetail } from '../../../../shared/task-detail.ts';
@@ -15,6 +16,7 @@ import { api, req, recorded } from '../../lib/api.ts';
 import { useNarrow } from '../../lib/narrow.ts';
 import { useResource } from '../../lib/resource.ts';
 import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
+import { getMode } from '../../lib/mode.ts';
 import { tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
@@ -39,12 +41,28 @@ const QUESTION_TOPICS = ['questions', 'tasks'] as const;
 const DETAIL_TOPICS = ['tasks', 'events', 'loops', 'machines'] as const;
 
 /**
+ * One change at a time, as useOnce, but a press that is not sent says so; nothing is queued for later. `press` names the
+ * button: the same one again while its own request is on its way says nothing, as that change is being made.
+ */
+function useSend() {
+  const [, once] = useOnce();
+  const onItsWay = useRef('');
+  return useCallback((press: string, job: () => Promise<void>, busy = 'action_not_sent_busy') => {
+    let ran = false;
+    const done = once(() => { ran = true; onItsWay.current = press; return job(); });
+    // useOnce starts a job at once or never, so this is known here.
+    if (!ran && onItsWay.current !== press) toast(words(busy));
+    return done;
+  }, [once]);
+}
+
+/**
  * The chosen project's open questions, answered or dismissed at once: each change offers Undo, and a refusal says why.
  * `toNeedsYou` is set by "Show all projects" until the heading has taken the keyboard.
  */
 function Questions({ toNeedsYou }: { toNeedsYou: RefObject<boolean> }) {
   const { data, error, problem, reload } = useResource<{ questions: OpenQuestion[] }>('/api/questions', QUESTION_TOPICS);
-  const [, once] = useOnce();
+  const once = useSend();
   // All of them are read; the project chosen in the top bar only decides which are drawn.
   const [scope, choose] = useScope();
   const scoped = data && questionsInScope(data.questions, scope);
@@ -58,13 +76,13 @@ function Questions({ toNeedsYou }: { toNeedsYou: RefObject<boolean> }) {
     if (!at?.isConnected || at === document.body) heading.current.focus();
   });
 
-  const send = (path: string, body: unknown, done: string) => once(async () => {
+  const send = (id: string, path: 'answer' | 'dismiss', body: unknown, done: Wording) => once(id, async () => {
     try {
-      const { changeId, note } = await req<{ changeId: string | null; note?: { plain: string } }>('POST', `/questions/${path}`, body, 'action_no_answer');
+      const { changeId, note } = await req<{ changeId: string | null; note?: { plain: string; tech?: string } }>('POST', `/questions/${encodeURIComponent(id)}/${path}`, body, 'action_no_answer');
       // The server adds a note when nothing follows from the answer, so it is said in the same message.
-      const said = note ? `${done} ${note.plain}` : done;
+      const said = note ? { plain: `${done.plain} ${note.plain}`, tech: `${done.tech} ${note.tech ?? note.plain}` } : done;
       // "Merge it" has no Undo line (the merge has started; Stop is on the card), so only the answer is said.
-      if (changeId) offerUndo(said, () => undoChange(changeId));
+      if (changeId) offerUndo(getMode() === 'simple' ? said.plain : said.tech, () => undoChange(changeId));
       else toast(said);
     } catch (x) {
       tellRefusal(x);
@@ -78,8 +96,8 @@ function Questions({ toNeedsYou }: { toNeedsYou: RefObject<boolean> }) {
       {scoped && (
         <NeedsYou questions={scoped.shown} hidden={scoped.hidden} headingRef={heading}
           onShowAll={() => { toNeedsYou.current = true; choose(ALL_PROJECTS); }}
-          onAnswer={(id, choice) => { void send(`${encodeURIComponent(id)}/answer`, { choice }, `Answered: ${choice}.`); }}
-          onDismiss={(id) => { void send(`${encodeURIComponent(id)}/dismiss`, {}, 'Question dismissed.'); }} />
+          onAnswer={(id, choice) => { void send(id, 'answer', { choice }, words('question_answered', { choice })); }}
+          onDismiss={(id) => { void send(id, 'dismiss', {}, words('question_dismissed')); }} />
       )}
     </div>
   );
@@ -91,7 +109,7 @@ function Questions({ toNeedsYou }: { toNeedsYou: RefObject<boolean> }) {
  */
 function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const { data, error, problem, reload } = useResource<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, DETAIL_TOPICS);
-  const [, once] = useOnce();
+  const once = useSend();
   // Each press of "Open the log" counts, so the view mounts again and reads the newest text.
   const [logOpen, setLogOpen] = useState(0);
   useEffect(() => {
@@ -100,14 +118,14 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
   }, [error, problem, data, onClose]);
   if (!data) return null;
 
-  const top = () => once(async () => {
+  const top = () => once('top', async () => {
     try {
       const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/top`, {}, 'action_no_answer');
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
     } catch (x) { tellRefusal(x); reload(); }
   });
-  const assign = (value: string) => once(async () => {
+  const assign = (value: string) => once(`assign:${value}`, async () => {
     try {
       const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/assign`, { to: value }, 'action_no_answer');
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
@@ -116,35 +134,32 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
   });
   // Answers whether the server took the hint, so the form keeps the text of one it did not.
   const hint = async (text: string) => {
-    let ran = false, taken = false;
-    await once(async () => {
-      ran = true;
+    let taken = false;
+    await once('hint', async () => {
       try {
         const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/hint`, { text }, 'action_no_answer');
         taken = true;
         if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
         else toast(reply.note.plain);
       } catch (x) { tellRefusal(x); reload(); }
-    });
-    // Another action was on its way, so this one was never sent: say so, as nothing else will.
-    if (!ran) toast(words('hint_not_sent_busy'));
+    }, 'hint_not_sent_busy');
     return taken;
   };
-  const stop = () => once(async () => {
+  const stop = () => once('stop', async () => {
     try {
       const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/stop`, {}, 'action_no_answer');
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
     } catch (x) { tellRefusal(x); reload(); } // Refused: the task may have moved on, or it is being added to the project right now.
   });
-  const start = () => once(async () => {
+  const start = () => once('start', async () => {
     try {
       const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/start`, {}, 'action_no_answer');
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
     } catch (x) { tellRefusal(x); reload(); }
   });
-  const feedback = (verdict: 'good' | 'bad') => once(async () => {
+  const feedback = (verdict: 'good' | 'bad') => once(verdict, async () => {
     try {
       const { reply, changeId } = await api.sendFeedback({ verdict, about: { kind: 'task', id } }, 'action_no_answer') as { reply: { text: string }; changeId: string | undefined };
       if (changeId) offerUndo(reply.text, () => undoChange(changeId));

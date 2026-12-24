@@ -3,6 +3,7 @@
 // overwrites a newer change to another column. The open screens are told.
 import type { Hono } from 'hono';
 import type { Words } from '../../shared/api.ts';
+import { HINT_MAX } from '../../shared/task-detail.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
@@ -15,7 +16,7 @@ import { say } from './now.ts';
 
 export interface TaskHinted { changeId: string | null; note: { code: string } & Words }
 
-export const HINT_MAX = 1000;
+export { HINT_MAX };
 
 registerUndoable('task_hint', {
   topic: 'tasks',

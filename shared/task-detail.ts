@@ -5,6 +5,9 @@ import { boardColumns } from './board.ts';
 import type { BoardCard, ColumnKey } from './board.ts';
 import type { Stage } from './flow.ts';
 
+/** The most characters a hint may have, counted after trimming. The server refuses a longer one; the box says so first. */
+export const HINT_MAX = 1000;
+
 /** One try at the task, e.g. "Attempt 1 · built · tests failed after 25 seconds". */
 export interface AttemptLine { n: number; text: Words }
 

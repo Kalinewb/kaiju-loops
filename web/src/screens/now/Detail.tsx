@@ -5,10 +5,11 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { PRIORITY_LETTER } from '../../../../shared/board.ts';
-import { taskSteps } from '../../../../shared/task-detail.ts';
+import { HINT_MAX, taskSteps } from '../../../../shared/task-detail.ts';
 import type { TaskDetail } from '../../../../shared/task-detail.ts';
 import type { Words as Wording } from '../../../../shared/api.ts';
 import type { Stage } from '../../../../shared/flow.ts';
+import { words } from '../../../../shared/words.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Paged } from '../../components/Paged.tsx';
@@ -51,11 +52,16 @@ function Strip({ stage }: { stage: Stage }) {
 
 /** The text is held by Body, so closing the form does not throw it away. While the answer is awaited it cannot be changed or sent again. */
 function Hint({ text, sending, onText, onSend }: { text: string; sending: boolean; onText: (text: string) => void; onSend: (hint: string) => void }) {
+  const simple = useMode() === 'simple';
   const hint = text.trim();
+  const left = HINT_MAX - hint.length;
+  const room = left < 0 ? words('hint_over', { n: -left }) : left < 100 ? words('hint_room', { n: left }) : undefined;
+  const can = hint !== '' && left >= 0 && !sending;
   return (
-    <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); if (hint && !sending) onSend(hint); }}>
-      <Field label="Your hint">{(c) => <input {...c} type="text" value={text} readOnly={sending} onChange={(e) => onText(e.target.value)} />}</Field>
-      <Button type="submit" variant="filled" disabled={!hint || sending}>{sending ? 'Sending…' : 'Send'}</Button>
+    <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); if (can) onSend(hint); }}>
+      {/* The count is the box's description, not a live region, so it is not read out at every key. No maxLength: nothing is cut off. */}
+      <Field label="Your hint" hint={room && (simple ? room.plain : room.tech)}>{(c) => <input {...c} type="text" value={text} readOnly={sending} onChange={(e) => onText(e.target.value)} />}</Field>
+      <Button type="submit" variant="filled" disabled={!can}>{sending ? 'Sending…' : 'Send'}</Button>
     </form>
   );
 }
