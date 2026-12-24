@@ -2,7 +2,7 @@
 // mistake or a lost machine can be put right. Folded until asked for (Hick's Law: rare settings wait), in one box of its
 // own (Law of Common Region). Each change is one PATCH with only that field, acts at once and offers Undo. The stage is
 // not here: Stage and risk has it.
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { SETUP } from '../../../../shared/setup-schema.ts';
 import type { Choices, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
@@ -43,21 +43,35 @@ function Fields({ project, values, choices, reload }: { project: string; values:
   return <FieldList fields={fields} settings={settings} />;
 }
 
-export function ProjectDetails({ project }: { project: string }) {
+/** `asked`: the keyboard is wanted on 'Runs on'. It is kept until the project has been read, then `onAnswered`. */
+export function ProjectDetails({ project, asked, onAnswered }: { project: string; asked: boolean; onAnswered: () => void }) {
   const heading = useId();
   const [open, setOpen] = useState(false);
   // The same address Stage and risk reads, so it is asked once. That section also says when the read failed.
   const answer = useResource<Projects>('/api/projects', ['loops', 'machines']);
   const found = answer.data?.projects.find((p) => p.id === project);
-  if (found?.setup_state !== 'ready') return null;
+  const ready = found?.setup_state === 'ready';
+  const section = useRef<HTMLElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const noneJoined = ready && !found.values.machine_id && (found.machines ?? answer.data!.choices.machines)?.length === 0;
+  useEffect(() => {
+    if (!asked || !ready) return;
+    // The list is drawn only in the open details, so open them first and come back.
+    if (!open) { setOpen(true); return; }
+    // Focusing also scrolls it into sight. With no machine to choose, the heading has the way to add one under it.
+    // 'Runs on' is the only list of choices among these fields.
+    (noneJoined ? title.current : section.current?.querySelector('select'))?.focus();
+    onAnswered();
+  }, [asked, ready, open, noneJoined, onAnswered]);
+  if (!ready) return null;
   const shared = answer.data!.choices;
   const choices = found.machines ? { ...shared, machines: found.machines } : shared;
   return (
-    <section aria-labelledby={heading} className="box space-y-4 p-4">
-      <h2 id={heading} className="text-lg font-semibold">The project</h2>
+    <section ref={section} aria-labelledby={heading} className="box space-y-4 p-4">
+      <h2 ref={title} id={heading} tabIndex={-1} className="text-lg font-semibold">The project</h2>
       <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close the project details' : 'Change the project details'}</Button>
       {/* An empty list with no next step would be a dead end; a chosen machine is still shown, so nothing is missing then. */}
-      {open && !found.values.machine_id && choices.machines?.length === 0 && <NoMachine />}
+      {open && noneJoined && <NoMachine />}
       {open && <Fields project={project} values={found.values} choices={choices} reload={answer.reload} />}
     </section>
   );

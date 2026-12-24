@@ -247,8 +247,11 @@ function AddForm({ project, loops, ready, onClose }: { project: string; loops: r
 /** What `open` holds while 'Add a loop' is open; otherwise it holds the id of the loop being changed. */
 const ADD = 'add';
 
-/** `ready` says whether the project's setup is finished; undefined while that is not known. */
-export function ProjectLoops({ project, ready }: { project: string; ready: boolean | undefined }) {
+/**
+ * `ready` says whether the project's setup is finished; undefined while that is not known. `onChooseMachine` is given
+ * only while a finished project has no machine: it leads to the list further down the page.
+ */
+export function ProjectLoops({ project, ready, onChooseMachine }: { project: string; ready: boolean | undefined; onChooseMachine?: () => void }) {
   const heading = useId();
   const answer = useResource<ProjectLoopsAnswer>(`/api/projects/${encodeURIComponent(project)}/loops`, ['loops', 'machines']);
   const [open, setOpen] = useState<string | null>(null);
@@ -261,6 +264,8 @@ export function ProjectLoops({ project, ready }: { project: string; ready: boole
   return (
     <section aria-labelledby={heading} className="space-y-3">
       <h2 id={heading} className="text-lg">Loops</h2>
+      {/* The next step stands where the rows say what is missing (Law of Proximity), once for all of them. */}
+      {onChooseMachine && <Button onClick={onChooseMachine}>Choose a machine</Button>}
       {(answer.error || !loops) && (
         <LoadState what="the loops" error={answer.error} problem={answer.problem}>
           {/* Its own words: this section is above others that offer "Try again" too. */}

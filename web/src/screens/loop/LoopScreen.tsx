@@ -49,6 +49,10 @@ export function LoopScreen() {
   if (open.project !== project) setOpen({ project, form: null });
   const form = open.project === project ? open.form : null;
   const setForm = (next: string | null) => setOpen({ project, form: next });
+  // 'Choose a machine' was pressed and the project's details have still to answer it. It too belongs to its project.
+  const [asking, setAsking] = useState<string | null>(null);
+  if (asking !== null && asking !== project) setAsking(null);
+  const noMachine = entry?.setup_state === 'ready' && entry.machine === null;
   const rows = rules.data?.rules.map(({ id, labelPlain, labelTech }) => ({ id, labelPlain, labelTech }));
 
   const people = useResource<{ people: PersonRow[]; choices?: Choices }>(`/api/projects/${encodeURIComponent(project)}/people`, TOPICS);
@@ -158,7 +162,7 @@ export function LoopScreen() {
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
       {/* Another project starts all of this afresh: no typed text, open form or save in progress goes with it. */}
       <Fragment key={project}>
-        <ProjectLoops project={project} ready={entry && entry.setup_state === 'ready'} />
+        <ProjectLoops project={project} ready={entry && entry.setup_state === 'ready'} onChooseMachine={noMachine ? () => setAsking(project) : undefined} />
         <p className="text-mut">The sections below are for the Build loop. Some, like approvals and the project&apos;s details, count for every loop.</p>
         <SetupViewSwitch />
         <LoopSettings project={project} />
@@ -179,7 +183,7 @@ export function LoopScreen() {
         {(people.error || !people.data) && <LoadState what="the people" error={people.error} problem={people.problem} onRetry={people.reload} />}
         {people.data && <People rows={people.data.people} choices={people.data.choices} onChange={change} />}
         {people.data && <AddPerson choices={people.data.choices} onAdd={add} />}
-        <ProjectDetails project={project} />
+        <ProjectDetails project={project} asked={asking === project} onAnswered={() => setAsking(null)} />
       </Fragment>
     </Page>
   );
