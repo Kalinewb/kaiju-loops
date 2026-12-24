@@ -15,6 +15,21 @@ const NOT_RUN: Record<NotRunCause, string> = {
 /** The sentence for a cause, or nothing when there is none or it is not one of these. */
 const notRun = (v: unknown): string | undefined => (typeof v === 'string' && Object.hasOwn(NOT_RUN, v) ? NOT_RUN[v as NotRunCause] : undefined);
 
+/** What a change rule (GuardRule in shared/guard.ts) found. A rule without its own entry gets the general sentence. */
+const TESTS_REMOVED = 'it removed existing tests or parts of them, so it was stopped. It goes back to be redone with the tests kept.';
+const LINES_REMOVED = 'it removed lines from a file that may only grow, so it was stopped. It goes back to be redone with those lines kept.';
+const BROKE: Record<string, string> = {
+  test_deleted: TESTS_REMOVED,
+  test_lines_removed: TESTS_REMOVED,
+  test_switched_off: 'it switched tests off or let only some of them run, so it was stopped. It goes back to be redone with all tests running.',
+  uncommitted: 'it left part of its work unsaved, so it was stopped. It goes back to be redone with all of its work saved.',
+  version_changed: 'it changed the project\'s version number, which only a release may do, so it was stopped. It goes back to be redone with the version left alone.',
+  dotfile_committed: 'it added a personal settings file that does not belong in the project, so it was stopped. It goes back to be redone without that file.',
+  append_only_lost: LINES_REMOVED,
+  ledger_removed: LINES_REMOVED,
+  append_only_exit: 'it added an early stop to a file that may only grow, so the rest of that file would no longer run. It was stopped and goes back to be redone without it.',
+};
+
 export const ATTEMPTS_WORDS = {
   // ---------- why an attempt ended without a merge: the attempt's failure (attempts.outcome) ----------
   // tech: cmd, exit, n.  plain: n.
@@ -32,8 +47,7 @@ export const ATTEMPTS_WORDS = {
     tech: (p) => `${attempt(p.n)} refused by the change rules: ${text(p.rule, 'a rule')}${p.path ? ` (${text(p.path, '')})` : ''}`,
     plain: (p) => {
       const broke = `${attempt(p.n)} broke one of the project's rules for changes`;
-      if (p.rule === 'test_deleted' || p.rule === 'test_lines_removed') return `${broke}: it removed existing tests or parts of them, so it was stopped. It goes back to be redone with the tests kept.`;
-      if (p.rule === 'test_switched_off') return `${broke}: it switched tests off or let only some of them run, so it was stopped. It goes back to be redone with all tests running.`;
+      if (typeof p.rule === 'string' && Object.hasOwn(BROKE, p.rule)) return `${broke}: ${BROKE[p.rule]}`;
       return `${broke}, such as touching something it may not touch, so it was stopped. It goes back to be redone within the rules.`;
     },
   },
