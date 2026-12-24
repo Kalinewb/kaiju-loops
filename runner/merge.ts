@@ -25,6 +25,7 @@ import { posix } from 'node:path';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { runChecks } from './checks.ts';
 import type { CheckSandbox } from './checks.ts';
+import { hideInAddresses } from './console.ts';
 import { installPackages } from './install.ts';
 import { RunnerHome, branchFor, cleanWorktree, changedFiles, ensureClone, mergeMarkRef, ensureWorktree, forgetPushed, git, gitList, notePushed, pushedCommits, removeAttempt, removeKilledLocks, shownPath } from './git.ts';
 import type { Pushed } from './git.ts';
@@ -40,12 +41,14 @@ const DETAIL_MAX = 4000;
 const STOPPED = 'The merge was stopped, so nothing was pushed.';
 
 /**
- * Git's own reason for a failed command: the end of its error output, or of its normal output when that is empty. The
- * texts in `hide` are hidden first and the end is kept afterwards: a cut through a key, in an address git prints for
- * example, leaves a part of it that is no longer recognised.
+ * A text of git's or of a caught error with the sign-ins in its addresses and the texts in `hide` hidden. Before any cut:
+ * a cut through a key or an address leaves a part of it that is no longer recognised.
  */
+const hidden = (text: string, hide?: readonly string[]) => redact(hideInAddresses(text), hide ?? []);
+
+/** Git's own reason for a failed command: the end of its error output, or of its normal output when that is empty. */
 function reasonOf(r: { out: string; err: string; code: number | null }, hide?: readonly string[]): string {
-  const said = redact(r.err.trim() || r.out, hide ?? []).slice(-DETAIL_MAX);
+  const said = hidden(r.err.trim() || r.out, hide).slice(-DETAIL_MAX);
   // No exit code: git was stopped, by the time limit for example, so what it wrote need not say why.
   if (r.code === null) return `${said}\ngit was stopped before it finished`.trim();
   return said || `exit ${r.code}`;
@@ -53,7 +56,7 @@ function reasonOf(r: { out: string; err: string; code: number | null }, hide?: r
 
 /**
  * `lead` and then git's reason, of which a long one keeps its end: git says last what stopped it. The reason comes from
- * reasonOf, so its keys are hidden before this second cut.
+ * reasonOf, so what must be hidden in it is hidden before this second cut.
  */
 const withReason = (lead: string, reason: string) => lead + reason.slice(-(DETAIL_MAX - lead.length));
 
@@ -138,9 +141,9 @@ export async function mergeAttempt(
   const main = p.project.main_branch;
   const remoteMain = `refs/remotes/origin/${main}`;
   let repo: string;
-  try { repo = await ensureClone(home, p.project); } catch (e) { return { outcome: 'error', detail: (e as Error).message }; }
+  try { repo = await ensureClone(home, p.project); } catch (e) { return { outcome: 'error', detail: hidden((e as Error).message, hide) }; }
   const wt = await ensureWorktree(home, p.project, p.task.id, p.attempt.n, p.head_sha).catch((e: Error) => e);
-  if (wt instanceof Error) return { outcome: 'error', detail: wt.message };
+  if (wt instanceof Error) return { outcome: 'error', detail: hidden(wt.message, hide) };
   // Set once the files were seen at the built commit, before the merge moves them itself, and kept until it is merged:
   // a merge that was interrupted finds them elsewhere (rebased) and may carry on.
   const mark = mergeMarkRef(p.task.id, p.attempt.n);
@@ -337,7 +340,7 @@ export async function mergeAttempt(
       }
       return { outcome: 'error', detail: `The push to ${main} was refused ${PUSH_TRIES} times because the main line kept moving.` };
     } catch (e) {
-      return { outcome: 'error', detail: (e as Error).message };
+      return { outcome: 'error', detail: hidden((e as Error).message, hide) };
     }
   });
 }

@@ -16,6 +16,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { CheckRunReport, CheckSpec, ChecksResult } from '../shared/runner-api.ts';
 import type { Spawner } from './adapters/types.ts';
 import { parseExpect } from '../shared/runner-api.ts';
+import { hideInAddresses } from './console.ts';
 import { isCleanTree, openPassCache } from './pass-cache.ts';
 import { exec, redact, shortEnv } from './process.ts';
 import type { ExecResult } from './process.ts';
@@ -90,7 +91,7 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
   let sandbox: Awaited<ReturnType<CheckSandbox>>;
   try { sandbox = await o.sandbox(o.cwd); } catch (e) {
     // Nothing ran, so this says nothing about the change. A SandboxError's message holds both of its wordings.
-    const detail = redact((e as Error).message, o.hide ?? []).slice(0, 4000);
+    const detail = redact(hideInAddresses((e as Error).message), o.hide ?? []).slice(0, 4000);
     o.log?.(`${detail}\n`);
     return { result: { outcome: 'could_not_run', detail }, runs };
   }

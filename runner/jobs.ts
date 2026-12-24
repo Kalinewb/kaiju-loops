@@ -9,7 +9,7 @@ import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
-import { printError } from './console.ts';
+import { hideInAddresses, printError } from './console.ts';
 import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, openFolders, removeCheckout, removeKilledLocks, resumeWork, passOnKept, dropPassedOn, safeName, removeOpening, removeThrowaway, shownPath } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
@@ -57,10 +57,11 @@ export interface JobEnv {
 const project = (p: JobPayload): ProjectRef => ({ id: p.project.id, key: p.project.key, repo_url: p.project.repo_url, main_branch: p.project.main_branch });
 
 /**
- * The first `limit` characters of a text from a model or a caught error, with the job's keys hidden. Hidden first, cut
- * afterwards: a cut through a key leaves a part of it that the hiding at the end of the job no longer recognises.
+ * The first `limit` characters of a text from a model or a caught error, with the sign-ins in its addresses and the job's
+ * keys hidden. Hidden first, cut afterwards: a cut through a key or an address leaves a part of it that is no longer
+ * recognised.
  */
-const hiddenCut = (text: string, hide: readonly string[] | undefined, limit: number) => redact(text, hide ?? []).slice(0, limit);
+const hiddenCut = (text: string, hide: readonly string[] | undefined, limit: number) => redact(hideInAddresses(text), hide ?? []).slice(0, limit);
 
 /** What the engineer is told to produce when the run may answer as data: a one-line summary, or a question for the owner. */
 export const BUILD_SCHEMA = {

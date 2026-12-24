@@ -28,6 +28,7 @@ import { join } from 'node:path';
 import type { InstallSpec } from '../shared/runner-api.ts';
 import { isPackageFile } from '../shared/package-files.ts';
 import { runChecks } from './checks.ts';
+import { hideInAddresses } from './console.ts';
 import { changedFiles, cleanWorktree, git, gitList, removeInPlace, shownPath } from './git.ts';
 import type { RunnerHome } from './git.ts';
 import { redact } from './process.ts';
@@ -120,8 +121,8 @@ async function onlyCommitted(dir: string, commit: string): Promise<void> {
 
 /** Runs the command on the files of `commit` (the worktree's HEAD stays). Returns why it did not work, or null. */
 async function runOn(env: InstallEnv, dir: string, head: string, commit: string, install: InstallSpec): Promise<string | null> {
-  // Hidden first, cut afterwards: a cut through a key leaves a part of it that is no longer recognised.
-  const hidden = (text: string) => redact(text, env.hide ?? []);
+  // Hidden first, cut afterwards: a cut through a key or an address leaves a part of it that is no longer recognised.
+  const hidden = (text: string) => redact(hideInAddresses(text), env.hide ?? []);
   try {
     await onlyCommitted(dir, commit);
     const { result, runs } = await runChecks([{ cmd: install.cmd, expect: 'exit0' }], {
@@ -193,7 +194,7 @@ export async function installPackages(env: InstallEnv, dir: string, mainBranch: 
     if (failed) env.log(`${failed}\n`);
     return failed;
   } catch (e) {
-    const failed = redact(`The project's packages could not be installed: ${(e as Error).message}`, env.hide ?? []).slice(0, 4000);
+    const failed = redact(hideInAddresses(`The project's packages could not be installed: ${(e as Error).message}`), env.hide ?? []).slice(0, 4000);
     env.log(`${failed}\n`);
     return failed;
   }
