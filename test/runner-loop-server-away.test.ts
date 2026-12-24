@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createJoinCode } from '../server/engine/machines.ts';
+import { words } from '../shared/words.ts';
 import { Runner, configFromArgs, joinServer } from '../runner/index.ts';
 import type { RunnerConfig } from '../runner/index.ts';
 import { registryOf } from '../runner/adapters/index.ts';
@@ -140,7 +141,7 @@ test('after hello was refused too, the next hello that goes through is followed 
   assert.deepEqual(lost, []);
 });
 
-test('an answer that refuses is logged and the loop goes on; a server that is away, and a refused token, are not logged', async (t) => {
+test('an answer that refuses is logged and the loop goes on; a refused token is said once; a server that is away is not logged', async (t) => {
   const lost = watchProcess(t);
   const logged: string[] = [];
   t.mock.method(console, 'error', (...a: unknown[]) => { logged.push(a.join(' ')); });
@@ -156,7 +157,7 @@ test('an answer that refuses is logged and the loop goes on; a server that is aw
   };
   w.runner.begin();
   await until('the loop has made the seventh claim', () => w.count('claim') >= 7);
-  assert.deepEqual(logged, ['The server broke.', 'The server broke.'], 'only the two refusals other than 401 were logged');
+  assert.deepEqual(logged, ['The server broke.', 'The server broke.', words('runner_token_refused').plain], 'each other refusal was logged, and the refused token once');
   assert.deepEqual(lost, []);
 });
 

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Installs the VibMngr runner for the current user and joins it to a server, in one command:
 #   curl -fsSL https://<server>/install-runner.sh | bash -s -- --join CODE
-# Safe to run again: it updates the files, keeps the token it already has and restarts the service.
+# Safe to run again: it updates the files, keeps the token it already has and restarts the service. Only when VibMngr
+# refuses that token does it use the code to join again.
 #
 # Options: --join CODE (or the VIBMNGR_JOIN_CODE setting)   --server URL (or VIBMNGR_SERVER)
+#     A computer that has not joined yet needs the code.
 #   --home DIR (the runner's folder)   --name NAME (how this machine is shown)
 #     Left out: the folder and name in the service file of the runner that is already here, if that folder holds a token;
 #     otherwise ~/.local/share/vibmngr-runner and this computer's name. A folder you give always wins.
@@ -25,9 +27,11 @@ usage() { # The help lives here, not in the file's comments, so it also works wh
   cat <<'HELPEOF'
 Installs the VibMngr runner for the current user and joins it to a server, in one command:
   curl -fsSL https://<server>/install-runner.sh | bash -s -- --join CODE
-Safe to run again: it updates the files, keeps the token it already has and restarts the service.
+Safe to run again: it updates the files, keeps the token it already has and restarts the service. Only when VibMngr
+refuses that token does it use the code to join again.
 
 Options: --join CODE (or the VIBMNGR_JOIN_CODE setting)   --server URL (or VIBMNGR_SERVER)
+    A computer that has not joined yet needs the code.
   --home DIR (the runner's folder)   --name NAME (how this machine is shown)
     Left out: the folder and name of the runner that is already on this computer, as its service file has them;
     on a computer without one, ~/.local/share/vibmngr-runner and the computer's name. A folder you give always wins.
@@ -64,7 +68,6 @@ done
 # Forgive input: stray spaces, quotes, a missing https://, a slash at the end.
 trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; v="${v#[\"\']}"; v="${v%[\"\']}"; printf '%s' "$v"; }
 JOIN="$(trim "$JOIN")"; SERVER="$(trim "$SERVER")"
-[ -n "$JOIN" ] || fail "There is no join code." "Open \"Add a machine\" in VibMngr and copy the whole line again. The code works once and lasts 10 minutes."
 [ -n "$SERVER" ] || fail "I do not know where VibMngr is." "Add --server with the address you open VibMngr at, for example --server https://vibmngr.example.com"
 case "$SERVER" in *://*) ;; *) SERVER="https://$SERVER" ;; esac
 SERVER="${SERVER%/}"
@@ -142,6 +145,7 @@ fi
 
 APP="$HOME_DIR/app"; TOKEN="$HOME_DIR/token"
 JOINED=0; [ -s "$TOKEN" ] && JOINED=1
+[ "$JOINED" = 1 ] || [ -n "$JOIN" ] || fail "There is no join code." "Open \"Add a machine\" in VibMngr and copy the whole line again. The code works once and lasts 10 minutes."
 # The paths that go into the service file (and the folder the runner is copied from) get the same check, before anything is written.
 case "$NODE_PATH_FULL$APP$SOURCE" in *$'\n'*|*'"'*|*'%'*) fail "The path to Node or to the runner folder has a character I cannot put in a service file (a quote, a percent sign or a line break)." "Use a Node and a folder whose paths have only plain letters, numbers, dots and dashes." ;; esac
 
@@ -162,7 +166,7 @@ if [ "$DRY" = 1 ]; then
   [ "$NOT_FOUND" = 0 ] || say "  $NOT_FOUND_SAID"
   say "  Runner folder: $HOME_DIR"
   if [ -n "$SOURCE" ]; then say "  Install the runner from: $SOURCE"; else say "  Download the runner from: $SERVER/runner-package.tgz"; fi
-  if [ "$JOINED" = 1 ]; then say "  This machine has joined already: the join code is kept unused."; else say "  Join $SERVER once as \"$NAME\" with the code you gave (it is not shown)."; fi
+  if [ "$JOINED" = 1 ]; then say "  This machine has joined already: the join code is used only if VibMngr refuses the key it has."; else say "  Join $SERVER once as \"$NAME\" with the code you gave (it is not shown)."; fi
   say "  Keep the token file private (owner only)."
   if have "$SYSTEMCTL"; then
     say "  Write the service: $UNIT, then start it."
@@ -188,7 +192,10 @@ fi
 mkdir -p "$HOME_DIR" || fail "I could not make the folder $HOME_DIR." "Check that you may write there, or choose another with --home."
 chmod 700 "$HOME_DIR" 2>/dev/null
 STAGE="$(mktemp -d "$HOME_DIR/.install.XXXXXX")" || fail "I could not make a working folder inside $HOME_DIR." "Check that the disk is not full and that you may write there."
-trap 'rm -rf "$STAGE"' EXIT
+# A token set aside to join again goes back if the join does not finish, however this script ends.
+ASIDE=""
+tidy() { [ -z "$ASIDE" ] || mv -f "$ASIDE" "$TOKEN"; rm -rf "$STAGE"; }
+trap tidy EXIT
 if [ -n "$SOURCE" ]; then
   mkdir -p "$STAGE/new" && cp -R "$SOURCE/runner" "$SOURCE/shared" "$SOURCE/package.json" "$STAGE/new/" 2>/dev/null \
     || fail "I could not copy the runner from $SOURCE." "Check that the folder is whole (runner, shared and package.json) and that the disk is not full."
@@ -206,10 +213,23 @@ mv "$STAGE/new" "$APP" || fail "I could not put the runner in place in $HOME_DIR
 rm -rf "$APP.old"
 say "Installed the runner in $HOME_DIR."
 
-# Join once. A machine that has a token keeps it, and the code stays unused.
+# A token that VibMngr refuses is no use: ask, with the new files, without the code. Only a clear refusal (exit code 3)
+# counts. When nobody can tell (no answer, another error), the token stays.
+REFUSED=0
 if [ "$JOINED" = 1 ]; then
+  ( unset VIBMNGR_JOIN_CODE; "$NODE" "$APP/runner/index.ts" --check-key --server "$SERVER" --home "$HOME_DIR" --token-file "$TOKEN" ) >/dev/null 2>&1
+  [ $? != 3 ] || REFUSED=1
+fi
+
+# Join once. A machine that has a token keeps it, and the code stays unused, unless VibMngr refuses that token.
+if [ "$JOINED" = 1 ] && [ "$REFUSED" = 0 ]; then
   say "This machine has joined already. Keeping its token."
 else
+  if [ "$REFUSED" = 1 ]; then
+    [ -n "$JOIN" ] || fail "VibMngr does not accept the key this computer has, and there is no join code to join again." "Make a new line with \"Add a machine\" in VibMngr and run it on this computer."
+    mv -f "$TOKEN" "$TOKEN.old" || fail "I could not set the old key aside." "Check that you may write in $HOME_DIR, then run the same line again."
+    ASIDE="$TOKEN.old"
+  fi
   # The code goes in the environment, not the arguments, so the process list never shows it.
   OUT="$(VIBMNGR_JOIN_CODE="$JOIN" "$NODE" "$APP/runner/index.ts" --server "$SERVER" --home "$HOME_DIR" --name "$NAME" 2>&1)"; STATUS=$?
   if [ "$STATUS" -ne 0 ]; then
@@ -221,6 +241,10 @@ else
   fi
   [ -s "$TOKEN" ] || fail "VibMngr answered, but no token was saved." "Make a new line with \"Add a machine\" and run it again."
   say "Joined $SERVER as \"$NAME\"."
+  if [ "$REFUSED" = 1 ]; then
+    rm -f "$ASIDE"; ASIDE=""
+    say "VibMngr did not accept the key this computer had, so it joined again."
+  fi
 fi
 chmod 600 "$TOKEN" || fail "I could not make the token private." "Run: chmod 600 $(printf '%q' "$TOKEN")"
 

@@ -2,6 +2,7 @@
 // heartbeats every 15 s, claims jobs, runs them and reports. `node runner/index.ts --join CODE --server URL` joins once,
 // and so does VIBMNGR_JOIN_CODE=CODE in the environment; after that `node runner/index.ts` runs the loop.
 // Once the token file exists, a code left in the environment is ignored; an explicit --join still joins again.
+// `--check-key` is for the installer: it asks the server once whether it still takes the key in the token file.
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, hostname, platform, totalmem } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -38,6 +39,8 @@ const SENT_VERSION = (() => {
 })();
 // This computer's own provider and proxy keys never show on its console either.
 hideOnConsole(machineSecrets);
+/** The exit code of --check-key when the server refuses the key. install/runner-install.sh joins again on this one only. */
+export const KEY_REFUSED_EXIT = 3;
 /** The server takes no longer list of jobs in a heartbeat. */
 const MAX_LISTED_JOBS = 200;
 /** How long a running runner waits before it removes old kept attempts again. */
@@ -74,12 +77,12 @@ function hasToken(tokenFile: string): boolean {
 /** Settings from flags first, then the environment (VIBMNGR_SERVER, VIBMNGR_RUNNER_HOME, VIBMNGR_RUNNER_TOKEN_FILE, VIBMNGR_ADAPTER ...).
  *  The installer hands the one-time join code over in VIBMNGR_JOIN_CODE, because the process list shows flags.
  *  A code from the environment is used only while the token file holds no token; an explicit --join flag is always returned. */
-export function configFromArgs(argv: string[], env: Record<string, string | undefined> = process.env): { config: RunnerConfig; join?: string } {
+export function configFromArgs(argv: string[], env: Record<string, string | undefined> = process.env): { config: RunnerConfig; join?: string; checkKey?: boolean } {
   const { values } = parseArgs({
     args: argv, strict: true,
     options: {
       server: { type: 'string' }, home: { type: 'string' }, 'token-file': { type: 'string' }, join: { type: 'string' }, adapter: { type: 'string' },
-      name: { type: 'string' }, 'engineer-slots': { type: 'string' }, 'test-slots': { type: 'string' },
+      name: { type: 'string' }, 'engineer-slots': { type: 'string' }, 'test-slots': { type: 'string' }, 'check-key': { type: 'boolean' },
     },
   });
   const server = values.server ?? env.VIBMNGR_SERVER;
@@ -87,6 +90,7 @@ export function configFromArgs(argv: string[], env: Record<string, string | unde
   const home = resolve(values.home ?? env.VIBMNGR_RUNNER_HOME ?? DEFAULT_HOME);
   const tokenFile = resolve(values['token-file'] ?? env.VIBMNGR_RUNNER_TOKEN_FILE ?? join(home, 'token'));
   return {
+    checkKey: values['check-key'],
     join: values.join ?? (hasToken(tokenFile) ? undefined : (env.VIBMNGR_JOIN_CODE || undefined)),
     config: {
       server, home, tokenFile,
@@ -129,6 +133,23 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
   }
 }
 
+/**
+ * Whether the server still takes the key in the token file. It is asked once, about kept work, with an empty list, which
+ * changes nothing: a hello or a claim could disturb the jobs of a runner that is still running. The server never locks
+ * out a key it knows, so 429 is a refusal too. Anything else is thrown: then nobody can tell.
+ */
+async function keyAccepted(config: RunnerConfig): Promise<boolean> {
+  const token = readFileSync(config.tokenFile, 'utf8').trim();
+  hideOnConsole(token);
+  try {
+    await new RunnerClient({ baseUrl: config.server, token, spoolDir: '', fetch: config.fetch }).worktrees([]);
+    return true;
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 401 || e.status === 429)) return false;
+    throw e;
+  }
+}
+
 /** `attempt` and `project`: the task and number of the attempt the job works on, when it works on one, and its project's folder name. */
 interface Active { kind: ClaimedJob<JobPayload>['payload']['kind']; attempt?: string; project?: string; abort: AbortController; done: Promise<void> }
 
@@ -161,6 +182,8 @@ export class Runner {
   private forgotten = 0;
   private active = new Map<string, Active>();
   private connected = false;
+  /** The server refused this runner's token, and has answered no claim or heartbeat normally since. */
+  private tokenRefused = false;
   /** Where the server keeps its data: the last usable folder from a hello or a claimed job. Hidden from every job, never written anywhere. */
   private serverData?: string;
   /** How many of each it may run at once: as started, until the server says what the owner saved for this computer. */
@@ -304,10 +327,24 @@ export class Runner {
     }
   }
 
+  /**
+   * A refused token is said once, in plain words, and not again while that refusal stands: the runner keeps asking, and
+   * after several tries the server answers 429 instead. True when the error is part of the refusal, so nothing else is
+   * to be printed. An answered claim or heartbeat ends it; a hello alone does not, since one follows every failure.
+   */
+  private refusedToken(e: unknown): boolean {
+    if (!(e instanceof ApiError)) return false;
+    if (e.status !== 401) return e.status === 429 && this.tokenRefused;
+    if (!this.tokenRefused) printError(words('runner_token_refused').plain);
+    this.tokenRefused = true;
+    return true;
+  }
+
   /** One heartbeat: keeps the leases of the jobs it holds, obeys what the server says (stop a job), and tidies up. */
   async beat(): Promise<void> {
     try {
       const answer = await this.client.heartbeat(this.held());
+      this.tokenRefused = false;
       this.keepSlots(answer);
       const { commands } = answer;
       for (const c of commands) if (c.type === 'stop') this.active.get(c.job_id)?.abort.abort();
@@ -315,7 +352,7 @@ export class Runner {
       await this.clearEnded(); // what is left over is asked about again at the next heartbeat
     } catch (e) {
       if (e instanceof Unreachable) this.connected = false; // the next claim says hello again
-      else printError(`heartbeat: ${(e as Error).message}`);
+      else if (!this.refusedToken(e)) printError(`heartbeat: ${(e as Error).message}`);
     }
     await this.pruneWhenDue(); // on this machine only, so it is done with the server away too
   }
@@ -338,6 +375,7 @@ export class Runner {
     // a full computer merges one change at a time.
     if (room.free_engineer_slots + room.free_test_slots === 0 && [...this.active.values()].some((a) => a.kind === 'merge')) return null;
     const { job, data_folder } = await this.client.claim(room);
+    this.tokenRefused = false;
     if (!job) return null;
     this.keepServerData(data_folder); // before the job starts
     return this.start(job);
@@ -469,8 +507,7 @@ export class Runner {
           if (!a) await sleep(this.config.pollMs, this.stopSignal.signal);
         } catch (e) {
           this.connected = false;
-          if (!(e instanceof Unreachable) && !(e instanceof ApiError)) printError((e as Error).message);
-          else if (e instanceof ApiError && e.status !== 401) printError(e.message);
+          if (!(e instanceof Unreachable) && !this.refusedToken(e)) printError((e as Error).message);
           await sleep(Math.min(this.config.pollMs * 4, 30_000), this.stopSignal.signal);
         }
       }
@@ -492,13 +529,19 @@ export class Runner {
 }
 
 async function main() {
-  const { config, join: code } = configFromArgs(process.argv.slice(2));
-  if (code) {
+  const { config, join: code, checkKey } = configFromArgs(process.argv.slice(2));
+  if (code && !checkKey) {
     await joinServer(config, code);
     console.log(hideForConsole(`Joined ${config.server} as "${config.name}". The token is in ${config.tokenFile}. Start the runner again without a join code to begin.`));
     return;
   }
   if (!hasToken(config.tokenFile)) throw new Error(`This machine has not joined yet: ${config.tokenFile} is missing or empty. Run once with --join CODE, or with VIBMNGR_JOIN_CODE set (from "Add a machine").`);
+  if (checkKey) {
+    if (await keyAccepted(config)) return;
+    printError(words('runner_token_refused').plain);
+    process.exitCode = KEY_REFUSED_EXIT;
+    return;
+  }
   ensureWritableFolder(config.home, 'so the runner has not started', 'start it again');
   const runner = new Runner(config);
   runner.begin();
