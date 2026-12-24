@@ -25,12 +25,18 @@ import { GOALS_SCHEMA, OPEN_GOAL, applyGoals, buildGoalsPrompt } from './roles/g
 import { readSampleMarker } from './sample-projects.ts';
 import { scheduleFacts } from './schedule-facts.ts';
 import { systemEvent } from './system-event.ts';
-import { PM_MAX_SECONDS, PM_MAX_USD, pmPerson } from './triage.ts';
+import { PM_MAX_SECONDS, PM_MAX_USD, gaveUp, pmPerson } from './triage.ts';
 
 /** How long an answer that made no task, or a rest after failures, stands when nothing else changes. */
 const ASK_AGAIN_MS = 24 * 60 * 60_000;
 /** A goals job belongs to no task, so it has no task's priority. */
 const GOALS_JOB_PRIORITY = 0;
+/**
+ * With this many tasks in triage that the product manager has given up on, nothing more is planned. One or two such tasks are
+ * tasks it could not sort; this many suggest its answers are always refused, and it must not then fill the board with new
+ * tasks that it cannot sort either.
+ */
+const GAVE_UP_HOLDS_AT = 3;
 
 /** The jobs that plan tasks from the goals. */
 export const GOALS_JOBS = "kind='role' AND json_extract(payload,'$.role_name')='goals'";
@@ -116,9 +122,12 @@ function failureRest(db: DatabaseSync, projectId: string, goals: Goal[], now: nu
  * Is the product manager of this project to be asked for tasks now? Never for a sample project. The product manager is working
  * and may do more than read; the project has an open goal, no goals job is open and no task waits to be sorted; the person's
  * schedule says it is time (a person who runs always or when asked is never scheduled); there is something new to ask; and the
- * planning does not rest after runs that failed. A task in triage waits to be sorted, and holds the planning back, only while
- * it is not the owner's: the product manager never sorts one the owner keeps (triage.ts), so waiting for it would stop all
- * planning for as long as the owner keeps it.
+ * planning does not rest after runs that failed.
+ *
+ * Which tasks in triage hold the planning back: one the owner keeps never does, since the product manager never sorts it
+ * (triage.ts). One the product manager has given up on (gaveUp) does not either, since it is not asked about again until the
+ * task changes; but with GAVE_UP_HOLDS_AT of those the planning is held. Every other task in triage holds it, also one that
+ * waits for a usage limit or for its next try.
  */
 export function goalsDue(db: DatabaseSync, projectId: string, now: number): boolean {
   if (readSampleMarker(db)?.projects.includes(projectId)) return false;
@@ -128,7 +137,9 @@ export function goalsDue(db: DatabaseSync, projectId: string, now: number): bool
   if (p.working !== 1 || p.may === 'read') return false;
   const goals = openGoals(db, projectId);
   if (!goals.length || openGoalsJobs(db, projectId) > 0) return false;
-  if (db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND stage='triage' AND assignee_owner=0 LIMIT 1").get(projectId)) return false;
+  const unsorted = db.prepare("SELECT id FROM tasks WHERE project_id=? AND stage='triage' AND assignee_owner=0").all(projectId) as { id: string }[];
+  const givenUp = unsorted.filter((t) => gaveUp(db, t.id)).length;
+  if (givenUp < unsorted.length || givenUp >= GAVE_UP_HOLDS_AT) return false;
   const last = db.prepare(`SELECT state, payload, result, created_at FROM jobs WHERE project_id=? AND ${GOALS_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
     .get(projectId) as LastJob | undefined;
   if (!scheduleDue({ runs: p.runs as Runs, runs_arg: p.runs_arg }, scheduleFacts(db, projectId, now, last?.created_at ?? null))) return false;
