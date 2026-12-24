@@ -9,7 +9,9 @@
 //   - Several suspects, or a revert that conflicts with later work, are reported. Nothing is guessed, and the push is
 //     never forced.
 //   - A push can arrive and still end with an error. A revert of this task that is already on the main line counts as
-//     done, whichever try or job made it.
+//     done, whichever try or job made it, also when later work changed the same lines. A revert that a later commit
+//     reverted does not count.
+//   - A stop pushes nothing more, but after a push was tried the main line is looked at once: what arrived is reported.
 // The suite is the caller's (it runs repository code, so the caller decides how); this file only picks the commit it
 // runs on. Reopening the task and telling people is the caller's too.
 import { mkdtempSync } from 'node:fs';
@@ -194,13 +196,21 @@ export async function bisectAndRevert(input: BisectInput): Promise<BisectResult>
   }
 }
 
-/** The newest commit after `red` up to `tip` that is this product's own revert of the task, or null. */
+/**
+ * The newest commit after `red` up to `tip` that is this product's own revert of the task, or null. One that a later
+ * commit says it reverts (git's own line for that) does not count.
+ */
 async function revertOnMain(repo: string, red: string, tip: string, subject: string, task: string): Promise<string | null> {
   // One entry per commit: its id, its parents, its subject, then its message body. Newest first.
   const log = await gitList(repo, ['log', '-z', '--topo-order', '--no-show-signature', '--format=%H%n%P%n%s%n%b', `${red}..${tip}`]);
+  const undone = new Set<string>();
   for (const entry of log) {
     const [sha, parents, title, ...body] = entry.split('\n');
-    if (parents && !parents.includes(' ') && title === subject && body.includes(`Task: ${task}`)) return sha!;
+    if (parents && !parents.includes(' ') && title === subject && body.includes(`Task: ${task}`) && !undone.has(sha!)) return sha!;
+    for (const line of body) {
+      const reverted = /^This reverts commit ([0-9a-f]{40,64})\b/.exec(line);
+      if (reverted) undone.add(reverted[1]!);
+    }
   }
   return null;
 }
@@ -209,24 +219,42 @@ async function revertOnMain(repo: string, red: string, tip: string, subject: str
 async function revert(dir: string, step: Step, task: string, input: BisectInput, result: BisectResult, end: (code: BisectCode, tech: string) => BisectResult): Promise<BisectResult> {
   const { repo, mainBranch, red } = input;
   const remoteMain = `refs/remotes/origin/${mainBranch}`;
-  const stopped = () => input.signal?.aborted
-    ? end('could_not_run', `${STOPPED}: ${task} was found to have broken the suite and its change is still in ${mainBranch}`) : null;
-  const early = stopped();
-  if (early) return early;
-  // The step's whole change as one commit, so a task of several commits (or with a merge inside) comes out in one.
-  const whole = (await git(repo, ['commit-tree', `${step.sha}^{tree}`, '-p', step.from, '-m', `the change of ${task}`])).out;
-  const subject = `Revert ${task}: it broke the tests on ${mainBranch}`;
+  const fetch = ['fetch', 'origin', `+refs/heads/${mainBranch}:${remoteMain}`];
   const reverted = (sha: string, how = '') => {
     result.revertSha = sha;
     return end('reverted', `reverted ${task} on ${mainBranch} in ${short(sha)}${how}`);
   };
+  /** Every revert this job tried to push: any of them may have arrived although its answer was lost. */
+  const sent: string[] = [];
+  /** The answer when one of those is on the main line as it was last fetched, else null. */
+  const arrived = async () => {
+    for (const sha of sent) {
+      if (await contains(repo, remoteMain, sha)) return reverted(sha, ': it arrived, although the push reported a failure');
+    }
+    return null;
+  };
+  /** The answer after a stop, or null when there is none. It pushes nothing. */
+  const stopped = async () => {
+    if (!input.signal?.aborted) return null;
+    // Only a fresh look can show that a push arrived; when it fails, the record of the main line is from before the push.
+    if (sent.length > 0 && (await git(repo, fetch, { allowFail: true })).code === 0) {
+      const done = await arrived();
+      if (done) return done;
+    }
+    return end('could_not_run', `${STOPPED}: ${task} was found to have broken the suite and its change is still in ${mainBranch}`);
+  };
+  const early = await stopped();
+  if (early) return early;
+  // The step's whole change as one commit, so a task of several commits (or with a merge inside) comes out in one.
+  const whole = (await git(repo, ['commit-tree', `${step.sha}^{tree}`, '-p', step.from, '-m', `the change of ${task}`])).out;
+  const subject = `Revert ${task}: it broke the tests on ${mainBranch}`;
   const broke = result.failed ? `\`${result.failed.cmd}\` fails with it.\n` : '';
   const message = `${subject}\n\n${broke}Found by bisecting the merges since ${short(input.green!)}.\n\nTask: ${task}`;
-  let refused = '', sent = '';
+  let refused = '';
   for (let tries = 0; tries < PUSH_TRIES; tries++) {
-    const halt = stopped();
+    const halt = await stopped();
     if (halt) return halt;
-    await git(repo, ['fetch', 'origin', `+refs/heads/${mainBranch}:${remoteMain}`]);
+    await git(repo, fetch);
     const tip = (await git(repo, ['rev-parse', remoteMain])).out;
     if (!(await contains(repo, tip, red))) return end('main_rewritten', `${mainBranch} (${short(tip)}) no longer contains ${short(red)}: not reverting`);
     await checkout(dir, tip);
@@ -239,19 +267,26 @@ async function revert(dir: string, step: Step, task: string, input: BisectInput,
       await checkout(dir, tip);
       r = await takeOut();
     }
+    // An earlier push of ours whose answer was lost: the task is still to be told. Later work on the same lines makes a
+    // second revert clash.
+    const alreadyOurs = async () => {
+      const ours = await revertOnMain(repo, red, tip, subject, task);
+      return ours ? reverted(ours, ': it was already on the main line') : null;
+    };
     if (r.code !== 0) {
+      const done = await alreadyOurs();
+      if (done) return done;
       const files = await gitList(dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U', '-z']).catch(() => []);
       return end('revert_conflict', `reverting ${task} on ${short(tip)} conflicts in ${files.map(shownPath).join(', ') || r.err.trim()}`);
     }
     if ((await git(dir, ['diff', '--cached', '--quiet'], { allowFail: true })).code === 0) {
-      // Gone because of an earlier push of ours whose answer was lost: the task is still to be told.
-      const ours = await revertOnMain(repo, red, tip, subject, task);
-      if (ours) return reverted(ours, ': it was already on the main line');
+      const done = await alreadyOurs();
+      if (done) return done;
       return end('already_gone', `${short(tip)} no longer holds the change of ${task}: nothing to revert`);
     }
     await git(dir, ['commit', '-q', '-m', message]);
     const sha = (await git(dir, ['rev-parse', 'HEAD'])).out;
-    const last = stopped();
+    const last = await stopped();
     if (last) return last;
     const pushed = await git(dir, ['push', 'origin', `HEAD:refs/heads/${mainBranch}`], { allowFail: true });
     if (pushed.code === 0) {
@@ -259,10 +294,11 @@ async function revert(dir: string, step: Step, task: string, input: BisectInput,
       return reverted(sha);
     }
     refused = pushed.err.trim();
-    sent = sha;
+    sent.push(sha);
   }
   // The last push too may have arrived. When the look fails, the record of the main line is from before the push.
-  await git(repo, ['fetch', 'origin', `+refs/heads/${mainBranch}:${remoteMain}`], { allowFail: true });
-  if (await contains(repo, remoteMain, sent)) return reverted(sent, ': it arrived, although the push reported a failure');
+  await git(repo, fetch, { allowFail: true });
+  const done = await arrived();
+  if (done) return done;
   return end('push_failed', `the push of the revert of ${task} to ${mainBranch} was refused ${PUSH_TRIES} times: ${refused}`);
 }
