@@ -142,6 +142,8 @@ function LoopCard({ loop, first, announce, machines, toAddMachine }: { loop: Loo
             <MachineChoice loop={loop} about={heading} announce={announce} machines={machines} toAddMachine={toAddMachine} busy={busy} setBusy={setBusy} />
           </div>
         )}
+        {/* What the setup left unsent is said where the loop is started (Zeigarnik Effect). */}
+        {loop.start_note && <p className="text-mut"><Words t={loop.start_note} about={heading} /></p>}
         <div className="flex flex-wrap gap-2">
           {loop.setup_state !== 'ready' && <LinkButton aria-describedby={heading} to="/setup">Finish the setup</LinkButton>}
           {canStart(loop) && <Button aria-describedby={heading} variant={first ? 'filled' : 'plain'} disabled={busy} onClick={() => void change('POST', `${base}/start`, {}, (r) => loopSaid(loop.name, r, `${loop.name} is running.`), setBusy)}>Start</Button>}

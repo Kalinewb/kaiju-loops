@@ -4,6 +4,7 @@
 // once and offers Undo, never a dialog. Only one form is open at a time. UX: what belongs to
 // one loop sits in one box (Law of Proximity); the add form asks one of its four questions at a time (Hick's Law).
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { Words as Wording } from '../../../../shared/api.ts';
 import type { LoopJob } from '../../../../shared/loop-work.ts';
 import type { LoopWakes, ProjectLoopEntry, ProjectLoopsAnswer } from '../../../../shared/loops.ts';
 import { defaultsOf, validateChange } from '../../../../shared/setup-schema.ts';
@@ -48,7 +49,7 @@ function stateChip(l: ProjectLoopEntry, ready: boolean | undefined): [Tone, stri
   return ['neutral', ready === false ? 'Not started' : 'Paused'];
 }
 
-function Row({ loop, ready, changing, onChange, onClose }: { loop: ProjectLoopEntry; ready: boolean | undefined; changing: boolean; onChange: () => void; onClose: () => void }) {
+function Row({ loop, ready, note, changing, onChange, onClose }: { loop: ProjectLoopEntry; ready: boolean | undefined; note?: Wording; changing: boolean; onChange: () => void; onClose: () => void }) {
   const { busy, run } = useOnce();
   const path = `/project-loops/${encodeURIComponent(loop.id)}`;
   const [tone, state] = stateChip(loop, ready);
@@ -118,6 +119,7 @@ function Row({ loop, ready, changing, onChange, onClose }: { loop: ProjectLoopEn
       </div>
       <p className="text-mut">{DOES[loop.job]} · {wakesWords(loop.wakes, loop.wakes_arg)}</p>
       <Words t={loop.reason} />
+      {note && <p className="text-mut"><Words t={note} /></p>}
       <div className="flex flex-wrap gap-2">
         {canAsk && <Button ref={askNow} disabled={busy} aria-label={`Ask now: ${loop.name}`} onClick={(e) => {
           // Noted before the button is disabled, which takes the keyboard off it.
@@ -249,9 +251,10 @@ const ADD = 'add';
 
 /**
  * `ready` says whether the project's setup is finished; undefined while that is not known. `onChooseMachine` is given
- * only while a finished project has no machine: it leads to the list further down the page.
+ * only while a finished project has no machine: it leads to the list further down the page. `startNote` is what the setup
+ * left unsent, as the server says it; it stands in the Build loop's row.
  */
-export function ProjectLoops({ project, ready, onChooseMachine }: { project: string; ready: boolean | undefined; onChooseMachine?: () => void }) {
+export function ProjectLoops({ project, ready, startNote, onChooseMachine }: { project: string; ready: boolean | undefined; startNote?: Wording; onChooseMachine?: () => void }) {
   const heading = useId();
   const answer = useResource<ProjectLoopsAnswer>(`/api/projects/${encodeURIComponent(project)}/loops`, ['loops', 'machines']);
   const [open, setOpen] = useState<string | null>(null);
@@ -275,7 +278,7 @@ export function ProjectLoops({ project, ready, onChooseMachine }: { project: str
       {loops && (
         <>
           {ready && pausedProject(loops) && <p>All loops are paused. New ideas are still turned into tasks, which uses a little.</p>}
-          <ul className="space-y-3">{loops.map((l) => <Row key={l.id} loop={l} ready={ready} changing={open === l.id} onChange={() => setOpen(l.id)} onClose={() => close(l.id)} />)}</ul>
+          <ul className="space-y-3">{loops.map((l) => <Row key={l.id} loop={l} ready={ready} note={l.id === l.project_id ? startNote : undefined} changing={open === l.id} onChange={() => setOpen(l.id)} onClose={() => close(l.id)} />)}</ul>
           {open === ADD
             ? <AddForm project={project} loops={loops} ready={ready} onClose={() => close(ADD)} />
             : <Button onClick={() => setOpen(ADD)}>Add a loop</Button>}

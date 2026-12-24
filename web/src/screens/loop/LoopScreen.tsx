@@ -162,7 +162,7 @@ export function LoopScreen() {
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
       {/* Another project starts all of this afresh: no typed text, open form or save in progress goes with it. */}
       <Fragment key={project}>
-        <ProjectLoops project={project} ready={entry && entry.setup_state === 'ready'} onChooseMachine={noMachine ? () => setAsking(project) : undefined} />
+        <ProjectLoops project={project} ready={entry && entry.setup_state === 'ready'} startNote={entry?.start_note} onChooseMachine={noMachine ? () => setAsking(project) : undefined} />
         <p className="text-mut">The sections below are for the Build loop. Some, like approvals and the project&apos;s details, count for every loop.</p>
         <SetupViewSwitch />
         <LoopSettings project={project} />
