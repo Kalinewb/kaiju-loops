@@ -23,8 +23,9 @@ import { costLine, CoversAll, failedCostSaid } from './ChooseLook.tsx';
 /** What the routes under /api/projects/:id/promises/lines answer (server/routes/project-promises.ts). */
 interface Changed { changeId: string | null; note: { tech: string; plain: string } }
 type Kind = PromiseLine['kind'];
-/** How to tell that a change of a line was done after all, and what is then tidied away. */
+/** How to tell that a change of a line, or going back, was done after all, and what is then tidied away. */
 interface Arrival {
+  /** Asked only of a finished list. */
   seen: (lines: PromiseLine[]) => boolean;
   /** `onRefusal`: the keyboard was on the refusal, which is now gone. */
   tidy: (onRefusal: boolean) => void;
@@ -53,7 +54,7 @@ export function Promises({ draftId }: { draftId: string }) {
   const advanced = useMode() === 'advanced';
   const [busy, once] = useOnce(); // one request at a time: the buttons that send one are off while it is on its way
   const [refused, setRefused] = useState<Refused | null>(null);
-  // The refusal whose list has been read again since.
+  // The refusal whose list has been read again since. Set once, by the first good read.
   const [readSince, setReadSince] = useState<Refused | null>(null);
   // What the last request for the list was answered with, shown until it has been read again.
   const [sent, setSent] = useState<{ list: PromiseState; over: PromiseState | undefined } | null>(null);
@@ -92,23 +93,37 @@ export function Promises({ draftId }: { draftId: string }) {
     if (state === 'waiting' || state === 'writing') { waited.current = true; return; }
     if (!waited.current || state === undefined || state === 'none') return;
     waited.current = false;
-    setRefused((now) => (now?.at === 'write' ? null : now));
+    // Going back without an answer is left to its `arrival` below, which also sees to the keyboard.
+    setRefused((now) => (now?.at === 'write' && !now.arrival ? null : now));
   }, [state]);
 
-  // A change without an answer that the next read shows was done is no longer said to be in doubt.
+  // A press without an answer that a read shows was done is no longer said to be in doubt. A slow request may arrive after
+  // the first read, so every later one is looked at too, for as long as the doubt is said.
   useEffect(() => {
-    const arrival = readSince?.arrival;
-    if (!arrival || list?.state !== 'done' || !arrival.seen(list.lines)) return;
-    const at = document.activeElement;
-    if (readSince !== refused) {
-      // Cancel took the refusal away and gave the keyboard to its line, which a Remove that did arrive took off the page.
-      if (!at || at === document.body) heading.current?.focus();
-      return;
-    }
-    const onRefusal = at === alertLine.current;
+    const arrival = refused?.arrival;
+    if (!arrival || readSince !== refused || list?.state !== 'done' || !arrival.seen(list.lines)) return;
+    const onRefusal = document.activeElement === alertLine.current;
     setRefused(null);
     arrival.tidy(onRefusal);
+  }, [readSince, list]);
+  // Cancel may have taken the doubt away before the first read and given the keyboard to its line, which a Remove that did
+  // arrive then took off the page. Only that first read hands the keyboard on.
+  useEffect(() => {
+    const arrival = readSince?.arrival;
+    if (!arrival || readSince === refused || list?.state !== 'done' || !arrival.seen(list.lines)) return;
+    const at = document.activeElement;
+    if (!at || at === document.body) heading.current?.focus();
   }, [readSince]);
+
+  /** Says why a press at `at` failed. Without an answer it may have been done, which `arrival` tells from the reads after it. */
+  const refuse = (at: string, x: unknown, arrival: Arrival) => {
+    const no: Refused = { at, why: bothWords(x) };
+    // Asked for before the list is read again, which starts at once.
+    read.onNextGoodRead(() => setReadSince(no));
+    if (rereadIfUnanswered(x)) no.arrival = arrival;
+    else read.reload();
+    setRefused(no);
+  };
 
   const write = () => once(async () => {
     setRefused(null);
@@ -132,8 +147,13 @@ export function Promises({ draftId }: { draftId: string }) {
       setSent({ list: reply, over: latest.current });
       markStale('loops');
     } catch (x) {
-      setRefused({ at: 'write', why: bothWords(x) });
-      if (!rereadIfUnanswered(x)) read.reload();
+      refuse('write', x, {
+        seen: () => true, // any finished list is the one that is back
+        tidy: (onRefusal) => {
+          const at = document.activeElement;
+          if (onRefusal || !at || at === document.body) heading.current?.focus();
+        },
+      });
     }
   });
 
@@ -149,12 +169,7 @@ export function Promises({ draftId }: { draftId: string }) {
       done();
       markStale('loops'); // the list, at once
     } catch (x) {
-      const no: Refused = { at, why: bothWords(x) };
-      // Asked for before the list is read again, which starts at once.
-      read.onNextGoodRead(() => setReadSince(no));
-      if (rereadIfUnanswered(x)) no.arrival = arrival;
-      else read.reload();
-      setRefused(no);
+      refuse(at, x, arrival);
     }
   });
 
