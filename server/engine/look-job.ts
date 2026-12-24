@@ -29,7 +29,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { Runs } from '../../shared/presets.ts';
 import type { Effort, LookPayload, RoleInfo, RoleJobResult, Tier } from '../../shared/runner-api.ts';
-import { scheduleDue } from '../../shared/schedule.ts';
+import { DEFAULT_EVERY_N_MERGES, scheduleDue, scheduleGapMs } from '../../shared/schedule.ts';
 import type { ScheduleFacts } from '../../shared/schedule.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import type { EndedLimitedJob } from './hold.ts';
@@ -218,6 +218,11 @@ const mergedSince = (db: DatabaseSync, projectId: string, after: number, now: nu
   db.prepare('SELECT 1 FROM tasks WHERE project_id=? AND merged_at > ? AND merged_at <= ? LIMIT 1').get(projectId, after, now) !== undefined;
 
 /**
+ * The rule a person runs on today. Without `codes` nothing is merged, so a rule that runs on changes or merges runs daily.
+ */
+const runsOf = (p: Rule): Runs => (!p.codes && (p.runs === 'every_change' || p.runs === 'every_n_merges') ? 'daily' : p.runs);
+
+/**
  * Is it this person's time? A rule that looks when asked is judged by the ask alone (dueForAsk). Without `codes`, a person
  * who runs on a change or after some merges runs daily. A daily run with `waitsForMerge` waits for something merged since the person last looked. After an answer that made nothing, they are left
  * alone until something is merged or a day has passed. A person who runs on a change or after some merges, and is not due
@@ -228,7 +233,7 @@ function isDue(db: DatabaseSync, projectId: string, p: Rule, now: number): boole
   const last = lastLook(db, projectId, p.id);
   if (p.unfillable && last && now - last.created_at < UNFILLABLE_GAP_MS) return false;
   const onMerges = p.runs === 'every_change' || p.runs === 'every_n_merges';
-  const runs: Runs = !p.codes && onMerges ? 'daily' : p.runs;
+  const runs = runsOf(p);
   const facts = factsAt(db, projectId, now, last?.created_at ?? null);
   if (p.filesForQueue) facts.readyTasks += unsortedTasks(db, projectId);
   if (!scheduleDue({ runs, runs_arg: p.runs_arg }, facts)) {
@@ -303,6 +308,40 @@ export function retryLookers(db: DatabaseSync, projectId: string, loopId: string
     // Not due just before its end also says not due now: with the same data, who is due stays due.
     return next && next.at > now && !isDue(db, projectId, rule, next.at - 1) && isDue(db, projectId, rule, next.at) ? [{ id: p.id }] : [];
   });
+}
+
+/**
+ * Who of one checking loop looks next: with `at` when that time is known, else `wakes` says what they wait for, with `n`
+ * the merged tasks still missing for a rule that counts them.
+ */
+export interface NextLook { id: string; wakes: Runs; at?: number; n?: number }
+
+/** The next time, after `now`, at which the person is due with today's data; undefined when something has to happen first. */
+function nextTime(db: DatabaseSync, projectId: string, p: Rule, now: number): number | undefined {
+  const last = lastLook(db, projectId, p.id);
+  if (!last) return undefined;
+  const gap = scheduleGapMs({ runs: runsOf(p), runs_arg: p.runs_arg });
+  return [gap, ASK_AGAIN_MS, UNFILLABLE_GAP_MS].flatMap((ms) => (ms === undefined ? [] : [last.created_at + ms]))
+    .sort((a, b) => a - b).find((at) => at > now && isDue(db, projectId, p, at));
+}
+
+/**
+ * The person of one checking loop who looks next, asked when nobody in it is due now. One with a time goes before one
+ * without. `heldUntil` says until when a person may not work at all (0 when nothing holds them, Infinity when the end is not
+ * known); it delays a time, and never makes one. Not for a loop that looks when asked. Reads only.
+ */
+export function nextLook(db: DatabaseSync, projectId: string, loopId: string, now: number, heldUntil: (personId: string) => number): NextLook | undefined {
+  const looks = checkers(db, projectId).filter(({ p }) => p.loop === loopId).map(({ rule }): NextLook => {
+    const wakes = runsOf(rule);
+    const at = nextTime(db, projectId, rule, now);
+    if (at !== undefined) return { id: rule.id, wakes, at: Math.max(at, heldUntil(rule.id)) };
+    if (wakes !== 'every_n_merges') return { id: rule.id, wakes };
+    const looked = lastLook(db, projectId, rule.id, ANSWERED);
+    const merged = factsAt(db, projectId, now, looked?.created_at ?? null).mergesSince;
+    return { id: rule.id, wakes, n: Math.max(1, (rule.runs_arg ?? DEFAULT_EVERY_N_MERGES) - merged) };
+  });
+  const order = (l: NextLook) => (l.at === undefined ? 2 : l.at === Infinity ? 1 : 0);
+  return looks.sort((a, b) => order(a) - order(b) || (order(a) === 0 ? a.at! - b.at! : 0))[0];
 }
 
 /** The paths of what was merged after `since`, the newest merge first. None for a person who never looked: there is no "since". */

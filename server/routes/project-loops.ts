@@ -27,7 +27,7 @@ import { transaction } from '../db.ts';
 import { heldReviews, localTime, lookBlock } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { limitedJobHold, personProvider, providerHold, providerHolds } from '../engine/hold.ts';
-import { askedLookers, dueLookers, nextTry, openLookJobs, retryLookers } from '../engine/look-job.ts';
+import { askedLookers, dueLookers, nextLook, nextTry, openLookJobs, retryLookers } from '../engine/look-job.ts';
 import { addLoopPerson, insertLoop, looksAround } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
@@ -300,6 +300,25 @@ function retryParams(db: DatabaseSync, r: ViewRow, waiting: { id: string }[], no
 }
 
 /**
+ * What a checking loop with nobody due says about its next look: the time, or what has to happen first, and that the last
+ * look of that person brought no answer. A limit on their provider delays the time; when its end is not known, neither a
+ * time nor a moment is named. Reads only.
+ */
+function nextReason(db: DatabaseSync, r: ViewRow, now: number) {
+  const holds = providerHolds(db, r.machine_id!, now);
+  const look = nextLook(db, r.project_id, r.id, now, (id) => {
+    const hold = providerHold(holds, personProvider(db, id));
+    if (!hold) return 0;
+    return hold.phase.cause?.params?.until === undefined ? Infinity : hold.until;
+  });
+  if (!look) return words('loop_check_waiting');
+  const when = look.at === Infinity ? {} : { wakes: look.wakes, n: look.n, next: look.at === undefined ? undefined : localTime(look.at, now) };
+  if (!nextTry(db, r.project_id, look.id)) return words('loop_check_waiting', when);
+  const { cause, provider } = retryParams(db, r, [look], now)!;
+  return words('loop_check_missed', { cause, provider, ...when });
+}
+
+/**
  * What a running checking loop says about itself: why nobody has looked yet, asked as takeLook asks it
  * (server/engine/claim.ts). A wait is named only when none of the due people could start. A loop that looks when asked
  * says first whether an ask is open. Without a machine nobody can look, whoever is due. Reads only.
@@ -319,7 +338,7 @@ function checkReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow) {
     // Asked and not due: the last look brought no answer, and the wait after it has not passed.
     if (onAsk) return words('loop_check_ask_retry', retryParams(db, r, asked, now));
     const waiting = retryLookers(db, r.project_id, r.id, now);
-    return waiting.length ? words('loop_check_retry', retryParams(db, r, waiting, now)) : free;
+    return waiting.length ? words('loop_check_retry', retryParams(db, r, waiting, now)) : nextReason(db, r, now);
   }
   if (openLookJobs(db, r.project_id) > 0) return words('loop_check_open');
 

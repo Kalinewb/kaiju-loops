@@ -12,7 +12,7 @@ export const IDEAS_LOW = 3;
 /** The least time between two runs of a person who runs on a low queue or low ideas. */
 export const MIN_GAP_MS = 10 * 60_000;
 
-const DAY_MS = 24 * 60 * 60_000;
+export const DAY_MS = 24 * 60 * 60_000;
 
 export type ScheduleFacts = {
   /** Milliseconds. */
@@ -25,24 +25,41 @@ export type ScheduleFacts = {
   openIdeas: number;
 };
 
+/** How long a rule waits after a run before time alone can make it due again; undefined for a rule that counts no time. */
+export function scheduleGapMs(person: { runs: Runs; runs_arg: number | null }): number | undefined {
+  const arg = person.runs_arg;
+  switch (person.runs) {
+    case 'every_minutes':
+      return (arg !== null && arg >= 1 ? arg : DEFAULT_EVERY_MINUTES) * 60_000;
+    case 'daily':
+      return DAY_MS;
+    case 'queue_low':
+    case 'ideas_low':
+      return MIN_GAP_MS;
+    default:
+      return undefined;
+  }
+}
+
 /** Is a person with this way of running due now? 'always' and 'on_ask' are never scheduled; anything unknown is not due. */
 export function scheduleDue(person: { runs: Runs; runs_arg: number | null }, facts: ScheduleFacts): boolean {
   const { now, lastRunAt } = facts;
   const waited = (ms: number): boolean => lastRunAt === null || now - lastRunAt >= ms;
   const arg = person.runs_arg;
+  const gap = scheduleGapMs(person) ?? 0;
   switch (person.runs) {
     case 'every_minutes':
-      return waited((arg !== null && arg >= 1 ? arg : DEFAULT_EVERY_MINUTES) * 60_000);
+      return waited(gap);
     case 'every_n_merges':
       return facts.mergesSince >= (arg !== null && arg >= 1 ? arg : DEFAULT_EVERY_N_MERGES);
     case 'every_change':
       return facts.changesSince >= 1;
     case 'daily':
-      return waited(DAY_MS);
+      return waited(gap);
     case 'queue_low':
-      return facts.readyTasks < QUEUE_LOW && waited(MIN_GAP_MS);
+      return facts.readyTasks < QUEUE_LOW && waited(gap);
     case 'ideas_low':
-      return facts.openIdeas < IDEAS_LOW && waited(MIN_GAP_MS);
+      return facts.openIdeas < IDEAS_LOW && waited(gap);
     default:
       return false;
   }

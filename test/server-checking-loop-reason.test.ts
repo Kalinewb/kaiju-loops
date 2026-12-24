@@ -80,7 +80,7 @@ test('with someone due and nothing in the way it looks around when its moment co
   const person = one<{ id: string }>(w.db, 'SELECT id FROM people WHERE loop_id=?', w.loop).id;
   w.job({ role_name: 'look', person_id: person }, 'done', { outcome: 'ok', found: 1 }, NOW - HOUR);
   w.limited(NOW + HOUR);
-  assert.deepEqual(await w.reason(), words('loop_check_waiting'), 'nobody is due, so no wait is named');
+  assert.deepEqual(await w.reason(), words('loop_check_waiting', { wakes: 'daily', next: '11:00 on Monday' }), 'nobody is due, so no wait is named');
 });
 
 test('an open look-around of the project is named, until it ends', async (t) => {

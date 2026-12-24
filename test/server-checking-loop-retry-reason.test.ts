@@ -110,14 +110,14 @@ test('a limit without a known reset names no time in either wording', async (t) 
 test('a daily loop that is not due again within the retry time still waits for its moment', async (t) => {
   const w = await world(t, { wakes: 'daily' });
   w.look('13:00', NO_DISK);
-  assert.deepEqual(await w.reason('13:10'), words('loop_check_waiting'));
+  assert.deepEqual(await w.reason('13:10'), words('loop_check_missed', { cause: 'machine', wakes: 'daily', next: '13:00 on Monday' }));
 });
 
 for (const wakes of ['every_minutes', 'queue_low']) {
   test(`${wakes}: a person who is due before the retry wait ends is not said to try at its end`, async (t) => {
     const w = await world(t, { wakes });
     w.look('13:00', NO_DISK);
-    assert.deepEqual(await w.reason('13:05'), words('loop_check_waiting'));
+    assert.deepEqual(await w.reason('13:05'), words('loop_check_missed', { cause: 'machine', wakes, next: '13:10' }));
     assert.equal(w.claim('13:09'), null);
     assert.ok(w.claim('13:10'));
   });
@@ -135,7 +135,7 @@ test('after a look with an answer the loop waits for its moment again', async (t
   const w = await world(t);
   w.look('13:00', NO_DISK);
   w.look('13:30', OK);
-  assert.deepEqual(await w.reason('13:40'), words('loop_check_waiting'));
+  assert.deepEqual(await w.reason('13:40'), words('loop_check_waiting', { wakes: 'every_change' }));
 });
 
 test('while one person is due and can start, no retry is named', async (t) => {

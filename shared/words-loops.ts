@@ -16,6 +16,25 @@ const causeTech = (p: Parameters<Template['tech']>[0]): string =>
 const causePlain = (p: Parameters<Template['plain']>[0], plan: string, wrong: string): string =>
   p.cause === 'limit' ? `${limitOf(p.provider, plan)} has reached its usage limit` : p.cause === 'machine' ? wrong : '';
 
+/** What a checking loop waits for, from the params wakes, n and next; '' without them. */
+const momentTech = (p: Parameters<Template['tech']>[0]): string => {
+  const rule = text(p.wakes, '');
+  const n = count(p.n);
+  return `${rule ? ` · rule ${rule}` : ''}${n === undefined ? '' : ` · ${plural(n, 'merge', 'merges')} to go`}${p.next ? ` · next look ${text(p.next, '')}` : ''}`;
+};
+/** The sentence about the next look, without a time: what has to happen first; '' when `wakes` does not say. */
+const momentPlain = (p: Parameters<Template['plain']>[0]): string => {
+  const n = count(p.n);
+  switch (p.wakes) {
+    case 'every_change': return 'It looks around after the next change.';
+    case 'every_n_merges': return n === undefined ? '' : `It looks around after ${plural(n, 'more merged task', 'more merged tasks')}.`;
+    case 'queue_low': return 'It looks around when there is little left to build.';
+    case 'ideas_low': return 'It looks around when ideas run low.';
+    case 'daily': return 'It looks around once a day, when something was merged since its last look.';
+    default: return '';
+  }
+};
+
 export const LOOPS_WORDS_1 = {
   // ---------- why a loop is in its state (loops.state_reason) ----------
   // tech: engineers (at work now), or else max (how many may work) and slots (only when the machine is the limit).
@@ -82,9 +101,22 @@ export const LOOPS_WORDS_1 = {
     tech: () => 'running · due; every engineer slot of the machine is used',
     plain: () => 'Running. It is time to look around, but its computer has no free place. It starts when one is free.',
   },
+  // tech and plain: wakes, n, next, all optional.
   loop_check_waiting: {
-    tech: () => 'running · checking loop; looks when its wake rule is due',
-    plain: () => 'Running. It looks around when its moment comes.',
+    tech: (p) => `running · checking loop; looks when its wake rule is due${momentTech(p)}`,
+    plain: (p) => `Running. ${p.next ? `It looks around again at ${text(p.next, '')}.` : momentPlain(p) || 'It looks around when its moment comes.'}`,
+  },
+  // Nobody is due, and the newest look of who looks next brought no answer. tech and plain: cause, provider, wakes, n, next.
+  loop_check_missed: {
+    tech: (p) => {
+      const cause = causeTech(p);
+      return `running · checking loop; last look gave no answer${cause ? `: ${cause}` : ''}${momentTech(p)}`;
+    },
+    plain: (p) => {
+      const why = causePlain(p, 'the AI plan', 'something went wrong on the computer');
+      const when = p.next ? `It looks again at ${text(p.next, '')}.` : momentPlain(p) || 'It looks again later.';
+      return `Running. The last look gave no answer${why ? `, because ${why}` : ''}. ${when}`;
+    },
   },
   // A loop that looks around only when asked.
   loop_check_on_ask: {
@@ -206,7 +238,7 @@ export const LOOPS_WORDS_4 = {
   loop_share_hidden: { tech: () => 'loop settings refused: week_share sent while goal is not steady', plain: () => 'A share of the week only applies when the loop goes steady. Nothing was changed.' },
 } satisfies Record<string, Template>;
 
-export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_stopping_away', 'loop_sample_still', 'loop_waits_release', 'loop_check_nobody', 'loop_check_open', 'loop_check_limit', 'loop_check_pace', 'loop_check_full', 'loop_check_waiting', 'loop_check_on_ask', 'loop_check_asked', 'loop_check_looking', 'loop_check_ask_retry', 'loop_check_retry', 'loop_check_no_machine'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
+export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_stopping_away', 'loop_sample_still', 'loop_waits_release', 'loop_check_nobody', 'loop_check_open', 'loop_check_limit', 'loop_check_pace', 'loop_check_full', 'loop_check_waiting', 'loop_check_missed', 'loop_check_on_ask', 'loop_check_asked', 'loop_check_looking', 'loop_check_ask_retry', 'loop_check_retry', 'loop_check_no_machine'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
 /** The three reasons the loops routes refuse a start or an Undo. */
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
 /** The reasons the routes for a project's loops refuse (a refused limit or team carries the schema's own code, not one of these). */
