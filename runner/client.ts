@@ -13,6 +13,7 @@ import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync,
 import { join } from 'node:path';
 import { MAX_EVENTS, MAX_LOG_BYTES, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
 import { words } from '../shared/words.ts';
+import { printError } from './console.ts';
 import type {
   ClaimRequest, ClaimResponse, EventsResponse, FinishRequest, FinishResponse, HeartbeatResponse, HelloRequest, HelloResponse, JoinRequest, JoinResponse, KeptAttempt, LogResponse, RunnerEvent, WorktreesResponse,
 } from '../shared/runner-api.ts';
@@ -381,7 +382,7 @@ export class RunnerClient {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
     }
     // The line never says what the file holds: an error from JSON.parse quotes it.
-    if (!isKeptState(kept)) { console.error(`Could not use ${this.stateFile()}, so it counts as empty.`); return; }
+    if (!isKeptState(kept)) { printError(`Could not use ${this.stateFile()}, so it counts as empty.`); return; }
     for (const [job, { noteAt, shift }] of Object.entries(kept.lost)) this.lostText.set(job, { noteAt, shift });
     // The text held before a restart is gone. An empty piece where it ended waits in its place, and ends the job's log.
     for (const [job, end] of Object.entries(kept.held ?? {})) {
@@ -412,7 +413,7 @@ export class RunnerClient {
       writeFileSync(`${file}.tmp`, JSON.stringify(kept), { flush: true }); // on disk before it replaces the old file
       renameSync(`${file}.tmp`, file);
     } catch (e) {
-      console.error(`Could not write ${file} (${(e as NodeJS.ErrnoException).code ?? 'unknown error'}). A restart may forget how long reports have failed.`);
+      printError(`Could not write ${file} (${(e as NodeJS.ErrnoException).code ?? 'unknown error'}). A restart may forget how long reports have failed.`);
     }
   }
 
@@ -440,7 +441,7 @@ export class RunnerClient {
     if (!this.heldLogs.has(item.job)) {
       try { this.keep(item); return; } catch (e) {
         // Only the file and the code: never the text.
-        console.error(`Could not add to ${this.file(item.job)} (${(e as NodeJS.ErrnoException).code ?? 'unknown error'}). The job's log text waits in memory.`);
+        printError(`Could not add to ${this.file(item.job)} (${(e as NodeJS.ErrnoException).code ?? 'unknown error'}). The job's log text waits in memory.`);
       }
     }
     this.hold(item);
@@ -490,7 +491,7 @@ export class RunnerClient {
       if (!this.unreadable.has(file)) {
         this.unreadable.add(file);
         // Only the file and the code: never what the file holds.
-        console.error(`Could not read ${file} (${code}). It is left as it is for now.`);
+        printError(`Could not read ${file} (${code}). It is left as it is for now.`);
       }
       return null;
     }
@@ -561,7 +562,7 @@ export class RunnerClient {
       for (const line of lines) {
         const item = readLine(line);
         if (!item) {
-          console.error(`Dropped an unreadable line from ${file}.`);
+          printError(`Dropped an unreadable line from ${file}.`);
           if (this.failingSince.delete(fingerprint(line))) this.writeState();
           done++;
           continue;
@@ -587,9 +588,9 @@ export class RunnerClient {
       if (trouble === 'server') return 'stopped';
       if (trouble === 'report') {
         if (!this.failedTooLong(line)) return 'held';
-        console.error(`Dropped the ${item.op} report of job ${item.job}: the server has failed on it for 24 hours.`);
+        printError(`Dropped the ${item.op} report of job ${item.job}: the server has failed on it for 24 hours.`);
       }
-      if (trouble === 'refused') console.error(`Dropped the ${item.op} report of job ${item.job}: the server refused it (${(e as ApiError).status}).`);
+      if (trouble === 'refused') printError(`Dropped the ${item.op} report of job ${item.job}: the server refused it (${(e as ApiError).status}).`);
     }
     if (this.failingSince.delete(fingerprint(line))) this.writeState();
     return 'sent';
@@ -637,7 +638,7 @@ export class RunnerClient {
     } catch (e) {
       this.dealt.set(file, done);
       // Only the file and the code: never a line of the file.
-      console.error(`Could not rewrite ${file} (${(e as NodeJS.ErrnoException).code ?? 'unknown error'}). It stays as it was for now.`);
+      printError(`Could not rewrite ${file} (${(e as NodeJS.ErrnoException).code ?? 'unknown error'}). It stays as it was for now.`);
       // A half-written copy would only take up room. When it cannot be removed, the next rewrite writes over it.
       try { rmSync(tmp, { force: true }); } catch { /* said above */ }
       return;

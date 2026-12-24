@@ -147,6 +147,8 @@ export class Runner {
   readonly config: RunnerConfig;
   readonly client: RunnerClient;
   private home: RunnerHome;
+  /** This runner's own key to the server, as read from the token file. Hidden from every job, never written anywhere. */
+  private token?: string;
   private adapters: AdapterRegistry;
   private now: () => number;
   /** When old kept attempts were last looked for, by this runner's own clock. */
@@ -173,6 +175,7 @@ export class Runner {
     this.prunedAt = this.now();
     const token = existsSync(config.tokenFile) ? readFileSync(config.tokenFile, 'utf8').trim() : undefined;
     if (token) hideOnConsole(token);
+    this.token = token;
     this.client = new RunnerClient({ baseUrl: config.server, token, spoolDir: this.home.spoolDir(), fetch: config.fetch, now: this.now });
   }
 
@@ -180,8 +183,9 @@ export class Runner {
   async connect(): Promise<void> {
     const providers: ProviderReport[] = [];
     for (const a of this.adapters.all()) {
-      const c = await a.check({}).catch((e: Error) => ({ ok: false, tech: redact(e.message, hiddenForms(machineSecrets())), plain: words('provider_check_failed').plain }));
-      providers.push({ kind: a.kind, ...c, edits: a.capabilities.edits });
+      const c = await a.check({}).catch((e: Error) => ({ ok: false, tech: e.message, plain: words('provider_check_failed').plain }));
+      // The text of a failed check can be a tool's own output, with a sign-in in an address that no list knows.
+      providers.push({ kind: a.kind, ...c, tech: c.ok ? c.tech : hideForConsole(c.tech), edits: a.capabilities.edits });
     }
     const req: HelloRequest = {
       version: SENT_VERSION, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), providers,
@@ -334,10 +338,11 @@ export class Runner {
   /** Runs one claimed job and reports it. `earlier`: the stopped jobs on the same attempt, which must end first. */
   private async execute(job: ClaimedJob<JobPayload>, abort: AbortController, earlier: Promise<void>[]): Promise<void> {
     // The key came with this job only. It goes to the provider through the environment and out of every text that is sent
-    // back, and so do the secrets of this machine's own settings, for every kind of job: git and checks can print one too.
+    // back, and so do this runner's own token and the secrets of this machine's own settings, for every kind of job: git
+    // and checks can print one too.
     const key = job.connection?.api_key;
     if (key) hideOnConsole(key);
-    const secrets = new Set(hiddenForms([...machineSecrets(), ...(key ? [key] : [])]));
+    const secrets = new Set(hiddenForms([...machineSecrets(), ...(key ? [key] : []), ...(this.token ? [this.token] : [])]));
     const kind = job.payload.kind === 'checks' || job.payload.kind === 'merge' || job.payload.kind === 'batch' || job.payload.kind === 'bisect' || job.payload.kind === 'deploy' ? null : job.payload.role.provider_kind;
     const events: RunnerEvent[] = [];
     // One hider for the whole job: a key that arrives split across two log pieces is held until it can be told from other text.
@@ -384,7 +389,9 @@ export class Runner {
       body = { result: hideResult(job.payload.kind, closing() ? cutOff(job.payload.kind, result) : result, secrets, schema) };
     } catch (e) {
       // The runner itself failed (not the change): the server counts it as an environment failure.
-      const error = redact((e as Error).message, secrets);
+      // Its text can be git's own output, with a sign-in in an address that `secrets` does not know. The addresses go
+      // first: hidden after `secrets`, a password that is '***' by then would take the ':' and '@' around it along.
+      const error = redact(hideForConsole((e as Error).message), secrets);
       env.log(`runner error: ${error}\n`);
       // A closing runner's own failure must not use up a try either, for the steps that can say so.
       const outcome = job.payload.kind === 'checks' ? 'could_not_run' : job.payload.kind === 'review' || job.payload.kind === 'merge' ? 'error' : undefined;

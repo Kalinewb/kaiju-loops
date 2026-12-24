@@ -1,5 +1,6 @@
 // What the runner prints to its console ends up in the machine's journal, which is a log too: an error text can carry an
-// address with a sign-in, the runner's token or a provider key. Every such line goes through here.
+// address with a sign-in, the runner's token or a provider key. Every such line goes through here, and so do the error
+// text of a broken job and of a failed provider check before they are sent to the server.
 import { addressSecrets, hiddenForms, proxySecrets, redact } from './hide-secrets.ts';
 
 // Kept for as long as the process runs: a report of an ended job can still wait to be sent, and fail with its key in it.
@@ -23,7 +24,7 @@ const inAddresses = (text: string): string[] => ADDRESSES
   .flatMap((found) => [found, found.replace(AFTER_ADDRESS, '')])
   .flatMap(addressSecrets);
 
-/** A text as it may be printed. */
+/** A text as it may be printed, or sent to the server as the text of an error. */
 export function hideForConsole(text: string): string {
   const known = [...values, ...[...sources].flatMap((read) => [...read()]), ...proxySecrets()];
   return redact(text, hiddenForms([...known, ...inAddresses(text)]));
