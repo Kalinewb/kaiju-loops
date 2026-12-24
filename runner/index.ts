@@ -11,6 +11,7 @@ import type { AdapterRegistry } from './adapters/index.ts';
 import { connectionEnvFor, defaultAdapters, machineSecrets } from './adapters/index.ts';
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { codeMark } from './code-mark.ts';
+import { hideForConsole, hideOnConsole, printError } from './console.ts';
 import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs, removeLeftoverCheckouts, safeName } from './git.ts';
 import { cutOff, removeLeftoverRuns, removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
@@ -35,6 +36,8 @@ const SENT_VERSION = (() => {
     return RUNNER_VERSION; // a file that cannot be read must not stop the runner; the server then shows it as older
   }
 })();
+// This computer's own provider and proxy keys never show on its console either.
+hideOnConsole(machineSecrets);
 /** The server takes no longer list of jobs in a heartbeat. */
 const MAX_LISTED_JOBS = 200;
 /** How long a running runner waits before it removes old kept attempts again. */
@@ -169,6 +172,7 @@ export class Runner {
     this.now = config.now ?? Date.now;
     this.prunedAt = this.now();
     const token = existsSync(config.tokenFile) ? readFileSync(config.tokenFile, 'utf8').trim() : undefined;
+    if (token) hideOnConsole(token);
     this.client = new RunnerClient({ baseUrl: config.server, token, spoolDir: this.home.spoolDir(), fetch: config.fetch, now: this.now });
   }
 
@@ -238,12 +242,12 @@ export class Runner {
     for (const d of discard) {
       const which = `${d.project.key}/${attemptName(d.task_id, d.n)}`;
       // Each heartbeat tries a stuck one again, and what went wrong is said the first time only.
-      const log = (text: string) => { if (!this.stuck.has(which)) console.error(text.trim()); };
+      const log = (text: string) => { if (!this.stuck.has(which)) printError(text.trim()); };
       // Each on its own: one that cannot be removed must not keep the others on the disk.
       try { await discardAttempt(this.home, { id: '', repo_url: null, ...d.project }, d.task_id, d.n, this.now(), log); } catch (e) {
         if (this.stuck.has(which)) continue;
         this.stuck.add(which);
-        console.error(`could not remove the worktree of task ${d.task_id}, attempt ${d.n} (project ${d.project.key}): ${(e as Error).message}`);
+        printError(`could not remove the worktree of task ${d.task_id}, attempt ${d.n} (project ${d.project.key}): ${(e as Error).message}`);
       }
     }
   }
@@ -252,7 +256,7 @@ export class Runner {
   private async pruneWhenDue(): Promise<void> {
     if (this.now() - this.prunedAt < PRUNE_EVERY_MS) return;
     this.prunedAt = this.now(); // noted before it starts, so two heartbeats never prune at once
-    await pruneAllAttemptRefs(this.home, this.prunedAt).catch((e: Error) => console.error(`removing old kept attempts: ${e.message}`));
+    await pruneAllAttemptRefs(this.home, this.prunedAt).catch((e: Error) => printError(`removing old kept attempts: ${e.message}`));
   }
 
   /**
@@ -278,7 +282,7 @@ export class Runner {
       await this.clearEnded(); // what is left over is asked about again at the next heartbeat
     } catch (e) {
       if (e instanceof Unreachable) this.connected = false; // the next claim says hello again
-      else console.error(`heartbeat: ${(e as Error).message}`);
+      else printError(`heartbeat: ${(e as Error).message}`);
     }
     await this.pruneWhenDue(); // on this machine only, so it is done with the server away too
   }
@@ -325,6 +329,7 @@ export class Runner {
     // The key came with this job only. It goes to the provider through the environment and out of every text that is sent
     // back, and so do the secrets of this machine's own settings, for every kind of job: git and checks can print one too.
     const key = job.connection?.api_key;
+    if (key) hideOnConsole(key);
     const secrets = new Set(hiddenForms([...machineSecrets(), ...(key ? [key] : [])]));
     const kind = job.payload.kind === 'checks' || job.payload.kind === 'merge' || job.payload.kind === 'batch' || job.payload.kind === 'bisect' || job.payload.kind === 'deploy' ? null : job.payload.role.provider_kind;
     const events: RunnerEvent[] = [];
@@ -338,7 +343,7 @@ export class Runner {
       // Only what the server took (or the spool kept) moves the offset, so a refused piece leaves no gap for the next text.
       try { logged += await this.client.log(job.id, offset, text); } catch (e) {
         logged += (e as { taken?: number }).taken ?? 0;
-        console.error(`log: ${(e as Error).message}`);
+        printError(`log: ${(e as Error).message}`);
         // The dropped text leaves one plain line in its place, sent with the next flush. A refused note adds no second one.
         if (!text.includes(LOG_REFUSED_NOTE)) buffer = `${LOG_REFUSED_NOTE}\n${buffer}`;
       }
@@ -380,9 +385,9 @@ export class Runner {
     await flushLog();
     await flushLog(); // the note about a refused piece, once
     try { await this.client.events(job.id, hideEvents(events, secrets)); } catch (e) {
-      console.error(`reporting the events of job ${job.id}: ${reasonOf(e)}`);
+      printError(`reporting the events of job ${job.id}: ${reasonOf(e)}`);
     }
-    const lost = (e: unknown) => console.error(`reporting job ${job.id}: ${reasonOf(e)}`);
+    const lost = (e: unknown) => printError(`reporting job ${job.id}: ${reasonOf(e)}`);
     try { await this.client.finish(job.id, body); } catch (e) {
       lost(e);
       // The server did not understand the result. Say so, so the job ends as an environment failure instead of waiting for its lease to run out.
@@ -410,8 +415,8 @@ export class Runner {
           if (!a) await sleep(this.config.pollMs, this.stopSignal.signal);
         } catch (e) {
           this.connected = false;
-          if (!(e instanceof Unreachable) && !(e instanceof ApiError)) console.error((e as Error).message);
-          else if (e instanceof ApiError && e.status !== 401) console.error(e.message);
+          if (!(e instanceof Unreachable) && !(e instanceof ApiError)) printError((e as Error).message);
+          else if (e instanceof ApiError && e.status !== 401) printError(e.message);
           await sleep(Math.min(this.config.pollMs * 4, 30_000), this.stopSignal.signal);
         }
       }
@@ -436,7 +441,7 @@ async function main() {
   const { config, join: code } = configFromArgs(process.argv.slice(2));
   if (code) {
     await joinServer(config, code);
-    console.log(`Joined ${config.server} as "${config.name}". The token is in ${config.tokenFile}. Start the runner again without a join code to begin.`);
+    console.log(hideForConsole(`Joined ${config.server} as "${config.name}". The token is in ${config.tokenFile}. Start the runner again without a join code to begin.`));
     return;
   }
   if (!hasToken(config.tokenFile)) throw new Error(`This machine has not joined yet: ${config.tokenFile} is missing or empty. Run once with --join CODE, or with VIBMNGR_JOIN_CODE set (from "Add a machine").`);
@@ -445,9 +450,9 @@ async function main() {
   runner.begin();
   const quit = () => { void runner.stop().then(() => process.exit(0)); };
   process.on('SIGINT', quit); process.on('SIGTERM', quit);
-  console.log(`VibMngr runner "${config.name}" is running against ${config.server}`);
+  console.log(hideForConsole(`VibMngr runner "${config.name}" is running against ${config.server}`));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((e: Error) => { console.error(e.message); process.exit(1); });
+  main().catch((e: Error) => { printError(e.message); process.exit(1); });
 }

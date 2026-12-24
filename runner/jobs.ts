@@ -9,6 +9,7 @@ import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
+import { printError } from './console.ts';
 import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, openFolders, removeCheckout, removeKilledLocks, resumeWork, passOnKept, dropPassedOn, safeName, removeOpening, removeThrowaway, shownPath } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
@@ -634,7 +635,7 @@ async function withEmptyFolder<T>(env: JobEnv, work: (dir: string) => Promise<T>
  */
 export function removeLeftoverTalks(home: RunnerHome): void {
   const talks = join(home.root, 'talks');
-  const report = (e: unknown) => console.error(`removing old talk folders: ${(e as Error).message}`);
+  const report = (e: unknown) => printError(`removing old talk folders: ${(e as Error).message}`);
   let names: string[];
   try { names = readdirSync(talks); } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') report(e);
@@ -653,7 +654,7 @@ export function removeLeftoverTalks(home: RunnerHome): void {
  */
 export function removeLeftoverRuns(home: RunnerHome): void {
   const temp = tmpdir(), prefix = runPrefix(home);
-  const report = (e: unknown) => console.error(`removing old run folders: ${(e as Error).message}`);
+  const report = (e: unknown) => printError(`removing old run folders: ${(e as Error).message}`);
   let names: string[];
   try { names = readdirSync(temp); } catch (e) { report(e); return; }
   for (const name of names.filter((n) => n.startsWith(prefix))) {

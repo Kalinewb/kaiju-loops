@@ -12,6 +12,7 @@
 // committer from the environment (GIT_AUTHOR_NAME and friends), with a plain default when none is set.
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
+import { printError } from './console.ts';
 import { exec, gitEnv, serial } from './process.ts';
 
 export { gitEnv };
@@ -742,7 +743,7 @@ export function pruneAttemptRefs(repo: string, now: number, maxAgeMs: number = K
       if (!damaged) await git(repo, ['update-ref', '-d', ref]);
       else if (!held.has(task)) {
         held.add(task);
-        console.error(`the name of the unfinished work of task ${task} stays: ${damaged.message}`);
+        printError(`the name of the unfinished work of task ${task} stays: ${damaged.message}`);
       }
     }
     return gone;
@@ -756,7 +757,7 @@ export async function pruneAllAttemptRefs(home: RunnerHome, now: number): Promis
   const gone: string[] = [];
   for (const name of readdirSync(dir)) {
     try { gone.push(...await pruneAttemptRefs(join(dir, name), now)); } catch (e) {
-      console.error(`removing old kept attempts of project ${name}: ${(e as Error).message}`);
+      printError(`removing old kept attempts of project ${name}: ${(e as Error).message}`);
     }
   }
   return gone;
@@ -785,7 +786,7 @@ async function unlockHalfMade(repo: string, own: string): Promise<void> {
  */
 export async function removeLeftoverCheckouts(home: RunnerHome): Promise<void> {
   const root = join(home.root, 'worktrees');
-  const report = (what: string, e: unknown) => console.error(`removing leftovers in ${what}: ${(e as Error).message}`);
+  const report = (what: string, e: unknown) => printError(`removing leftovers in ${what}: ${(e as Error).message}`);
   const entries = (dir: string) => {
     try { return readdirSync(dir, { withFileTypes: true }); } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') report(dir, e);
