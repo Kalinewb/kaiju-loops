@@ -53,9 +53,14 @@ export const START_TALK_WORDS_2 = {
   start_talk_no_machine: { tech: () => 'start talk refused: no machine is ready or running', plain: () => 'No computer is connected right now, so your idea cannot be answered. Connect one or wake it, then send this again. Nothing was asked, and nothing was spent.' },
   start_talk_no_provider: { tech: () => 'start talk refused: the machine has no usable AI provider', plain: () => 'No AI provider is ready on your computer. Set one up, then send this again. Nothing was asked, and nothing was spent.' },
   // ---------- finishing the setup while a round of the start talk is still waiting (server/routes/projects.ts) ----------
+  // plain: spent (an earlier round cost money, or did work that has no price).
   start_talk_not_asked: {
     tech: () => 'setup finished while a start talk round was queued: the round is not handed out',
-    plain: () => 'Your idea was not asked, because the setup was finished first. Nothing was spent. To have it built, send it with "+ Idea".',
+    plain: (p) => `Your idea was not asked, because the setup was finished first. ${p.spent ? '' : 'Nothing was spent. '}To have it built, send it with "+ Idea".`,
+  },
+  start_talk_answers_not_sent: {
+    tech: () => 'setup finished while a later start talk round was queued: the answers are not handed out',
+    plain: () => 'Your last answers were not sent on, because the setup was finished first. To have your idea built, send it with "+ Idea".',
   },
   // ---------- using the summary of the start talk (server/routes/project-start.ts) ----------
   // tech: goals, added, kept.  plain: goals (how many first steps are on Plan), kept (the owner's own name stays).

@@ -4,6 +4,7 @@
 import { useRef, useState } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import type { SettingsChange } from '../../../../shared/setup-schema.ts';
+import { words } from '../../../../shared/words.ts';
 import { ApiError, BAD_ANSWER, bothWords, recorded } from '../../lib/api.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
@@ -55,9 +56,10 @@ export function useProjectSetup() {
     setError(bothWords(x));
     return false;
   };
-  const saved = (changeId: string | undefined, text: string) => {
+  const saved = (changeId: string | undefined, text: string, undone?: () => void) => {
     setError(null);
-    if (changeId) offerUndo(text, () => undoChange(changeId));
+    // `undone` is told only of an Undo that worked, also one that worked on "Try again".
+    if (changeId) offerUndo(text, async () => { await undoChange(changeId); undone?.(); });
     markStale('loops');
   };
 
@@ -101,20 +103,22 @@ export function useProjectSetup() {
     }
   }
 
-  /** Finishes the setup. The project's id when it is ready, with the server's note if it sent one; null when it could not be finished. */
-  async function finish(): Promise<{ id: string; note?: Words } | null> {
+  /**
+   * Finishes the setup. The project's id when it is ready, with the server's note if it sent one; null when it could not be
+   * finished. `undone` is called when the Undo offered for this finish has worked.
+   */
+  async function finish(undone?: () => void): Promise<{ id: string; note?: Words } | null> {
     if (making.current) await making.current.catch(() => {});
     const id = made.current?.id ?? draftId.current;
     if (!id) {
-      const own = 'Fill in where the code is and a name first.';
-      setError({ tech: own, plain: own });
+      setError(words('project_nothing_to_finish'));
       return null;
     }
     try {
       const { reply, changeId } = await recorded<{ note?: Words } | null>('POST', `/projects/${encodeURIComponent(id)}/finish`, {});
       if (!reply) throw new Error(BAD_ANSWER);
       made.current = null; seen.current = false;
-      saved(changeId, 'The project is set up and its loop can start.');
+      saved(changeId, 'The project is set up and its loop can start.', undone);
       return { id, note: reply.note };
     } catch (x) { fail(x); return null; }
   }

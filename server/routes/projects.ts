@@ -290,7 +290,12 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
       if (newTeam && p.setup_state !== 'ready') addLookAfterLoop(db, id);
       const after = readProject(db, id)!;
       // A round still waiting for a computer is never handed out once the project is ready, so the owner is told.
-      const note = startTalk(db, id).state === 'waiting' ? words('start_talk_not_asked') : undefined;
+      const talk = startTalk(db, id);
+      // A round with answers follows questions, so the idea was asked. An earlier idea may have cost money too, also with a
+      // provider that reports no price.
+      const note = talk.state !== 'waiting' ? undefined
+        : talk.answered.length ? words('start_talk_answers_not_sent')
+          : words('start_talk_not_asked', { spent: talk.cost_usd > 0 || !!talk.cost_partial });
       return { id, changeId: JSON.stringify(before) === JSON.stringify(after) ? null : log(c, id, before), note };
     });
   });

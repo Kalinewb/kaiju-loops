@@ -32,6 +32,9 @@ const IDEA_WORDS = 8;
 const NAME_FIELD = SETUP.project.fields.find((f) => f.key === 'name')!;
 const textOf = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
+/** What the Start step is for. `values` are the draft's when Finish was pressed, when this page finished it. */
+interface Step { id: string; name: string; note?: Wording; values?: Unfinished['values'] }
+
 /** A project's name, or else the first words of its idea, or else where its code is. */
 function ProjectName({ project }: { project: Unfinished }) {
   const name = textOf(project.values.name);
@@ -139,19 +142,48 @@ export function SetupScreen() {
   const navigate = useNavigate();
   const s = useProjectSetup();
   const [busy, setBusy] = useState(false);
-  const [finished, setFinished] = useState<{ id: string; name: string; note?: Wording } | null>(null);
+  const [finished, setFinished] = useState<Step | null>(null);
   // A project that was set up but whose loop never started: offer the Start step again (Zeigarnik effect).
   // Loading or unreadable adds nothing and never blocks the page.
   const loops = useResource<LoopsAnswer>('/api/loops', ['loops']);
   const unstarted = (loops.data?.loops ?? []).filter((l) => l.setup_state === 'ready' && l.state === 'setting_up' && l.machine);
   const hasDraft = Object.keys(s.values).length > 0; // nothing saved yet: nothing to finish
+  // Undo of the finish: the project is being set up again, or gone, so the Start step goes and the setup is back. It is
+  // seen in two ways, and the first one takes the page back: the Undo this page offered has worked, or the list of loops
+  // says so, also after an Undo made elsewhere.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const onPage = useRef<Step | null>(null); // the Start step on the page; none once it was left
+  useLayoutEffect(() => {
+    onPage.current = finished;
+    return () => { onPage.current = null; };
+  }, [finished]);
+  const back = (step: Step, gone = false) => {
+    if (onPage.current !== step) return;
+    onPage.current = null;
+    // The draft that comes back is the one that was finished, not whichever is newest.
+    if (!gone) void s.switchTo({ id: step.id, values: step.values ?? s.unfinished.find((p) => p.id === step.id)?.values ?? {} });
+    setFinished(null);
+    heading.current?.focus();
+  };
+  // Only after an answer has shown it as set up: one read before the finish still says it is being set up.
+  const seenReady = useRef<object | null>(null); // the Start step for which the project was seen as set up
+  useEffect(() => {
+    if (!finished || !loops.data) return;
+    const entry = loops.data.loops.find((l) => l.project_id === finished.id);
+    if (entry?.setup_state === 'ready') seenReady.current = finished;
+    else if (seenReady.current === finished) back(finished, !entry);
+  }, [finished, loops.data]);
+  const valuesNow = useRef(s.values); // `done` may be of an earlier draw, from before the last answer was saved
+  valuesNow.current = s.values;
   // No switching while a finish is on its way: its answer belongs to the project it was asked for.
   const done = async (saved: unknown = s.values.name) => {
     const name = textOf(saved) || 'The project';
     setBusy(true);
+    const values = valuesNow.current;
+    let step: Step | null = null;
     try {
-      const ready = await s.finish();
-      if (ready) setFinished({ ...ready, name });
+      const ready = await s.finish(() => { if (step) back(step); });
+      if (ready) setFinished(step = { ...ready, name, values });
     } finally { setBusy(false); }
   };
   // What is typed, refused, on its way or not saved. One for both views, so switching loses nothing. It belongs to one
@@ -192,13 +224,13 @@ export function SetupScreen() {
   const failure = s.error ?? stayed;
   if (finished) {
     return (
-      <Page title="Add a project">
+      <Page title="Add a project" headingRef={heading}>
         <StartStep projectId={finished.id} name={finished.name} note={finished.note} onStarted={() => navigate('/now')} />
       </Page>
     );
   }
   return (
-    <Page title="Add a project">
+    <Page title="Add a project" headingRef={heading}>
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
       <SetupViewSwitch />
       {unstarted.map((l) => (
