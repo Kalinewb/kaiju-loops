@@ -1,6 +1,6 @@
 // Wordings: reading a project.
 import type { Template } from './words-parts.ts';
-import { text, jobGone, jobQueued } from './words-parts.ts';
+import { text, count, jobGone, jobQueued } from './words-parts.ts';
 
 const READ_GONE = jobGone('project read', 'the code was not read', { failed: 'Something went wrong while the code was read, so nothing was filled in. Try again.' });
 const READ_QUEUED = jobQueued('project read', 'The code is read when it is back.', 'The code is read when one is free.');
@@ -20,6 +20,10 @@ export const READ_WORDS = {
   read_running: { tech: () => 'project read refused: a read job is leased to a machine', plain: () => 'The code is still being read. Wait for that to finish, then ask again. Nothing was changed.' },
   read_no_machine: { tech: () => 'project read refused: no usable machine is ready or running (only the project\'s own, when it names one)', plain: () => 'The computer that would read the code is not connected right now. Connect one or wake it, then try again. Nothing was spent.' },
   read_no_provider: { tech: () => 'project read refused: the machine has no usable AI provider', plain: () => 'No AI provider is ready on your computer. Set one up, then try again. Nothing was spent.' },
+  // Using the sensitive files it found (server/engine/found-areas.ts). found_areas_added: count (how many areas were added, more than one when the usual ones came too).
+  read_no_areas: { tech: () => 'areas refused: no finished reading of this address names a sensitive path', plain: () => 'No files that need extra care were found in this project. Nothing was changed.' },
+  found_areas_added: { tech: (p) => `areas added from the reading: ${count(p.count) ?? 1}`, plain: (p) => `Added. These files now get extra care.${(count(p.count) ?? 1) > 1 ? ' The usual areas were added as well.' : ''}` },
+  found_areas_there: { tech: () => 'areas unchanged: one area already holds every found path', plain: () => 'These files already get extra care.' },
   // Why it gave nothing. tech: detail, window.  plain: until (the time of day the limit lifts). No error text is ever plain.
   read_no_code: { tech: (p) => `project read job failed: ${text(p.detail, 'no detail given')}`, plain: () => 'The code could not be read on the computer. Check that the address is right and that the computer may open it, then try again.' },
   read_failed: READ_GONE.failed,

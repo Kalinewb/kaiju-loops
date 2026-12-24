@@ -1,11 +1,14 @@
 // Reading the project (docs/ARCHITECTURE.md section 6): where the reading of its code stands, and the owner's press that
 // asks a computer to read it. A reading is one role job (server/engine/read-job.ts); nothing else is made or filled in, so
-// there is no undo line: taking back the draft project takes its readings too (server/routes/projects.ts).
+// it has no undo line: taking back the draft project takes its readings too (server/routes/projects.ts). Using the
+// sensitive files it found is the owner's own press, with one undo line (server/engine/found-areas.ts).
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import type { WordCode } from '../../shared/words.ts';
+import { transaction } from '../db.ts';
 import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { useFoundAreas } from '../engine/found-areas.ts';
 import { makeReadJob, projectRead } from '../engine/read-job.ts';
 import type { ReadJobMade } from '../engine/read-job.ts';
 import type { Env } from '../http/guard.ts';
@@ -47,5 +50,21 @@ export function projectReadRoutes(app: Hono<Env>, ctx: EngineContext): void {
       return projectRead(db, id);
     });
     return c.json(view);
+  });
+
+  // Takes no body: the paths come from the stored reading, never from the request.
+  app.post('/api/projects/:id/read/areas', (c) => {
+    const id = c.req.param('id');
+    const done = transaction(db, () => {
+      find(db, id);
+      const paths = projectRead(db, id).found?.sensitive_areas ?? [];
+      if (!paths.length) throw refusal(409, 'read_no_areas');
+      return useFoundAreas(db, id, paths, { actor: c.get('actor'), via: c.get('via') });
+    });
+    if (done.changeId) {
+      ctx.publish({ topic: 'loops' });
+      c.header('X-Change-Id', done.changeId);
+    }
+    return c.json(done);
   });
 }

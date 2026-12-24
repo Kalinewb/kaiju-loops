@@ -38,7 +38,7 @@ function typing(): boolean {
 const lost = () => { const at = document.activeElement; return !at || at === document.body || !at.isConnected; };
 
 /** One suggestion: what it is, then the button that uses it, or "In use". */
-function Suggestion({ text, label, inUse, onUse }: { text: ReactNode; label: string; inUse: boolean; onUse: () => Promise<void> }) {
+function Suggestion({ text, label, inUse, onUse }: { text?: ReactNode; label: string; inUse: boolean; onUse: () => Promise<void> }) {
   const [busy, once] = useOnce();
   const pressed = useRef(false);
   const used = useRef<HTMLSpanElement>(null);
@@ -50,7 +50,7 @@ function Suggestion({ text, label, inUse, onUse }: { text: ReactNode; label: str
   }, [inUse]);
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <p className="[overflow-wrap:anywhere]">{text}</p>
+      {text && <p className="[overflow-wrap:anywhere]">{text}</p>}
       {inUse
         ? <span ref={used} tabIndex={-1} className="inline-flex min-h-target items-center text-mut">In use</span>
         : <Button aria-disabled={busy || undefined} className={OFF} onClick={() => once(async () => { pressed.current = true; await onUse(); })}>{label}</Button>}
@@ -64,6 +64,22 @@ function Suggestions({ draftId, found, stage, onChange }: { draftId: string; fou
   const checks = useResource<{ full: CheckSpec[]; install?: string }>(`/api${path}`, ['loops']);
   const [refused, setRefused] = useState<Both | null>(null);
   const [installRefused, setInstallRefused] = useState<Both | null>(null);
+  const paths = found.sensitive_areas;
+  const project = `/projects/${encodeURIComponent(draftId)}`;
+  const areas = useResource<{ areas: { globs: string[] }[] }>(paths.length ? `/api${project}/areas` : null, ['loops']);
+  const [areasRefused, setAreasRefused] = useState<Both | null>(null);
+  /** Has the server add the found files as a sensitive area, and offers Undo. */
+  const useAreas = async () => {
+    setAreasRefused(null);
+    try {
+      const { reply, changeId } = await recorded<{ note?: Both } | null>('POST', `${project}/read/areas`);
+      if (!reply?.note) throw new Error(BAD_ANSWER);
+      const said = advanced ? reply.note.tech : reply.note.plain;
+      if (changeId) offerUndo(said, () => undoChange(changeId));
+      else toast(said);
+      markStale('loops'); // "In use", at once
+    } catch (x) { setAreasRefused(bothWords(x)); }
+  };
   /** Stores one suggestion in how the project is tested, and offers Undo. */
   const store = async (body: { full: CheckSpec[] } | { install: string }, done: string, already: string, refuse: (r: Both | null) => void) => {
     refuse(null);
@@ -102,11 +118,14 @@ function Suggestions({ draftId, found, stage, onChange }: { draftId: string; fou
           {installRefused && <p role="alert" className="text-bad"><Said {...installRefused} /></p>}
         </div>
       )}
-      {found.sensitive_areas.length > 0 && (
-        <div>
+      {paths.length > 0 && (
+        <div className="space-y-1">
           <p>These need extra care:</p>
-          <ul className="list-disc pl-6 [overflow-wrap:anywhere]">{found.sensitive_areas.map((a) => <li key={a}>{a}</li>)}</ul>
-          <p className="text-sm text-mut">You can add them under "Sensitive areas" on the Loop page.</p>
+          <ul className="list-disc pl-6 [overflow-wrap:anywhere]">{paths.map((a) => <li key={a}>{a}</li>)}</ul>
+          <Suggestion label="Use these areas" onUse={useAreas}
+            inUse={!!areas.data?.areas?.some((a) => paths.every((p) => a.globs.includes(p)))} />
+          {areasRefused && <p role="alert" className="text-bad"><Said {...areasRefused} /></p>}
+          <p className="text-sm text-mut">You can change them under "Sensitive areas" on the Loop page.</p>
         </div>
       )}
     </div>
