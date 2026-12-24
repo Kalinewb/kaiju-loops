@@ -29,7 +29,7 @@ export const TASKS_WORDS_1 = {
     tech: () => 'started again by the owner: held -> ready, waiting for its turn; no attempt was changed',
     plain: () => 'You started this task again. It is waiting for its turn.',
   },
-  // The same Start on a sample project that stands still (the reply's note only). tech: none.  plain: none.
+  // The same Start on a sample project that stands still (the reply's note and the history line). tech: none.  plain: none.
   task_started_sample: {
     tech: () => 'started again by the owner: held -> ready; sample project on a sample machine that takes no work',
     plain: () => 'You started this task again. No team works on this sample project, so it stays where it is.',

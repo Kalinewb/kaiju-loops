@@ -61,7 +61,7 @@ async function fourReplies(s: Server, project: string, expect: typeof OLD | type
   const started = await post('start');
   answers(started, expect.start);
   assert.equal(task().stage, 'ready');
-  assert.ok(s.db.prepare("SELECT 1 FROM events WHERE task_id=? AND text_code='task_started'").get(id), `${project}: the history line stays`);
+  assert.ok(s.db.prepare('SELECT 1 FROM events WHERE task_id=? AND text_code=?').get(id, expect.start), `${project}: the history line stays`);
   await undo(started.changeId);
   assert.equal(task().stage, 'held');
   await post('start');

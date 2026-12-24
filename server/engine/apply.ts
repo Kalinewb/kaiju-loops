@@ -154,7 +154,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   const now = ctx.now();
   const before = getTask(db, taskId);
   if (!before) return null;
-  const project = db.prepare('SELECT id, key, stage, machine_id, red_since FROM projects WHERE id=?').get(before.project_id) as { id: string; key: string; stage: ProjectStage; machine_id: string | null; red_since: number | null };
+  const project = db.prepare('SELECT id, key, stage, machine_id, red_since, created_at FROM projects WHERE id=?').get(before.project_id) as { id: string; key: string; stage: ProjectStage; machine_id: string | null; red_since: number | null; created_at: number };
   // The try limit of the loop that built, or is building, the task's newest attempt: the one the event is about. A claim
   // needs no limit; its new attempt gets its loop only afterwards (server/engine/claim.ts).
   const loop = db.prepare(`SELECT l.max_attempts FROM tasks t JOIN loops l ON l.id=${builtBySql('t')} WHERE t.id=?`).get(taskId) as { max_attempts: number } | undefined;
@@ -236,9 +236,13 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   if (event.type === 'build_done' && event.result.resumed && attempt) {
     eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: 'system', actorId: null, kind: 'assigned', text: { code: 'work_resumed', params: { n: attempt.n } }, data: { attempt: attempt.n } });
   }
+  // No team works on a sample project that stands still, so the line about the owner's Start promises no turn there. The
+  // ready-made histories of the sample data (sample-board.ts) are replayed through here with times from before their project
+  // was made, which a real press never has: their lines stay as they are.
+  const startedStill = event.type === 'owner_start' && now >= project.created_at && standsStill(db, before.project_id);
   for (const e of t.events) {
     const byOwner = event.type === 'owner_stop' || event.type === 'owner_start' || event.type === 'owner_approve';
-    eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: byOwner ? 'owner' : event.type === 'lease_lost' ? 'system' : 'runner', actorId: byOwner || event.type === 'lease_lost' ? null : machineId, kind: e.kind, text: e.text, data: e.data });
+    eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: byOwner ? 'owner' : event.type === 'lease_lost' ? 'system' : 'runner', actorId: byOwner || event.type === 'lease_lost' ? null : machineId, kind: e.kind, text: startedStill ? { code: 'task_started_sample', params: {} } : e.text, data: e.data });
   }
   if (t.question) writeQuestion(db, { projectId: before.project_id, taskId, question: t.question, now });
   let hintRead = false;
