@@ -145,6 +145,17 @@ test('confirm without an answer, and nothing changed: the sentence stays', async
   assert.ok(p.confirm().textContent.includes(PLAIN));
 });
 
+test('confirm: a refusal in the server\'s own words stays after a read that shows it confirmed', async (t) => {
+  const p = await page(t);
+  p.freeze();
+  await p.tap(button(p.confirm(), 'Confirm the plan'));
+  await p.answer(json(409, REFUSAL));
+  p.server.confirm = confirmOf('confirmed');
+  await p.reread();
+  assert.ok(p.confirm().textContent.includes('Confirmed. It is in your plan now.'));
+  assert.ok(p.confirm().textContent.includes(REFUSAL.error));
+});
+
 for (const c of CHANGES) {
   test(`${c.name} without an answer that was done: the sentence goes and what was sent is tidied away`, async (t) => {
     const p = await page(t);
