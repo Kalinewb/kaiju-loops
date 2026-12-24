@@ -12,7 +12,7 @@ import type { MergePayload } from '../shared/runner-api.ts';
 import { makeRemote, pushCommit, remoteMain, sh, tempDir } from './helpers/git.ts';
 
 const TAKEN_OUT = 'This change was already on main and has been taken back out since, so it was not merged.';
-const takenOut = (files: string[]) => ({ outcome: 'conflict', files, base: 'origin/main', detail: TAKEN_OUT });
+const takenOut = (files: string[]) => ({ outcome: 'conflict', files, base: 'origin/main', detail: TAKEN_OUT, why: 'taken_out' });
 
 /** An attempt of one commit per entry of `commits`, and newer work on the main line, so that the merge rebases it. */
 async function attempted(t: TestContext, commits: Record<string, string>[] = [{ 'built.txt': 'built\n' }]) {

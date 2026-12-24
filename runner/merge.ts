@@ -180,7 +180,7 @@ export async function mergeAttempt(
     await restore(wt.dir, p.head_sha);
     const detail = `This change was already on ${main} and has been taken back out since, so it was not merged.`;
     log(`${detail}\n`);
-    return { outcome: 'conflict', files, base: `origin/${main}`, detail };
+    return { outcome: 'conflict', files, base: `origin/${main}`, detail, why: 'taken_out' };
   };
 
   /**
@@ -296,7 +296,7 @@ export async function mergeAttempt(
             if (result.outcome === 'failed') {
               const detail = `"${result.failed!.cmd}" failed once the change was combined with the newer work on ${main}, so nothing was pushed.`;
               log(`${detail}\n`);
-              return { outcome: 'conflict', files: near.slice(0, 5000), base: `origin/${main}`, detail: detail.slice(0, 4000) };
+              return { outcome: 'conflict', files: near.slice(0, 5000), base: `origin/${main}`, detail: detail.slice(0, 4000), why: 'checks', failed: result.failed };
             }
             if (result.outcome !== 'passed') {
               const detail = `The checks could not run again after ${main} moved, so nothing was pushed: ${result.detail}`;

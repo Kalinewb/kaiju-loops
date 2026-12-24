@@ -446,9 +446,16 @@ export interface MergeResult {
   outcome: 'merged' | 'conflict' | 'error';
   /** merged: the commit that is now the tip of the main line. */
   sha?: string; files?: string[]; base?: string; detail?: string;
+  /** conflict, when no files clashed: the checks failed on the combined commit, or the change had been taken back out. */
+  why?: MergeWhy;
+  /** conflict with `why` 'checks': the command that failed there. */
+  failed?: ChecksResult['failed'];
   /** error: the runner was told to stop. */
   stopped?: true;
 }
+/** Why a merge was sent back when no files clashed. */
+export const MERGE_WHYS = ['checks', 'taken_out'] as const;
+export type MergeWhy = (typeof MERGE_WHYS)[number];
 /** The most a role's answer may hold, as text: a longer one is refused at the boundary. */
 export const ROLE_ANSWER_MAX_CHARS = 200_000;
 /**
@@ -569,6 +576,12 @@ function parseLimit(v: unknown): { window: string; resets_at?: number; tech: str
 }
 const isProblem = (v: unknown): v is Problem => isObj(v) && v.ok === false && typeof v.problem === 'string';
 
+/** The command that failed, with its exit code and the end of its output; undefined when it is not in that shape. */
+function parseFailed(f: unknown): { cmd: string; exit: number | null; output_tail: string } | undefined {
+  if (!isObj(f) || !str(f.cmd, 4000) || !(f.exit === null || num(f.exit)) || !str(f.output_tail ?? '', 20000)) return undefined;
+  return { cmd: f.cmd, exit: f.exit as number | null, output_tail: (f.output_tail as string | undefined) ?? '' };
+}
+
 /** Checks the result a runner sends for a job of this kind, and returns only the fields the server knows. */
 export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobResult> {
   if (!isObj(raw)) return bad('The result must be an object.');
@@ -674,9 +687,9 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
     if (raw.detail !== undefined) value.detail = raw.detail as string;
     if (raw.stopped === true && raw.outcome === 'could_not_run') value.stopped = true;
     if (raw.outcome === 'failed') {
-      const f = raw.failed;
-      if (!isObj(f) || !str(f.cmd, 4000) || !(f.exit === null || num(f.exit)) || !str(f.output_tail ?? '', 20000)) return bad('A failed check must say which command failed, its exit code and the end of its output.');
-      value.failed = { cmd: f.cmd, exit: f.exit as number | null, output_tail: (f.output_tail as string | undefined) ?? '' };
+      const failed = parseFailed(raw.failed);
+      if (!failed) return bad('A failed check must say which command failed, its exit code and the end of its output.');
+      value.failed = failed;
     }
     if (raw.outcome === 'blocked') {
       if (!Array.isArray(raw.blocks) || raw.blocks.length === 0 || raw.blocks.length > BLOCK_LIMITS.count) return bad(`A blocked change must say which rules it broke, from 1 to ${BLOCK_LIMITS.count} of them.`);
@@ -720,6 +733,12 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
   for (const k of ['sha', 'base', 'detail'] as const) if (raw[k] !== undefined) value[k] = raw[k] as string;
   if (raw.files !== undefined) value.files = raw.files as string[];
   if (raw.stopped === true && raw.outcome === 'error') value.stopped = true;
+  // Both only add to what is told: one that is unknown or malformed is left out, so an older or newer runner still works.
+  if (raw.outcome === 'conflict') {
+    if (oneOf(raw.why, MERGE_WHYS)) value.why = raw.why;
+    const failed = parseFailed(raw.failed);
+    if (failed) value.failed = failed;
+  }
   return { ok: true, value };
 }
 

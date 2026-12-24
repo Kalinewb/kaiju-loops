@@ -19,10 +19,22 @@ export const ATTEMPTS_WORDS = {
     tech: (p) => `${attempt(p.n)} refused by the change rules: ${text(p.rule, 'a rule')}${p.path ? ` (${text(p.path, '')})` : ''}`,
     plain: (p) => `${attempt(p.n)} broke one of the project's rules for changes, such as touching something it may not touch, so it was stopped. It goes back to be redone within the rules.`,
   },
-  // tech: files, base.  plain: n.
+  // The merge sent the change back. `why` says which case it is when no files clashed: 'checks' (they failed on the combined
+  // commit) or 'taken_out' (the change had been on the main line and was removed again). Without it, files clashed.
+  // tech: files, base, why, detail.  plain: n, why.
   conflict: {
-    tech: (p) => `${attempt(p.n)} merge conflict${p.files ? ` in ${text(p.files, '')}` : ''}${p.base ? ` against ${text(p.base, '')}` : ''}`,
-    plain: (p) => `${attempt(p.n)} clashed with newer work on the main line. It will be redone on top of that work, on its own.`,
+    tech: (p) => {
+      const base = p.base ? ` against ${text(p.base, '')}` : '';
+      const detail = p.detail ? `: ${text(p.detail, '')}` : '';
+      if (p.why === 'checks') return `${attempt(p.n)} failed the checks once combined with newer work${base}${detail}`;
+      if (p.why === 'taken_out') return `${attempt(p.n)} not added again, its change was taken back out${base}${detail}`;
+      return `${attempt(p.n)} merge conflict${p.files ? ` in ${text(p.files, '')}` : ''}${base}`;
+    },
+    plain: (p) => {
+      if (p.why === 'checks') return `${attempt(p.n)} passed its tests alone, but not together with newer work on the main line. It will be redone on top of that work, on its own.`;
+      if (p.why === 'taken_out') return `${attempt(p.n)} made a change that had already been part of the project and was taken back out since, so it was not added again. It will be redone.`;
+      return `${attempt(p.n)} clashed with newer work on the main line. It will be redone on top of that work, on its own.`;
+    },
   },
   // tech: question.  plain: n.
   needs_you: {

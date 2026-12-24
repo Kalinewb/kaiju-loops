@@ -108,7 +108,7 @@ test('a pushed commit that was reverted, after a rebase that changed the lines a
   const w = await attempted(t);
   nearbyWork(w.remote);
   const tip = w.revert(await w.cutOffAfterPush());
-  assert.deepEqual(await w.merge(), { outcome: 'conflict', files: ['list.txt'], base: 'origin/main', detail: TAKEN_OUT });
+  assert.deepEqual(await w.merge(), { outcome: 'conflict', files: ['list.txt'], base: 'origin/main', detail: TAKEN_OUT, why: 'taken_out' });
   assert.equal(remoteMain(w.remote), tip);
 });
 
@@ -143,7 +143,7 @@ test('with a git before 2.40, a pushed commit that was reverted is a conflict to
   const asked = olderGit(t);
   assert.throws(() => sh(w.repo, 'merge-tree', '--write-tree', `--merge-base=${w.head}`, w.head, w.head), /unknown option/, 'this git refuses the option');
   const before = asked().length;
-  assert.deepEqual(await w.merge(), { outcome: 'conflict', files: ['list.txt'], base: 'origin/main', detail: TAKEN_OUT });
+  assert.deepEqual(await w.merge(), { outcome: 'conflict', files: ['list.txt'], base: 'origin/main', detail: TAKEN_OUT, why: 'taken_out' });
   assert.ok(asked().length > before, 'the runner used this git');
   assert.equal(remoteMain(w.remote), tip, 'nothing was pushed');
 });
@@ -180,7 +180,7 @@ test('a commit that was pushed as it was built and then reverted: a conflict, no
   const pushed = await w.cutOffAfterPush();
   assert.equal(pushed, w.head, 'nothing to rebase');
   const tip = w.revert(pushed);
-  assert.deepEqual(await w.merge(), { outcome: 'conflict', files: ['list.txt'], base: 'origin/main', detail: TAKEN_OUT });
+  assert.deepEqual(await w.merge(), { outcome: 'conflict', files: ['list.txt'], base: 'origin/main', detail: TAKEN_OUT, why: 'taken_out' });
   assert.equal(remoteMain(w.remote), tip);
 });
 

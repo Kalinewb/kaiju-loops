@@ -195,7 +195,8 @@ function ended(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, o: Ended): Tr
       t.stage = 'held';
       t.phase = { phase: 'held', cause: { code: 'split_waiting', params: { n: attemptsCount } } };
     } else {
-      const last = typeof o.params.cmd === 'string' ? o.params.cmd : typeof o.params.why === 'string' ? o.params.why : undefined;
+      // A conflict's `why` is a fixed word that picks its wording (shared/words-attempts.ts), not a reason to quote.
+      const last = typeof o.params.cmd === 'string' ? o.params.cmd : o.code !== 'conflict' && typeof o.params.why === 'string' ? o.params.why : undefined;
       ask({ code: 'question_attempts_cap', params: { n: attemptsCount, last } }, 'attempts used up', { attempts: attemptsCount });
     }
   } else if (o.outcome === 'env_failed') {
@@ -403,7 +404,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
           attemptSet: { headSha: r.sha }, attemptEnd: { outcome: 'merged', counted: true }, task: { mergedSha: r.sha },
         };
       }
-      if (r.outcome === 'conflict') return ended(task, attempt, policy, { outcome: 'conflict', code: 'conflict', params: { files: r.files?.join(', '), base: r.base }, counted: true, solo: true });
+      if (r.outcome === 'conflict') return ended(task, attempt, policy, { outcome: 'conflict', code: 'conflict', params: { files: r.files?.join(', '), base: r.base, why: r.why, detail: r.detail }, counted: true, solo: true });
       return r.stopped ? stepStopped('merging', attempt) : stepFailed('merging', task, attempt, policy, r.detail ?? 'the merge did not finish');
     }
 

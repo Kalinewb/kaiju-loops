@@ -117,17 +117,19 @@ export function jobPriority(t: { kind: string; priority: string }): number {
 
 /** What the last failed attempt of the task says, for the next engineer's prompt. Empty when there was none. */
 export function lastFailure(db: DatabaseSync, taskId: string): string | null {
-  const a = db.prepare("SELECT id, n, fail_tech, review_verdict FROM attempts WHERE task_id=? AND ended_at IS NOT NULL AND outcome <> 'merged' AND fail_tech IS NOT NULL ORDER BY n DESC LIMIT 1").get(taskId) as
-    { id: string; n: number; fail_tech: string; review_verdict: string | null } | undefined;
+  const a = db.prepare("SELECT id, n, outcome, fail_tech, review_verdict FROM attempts WHERE task_id=? AND ended_at IS NOT NULL AND outcome <> 'merged' AND fail_tech IS NOT NULL ORDER BY n DESC LIMIT 1").get(taskId) as
+    { id: string; n: number; outcome: string; fail_tech: string; review_verdict: string | null } | undefined;
   // A taken-back change keeps what failed on its 'reverted' event; the later of that and a failed attempt tells the story.
   const rv = db.prepare("SELECT at, json_extract(data, '$.failure') AS failure FROM events WHERE task_id=? AND kind='reverted' ORDER BY at DESC, rowid DESC LIMIT 1").get(taskId) as { at: number; failure: string | null } | undefined;
   const endedAt = a ? (db.prepare('SELECT ended_at FROM attempts WHERE id=?').get(a.id) as { ended_at: number }).ended_at : null;
   if (rv?.failure && (endedAt === null || rv.at > endedAt)) return rv.failure;
   if (!a) return null;
   const parts = [a.fail_tech];
-  const checks = db.prepare("SELECT result FROM jobs WHERE attempt_id=? AND kind='checks' AND result IS NOT NULL ORDER BY created_at DESC LIMIT 1").get(a.id) as { result: string } | undefined;
+  // A change the merge sent back had passed its checks: what failed since is in the merge job's result.
+  const job = db.prepare('SELECT result FROM jobs WHERE attempt_id=? AND kind=? AND result IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1')
+    .get(a.id, a.outcome === 'conflict' ? 'merge' : 'checks') as { result: string } | undefined;
   let result: Partial<ChecksResult> | undefined;
-  try { const parsed = checks ? JSON.parse(checks.result) as unknown : undefined; if (parsed && typeof parsed === 'object') result = parsed as Partial<ChecksResult>; } catch { /* an unreadable result counts as none */ }
+  try { const parsed = job ? JSON.parse(job.result) as unknown : undefined; if (parsed && typeof parsed === 'object') result = parsed as Partial<ChecksResult>; } catch { /* an unreadable result counts as none */ }
   const tail = result?.failed?.output_tail;
   if (typeof tail === 'string' && tail) parts.push(`Output of the failing command (end):\n${tail.slice(-2000)}`);
   const blocks = (Array.isArray(result?.blocks) ? result.blocks as unknown[] : []).filter((b): b is { tech: string } => !!b && typeof b === 'object' && typeof (b as { tech?: unknown }).tech === 'string');

@@ -11,6 +11,7 @@
 // written into the given objects.
 
 import { longSecrets, redact, redactDeep } from './hide-secrets.ts';
+import { MERGE_WHYS } from '../shared/runner-api.ts';
 import type { BuildResult, JobPayload, JobResult, RunnerEvent } from '../shared/runner-api.ts';
 
 type Fits = (value: unknown) => boolean;
@@ -18,6 +19,7 @@ const always: Fits = () => true;
 const isCommit: Fits = (v) => typeof v === 'string' && /^[0-9a-f]{7,64}$/.test(v);
 const isWindow: Fits = (v) => v === 'five_hour' || v === 'week';
 const isSeverity: Fits = (v) => v === 'blocking' || v === 'follow_up';
+const isMergeWhy: Fits = (v) => (MERGE_WHYS as readonly unknown[]).includes(v);
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const field = (v: unknown, name: string): unknown => (isObject(v) ? v[name] : undefined);
@@ -92,6 +94,7 @@ export function hideResult(kind: JobPayload['kind'], result: JobResult, secrets:
   putBack(copy, result, 'outcome');
   for (const name of ['head_sha', 'base_sha', 'sha', 'revert_sha']) putBack(copy, result, name, isCommit);
   if (kind === 'build' || kind === 'review' || kind === 'role') putBack(field(copy, 'limit'), field(result, 'limit'), 'window', isWindow);
+  if (kind === 'merge') putBack(copy, result, 'why', isMergeWhy);
   if (kind === 'review') putBackEach(field(field(copy, 'verdict'), 'findings'), field(field(result, 'verdict'), 'findings'), 'severity', isSeverity);
   if (kind === 'checks') putBackEach(field(copy, 'blocks'), field(result, 'blocks'), 'rule');
   if (kind === 'bisect' || kind === 'deploy') putBackEach(field(copy, 'outcomes'), field(result, 'outcomes'), 'code');
