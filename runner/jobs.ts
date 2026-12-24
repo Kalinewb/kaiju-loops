@@ -574,7 +574,7 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
 
 export async function runMerge(env: JobEnv, p: MergePayload): Promise<MergeResult> {
   const install = p.install;
-  const result = await mergeAttempt(env.home, p, env.log, checkSandbox(env, install), install ? (dir) => installPackages(env, dir, p.project.main_branch, install) : undefined, env.hide);
+  const result = await mergeAttempt(env.home, p, env.log, checkSandbox(env, install), install ? (dir) => installPackages(env, dir, p.project.main_branch, install) : undefined, env.hide, env.signal);
   // After an error the change is kept and merged again (a merge that worked has cleared its own files away).
   if (result.outcome === 'conflict') await discard(env, project(p), p);
   return result;

@@ -6,6 +6,10 @@
 // Merges to a project's main line happen only on the project's one machine, one at a time per repository (serial()),
 // which is why no lock across machines is needed. Nothing is forced. Only files that clash are reported as a conflict: any
 // other failure of git, in a rebase or a push, is an error that carries git's own reason.
+// A stop (the job's signal: the runner is closing, or the server dropped the job) ends a test run or an install that is
+// under way, starts no new one and pushes nothing from then on. The answer is an error, never a conflict, so the attempt
+// is kept and can be merged again. What the main line already holds comes first: a change that is on it is answered as
+// merged, and a push that has started is not cut off and is answered as what it did.
 import { posix } from 'node:path';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { runChecks } from './checks.ts';
@@ -21,6 +25,7 @@ const CHECK_TIMEOUT_S = 600;
 const RERUNS = 2;
 /** The longest detail a merge answers with. */
 const DETAIL_MAX = 4000;
+const STOPPED = 'The merge was stopped, so nothing was pushed.';
 
 /**
  * Git's own reason for a failed command: the end of its error output, or of its normal output when that is empty. The
@@ -56,14 +61,16 @@ async function restore(dir: string, sha: string) {
 /**
  * The task's checks on `sha`, one at a time: a command may commit, and the next run must still judge the commit that
  * will be pushed. A command that failed is run again up to twice, each time on that commit, so that one which fails by
- * chance does not throw away a finished change. One that could not run is not run again.
+ * chance does not throw away a finished change. One that could not run is not run again. A stop ends the command that
+ * is running (which then could not run); null when it came between two runs, and nothing more was started.
  */
-async function recheck(dir: string, sha: string, checks: CheckSpec[], sandbox: CheckSandbox, timeoutS: number, log: (t: string) => void, hide?: readonly string[]): Promise<ChecksResult> {
+async function recheck(dir: string, sha: string, checks: CheckSpec[], sandbox: CheckSandbox, timeoutS: number, log: (t: string) => void, hide?: readonly string[], signal?: AbortSignal): Promise<ChecksResult | null> {
   const putBack = () => git(dir, ['reset', '--hard', '--quiet', sha]);
   for (const check of checks) {
     for (let run = 1; ; run++) {
+      if (signal?.aborted) return null;
       // Not runChecks' `rerun`: that runs again in the files the run before left.
-      const { result } = await runChecks([check], { cwd: dir, sandbox, timeoutS, log, hide });
+      const { result } = await runChecks([check], { cwd: dir, sandbox, timeoutS, log, hide, signal });
       if (result.outcome === 'passed') {
         if (run > 1) log(`"${check.cmd}" failed at first and passed when it was run again (run ${run} of ${RERUNS + 1}).\n`);
         break;
@@ -80,9 +87,11 @@ async function recheck(dir: string, sha: string, checks: CheckSpec[], sandbox: C
 export async function mergeAttempt(
   home: RunnerHome, p: MergePayload, log: (t: string) => void = () => {}, sandbox: CheckSandbox = checkSandbox({ home }, p.install),
   /** Installs the project's packages in the worktree before a recheck; says why when it could not. */
-  install: (dir: string) => Promise<string | null> = async (dir) => (p.install ? installPackages({ home, log, hide }, dir, p.project.main_branch, p.install) : null),
+  install: (dir: string) => Promise<string | null> = async (dir) => (p.install ? installPackages({ home, log, hide, signal }, dir, p.project.main_branch, p.install) : null),
   /** Texts to hide in what the checks print and in git's reasons, before these are cut to their end. */
   hide?: readonly string[],
+  /** The job's stop signal (see the top of this file). */
+  signal?: AbortSignal,
 ): Promise<MergeResult> {
   const main = p.project.main_branch;
   const remoteMain = `refs/remotes/origin/${main}`;
@@ -105,6 +114,11 @@ export async function mergeAttempt(
       try { await step(); } catch (e) { why ??= (e as Error).message; }
     }
     if (why !== undefined) log(`The change is on ${main}, but what this attempt left on this computer could not be cleared away: ${why.replace(/\s*[\r\n]+\s*/g, ' ')}\n`);
+  };
+
+  const stopped = (): MergeResult => {
+    log(`${STOPPED}\n`);
+    return { outcome: 'error', detail: STOPPED };
   };
 
   // Merges take their own turn. The repository's turn is held only around git work on the clone, so that a long run of
@@ -145,6 +159,8 @@ export async function mergeAttempt(
             // A list that cannot be read counts as empty: the answer is then git's own reason.
             const files = await gitList(wt.dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U', '-z']).catch(() => []);
             await git(wt.dir, ['rebase', '--abort'], { allowFail: true });
+            // Not a conflict after a stop: that answer throws the attempt away.
+            if (signal?.aborted) return stopped();
             if (files.length === 0) {
               const detail = withReason(`The change could not be put on top of the newer work on ${main}. No file clashes, and nothing was pushed. Git said: `, reasonOf(rebase, hide));
               log(`${detail}\n`);
@@ -156,14 +172,22 @@ export async function mergeAttempt(
         }
         // The one commit that may be pushed: what is checked below, whatever the checks then do in the worktree.
         const sha = (await git(wt.dir, ['rev-parse', 'HEAD'])).out;
-        // sha === tip: the change is on the main line already, so there is nothing new to check.
-        if (base !== tip && sha !== tip && p.task.checks.length > 0) {
+        // Nothing is left after the rebase: the change was pushed rebased before, so there is nothing to check or push.
+        if (sha === tip) {
+          log(`already on ${main}\n`);
+          await tidy(drop);
+          return { outcome: 'merged', sha };
+        }
+        // Looked at only now, in every try: only the rebase shows that a change is on the main line in a rebased commit.
+        if (signal?.aborted) return stopped();
+        if (base !== tip && p.task.checks.length > 0) {
           const near = nearby(await changedFiles(repo, base, tip), await changedFiles(repo, base, p.head_sha));
           if (near.length > 0) {
             log(`${main} changed files near this change (${near.slice(0, 20).map(shownPath).join(', ')}): running the checks again\n`);
             const notInstalled = await install(wt.dir);
             if (notInstalled) return { outcome: 'error', detail: notInstalled };
-            const result = await recheck(wt.dir, sha, p.task.checks, sandbox, p.timeout_s ?? CHECK_TIMEOUT_S, log, hide);
+            const result = await recheck(wt.dir, sha, p.task.checks, sandbox, p.timeout_s ?? CHECK_TIMEOUT_S, log, hide, signal);
+            if (result === null) return stopped();
             if (result.outcome === 'failed') {
               const detail = `"${result.failed!.cmd}" failed once the change was combined with the newer work on ${main}, so nothing was pushed.`;
               log(`${detail}\n`);
@@ -178,7 +202,9 @@ export async function mergeAttempt(
         }
         // A successful push also rewrites the clone's refs/remotes/origin/<main>, which another job's fetch in the
         // clone rewrites too: the push takes the repository's turn, so the two never collide on that ref's lock.
-        const pushed = await serial(repo, () => git(wt.dir, ['push', 'origin', `${sha}:refs/heads/${main}`], { allowFail: true }));
+        // The last look at the stop is inside that turn, so that one which came while waiting for it still counts.
+        const pushed = await serial(repo, async () => (signal?.aborted ? null : git(wt.dir, ['push', 'origin', `${sha}:refs/heads/${main}`], { allowFail: true })));
+        if (pushed === null) return stopped();
         if (pushed.code === 0) {
           await tidy([() => serial(repo, () => git(repo, ['update-ref', remoteMain, sha])), ...drop]);
           log(`pushed ${sha.slice(0, 12)} to ${main}\n`);
