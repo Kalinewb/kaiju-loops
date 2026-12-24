@@ -15,7 +15,7 @@ function Row({ task, reload }: { task: StoppedTask; reload: () => void }) {
   const [, once] = useOnce();
   const start = () => once(async () => {
     try {
-      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(task.id)}/start`, {});
+      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(task.id)}/start`, {}, 'action_no_answer');
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
     } catch (x) {

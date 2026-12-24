@@ -60,7 +60,7 @@ function Questions({ toNeedsYou }: { toNeedsYou: RefObject<boolean> }) {
 
   const send = (path: string, body: unknown, done: string) => once(async () => {
     try {
-      const { changeId, note } = await req<{ changeId: string | null; note?: { plain: string } }>('POST', `/questions/${path}`, body);
+      const { changeId, note } = await req<{ changeId: string | null; note?: { plain: string } }>('POST', `/questions/${path}`, body, 'action_no_answer');
       // The server adds a note when nothing follows from the answer, so it is said in the same message.
       const said = note ? `${done} ${note.plain}` : done;
       // "Merge it" has no Undo line (the merge has started; Stop is on the card), so only the answer is said.
@@ -102,14 +102,14 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
 
   const top = () => once(async () => {
     try {
-      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/top`, {});
+      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/top`, {}, 'action_no_answer');
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
     } catch (x) { tellRefusal(x); reload(); }
   });
   const assign = (value: string) => once(async () => {
     try {
-      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/assign`, { to: value });
+      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/assign`, { to: value }, 'action_no_answer');
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
     } catch (x) { tellRefusal(x); reload(); } // Refused: the choice goes back to what the server holds.
@@ -120,7 +120,7 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
     await once(async () => {
       ran = true;
       try {
-        const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/hint`, { text });
+        const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/hint`, { text }, 'action_no_answer');
         taken = true;
         if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
         else toast(reply.note.plain);
@@ -132,21 +132,21 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
   };
   const stop = () => once(async () => {
     try {
-      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/stop`, {});
+      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/stop`, {}, 'action_no_answer');
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
     } catch (x) { tellRefusal(x); reload(); } // Refused: the task may have moved on, or it is being added to the project right now.
   });
   const start = () => once(async () => {
     try {
-      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/start`, {});
+      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/start`, {}, 'action_no_answer');
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
     } catch (x) { tellRefusal(x); reload(); }
   });
   const feedback = (verdict: 'good' | 'bad') => once(async () => {
     try {
-      const { reply, changeId } = await api.sendFeedback({ verdict, about: { kind: 'task', id } }) as { reply: { text: string }; changeId: string | undefined };
+      const { reply, changeId } = await api.sendFeedback({ verdict, about: { kind: 'task', id } }, 'action_no_answer') as { reply: { text: string }; changeId: string | undefined };
       if (changeId) offerUndo(reply.text, () => undoChange(changeId));
       else toast(reply.text);
     } catch (x) { tellRefusal(x); }

@@ -7,8 +7,11 @@ import { connection } from './connection.ts';
 const OFFLINE = "Can't reach VibMngr right now. Check your connection, then try again.";
 /** What an ApiError says when the reply carried no words of the server's own. */
 export const BAD_ANSWER = 'VibMngr did not answer properly. Wait a moment, then try again.';
-/** How long a sent idea or feedback waits for its whole answer. No other request has a limit. */
+/** How long a request with a limit waits for its whole answer. */
 export const SEND_LIMIT_MS = 30_000;
+/** What a request with a limit ends with when the answer did not come: the sentence for sent words, or for another
+ *  action. A request that names neither has no limit. */
+export type NoAnswer = 'send_no_answer' | 'action_no_answer';
 
 /** The message is shown to people as it is, so it is always plain words. `status` 0 means the server was not reached. */
 export class ApiError extends Error {
@@ -44,29 +47,29 @@ export const rereadDue = () => bumpTimer !== undefined;
 /** After logging in again: every list on screen reads again, as what failed while logged out can be read now. */
 export const readAgain = () => bump();
 
-/** The reply and its whole text. With a limit, one that is not all there in time is given up on: the request is
- *  aborted, and whatever it brings later is ignored, also where the abort is. */
-async function whole(url: string, init: RequestInit, limitMs?: number): Promise<{ res: Response; raw: string }> {
-  const abort = limitMs === undefined ? undefined : new AbortController();
+/** The reply and its whole text. With a limit (`says` names its sentence), one that is not all there in time is given
+ *  up on: the request is aborted, and whatever it brings later is ignored, also where the abort is. */
+async function whole(url: string, init: RequestInit, says?: NoAnswer): Promise<{ res: Response; raw: string }> {
+  const abort = says === undefined ? undefined : new AbortController();
   const read = async () => { const res = await fetch(url, { ...init, signal: abort?.signal }); return { res, raw: await res.text() }; };
-  if (limitMs === undefined) return read();
+  if (says === undefined) return read();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, no) => {
     timer = setTimeout(() => {
-      const w = words('send_no_answer', { seconds: limitMs / 1000 });
+      const w = words(says, { seconds: SEND_LIMIT_MS / 1000 });
       no(new ApiError(0, { error: w.plain, tech: w.tech, code: w.code })); // first, so the abort's own error comes second
       abort!.abort();
-    }, limitMs);
+    }, SEND_LIMIT_MS);
   });
   try { return await Promise.race([read(), late]); } finally { clearTimeout(timer); }
 }
 
 /** One request. A dropped connection, or a reply that is not JSON (a proxy's error page), becomes an ApiError. */
-async function send(method: string, url: string, body?: unknown, seen?: (headers: Headers) => void, limitMs?: number): Promise<unknown> {
+async function send(method: string, url: string, body?: unknown, seen?: (headers: Headers) => void, says?: NoAnswer): Promise<unknown> {
   const text = body === undefined ? undefined : JSON.stringify(body);
   let res: Response, raw: string;
   try {
-    ({ res, raw } = await whole(url, { method, headers: text === undefined ? undefined : { 'content-type': 'application/json' }, body: text }, limitMs));
+    ({ res, raw } = await whole(url, { method, headers: text === undefined ? undefined : { 'content-type': 'application/json' }, body: text }, says));
   } catch (x) { connection.report(false); throw x instanceof ApiError ? x : new ApiError(0, { error: OFFLINE }); }
   let json: unknown;
   try { json = raw ? JSON.parse(raw) : null; } catch { json = undefined; }
@@ -82,14 +85,14 @@ async function send(method: string, url: string, body?: unknown, seen?: (headers
 }
 
 /** A request under /api. `path` starts with a slash and has no /api in it. */
-export const req = <T>(method: string, path: string, body?: unknown) => send(method, '/api' + path, body) as Promise<T>;
+export const req = <T>(method: string, path: string, body?: unknown, says?: NoAnswer) => send(method, '/api' + path, body, undefined, says) as Promise<T>;
 /** A read by its whole address (what resource.ts keys its cache by), for example "/api/now". */
 export const getUrl = <T>(url: string) => send('GET', url) as Promise<T>;
 
 /** A send with any method that also returns the id of the change it recorded (the X-Change-Id header), which is what Undo needs. */
-export async function recorded<T>(method: string, path: string, body?: unknown, limitMs?: number): Promise<{ reply: T; changeId: string | undefined }> {
+export async function recorded<T>(method: string, path: string, body?: unknown, says?: NoAnswer): Promise<{ reply: T; changeId: string | undefined }> {
   let changeId: string | undefined;
-  const reply = await send(method, '/api' + path, body, (h) => { changeId = h?.get('x-change-id') ?? undefined; }, limitMs) as T;
+  const reply = await send(method, '/api' + path, body, (h) => { changeId = h?.get('x-change-id') ?? undefined; }, says) as T;
   return { reply, changeId };
 }
 
@@ -110,6 +113,6 @@ export const api = {
   authStatus: () => req<{ passwordSet: boolean; loggedIn: boolean; minPassword: number }>('GET', '/auth/status'),
   makeToken: (name: string, scope: TokenLevel) => req<MadeToken>('POST', '/tokens', { name, scope }),
   removeToken: (id: string) => req<{ ok: true }>('DELETE', `/tokens/${encodeURIComponent(id)}`),
-  sendIdea: (b: { text: string; project?: string }) => recorded<{ id: string; note?: Words }>('POST', '/ideas', b, SEND_LIMIT_MS),
-  sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }) => recorded<unknown>('POST', '/feedback', b, SEND_LIMIT_MS),
+  sendIdea: (b: { text: string; project?: string }) => recorded<{ id: string; note?: Words }>('POST', '/ideas', b, 'send_no_answer'),
+  sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }, says: NoAnswer = 'send_no_answer') => recorded<unknown>('POST', '/feedback', b, says),
 };

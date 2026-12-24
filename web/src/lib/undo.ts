@@ -11,11 +11,13 @@ export function offerUndo(text: string, undo: () => Promise<unknown>, done = 'Un
       // A lost connection or a server fault may pass, so those can be tried again. A refusal would only be refused again.
       const retry = x instanceof ApiError && (x.status === 0 || x.status >= 500);
       const { plain, tech } = bothWords(x);
-      toast({ plain: `Could not undo. ${plain}`, tech: `Could not undo. ${tech}` }, { tone: 'bad', action: retry ? { label: 'Try again', run } : undefined });
+      // With no answer in time the Undo may have happened, so the sentence stands alone.
+      const lead = x instanceof ApiError && (x.body as { code?: unknown } | undefined)?.code === 'action_no_answer' ? '' : 'Could not undo. ';
+      toast({ plain: lead + plain, tech: lead + tech }, { tone: 'bad', action: retry ? { label: 'Try again', run } : undefined });
     }
   };
   return toast(text, { action: { label: 'Undo', run } });
 }
 
 /** Undo for a change the server recorded (POST /api/undo/:changeId). */
-export const undoChange = (changeId: string) => req('POST', `/undo/${encodeURIComponent(changeId)}`, {});
+export const undoChange = (changeId: string) => req('POST', `/undo/${encodeURIComponent(changeId)}`, {}, 'action_no_answer');
