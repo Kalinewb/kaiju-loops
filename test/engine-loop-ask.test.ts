@@ -71,9 +71,9 @@ async function world(t: TestContext, o: { wakes?: string; people?: { template: s
     return r.json.loops.find((l: ProjectLoopEntry) => l.id === loop) as ProjectLoopEntry;
   };
   /** What the list says: whether an ask is open, and the loop's reason. */
-  const says = async (asked: boolean, code: Parameters<typeof words>[0]) => {
+  const says = async (asked: boolean, code: Parameters<typeof words>[0], params?: Parameters<typeof words>[1]) => {
     const l = await read();
-    assert.deepEqual([l.asked, l.reason], [asked, words(code)]);
+    assert.deepEqual([l.asked, l.reason], [asked, words(code, params)]);
   };
   const press = () => s.call('POST', `/api/project-loops/${loop}/ask`);
   /** Presses "ask", which must be taken, and gives the undo line's id (null when nothing changed). */
@@ -186,7 +186,8 @@ test('a look that ended with a usage limit or a failure of the machine is tried 
     w.db.prepare("DELETE FROM limit_samples").run();
     w.c.now = made + 30 * MINUTE - 1;
     assert.deepEqual(w.due(), [], JSON.stringify(failure));
-    await w.says(true, 'loop_check_ask_retry');
+    // TZ is UTC and the look began at about noon, so the next try is at half past.
+    await w.says(true, 'loop_check_ask_retry', { cause: failure === LIMIT ? 'limit' : 'machine', until: '12:31' });
     assert.equal(await w.ask(), null, 'still to be looked at, so asking again adds nothing');
     w.c.now = made + 30 * MINUTE;
     assert.deepEqual(w.due(), w.ids, JSON.stringify(failure));

@@ -32,6 +32,7 @@ import type { Effort, LookPayload, RoleInfo, RoleJobResult, Tier } from '../../s
 import { scheduleDue } from '../../shared/schedule.ts';
 import type { ScheduleFacts } from '../../shared/schedule.ts';
 import type { EngineContext, Outbox } from './context.ts';
+import type { EndedLimitedJob } from './hold.ts';
 import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
@@ -110,9 +111,9 @@ function factsAt(db: DatabaseSync, projectId: string, at: number, lastRunAt: num
 
 /** One person's newest look job that fits `where`. `found` is how many tasks or ideas its answer made. */
 function lastLook(db: DatabaseSync, projectId: string, personId: string, where = '1') {
-  return db.prepare(`SELECT created_at, state IN ('queued','leased') AS open, (${ANSWERED}) AS answered, json_extract(result,'$.found') AS found FROM jobs
+  return db.prepare(`SELECT id, created_at, state IN ('queued','leased') AS open, (${ANSWERED}) AS answered, json_extract(result,'$.found') AS found FROM jobs
     WHERE project_id=? AND ${LOOK_JOBS} AND json_extract(payload,'$.person_id')=? AND ${where} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
-    .get(projectId, personId) as { created_at: number; open: number; answered: number; found: unknown } | undefined;
+    .get(projectId, personId) as { id: string; created_at: number; open: number; answered: number; found: unknown } | undefined;
 }
 
 /** How many tasks of the project still wait to be sorted. */
@@ -150,6 +151,24 @@ function failedRunAfterRun(db: DatabaseSync, projectId: string, personId: string
 const retryWait = (db: DatabaseSync, projectId: string, personId: string): number =>
   failedRunAfterRun(db, projectId, personId) ? CAPPED_RETRY_MS : RETRY_MS;
 
+/** From when a person whose look of `lookedAt` brought no answer is asked again. */
+const retryAt = (db: DatabaseSync, projectId: string, personId: string, lookedAt: number): number =>
+  lookedAt + retryWait(db, projectId, personId);
+
+/**
+ * When the wait of a person whose newest look ended without an answer is over, and the limit that look hit (`limited`; not
+ * there after a failure of the machine). Undefined for a person whose newest look is open or answered, or who has none. The
+ * hold of a limit may last longer (hold.ts), which is not counted here. Reads only.
+ */
+export function nextTry(db: DatabaseSync, projectId: string, personId: string): { at: number; limited?: EndedLimitedJob } | undefined {
+  const last = lastLook(db, projectId, personId);
+  if (!last || last.open || last.answered) return undefined;
+  const limited = db.prepare(`SELECT id AS job_id, json_extract(payload,'$.role.provider_kind') AS kind, json_extract(payload,'$.person_id') AS person_id,
+      json_extract(payload,'$.provider_id') AS provider_id, ended_at, json_extract(result,'$.limit.resets_at') AS resets_at, json_extract(result,'$.limit.window') AS window
+    FROM jobs WHERE id=? AND json_extract(result,'$.outcome')='limit'`).get(last.id) as EndedLimitedJob | undefined;
+  return { at: retryAt(db, projectId, personId, last.created_at), limited };
+}
+
 /** Is the ask of `askedAt` still open for this person: has no look of theirs that started since brought an answer? */
 function stillToLook(db: DatabaseSync, projectId: string, personId: string, askedAt: number): boolean {
   const looked = lastLook(db, projectId, personId, ANSWERED);
@@ -179,7 +198,7 @@ function dueForAsk(db: DatabaseSync, projectId: string, p: Rule, now: number): b
   const last = lastLook(db, projectId, p.id);
   if (!last) return true;
   if (last.open) return false;
-  return last.created_at < p.askedAt || now - last.created_at >= retryWait(db, projectId, p.id);
+  return last.created_at < p.askedAt || now >= retryAt(db, projectId, p.id, last.created_at);
 }
 
 /**
@@ -189,7 +208,7 @@ function dueForAsk(db: DatabaseSync, projectId: string, p: Rule, now: number): b
 function askAfterNoAnswer(db: DatabaseSync, projectId: string, p: Rule, now: number): boolean {
   const last = lastLook(db, projectId, p.id);
   if (!last || last.open || last.answered) return false;
-  if (now - last.created_at < retryWait(db, projectId, p.id)) return false;
+  if (now < retryAt(db, projectId, p.id, last.created_at)) return false;
   const looked = lastLook(db, projectId, p.id, ANSWERED);
   return scheduleDue(p, factsAt(db, projectId, now, looked?.created_at ?? null));
 }

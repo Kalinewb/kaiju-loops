@@ -3,6 +3,12 @@ import type { Template } from './words-parts.ts';
 import { text, count, plural, who, project, since } from './words-parts.ts';
 import { PROVIDER_KINDS } from './words-waits.ts';
 
+/** Whose usage limit it is: a named provider that is not an AI plan, else `plan`. */
+const limitOf = (provider: unknown, plan: string): string => {
+  const name = text(provider, '');
+  return name && !PROVIDER_KINDS.includes(name) ? name : plan;
+};
+
 export const LOOPS_WORDS_1 = {
   // ---------- why a loop is in its state (loops.state_reason) ----------
   // tech: engineers (at work now), or else max (how many may work) and slots (only when the machine is the limit).
@@ -58,10 +64,7 @@ export const LOOPS_WORDS_1 = {
   // tech: until, provider.  plain: until, provider (only a named provider that is not an AI plan).
   loop_check_limit: {
     tech: (p) => `running · due; provider limit${p.provider ? ` (${text(p.provider, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}`,
-    plain: (p) => {
-      const name = text(p.provider, '');
-      return `Running. It is time to look around, but ${name && !PROVIDER_KINDS.includes(name) ? name : 'the AI plan'} has reached its usage limit${p.until ? ` until ${text(p.until, '')}` : ''}.`;
-    },
+    plain: (p) => `Running. It is time to look around, but ${limitOf(p.provider, 'the AI plan')} has reached its usage limit${p.until ? ` until ${text(p.until, '')}` : ''}.`,
   },
   // tech: next.  plain: next.
   loop_check_pace: {
@@ -89,9 +92,18 @@ export const LOOPS_WORDS_1 = {
     tech: () => 'running · asked; a look job of this loop is open',
     plain: () => 'Running. You asked it to look around, and it is looking now.',
   },
+  // tech: cause ('limit' or 'machine'), provider, until.  plain: the same; provider as for loop_check_limit.
   loop_check_ask_retry: {
-    tech: () => 'running · asked; waits before trying again after a look without an answer',
-    plain: () => 'Running. You asked it to look around. The last try gave no answer, so it tries again later.',
+    tech: (p) => {
+      const cause = p.cause === 'limit' ? `provider limit${p.provider ? ` (${text(p.provider, '')})` : ''}` : p.cause === 'machine' ? 'machine failure' : '';
+      return `running · asked; waits before trying again after a look without an answer${cause ? `: ${cause}` : ''}${p.until ? ` · next try ${text(p.until, '')}` : ''}`;
+    },
+    plain: (p) => {
+      const why = p.cause === 'limit' ? `${limitOf(p.provider, 'The AI plan')} has reached its usage limit`
+        : p.cause === 'machine' ? 'Something went wrong on the computer' : '';
+      const last = why ? `${why}, so the last try gave no answer. It tries again ${p.until ? `at ${text(p.until, '')}` : 'later'}.` : 'The last try gave no answer, so it tries again later.';
+      return `Running. You asked it to look around. ${last}`;
+    },
   },
 } satisfies Record<string, Template>;
 
