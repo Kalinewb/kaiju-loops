@@ -47,6 +47,13 @@ const bare = (path: string) => path.replace(/^\.\//, '');
 
 const WILD = /[*?]/;
 
+// Counted, not /\/+$/: that takes quadratic time on a long run of slashes in the middle.
+function unslashed(path: string): string {
+  let end = path.length;
+  while (path[end - 1] === '/') end--;
+  return path.slice(0, end);
+}
+
 /**
  * The longest glob that is compared character by character with another one. A longer one, which only a mistake would
  * write, is judged by its fixed start alone and counts as touching whatever it could still reach: a planned file list
@@ -134,11 +141,30 @@ function covers(area: string, entry: string): boolean {
   const planned = bare(entry);
   if (WILD.test(planned)) return globsOverlap(area, planned);
   if (matches(area, planned)) return true;
-  // Counted, not /\/+$/: that takes quadratic time on a long run of slashes in the middle.
-  let end = planned.length;
-  while (planned[end - 1] === '/') end--;
-  const folder = planned.slice(0, end);
+  const folder = unslashed(planned);
   return folder !== '' && fixedStart(area).startsWith(`${folder}/`);
+}
+
+/** An area entry with no wildcard may name a folder: then every path below it is covered too. */
+function folderCovers(area: string, entry: string): boolean {
+  if (WILD.test(area)) return false;
+  const folder = unslashed(bare(area));
+  const planned = bare(entry);
+  // Of a planned pattern only the fixed start says where it lies: '*.md' could be anywhere, so it is not inside.
+  return folder !== '' && (WILD.test(planned) ? fixedStart(planned) : planned).startsWith(`${folder}/`);
+}
+
+/**
+ * True when the entries of one area hold the whole of a found path, not only a part of what lies in it: an entry is that
+ * path, is a folder the path lies in, or is the path followed by '*', '/*' or '/**'.
+ */
+export function areaHolds(globs: readonly string[], path: string): boolean {
+  const found = unslashed(bare(path));
+  return globs.some((glob) => {
+    const entry = unslashed(bare(glob));
+    return [found, `${found}*`, `${found}/*`, `${found}/**`].includes(entry)
+      || (entry !== '' && !WILD.test(entry) && found.startsWith(`${entry}/`));
+  });
 }
 
 /** A planned list longer than this, or whose entries add up to more characters, is not compared entry by entry. */
@@ -168,7 +194,9 @@ export function sensitiveHits(files: string[], areas: Area[]): Hit[] {
   }
   return areas.flatMap((area) => {
     const globs = area.globs.flatMap(readings);
-    const touched = files.filter((file) => globs.some((glob) => covers(glob, file)));
+    const touched = files.filter((file) => globs.some((glob) => covers(glob, file))
+      // Asked of the entry as written: '**/auth' is a pattern, though one of its readings has no wildcard.
+      || area.globs.some((glob) => folderCovers(glob, file)));
     return touched.length ? [{ name: area.name, globs: area.globs, files: touched }] : [];
   });
 }

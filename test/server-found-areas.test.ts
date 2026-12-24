@@ -14,8 +14,8 @@ import { setup } from './helpers/server.ts';
 import type { Reply } from './helpers/server.ts';
 
 const PATHS = ['server/auth.ts', 'deploy/keys/**'];
-/** The found paths, then what lies inside each one that is not already a pattern. */
-const GLOBS = [...PATHS, 'server/auth.ts/*'];
+/** The found paths as they were found: a folder among them covers what lies inside it (shared/risk.ts). */
+const GLOBS = [...PATHS];
 const USUAL = DEFAULT_AREAS.map((a) => a.name);
 const ALL = [...USUAL, 'found in the code'];
 
