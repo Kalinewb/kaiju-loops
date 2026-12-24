@@ -175,6 +175,7 @@ export const TASKS_WORDS_4 = {
   hint_task_ended: { tech: () => 'hint refused: the task stage is merged or dropped', plain: () => 'This task is already finished or dropped, so a hint would never be read. Nothing was changed.' },
   hint_saved: { tech: () => 'hint saved on the task; read by the next attempt, not by one already running', plain: () => 'Hint saved. The next attempt at this task will read it. An attempt already at work does not see it.' },
   hint_saved_sample: { tech: () => 'hint saved on the task; sample project on a sample machine that takes no work', plain: () => 'Hint saved. No team works on this sample project, so no attempt will read it.' },
+  hint_again: { tech: () => 'hint unchanged; the refused answers and failures before now no longer count, so triage is asked again', plain: () => 'This hint was already saved. The product manager will try to shape this task again.' },
   hint_same: { tech: () => 'hint unchanged: the task already holds this text', plain: () => 'This hint is already saved. The next attempt at this task will read it.' },
   hint_same_sample: { tech: () => 'hint unchanged: the task already holds this text; sample project on a sample machine that takes no work', plain: () => 'This hint is already saved. No team works on this sample project, so no attempt will read it.' },
   // A button on Now, or Undo, got no answer within the time limit. tech: seconds.  plain: none.
