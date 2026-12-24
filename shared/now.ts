@@ -19,6 +19,8 @@ export interface NowAnswer {
   moves: TeamMove[];
   /** Tasks the owner stopped, the one stopped first first. Left out when none is stopped. */
   stopped?: StoppedTask[];
+  /** Tasks in triage the product manager has stopped trying to shape, the longest wait first. Left out when there is none. */
+  unshaped?: StoppedTask[];
   /** Projects whose full test run on the main line stands still, in the shape of `red`. Left out when there is none. */
   untested?: RedMain[];
 }

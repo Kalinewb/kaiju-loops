@@ -22,7 +22,7 @@ import { WORK_JOBS, hasWorkLoop, taskLoopSql } from '../engine/project-loops.ts'
 import { checkDurations, median, queuedChecks } from '../engine/queue.ts';
 import { splitNotBegun } from '../engine/split.ts';
 import { limitWait, taskStuckLimitsReader } from '../engine/stuck-limits.ts';
-import { TRIAGE_JOBS } from '../engine/triage.ts';
+import { TRIAGE_JOBS, gaveUp } from '../engine/triage.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 import { reasonOf } from './loops.ts';
@@ -492,6 +492,21 @@ function stoppedTasks(db: DatabaseSync, project: string | null = null): StoppedT
   return rows.map((r) => ({ id: r.id, title: r.title, projectName: r.project_name, status: recorded(r.cause_code, r.cause_tech, r.cause_plain) ?? say('held_stopped') }));
 }
 
+/**
+ * Tasks the product manager has stopped trying to shape, the one that has waited longest first. Only the owner can move
+ * them, so it does not matter whether a loop runs or the computer is away. One changed since is asked about again (gaveUp).
+ */
+function unshapedTasks(db: DatabaseSync, project: string | null = null): StoppedTask[] {
+  const rows = db.prepare(`SELECT t.id, t.title, p.name AS project_name, ph.cause_code, ph.cause_tech, ph.cause_plain
+    FROM tasks t JOIN projects p ON p.id=t.project_id
+      JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)
+    WHERE t.stage='triage' AND t.assignee_owner=0 AND ph.cause_code IN (${NOT_WAITING_FOR_MACHINE.map(() => '?').join(',')})
+      AND (? IS NULL OR t.project_id=?) ORDER BY ph.started_at, t.id`).all(...NOT_WAITING_FOR_MACHINE, project, project) as unknown as
+    { id: string; title: string; project_name: string; cause_code: string; cause_tech: string | null; cause_plain: string | null }[];
+  return rows.filter((r) => gaveUp(db, r.id))
+    .map((r) => ({ id: r.id, title: r.title, projectName: r.project_name, status: recorded(r.cause_code, r.cause_tech, r.cause_plain)! }));
+}
+
 export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
   app.get('/api/now', (c) => {
     const { db } = ctx;
@@ -508,6 +523,8 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
     };
     const stopped = stoppedTasks(db, project);
     if (stopped.length) answer.stopped = stopped;
+    const unshaped = unshapedTasks(db, project);
+    if (unshaped.length) answer.unshaped = unshaped;
     const untested = untestedLines(db, now, project);
     if (untested.length) answer.untested = untested;
     return c.json(answer);

@@ -29,6 +29,7 @@ import { NeedsYou } from './NeedsYou.tsx';
 import { SampleBar } from './SampleBar.tsx';
 import { TodayLine } from './TodayLine.tsx';
 import { Stopped } from './Stopped.tsx';
+import { Unshaped } from './Unshaped.tsx';
 import { Figures, RedLine, TeamMoves } from './Status.tsx';
 import { UntestedLine } from './UntestedLine.tsx';
 
@@ -186,6 +187,7 @@ export function NowScreen() {
               <Questions />
               {narrow && <RedLine red={data.red} />}
               {narrow && <UntestedLine untested={data.untested} />}
+              <Unshaped tasks={data.unshaped} onOpen={show} />
               <Stopped tasks={data.stopped} reload={reload} />
               <Ask since={since} />
             </div>

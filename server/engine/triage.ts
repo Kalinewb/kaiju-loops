@@ -133,7 +133,7 @@ function inTriage(db: DatabaseSync, projectId: string, ideasOnly: boolean): Task
 }
 
 /** Has the product manager stopped asking about this task until it is changed? */
-const gaveUp = (db: DatabaseSync, taskId: string): boolean => refusedInRow(db, taskId) >= TRIAGE_MAX_REFUSED || machineFailedInRow(db, taskId) >= ENV_FAILED_CAP;
+export const gaveUp = (db: DatabaseSync, taskId: string): boolean => refusedInRow(db, taskId) >= TRIAGE_MAX_REFUSED || machineFailedInRow(db, taskId) >= ENV_FAILED_CAP;
 
 /** The oldest task of the project in triage that may be given to the product manager now; `ideasOnly` as in inTriage. */
 export function nextTriageTask(db: DatabaseSync, projectId: string, now: number, ideasOnly = false): TaskRow | undefined {
