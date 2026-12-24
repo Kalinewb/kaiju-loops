@@ -109,6 +109,72 @@ export const personInLoopUndo: Pick<Undoable, 'read' | 'write'> = {
 /** A change of a person that also moved them to the loop their work belongs to: Undo moves them back. */
 registerUndoable('people_moved', { topic: 'loops', ...personInLoopUndo });
 
+// A rule's two wordings are written with its people's names in them, so a rename changes them too. They go in the same
+// undo line as the person, and are put back together.
+type Wordings = Record<string, { label_plain: string; label_tech: string }>;
+
+/**
+ * The wording with `from` replaced by `to` where the rule names this person. Only the part after the last arrow names
+ * people: it starts with the person's name, followed by nothing, their strength or the next person, and ends with
+ * ", then " and the second person's name. A name that only begins the same way ("Adam", "Engineer 2") is left alone.
+ */
+function renamed(label: string, from: string, to: string, is: { person: boolean; then: boolean }): string {
+  const arrow = label.lastIndexOf(' → ');
+  if (arrow < 0) return label;
+  let after = label.slice(arrow + 3);
+  if (is.then && after.endsWith(`, then ${from}`)) after = after.slice(0, -from.length) + to;
+  const rest = after.slice(from.length);
+  if (is.person && after.startsWith(from) && (rest === '' || [' on ', ' (', ', then '].some((s) => rest.startsWith(s)))) after = to + rest;
+  return label.slice(0, arrow + 3) + after;
+}
+
+/** The wordings of the project's rules that change with the rename, as they are and as they will read. */
+function followingRules(db: DatabaseSync, project: string, id: string, from: string, to: string) {
+  const was: Wordings = {}, next: Wordings = {};
+  const rows = db.prepare('SELECT id, person_id, then_person_id, label_plain, label_tech FROM assign_rules WHERE project_id=?1 AND (person_id=?2 OR then_person_id=?2)')
+    .all(project, id) as { id: string; person_id: string | null; then_person_id: string | null; label_plain: string; label_tech: string }[];
+  for (const r of rows) {
+    const is = { person: r.person_id === id, then: r.then_person_id === id };
+    const after = { label_plain: renamed(r.label_plain, from, to, is), label_tech: renamed(r.label_tech, from, to, is) };
+    if (after.label_plain === r.label_plain && after.label_tech === r.label_tech) continue;
+    was[r.id] = { label_plain: r.label_plain, label_tech: r.label_tech };
+    next[r.id] = after;
+  }
+  return { was, next };
+}
+
+function writeWordings(db: DatabaseSync, rules: Wordings): void {
+  const put = db.prepare('UPDATE assign_rules SET label_plain=?, label_tech=? WHERE id=?');
+  for (const [rule, r] of Object.entries(rules)) put.run(r.label_plain, r.label_tech, rule);
+}
+
+/** A person's undo, with the wordings in `rules` read and written beside the person's row. */
+function withRules(person: Undoable): Undoable {
+  return {
+    topic: 'loops',
+    // The recorded row says which rules to read; a missing person or rule reads as gone, so the Undo is refused.
+    read(db, id, recorded) {
+      const { rules: recordedRules, ...recordedPerson } = recorded as Row & { rules: Wordings };
+      const row = person.read(db, id, recordedPerson);
+      if (!row) return null;
+      const rules: Row = {};
+      for (const rule of Object.keys(recordedRules)) {
+        const now = db.prepare('SELECT label_plain, label_tech FROM assign_rules WHERE id=?').get(rule) as Row | undefined;
+        if (!now) return null;
+        rules[rule] = { ...now };
+      }
+      return { ...row, rules };
+    },
+    write(db, id, row) {
+      const { rules, ...rest } = row as Row & { rules: Wordings };
+      person.write(db, id, rest);
+      writeWordings(db, rules);
+    },
+  };
+}
+registerUndoable('people_renamed', withRules(personUndo));
+registerUndoable('people_moved_renamed', withRules({ topic: 'loops', ...personInLoopUndo }));
+
 /** Whether the provider's stored model list names exactly this model. No provider, and a list that cannot be read, name nothing. */
 function namesModel(db: DatabaseSync, providerId: unknown, model: unknown): boolean {
   const row = db.prepare('SELECT models FROM providers WHERE id=?').get(providerId as SQLInputValue) as { models: string } | undefined;
@@ -205,7 +271,17 @@ export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
       if (COLUMNS.every((k) => next[k] === before[k])) return { person: viewOf(db, id), changeId: null };
       db.prepare(`UPDATE people SET ${COLUMNS.map((k) => `${k}=?`).join(', ')} WHERE id=?`).run(...COLUMNS.map((k) => next[k] as SQLInputValue), id);
       const moved = PLACING.some((k) => k in given) && placePerson(db, id, before as unknown as StoredRule);
-      const changeId = record(db, { ...by(c), table: moved ? 'people_moved' : 'people', rowId: id, before, after: readPerson(db, id) });
+      const rules = next.name === before.name ? { was: {}, next: {} }
+        : followingRules(db, before.project_id as string, id, before.name as string, next.name as string);
+      writeWordings(db, rules.next);
+      const follows = Object.keys(rules.next).length > 0;
+      const table = `${moved ? 'people_moved' : 'people'}${follows ? '_renamed' : ''}`;
+      const after = readPerson(db, id)!;
+      const changeId = record(db, {
+        ...by(c), table, rowId: id,
+        before: follows ? { ...before, rules: rules.was } : before,
+        after: follows ? { ...after, rules: rules.next } : after,
+      });
       return { person: viewOf(db, id), changeId };
     });
   });
