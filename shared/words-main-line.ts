@@ -99,6 +99,18 @@ export const MAIN_LINE_WORDS_3 = {
     tech: (p) => `red main line: no answer from the bisect, the next job is made ${p.next ? `at ${p.next}` : 'after a rest'}`,
     plain: (p) => `The main line is still red. The search for the change that broke it gave no answer, so VibMngr looks again ${p.next ? `at ${p.next}` : 'later'}.`,
   },
+  // tech: n (which of the 3 searches of this commit this is).
+  bisect_looking: {
+    tech: (p) => `red main line: a further bisect job has started${p.n ? `, number ${p.n} of 3` : ''}`,
+    plain: () => 'VibMngr is looking again for the change that broke the main line.',
+  },
+  // tech, plain: why ('stopped': no loop takes tasks; 'stage': the project is not Maintained).
+  bisect_waits: {
+    tech: (p) => `red main line: no bisect job is made ${p.why === 'stopped' ? 'while no loop that takes tasks is running' : p.why === 'stage' ? 'while the project\'s stage is not maintained' : 'for now'}`,
+    plain: (p) => p.why === 'stopped' ? 'The main line is still red. VibMngr does not look for the change that broke it while the loop is stopped. It goes on when you start the loop.'
+      : p.why === 'stage' ? 'The main line is still red. VibMngr looks for the change that broke it only while the project is in the stage Maintained, so it is not looking now.'
+      : 'The main line is still red. The search for the change that broke it waits.',
+  },
   bisect_no_command: { tech: () => 'red main line: the red run names no failing command and the project has no whole-suite commands, so no bisect job is made', plain: () => 'The main line is red, but VibMngr does not know which tests to run to find the change that broke it, so it is not looking. Add the whole-suite checks in the project\'s settings.' },
 } satisfies Record<string, Template>;
 
