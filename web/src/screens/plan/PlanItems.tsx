@@ -14,7 +14,7 @@ import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { Said } from '../../components/Words.tsx';
-import { req } from '../../lib/api.ts';
+import { req, rereadIfUnanswered } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
 import { tellRefusal } from '../../lib/tell.ts';
@@ -29,6 +29,9 @@ const address = (itemId: string) => `/plan-items/${encodeURIComponent(itemId)}`;
 
 /** The items of one project. `project` null: not asked for. */
 export const usePlanItems = (project: string | null) => useResource<Answer>(project ? `/api/projects/${encodeURIComponent(project)}/plan-items` : null, TOPICS);
+
+/** A change to one item. With no answer in time it ends with a plain reason. */
+const request = (method: 'POST' | 'PATCH', path: string, body: unknown) => req<Changed>(method, path, body, 'action_no_answer');
 
 interface Group { name: string; items: PlanItem[] }
 
@@ -82,6 +85,8 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
       return true;
     } catch (x) {
       tellRefusal(x);
+      // It may still have been done, so the lists are read again.
+      rereadIfUnanswered(x);
       return false;
     }
   };
@@ -132,7 +137,7 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     // Taken now: "Save" is switched off while the change is saved, which drops the keyboard.
     const node = buttons.current.get(`save:${item.id}`);
     void once(async () => {
-      if (await send(() => req<Changed>('PATCH', address(item.id), { text }))) {
+      if (await send(() => request('PATCH', address(item.id), { text }))) {
         // The keyboard follows only when the owner has not taken it elsewhere while the change was saved.
         const here = document.activeElement;
         if (!here || here === document.body || here === buttons.current.get(`change:${item.id}`) || form.contains(here)) close(item.id);
@@ -153,7 +158,7 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm">Suggested: drop this. {item.dropSuggested}</p>
           <Button ref={keep(`keep:${item.id}`)} disabled={busy} aria-label={`Keep: ${item.text}`}
-            onClick={(e) => change({ key: 'keep', id: item.id, from: 0, node: e.currentTarget }, () => req<Changed>('POST', `${address(item.id)}/keep`, {}))}>Keep</Button>
+            onClick={(e) => change({ key: 'keep', id: item.id, from: 0, node: e.currentTarget }, () => request('POST', `${address(item.id)}/keep`, {}))}>Keep</Button>
         </div>
       )}
     </div>
@@ -185,10 +190,10 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
                     <Button ref={keep(`change:${item.id}`)} aria-label={`Change: ${item.text}`} aria-expanded={edit?.id === item.id} disabled={busy} onClick={() => setEdit({ id: item.id, text: item.text })}>Change</Button>
                     {(['up', 'down'] as const).map((dir) => (
                       <Button key={dir} ref={keep(`${dir}:${item.id}`)} disabled={busy || i === (dir === 'up' ? 0 : group.items.length - 1)} aria-label={`Move ${dir}: ${item.text}`}
-                        onClick={(e) => change({ key: dir, id: item.id, from: i, node: e.currentTarget }, () => req<Changed>('POST', `${address(item.id)}/move`, { dir }))}>Move {dir}</Button>
+                        onClick={(e) => change({ key: dir, id: item.id, from: i, node: e.currentTarget }, () => request('POST', `${address(item.id)}/move`, { dir }))}>Move {dir}</Button>
                     ))}
                     <Button ref={keep(`drop:${item.id}`)} disabled={busy} aria-label={`Drop: ${item.text}`}
-                      onClick={(e) => change({ key: 'drop', id: item.id, from: i, node: e.currentTarget }, () => req<Changed>('POST', `${address(item.id)}/drop`, {}))}>Drop</Button>
+                      onClick={(e) => change({ key: 'drop', id: item.id, from: i, node: e.currentTarget }, () => request('POST', `${address(item.id)}/drop`, {}))}>Drop</Button>
                   </>
                 )}
                 {item.state === 'open' && edit?.id === item.id && (
@@ -216,7 +221,7 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
                 <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
                   {words(item)}
                   <Button ref={keep(`open:${item.id}`)} disabled={busy} aria-label={`Open again: ${item.text}`}
-                    onClick={(e) => change({ key: 'open', id: item.id, from: 0, node: e.currentTarget }, () => req<Changed>('POST', `${address(item.id)}/open`, {}))}>Open again</Button>
+                    onClick={(e) => change({ key: 'open', id: item.id, from: 0, node: e.currentTarget }, () => request('POST', `${address(item.id)}/open`, {}))}>Open again</Button>
                 </div>
               )}
             </Paged>

@@ -30,6 +30,8 @@ import { useOnce } from '../../lib/ui.ts';
 import { offerUndo } from '../../lib/undo.ts';
 import { RenameGoal } from './RenameGoal.tsx';
 
+type Draft = [string, (title: string) => void];
+
 export interface PlanListsProps {
   /** The most important first, as the server gives them. */
   goals: PlanGoal[];
@@ -41,6 +43,8 @@ export interface PlanListsProps {
   projects: PlanProject[];
   /** Adds a goal at the end. When not given, no way to add one is drawn. */
   onAddGoal?: (title: string) => Promise<Changed>;
+  /** What is typed under "Add a goal", when the caller holds it. */
+  goalDraft?: Draft;
   /** Renames a goal. When not given, no way to rename one is drawn. */
   onRename?: (goalId: string, title: string) => Promise<Changed>;
   /** Marks a goal done or drops it. When not given, no such buttons are drawn. */
@@ -86,10 +90,11 @@ const tellFailed = (x: unknown) => tellRefusal(x instanceof Error && !(x instanc
 
 /** One question: what the loops should work towards. A blank title does nothing; the input is emptied once the goal is
  * added, so a refused one is not lost. The change is made at once and offers Undo (no confirmation). */
-export function AddGoal({ onAddGoal, onUndo }: { onAddGoal: (title: string) => Promise<Changed>; onUndo: (changeId: string) => Promise<unknown> }) {
+export function AddGoal({ onAddGoal, onUndo, draft }: { onAddGoal: (title: string) => Promise<Changed>; onUndo: (changeId: string) => Promise<unknown>; draft?: Draft }) {
   const simple = useMode() === 'simple';
   const [busy, once] = useOnce();
-  const [title, setTitle] = useState('');
+  const own = useState('');
+  const [title, setTitle] = draft ?? own;
   const add = (e: FormEvent) => {
     e.preventDefault();
     const typed = title.trim();
@@ -118,7 +123,7 @@ export function AddGoal({ onAddGoal, onUndo }: { onAddGoal: (title: string) => P
   );
 }
 
-export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, onClose, onMove, onTop, onShape, onDrop, onUndo }: PlanListsProps) {
+export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft, onRename, onClose, onMove, onTop, onShape, onDrop, onUndo }: PlanListsProps) {
   const simple = useMode() === 'simple';
   const eink = useAppearance()[0] === 'eink';
   const [busy, once] = useOnce();
@@ -181,7 +186,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, onRename, 
   return (
     <div className="space-y-4">
       <Region title="Goals, in order" empty="No goals yet." count={goals.length} headingRef={goalsHeading}
-        after={onAddGoal && <AddGoal onAddGoal={onAddGoal} onUndo={onUndo} />}>
+        after={onAddGoal && <AddGoal onAddGoal={onAddGoal} onUndo={onUndo} draft={goalDraft} />}>
         <Paged items={goals.map((g, i) => ({ g, i }))} pageSize={5} label="Goals">
           {({ g, i }) => (
             <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
