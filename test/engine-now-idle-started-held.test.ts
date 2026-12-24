@@ -95,12 +95,12 @@ test('of two held ones the longest wait is said, and one whose computer answers 
   assert.deepEqual(await idle(w), said(PACE));
 });
 
-test('beside started work that moves or waits for something else, the line is as before', async (t) => {
+test('beside started work that moves the line is as before; beside another wait the longest is said', async (t) => {
   const cases: [string, (w: World) => void, Words][] = [
     ['moving', (w) => { w.task('merging'); }, words('idle_nothing_ready')],
     ['building', (w) => { w.task('building'); }, words('loop_running', { engineers: 1 })],
-    ['turn for the tests', (w) => { w.waits({ code: 'waiting_tests', params: {} }, T0, 'tests'); }, words('idle_nothing_ready')],
-    ['red main line', (w) => { w.waits({ code: 'waiting_red', params: {} }, T0, 'merging'); }, words('idle_nothing_ready')],
+    ['turn for the tests', (w) => { w.waits({ code: 'waiting_tests', params: {} }, T0, 'tests'); }, words(LIMIT.code, LIMIT.params)],
+    ['red main line', (w) => { w.waits({ code: 'waiting_red', params: {} }, T0, 'merging'); }, words(LIMIT.code, LIMIT.params)],
   ];
   for (const [label, arrange, expected] of cases) {
     const w = await world(t);
@@ -110,13 +110,14 @@ test('beside started work that moves or waits for something else, the line is as
   }
 });
 
-test('a ready task goes first, and a loop that is stopping or stopped says what it said', async (t) => {
+test('a ready task goes first, a stopping loop adds what holds its work, and a stopped one says what it said', async (t) => {
   const w = await world(t);
   w.waits(LIMIT);
   w.task('ready');
   assert.deepEqual(await idle(w), both(words('waiting_start')));
   w.s.db.prepare("UPDATE loops SET state='stopping'").run();
-  assert.deepEqual(await idle(w), both(words('loop_stopping')));
+  const stopping = words('loop_stopping'), limit = words(LIMIT.code, LIMIT.params);
+  assert.deepEqual(await idle(w), { tech: `${stopping.tech} · ${limit.tech}`, plain: `${stopping.plain} ${limit.plain}` });
   w.s.db.prepare("UPDATE loops SET state='stopped'").run();
   assert.deepEqual(await idle(w), both(words('idle_no_loop')));
 });

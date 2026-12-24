@@ -114,7 +114,8 @@ for (const [stage, code] of [['tests', 'waiting_tests'], ['review', 'waiting_rev
       const s = await start(t);
       s.db.prepare("UPDATE tasks SET stage='dropped' WHERE id='N-2'").run();
       s.db.prepare('UPDATE loops SET state=?').run(loop);
-      const usual = said(loop === 'running' ? 'idle_nothing_ready' : 'loop_stopping');
+      const stopping = said('loop_stopping'), wait = said('waiting_tests');
+      const usual = loop === 'running' ? wait : { tech: `${stopping.tech} · ${wait.tech}`, plain: `${stopping.plain} ${wait.plain}` };
       addTask(s.db, 'N-3', 3, { stage });
       s.phase('N-3', code);
       s.machine('asleep');

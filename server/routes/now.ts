@@ -381,6 +381,9 @@ const longestAway = (reasons: (Words | null)[]): Words | null => reasons.every(B
  */
 const HELD_UP = ['waiting_limit', 'waiting_pace', 'waiting_reserve', 'waiting_retry'];
 
+/** Every recorded wait that says why started work stands still, on the idle line. */
+const STARTED_WAITS = [...HELD_UP, 'waiting_retry_kept', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_reader'];
+
 /**
  * The reason to say when every one of these tasks is held up: that of one whose computer answers, else of the first in
  * the order given. Null when there is none, or when any has no reason.
@@ -433,15 +436,32 @@ const checksRun = (db: DatabaseSync, project: string | null): boolean =>
     AND (l.of_team=0 OR EXISTS (SELECT 1 FROM people p WHERE p.loop_id=l.id))`).get(project, project) !== undefined;
 
 /**
+ * Why the started work stands still, when every piece of it waits for a computer that is away or has a recorded wait of
+ * STARTED_WAITS: that of one whose computer answers, else of the one that has waited longest. Null when there is no
+ * started work or any of it has no such cause.
+ */
+const startedWhy = (tasks: TaskRow[], now: number): Words | null =>
+  heldUpWhy(longestWaiting(startedWork(tasks)).map((t) => ({ t, why: awayWhy(t, now) ?? (STARTED_WAITS.includes(t.cause_code ?? '') ? causeOf(t) : null) })));
+
+/** A stopping loop: it finishes what it has started, and what that work waits for when all of it stands still. */
+function stoppingWhy(tasks: TaskRow[], now: number): Words {
+  const away = startedAway(tasks, now);
+  if (away) return away;
+  const stopping = say('loop_stopping'), why = startedWhy(tasks, now);
+  return why ? { tech: `${stopping.tech} · ${why.tech}`, plain: `${stopping.plain} ${why.plain}` } : stopping;
+}
+
+/**
  * Why nobody is at work. `tasks` has the ready ones in the order they are taken. When no task is ready and there is
  * started work, what holds it up is said if all of it is held up: by a computer that is away (awayWhy) or by a recorded
- * wait, in the words its card uses. When nothing else explains why no task is ready, and there is no started work, the
- * tasks an open question holds are said: the next move is the owner's.
+ * wait, in the words its card uses (startedWhy, also after the words of a loop that is stopping).
+ * When nothing else explains why no task is ready, and there is no started work, the tasks an open question holds are
+ * said: the next move is the owner's.
  */
 export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words {
   const states = workStates(db, project);
   if (!states.includes('running')) {
-    if (states.includes('stopping')) return startedAway(tasks, now) ?? say('loop_stopping');
+    if (states.includes('stopping')) return stoppingWhy(tasks, now);
     return say(checksRun(db, project) ? 'idle_only_checks' : 'idle_no_loop');
   }
   const ready = tasks.filter((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
@@ -455,13 +475,8 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
   const started = startedAway(tasks, now);
   if (started) return started;
   if (features) return say('waiting_build_loop');
-  // Started work is not explained by what holds shaping, a split or an answer. Any of it that moves, or waits for
-  // something else such as its turn for the tests, keeps the usual line.
-  const begun = longestWaiting(startedWork(tasks));
-  if (begun.length) {
-    const held = (t: TaskRow) => HELD_UP.includes(t.cause_code ?? '') || t.cause_code === 'waiting_retry_kept';
-    return heldUpWhy(begun.map((t) => ({ t, why: awayWhy(t, now) ?? (held(t) ? causeOf(t) : null) }))) ?? say('idle_nothing_ready');
-  }
+  // Started work is not explained by what holds shaping, a split or an answer. Any of it that moves keeps the usual line.
+  if (startedWork(tasks).length) return startedWhy(tasks, now) ?? say('idle_nothing_ready');
   const unshaped = shapingWhy(db, now, project);
   if (unshaped) return unshaped;
   const held = tasksHeldByQuestion(db, project);

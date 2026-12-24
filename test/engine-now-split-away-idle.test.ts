@@ -154,11 +154,12 @@ test('a task the owner keeps, one held by a question and one the owner stopped d
   await is(w, 'idle_nothing_ready', 'p2');
 });
 
-test('started work that waits for something else keeps the line as it was', async (t) => {
+test('started work that waits for a red main line says so', async (t) => {
   const w = await world(t);
   w.taskIn('merging', { code: 'waiting_red', params: {} });
   w.sleep();
-  await is(w, 'idle_nothing_ready');
+  const { tech, plain } = words('waiting_red');
+  assert.deepEqual(await idle(w), { tech, plain });
 });
 
 test('with every loop stopped the line says that no loop is running', async (t) => {
