@@ -1,14 +1,16 @@
 // The runner's git: one clone per project, one worktree per attempt on `loop/<task>-a<n>`, and a safety net for
 // discarded attempts under `refs/attempts/<task>/<time>` (kept for 14 days). `refs/unfinished/<task>/a<n>` names what
 // attempt n kept, so that the attempt after it can go on from it. While an attempt that goes on is being set up, its own
-// name stands for the work of the one before, so that it is not lost with an attempt whose engineer never started.
+// name stands for the work of the one before, so that it is not lost with an attempt whose engineer never started. Where
+// that name cannot be removed, it is pointed at the attempt's starting commit, which passes nothing on (dropPassedOn).
 // Layout under the runner's home:
 //   repos/<project>/                      the clone (no files checked out; worktrees do the work)
 //   worktrees/<project>/<task>-a<n>/      one attempt's files
 //   building/<project>/<task>-a<n>        there while the engineer of that attempt is at work
+//   worktrees/<project>/.saved.<random>/  copies of installed files, only while kept work is written (resumeWork)
 // The runner only ever reads the user's git config; it never writes it (a clone's own config is the runner's to write). Commits it makes itself use the author and
 // committer from the environment (GIT_AUTHOR_NAME and friends), with a plain default when none is set.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { exec, gitEnv, serial } from './process.ts';
 
@@ -493,11 +495,19 @@ export function passOnKept(home: RunnerHome, p: ProjectRef, taskId: string, n: n
 
 /**
  * Takes away the name passOnKept gave attempt `n`. From here on only what the attempt itself leaves counts: work that its
- * engineer threw away, or that it could not put into its files, must not come back.
+ * engineer threw away, or that it could not put into its files, must not come back. When the name cannot be removed (a
+ * killed git can leave packed-refs.lock in the clone), `startSha`, the commit the attempt started from, is written into it:
+ * that is no kept work, so the name passes nothing on, and writing it does not need that lock. No lock is touched, as
+ * another attempt's git may hold it. pruneAttemptRefs removes the name later. Throws only when the writing fails too.
  */
-export function dropPassedOn(home: RunnerHome, p: ProjectRef, taskId: string, n: number): Promise<void> {
-  const repo = home.repoDir(p);
-  return serial(repo, async () => { await git(repo, ['update-ref', '--no-deref', '-d', unfinishedRef(taskId, n)]); });
+export function dropPassedOn(home: RunnerHome, p: ProjectRef, taskId: string, n: number, startSha: string, log: (text: string) => void): Promise<void> {
+  const repo = home.repoDir(p), ref = unfinishedRef(taskId, n);
+  return serial(repo, async () => {
+    try { await git(repo, ['update-ref', '--no-deref', '-d', ref]); } catch (e) {
+      await git(repo, ['update-ref', '--no-deref', ref, startSha]).catch(() => { throw e; });
+      log(`the name of the unfinished work of the last attempt could not be removed, so it now names where this attempt started and passes nothing on (${oneLine((e as Error).message)})\n`);
+    }
+  });
 }
 
 /** Is there anything at this path? A path that leads through a file has nothing. */
@@ -506,10 +516,57 @@ function somethingAt(path: string): boolean {
 }
 
 /**
- * Puts the worktree at `dir` back to HEAD after writing into it failed part way: changed and removed files come back, and
- * the new ones go. `added` are the files the write could create where there was nothing; they are removed by name, as the
- * main line's .gitignore may hide them from git clean. Other ignored files stay, such as installed packages. Only for when
- * nothing else uses the worktree. Throws when git cannot do it.
+ * The file or link that writing `path` in the worktree at `dir` would replace: the one at `path`, or one that stands where
+ * a folder on the way to it has to be. Null when there is none. Looks through no link. Throws when it cannot look.
+ */
+function inTheWay(dir: string, path: string): string | null {
+  const parts = path.split('/');
+  for (let i = 1; i <= parts.length; i++) {
+    const at = parts.slice(0, i).join('/');
+    const found = lstatSync(join(dir, at), { throwIfNoEntry: false });
+    if (!found) return null;
+    if (!found.isDirectory()) return found.isFile() || found.isSymbolicLink() ? at : null;
+  }
+  return null;
+}
+
+/** A file or link of the worktree as it was: where a file's copy is, or where a link leads. */
+type Saved = { path: string; mode: number; copy: string } | { path: string; link: Buffer };
+
+/** Copies the files and links at `paths` of the worktree at `dir`, the files into `folder`. Throws when one cannot be. */
+function saveFiles(dir: string, paths: string[], folder: string): Saved[] {
+  return paths.map((path, i) => {
+    const from = join(dir, path), found = lstatSync(from);
+    if (found.isSymbolicLink()) return { path, link: readlinkSync(from, { encoding: 'buffer' }) };
+    const copy = join(folder, String(i));
+    copyFileSync(from, copy);
+    return { path, mode: found.mode & 0o7777, copy };
+  });
+}
+
+/** Puts what saveFiles copied back in its places, with its rights. Writes through no link: throws where one is on the way. */
+function putBackFiles(dir: string, saved: Saved[]): void {
+  for (const file of saved) {
+    let folder = dir;
+    for (const part of file.path.split('/').slice(0, -1)) {
+      folder = join(folder, part);
+      const found = lstatSync(folder, { throwIfNoEntry: false });
+      if (!found) mkdirSync(folder);
+      else if (!found.isDirectory()) throw new Error(`${shownPath(file.path)} has no folder to go back into`);
+    }
+    const to = join(dir, file.path);
+    removeOpening(to);
+    if ('link' in file) symlinkSync(file.link, to);
+    else { copyFileSync(file.copy, to); chmodSync(to, file.mode); }
+  }
+}
+
+/**
+ * Puts the worktree at `dir` back to HEAD after writing into it failed: changed and removed files come back, and the new
+ * ones go. `added` are the files the write could create where there was nothing; they are removed by name, as the main
+ * line's .gitignore may hide them from git clean. Other ignored files stay, such as installed packages; those the write
+ * could have replaced are for the caller to put back (putBackFiles). Only for when nothing else uses the worktree. Throws
+ * when git cannot do it.
  */
 async function backToHead(dir: string, branch: string, added: string[]): Promise<void> {
   // A git command that was stopped leaves its lock.
@@ -523,12 +580,40 @@ async function backToHead(dir: string, branch: string, added: string[]): Promise
   await git(dir, [...QUIET, 'clean', '-fdq']);
 }
 
+/** How many names one git command is given at most, so that they fit on its command line. */
+const NAMES_PER_CALL = 200;
+
+/**
+ * Removes the files of `deleted`, which the kept work does not have, that are still in the worktree at `dir`: git only
+ * warns when it cannot remove one, and the next commit would bring it back. Only what git lists as untracked, ignored or
+ * not, is removed: that list looks through no link, so nothing that a link now leads to is reached. Throws when a file
+ * cannot be removed, or git cannot list them.
+ */
+async function removeDeleted(dir: string, deleted: string[]): Promise<void> {
+  // A quick look first, which does follow links on the way: what it finds is only a question for git.
+  const there = deleted.filter((path) => somethingAt(join(dir, path)));
+  const left: string[] = [];
+  for (let i = 0; i < there.length; i += NAMES_PER_CALL) {
+    const asked = there.slice(i, i + NAMES_PER_CALL);
+    const listed = await gitList(dir, [...QUIET, 'ls-files', '-z', '--others', '--', ...asked.map((path) => `:(literal)${path}`)]);
+    // A name can be a folder now, and git then lists what is in it.
+    const names = new Set(asked);
+    left.push(...listed.filter((path) => names.has(path)));
+  }
+  if (!left.length) return;
+  openFolders(dir);
+  for (const path of left) removeInPlace(join(dir, path));
+}
+
 /**
  * Puts the work that the attempt before `n` left to go on from (keptWork) on top of the main line in the new worktree of
- * attempt `n`, as changes that are not committed. Returns whether it did; when not, the files are those of the main line
- * and the log says why, also when git could not read whether there is such work. It does not throw for that: the build
- * goes on. When the writing fails part way, the files are put back first (backToHead). It throws only when that fails too:
- * the files are then mixed, and no engineer may start on them.
+ * attempt `n`, as changes that are not committed. Returns whether it did; when not, the files are those of the main line,
+ * with what was installed beside them, and the log says why, also when git could not read whether there is such work. It
+ * does not throw for that: the build goes on. The writing has failed when git says so, and also when a file the kept work
+ * deletes is still there and cannot be removed (removeDeleted). Then the files are put back first (backToHead), and the
+ * installed files and links that stood where the kept work adds one are put back from copies made before the write
+ * (saveFiles). When a copy cannot be made, nothing is written. It throws only when putting back fails: the files are then
+ * mixed, and no engineer may start on them.
  */
 export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, log: (text: string) => void): Promise<boolean> {
   const repo = home.repoDir(p), dir = home.worktreeDir(p, taskId, n);
@@ -545,19 +630,44 @@ export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: n
     if (merged.code !== 0) return clean(`the unfinished work of the last attempt could not be put on the main line (${merged.err.trim()})`);
     const tree = merged.out.split('\n')[0];
     if (tree === (await git(dir, ['rev-parse', 'HEAD^{tree}'])).out) return clean('the last attempt left nothing that the main line does not have');
+    const named = (filter: 'A' | 'D') => gitList(dir, [...QUIET, 'diff-tree', '-r', '-z', '--name-only', '--no-renames', `--diff-filter=${filter}`, 'HEAD', tree]);
+    const adds = await named('A'), deleted = await named('D');
     // Asked before the write: what is there already, such as an installed file, is not removed when the write fails.
-    const added = (await gitList(dir, [...QUIET, 'diff-tree', '-r', '-z', '--name-only', '--no-renames', '--diff-filter=A', 'HEAD', tree]))
-      .filter((path) => !somethingAt(join(dir, path)));
-    const put = await git(dir, [...QUIET, 'read-tree', '-m', '-u', 'HEAD', tree], { allowFail: true });
-    if (put.code !== 0) {
-      const failed = `the unfinished work of the last attempt could not be written into the files (${oneLine(put.err.trim())})`;
-      try { await backToHead(dir, branchFor(taskId, n), added); } catch (e) {
-        throw new Error(`${failed}, and the files could not be put back: ${oneLine((e as Error).message)}`);
+    const added = adds.filter((path) => !somethingAt(join(dir, path)));
+    // Beside the worktrees: no engineer of this attempt writes there, and a runner that is killed leaves a name that
+    // removeLeftoverCheckouts clears away.
+    let copies: string | undefined;
+    try {
+      let saved: Saved[];
+      try {
+        // A file of the main line that the kept work makes a folder of is not one to copy: backToHead brings it back.
+        const tracked = new Set(deleted);
+        const standing = [...new Set(adds.map((path) => inTheWay(dir, path)).filter((path): path is string => path !== null && !tracked.has(path)))];
+        if (standing.length) copies = mkdtempSync(join(dirname(dir), '.saved.'));
+        saved = copies ? saveFiles(dir, standing, copies) : [];
+      } catch (e) {
+        return clean(`an installed file that the unfinished work of the last attempt would replace could not be copied (${oneLine((e as Error).message)})`);
       }
-      return clean(failed);
+      const put = await git(dir, [...QUIET, 'read-tree', '-m', '-u', 'HEAD', tree], { allowFail: true });
+      let why = put.code === 0 ? null : put.err.trim();
+      if (why === null) {
+        try { await removeDeleted(dir, deleted); } catch (e) { why = `a file it deletes could not be removed: ${(e as Error).message}`; }
+      }
+      if (why !== null) {
+        const failed = `the unfinished work of the last attempt could not be written into the files (${oneLine(why)})`;
+        try {
+          await backToHead(dir, branchFor(taskId, n), added);
+          putBackFiles(dir, saved);
+        } catch (e) {
+          throw new Error(`${failed}, and the files could not be put back: ${oneLine((e as Error).message)}`);
+        }
+        return clean(failed);
+      }
+      log(`going on from the unfinished work of the last attempt (${kept.slice(0, 12)}), on top of the main line\n`);
+      return true;
+    } finally {
+      if (copies) removeThrowaway(copies, log);
     }
-    log(`going on from the unfinished work of the last attempt (${kept.slice(0, 12)}), on top of the main line\n`);
-    return true;
   });
 }
 

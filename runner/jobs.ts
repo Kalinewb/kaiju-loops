@@ -225,7 +225,7 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
   // returned: a half written copy of the kept work must not be committed and take the place of the whole one. Only after
   // the mark is the passed-on name removed, so that a cut at any point leaves the whole work under one of the two.
   markBuilding(env.home, ref, p.task.id, p.attempt.n);
-  if (p.resume) await dropPassedOn(env.home, ref, p.task.id, p.attempt.n);
+  if (p.resume) await dropPassedOn(env.home, ref, p.task.id, p.attempt.n, wt.baseSha, env.log);
   const res = await runRole(env, 'build', chosen.adapter, {
     cwd: wt.dir, system: systemText(ENGINEER, p.instructions), prompt: buildPrompt(p, resumed), model: chosen.model, effort: p.role.effort,
     access: { mode: 'write', writable: [wt.dir], tools: ['read', 'edit', 'shell'], network: false }, output: { schema: BUILD_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
