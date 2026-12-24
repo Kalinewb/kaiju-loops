@@ -71,7 +71,12 @@ export const PLAN_WORDS_4 = {
   },
   pm_goals_refused: {
     tech: (p) => `goals answer refused: ${text(p.detail, 'no reason given')}`,
-    plain: () => 'The product manager looked at your goals, but the answer could not be used, so no task was added.',
+    plain: () => 'The product manager looked at your goals, but the answer could not be used, so no task was added. It is asked again when a goal changes, when a task is merged, or after a day.',
+  },
+  // Written by goals-job.ts when so many tasks could not be sorted that planning is held. tech and plain: n.
+  pm_goals_unsorted: {
+    tech: (p) => `planning from the goals held: the product manager has given up on ${count(p.n) ?? 'several'} task(s) in triage`,
+    plain: (p) => `Planning from your goals waits, because ${count(p.n) === undefined ? 'several tasks' : plural(count(p.n)!, 'task', 'tasks')} could not be sorted. On one of them, press "Give a hint", or choose "Me" under "Assigned to" to keep it yourself, and the planning goes on.`,
   },
   // Written by goals-job.ts when runs keep failing. tech: n, detail.  plain: n (the failures in a row).
   pm_goals_failed: {

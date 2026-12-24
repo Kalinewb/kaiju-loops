@@ -85,7 +85,9 @@ export function refusedInRow(db: DatabaseSync, taskId: string): number {
     AND created_at >= (SELECT updated_at FROM tasks WHERE id=?) ORDER BY created_at DESC, rowid DESC`).all(taskId, taskId) as { state: string; result: string | null }[];
   let n = 0;
   for (const r of rows) {
-    const result = r.result ? JSON.parse(r.result) as { outcome?: string; refused?: unknown } : {};
+    // A stored result that is not an object (a damaged row) counts as an empty one.
+    const value: unknown = JSON.parse(r.result || 'null');
+    const result = (value && typeof value === 'object' ? value : {}) as { outcome?: string; refused?: unknown };
     if (result.refused) n++;
     else if (r.state === 'done' && result.outcome !== 'limit' && result.outcome !== 'env_failed') break;
   }

@@ -10,6 +10,9 @@
 // same way, and says so in an event of the project; before that, and after a limit or a lost lease, only the usual wait
 // between two runs holds it. The row is counted from the stored jobs too: an answer ends it, and so does a change of the goals
 // or a merged task between two failures.
+//
+// The owner is told in an event of the project why the planning waits: too many tasks could not be sorted, an answer could
+// not be used, or the runs keep failing.
 import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { Runs } from '../../shared/presets.ts';
@@ -24,7 +27,7 @@ import { openJobs } from './machine-failed.ts';
 import { GOALS_SCHEMA, OPEN_GOAL, applyGoals, buildGoalsPrompt } from './roles/goals.ts';
 import { readSampleMarker } from './sample-projects.ts';
 import { scheduleFacts } from './schedule-facts.ts';
-import { systemEvent } from './system-event.ts';
+import { insertEvent, systemEvent } from './system-event.ts';
 import { PM_MAX_SECONDS, PM_MAX_USD, gaveUp, pmPerson } from './triage.ts';
 
 /** How long an answer that made no task, or a rest after failures, stands when nothing else changes. */
@@ -118,6 +121,29 @@ function failureRest(db: DatabaseSync, projectId: string, goals: Goal[], now: nu
   return row && row.n >= ENV_FAILED_CAP && stillStands(db, projectId, row.newest, goals, now) ? row : null;
 }
 
+interface Planner { runs: Runs; runs_arg: number | null; goals: Goal[] }
+
+/**
+ * Who plans from the goals of a project, and the goals: null when nothing is ever planned as things stand. That is so for a
+ * sample project, without an open goal, and unless its product manager works, may do more than read, and runs neither
+ * always nor only when asked (such a person is never scheduled).
+ */
+function planner(db: DatabaseSync, projectId: string): Planner | null {
+  if (readSampleMarker(db)?.projects.includes(projectId)) return null;
+  const pm = pmPerson(db, projectId);
+  if (pm.id === null) return null;
+  const p = db.prepare('SELECT working, may, runs, runs_arg FROM people WHERE id=?').get(pm.id) as { working: number; may: string; runs: Runs; runs_arg: number | null };
+  if (p.working !== 1 || p.may === 'read' || p.runs === 'always' || p.runs === 'on_ask') return null;
+  const goals = openGoals(db, projectId);
+  return goals.length ? { runs: p.runs, runs_arg: p.runs_arg, goals } : null;
+}
+
+/** The project's tasks in triage that the owner does not keep, and those of them the product manager has given up on. */
+function unsortedTasks(db: DatabaseSync, projectId: string): { all: string[]; givenUp: string[] } {
+  const all = (db.prepare("SELECT id FROM tasks WHERE project_id=? AND stage='triage' AND assignee_owner=0").all(projectId) as { id: string }[]).map((t) => t.id);
+  return { all, givenUp: all.filter((id) => gaveUp(db, id)) };
+}
+
 /**
  * Is the product manager of this project to be asked for tasks now? Never for a sample project. The product manager is working
  * and may do more than read; the project has an open goal, no goals job is open and no task waits to be sorted; the person's
@@ -130,21 +156,31 @@ function failureRest(db: DatabaseSync, projectId: string, goals: Goal[], now: nu
  * waits for a usage limit or for its next try.
  */
 export function goalsDue(db: DatabaseSync, projectId: string, now: number): boolean {
-  if (readSampleMarker(db)?.projects.includes(projectId)) return false;
-  const pm = pmPerson(db, projectId);
-  if (pm.id === null) return false;
-  const p = db.prepare('SELECT working, may, runs, runs_arg FROM people WHERE id=?').get(pm.id) as { working: number; may: string; runs: string; runs_arg: number | null };
-  if (p.working !== 1 || p.may === 'read') return false;
-  const goals = openGoals(db, projectId);
-  if (!goals.length || openGoalsJobs(db, projectId) > 0) return false;
-  const unsorted = db.prepare("SELECT id FROM tasks WHERE project_id=? AND stage='triage' AND assignee_owner=0").all(projectId) as { id: string }[];
-  const givenUp = unsorted.filter((t) => gaveUp(db, t.id)).length;
-  if (givenUp < unsorted.length || givenUp >= GAVE_UP_HOLDS_AT) return false;
+  const plan = planner(db, projectId);
+  if (!plan || openGoalsJobs(db, projectId) > 0) return false;
+  const { all, givenUp } = unsortedTasks(db, projectId);
+  if (givenUp.length < all.length || givenUp.length >= GAVE_UP_HOLDS_AT) return false;
+  const { goals } = plan;
   const last = db.prepare(`SELECT state, payload, result, created_at FROM jobs WHERE project_id=? AND ${GOALS_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
     .get(projectId) as LastJob | undefined;
-  if (!scheduleDue({ runs: p.runs as Runs, runs_arg: p.runs_arg }, scheduleFacts(db, projectId, now, last?.created_at ?? null))) return false;
+  if (!scheduleDue(plan, scheduleFacts(db, projectId, now, last?.created_at ?? null))) return false;
   if (failureRest(db, projectId, goals, now)) return false;
   return !last || !nothingNewToAsk(db, projectId, last, goals, now);
+}
+
+/**
+ * Says in an event of the project that planning from the goals is now held, when the triage job that just ended made the
+ * product manager give up on its task and so reached GAVE_UP_HOLDS_AT such tasks. A given-up task gets no further job, so
+ * this is said once each time the number is reached. Call inside the transaction that ended the job.
+ */
+export function sayIfUnsortedHold(ctx: EngineContext, ob: Outbox, job: JobRow): void {
+  const { db } = ctx;
+  if (!job.task_id || !planner(db, job.project_id)) return;
+  const { givenUp } = unsortedTasks(db, job.project_id);
+  if (givenUp.length !== GAVE_UP_HOLDS_AT || !givenUp.includes(job.task_id)) return;
+  const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(job.project_id) as { key: string };
+  systemEvent(db, { at: ctx.now(), projectId: job.project_id, taskId: null, kind: 'moved', text: words('pm_goals_unsorted', { n: givenUp.length }), data: {} });
+  ob.add('events', key);
 }
 
 /** Makes the goals job of a project and leases it to the machine at once. Returns null when there is nothing to plan from. */
@@ -180,23 +216,41 @@ function sayIfItRests(ctx: EngineContext, ob: Outbox, projectId: string, detail:
   ob.add('events', key);
 }
 
+/** A run that gave no usable answer: says so in an event of the project, by the product manager, and returns that wording. */
+function sayNoAnswer(ctx: EngineContext, ob: Outbox, projectId: string, personId: string | undefined, detail: string | undefined) {
+  const { db } = ctx;
+  const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(projectId) as { key: string };
+  const text = words('pm_goals_refused', { detail: `the product manager gave no usable answer${detail ? `: ${detail.slice(0, 500)}` : ''}` });
+  insertEvent(db, {
+    at: ctx.now(), projectId, taskId: null, actorKind: personId ? 'person' : 'system', actorId: personId ?? null, kind: 'moved', text, plainBy: 'template', data: {},
+  });
+  ob.add('events', key);
+  return text;
+}
+
 /**
  * A goals job ended. An answer is applied (roles/goals.ts makes the tasks, or refuses it), and how many tasks came of it is
- * kept in the job's result; a run that gave no usable answer made none. A limit writes nothing. A failure of the machine or a
- * failed job writes nothing but the event that says the planning rests. Call inside the transaction that ended the job.
+ * kept in the job's result, with the reason when the answer was refused; a run that gave no usable answer is refused too,
+ * and says so in an event. A limit writes nothing. A failure of the machine or a failed job writes nothing but the event
+ * that says the planning rests. Call inside the transaction that ended the job.
  */
 export function finishGoals(ctx: EngineContext, ob: Outbox, job: JobRow, done: Done): void {
   if (!('result' in done)) return sayIfItRests(ctx, ob, job.project_id, done.error);
   const { result } = done;
   if (result.outcome === 'env_failed') return sayIfItRests(ctx, ob, job.project_id, result.detail);
   if (result.outcome !== 'ok' && result.outcome !== 'error') return;
+  const stamped = stored(job.payload).person_id;
+  const personId = typeof stamped === 'string' ? stamped : undefined;
   let made = 0;
+  let refusal: { code: string; tech: string } | undefined;
   if (result.outcome === 'ok') {
-    const personId = stored(job.payload).person_id;
     // The screens are told through the outbox of the whole finish, so only after it has committed.
-    const applied = applyGoals({ ...ctx, publish: (m) => ob.add(m.topic, m.project) }, job.project_id, result.answer,
-      { personId: typeof personId === 'string' ? personId : undefined });
+    const applied = applyGoals({ ...ctx, publish: (m) => ob.add(m.topic, m.project) }, job.project_id, result.answer, { personId });
     if (applied.ok) made = applied.ids.length;
+    else refusal = applied;
+  } else {
+    refusal = sayNoAnswer(ctx, ob, job.project_id, personId, result.detail);
   }
-  ctx.db.prepare('UPDATE jobs SET result=? WHERE id=?').run(JSON.stringify({ ...result, tasks_made: made }), job.id);
+  const kept = { ...result, tasks_made: made, ...(refusal ? { refused: { code: refusal.code, tech: refusal.tech } } : {}) };
+  ctx.db.prepare('UPDATE jobs SET result=? WHERE id=?').run(JSON.stringify(kept), job.id);
 }

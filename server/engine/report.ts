@@ -11,7 +11,7 @@ import { applyEvent, inTransaction } from './apply.ts';
 import { finishBisect } from './bisect-finish.ts';
 import { finishBatch } from './batch-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { finishGoals } from './goals-job.ts';
+import { finishGoals, sayIfUnsortedHold } from './goals-job.ts';
 import { finishLead } from './lead-job.ts';
 import { finishLook } from './look-job.ts';
 import { finishJob, getJob } from './jobs.ts';
@@ -105,7 +105,10 @@ export function finishWork(ctx: EngineContext, machineId: string, jobId: string,
       else if (role === 'goals') finishGoals(ctx, ob, job, done);
       else if (role === 'look') finishLook(ctx, ob, job, done);
       else if (role === 'plain') finishPlainJob(ctx, ob, job, done);
-      else finishTriage(ctx, ob, job, done);
+      else {
+        finishTriage(ctx, ob, job, done);
+        sayIfUnsortedHold(ctx, ob, job);
+      }
     }
     else if (job.kind === 'batch') finishBatch(ctx, ob, job, 'error' in req ? { error: req.error } : { result: result as BatchResult });
     else if (job.kind === 'bisect') finishBisect(ctx, ob, job, 'error' in req ? { error: req.error } : { result: result as BisectJobResult });
