@@ -1,7 +1,7 @@
 // The product manager turns goals into tasks (docs/design/screens.md, "People"): the shape of the structured answer, the
 // prompt for a project's open goals, and what an answer may make. The answer is model output: its form is checked in full
 // before anything is written, and each task it makes still goes through triage, which gives it a size, a risk level and
-// checks. Making and claiming the job is a later task.
+// checks. server/engine/goals-job.ts makes and finishes the job; server/engine/claim.ts hands it out.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Words } from '../../../shared/api.ts';
 import { words } from '../../../shared/words.ts';

@@ -1,7 +1,8 @@
 // "Choose a look" (docs/PRODUCT.md "From idea to a working app", step 2), the checked half. A model draws the app's main
 // screen three times. The pages are model output and never trusted: only the schema's keys are read, every part is checked
 // against the list of what a locked page allows, and a refusal is one fixed plain sentence that never repeats anything the
-// model wrote. No database, job or route here: those are later tasks.
+// model wrote. No database, job or route here: server/engine/looks-job.ts makes the job and reads what is stored,
+// server/engine/claim.ts hands it out and server/routes/project-looks.ts serves the screen.
 import { LOCKED_ATTRIBUTES, LOCKED_INPUT_TYPES, LOCKED_TAGS, checkLockedPart } from '../../../shared/locked-page.ts';
 import type { LooksOpinion } from '../../../shared/runner-api.ts';
 import type { Answered } from '../../../shared/start-talk.ts';

@@ -1,6 +1,6 @@
 // The built-in teams ("Start from a team") and the ready-made jobs for a new person (docs/design/screens.md, "Preset" and
-// "People"). Pure data and pure functions: no I/O. A later task seeds BUILTIN_PRESETS into the `presets` table.
-// Texts here are plain words: no model names, no commands.
+// "People"). Pure data and pure functions: no I/O. server/presets-seed.ts puts BUILTIN_PRESETS into the
+// `presets` table when the server starts. Texts here are plain words: no model names, no commands.
 
 import type { SettingsChange, TeamMember } from './setup-schema.ts';
 

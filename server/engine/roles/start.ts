@@ -1,7 +1,8 @@
 // The start talk (docs/PRODUCT.md "Starting a project"), the checked half. A model asks a few questions that follow from
 // the owner's answers, then writes a plain summary. The answer is model output: only the schema's keys are read, every
 // part is checked, and a refusal is one fixed plain sentence that never repeats anything the model wrote. No database,
-// job or route here: those are later tasks.
+// job or route here: server/engine/start-job.ts makes the job and reads what is stored, server/engine/claim.ts hands it
+// out and server/routes/project-start.ts serves the screen.
 import type { ProjectStage } from '../../../shared/runner-api.ts';
 import type { Answered } from '../../../shared/start-talk.ts';
 import { words } from '../../../shared/words.ts';
