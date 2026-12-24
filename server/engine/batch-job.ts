@@ -3,7 +3,7 @@
 import type { BatchPayload, ProjectInfo } from '../../shared/runner-api.ts';
 import type { BatchResult } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
-import { applyBatchResult, isBatchDue, newestEndedRun, pendingRevert, startBatch } from './batch.ts';
+import { LOST_RUNS_IN_ROW, applyBatchResult, isBatchDue, lostRunsInRow, newestEndedRun, pendingRevert, startBatch } from './batch.ts';
 import type { BatchOutcome } from './batch.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
@@ -14,12 +14,21 @@ import { systemEvent } from './system-event.ts';
 
 /**
  * A run whose job is gone (the lease ran out: the machine stopped or crashed) has no one to report it. It is closed with
- * no result, so that the run is due again instead of waiting for ever.
+ * no result, so that the run is due again instead of waiting for ever: at once, or after a rest when runs keep being
+ * lost (see isBatchDue). The run that fills such a row is written in the project's history, so once for each row.
  */
-export function endLostBatches(ctx: EngineContext): void {
-  const open = ctx.db.prepare(`SELECT b.id FROM batches b WHERE b.ended_at IS NULL AND NOT EXISTS
-    (SELECT 1 FROM jobs j WHERE j.kind='batch' AND j.state IN ('queued','leased') AND json_extract(j.payload, '$.batch_id') = b.id)`).all() as { id: string }[];
-  for (const { id } of open) applyBatchResult(ctx.db, id, { result: 'not_run' }, ctx.now());
+export function endLostBatches(ctx: EngineContext, ob: Outbox): void {
+  const open = ctx.db.prepare(`SELECT b.id, b.sha, p.id AS projectId, p.key, p.name FROM batches b JOIN projects p ON p.id = b.project_id
+    WHERE b.ended_at IS NULL AND NOT EXISTS
+    (SELECT 1 FROM jobs j WHERE j.kind='batch' AND j.state IN ('queued','leased') AND json_extract(j.payload, '$.batch_id') = b.id)`)
+    .all() as { id: string; sha: string; projectId: string; key: string; name: string }[];
+  for (const { id, sha, projectId, key, name } of open) {
+    applyBatchResult(ctx.db, id, { result: 'not_run' }, ctx.now());
+    if (lostRunsInRow(ctx.db, projectId) !== LOST_RUNS_IN_ROW) continue;
+    // The same kind as a run that could not run.
+    systemEvent(ctx.db, { at: ctx.now(), projectId, taskId: null, kind: 'red', text: words('batch_lost_often', { project: name }), data: { batch_id: id, sha } });
+    ob.add('events', key);
+  }
 }
 
 /**

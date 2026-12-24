@@ -43,12 +43,15 @@ test('the same when no merged task is left', (t) => {
   assert.equal((w.claim()!.payload as any).sha, 'sha-revert');
 });
 
-test('a run that could not run after the revert is not due again at once', (t) => {
+test('a run that could not run after the revert is not due again at once, and the revert commit is tested 30 minutes later', (t) => {
   const w = world(); t.after(w.s.close);
   w.s.db.prepare("INSERT INTO batches (id, project_id, sha, started_at, ended_at) VALUES ('b2','p1','sha-revert',?,?)").run(RED_ENDED + 1000, RED_ENDED + 2000);
+  w.s.db.prepare("INSERT INTO jobs (id, kind, project_id, payload, state, created_at) VALUES ('j2','batch','p1','{\"batch_id\":\"b2\"}','done',?)").run(RED_ENDED + 1000);
   assert.equal(isBatchDue(w.s.db, 'p1', T0), false);
   assert.equal(w.claim(), null);
-  assert.equal(isBatchDue(w.s.db, 'p1', RED_ENDED + 2000 + 6 * 3600_000), true, 'the ordinary retry rule still applies');
+  w.c.now = RED_ENDED + 2000 + 30 * 60_000;
+  assert.equal(isBatchDue(w.s.db, 'p1', w.c.now), true);
+  assert.equal((w.claim()!.payload as any).sha, 'sha-revert');
 });
 
 test('a task that merged after the red run ended makes the newest merged commit the one tested', (t) => {

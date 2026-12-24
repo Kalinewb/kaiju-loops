@@ -53,7 +53,7 @@ function sweep(ctx: EngineContext, at: number, markQuiet: boolean): JobRow[] {
       }
     }
     // A whole-suite run whose job was lost has no one to report it: end it as not run so the main line is tested again.
-    if (lost.some((j) => j.kind === 'batch')) endLostBatches(ctx);
+    if (lost.some((j) => j.kind === 'batch')) endLostBatches(ctx, ob);
     const quiet = markQuiet && db.prepare("UPDATE machines SET state='asleep' WHERE state IN ('ready','running') AND last_seen_at < ? AND id NOT LIKE 'sample-%'")
       .run(at - ctx.leaseMs).changes;
     if (quiet) ob.add('machines');

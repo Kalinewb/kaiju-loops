@@ -21,8 +21,10 @@ const DEFAULT_MERGES = 5;
 const DEFAULT_AGE_S = 6 * 3600;
 /** While the main line is red and nothing merges, it is tested again after this long, in case the cause was outside the code. */
 export const RED_RETRY_MS = 6 * 3600_000;
-/** After a run that could not run, the next one waits this long: whatever stopped it is likely still there. */
+/** After a run that could not run, or one too many lost in a row, the next one waits this long: whatever stopped it is likely still there. */
 export const NOT_RUN_REST_MS = 30 * 60_000;
+/** From this many lost runs in a row on, each one is followed by that rest: the suite itself may be bringing the computer down. */
+export const LOST_RUNS_IN_ROW = 3;
 
 /** One command that failed on the main line. */
 export interface BatchFailure { cmd: string; expect?: string; exit: number | null }
@@ -59,9 +61,10 @@ const running = (db: DatabaseSync, projectId: string) =>
   db.prepare('SELECT 1 FROM batches WHERE project_id=? AND ended_at IS NULL').get(projectId) !== undefined;
 
 /**
- * A red main line whose latest result names a revert commit and has had no run since: that commit, not the merged
- * task's, holds the main line now, and it is tested at once. A run that started after the result and could not run
- * ends this, so that case falls back to the ordinary retry rule. Null when there is no such wait.
+ * A red main line whose latest result names a revert commit: that commit, not the merged task's, holds the main line
+ * now, and it waits to be tested. Only a later run with a result ends the wait. One without (it could not run, was lost
+ * or has no job) says nothing about that commit, so it is tested again as soon as isBatchDue allows. Null when there is
+ * no such wait.
  */
 export function pendingRevert(db: DatabaseSync, projectId: string): { sha: string; endedAt: number } | null {
   const project = projectRow(db, projectId);
@@ -69,7 +72,6 @@ export function pendingRevert(db: DatabaseSync, projectId: string): { sha: strin
   const last = db.prepare('SELECT revert_sha, ended_at FROM batches WHERE project_id=? AND result IS NOT NULL ORDER BY ended_at DESC, started_at DESC LIMIT 1').get(projectId) as
     { revert_sha: string | null; ended_at: number } | undefined;
   if (!last?.revert_sha) return null;
-  if (db.prepare('SELECT 1 FROM batches WHERE project_id=? AND started_at >= ?').get(projectId, last.ended_at)) return null;
   return { sha: last.revert_sha, endedAt: last.ended_at };
 }
 
@@ -88,16 +90,31 @@ export function newestEndedRun(db: DatabaseSync, projectId: string, except = '')
 }
 
 /**
- * Is it time to run the whole suite on this project's main line? Never while a run is going, and not for
- * NOT_RUN_REST_MS after one that could not run, whatever merged since and even while the main line is red.
+ * How many of the project's newest ended runs were lost one after another: no result, and a job in state 'lost' (the
+ * machine stopped answering). Counts no further than one past LOST_RUNS_IN_ROW, enough to tell the run that filled the
+ * row from the later ones.
+ */
+export function lostRunsInRow(db: DatabaseSync, projectId: string): number {
+  const runs = db.prepare(`SELECT b.result IS NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.kind='batch' AND j.project_id=b.project_id AND j.state='lost'
+      AND json_extract(j.payload, '$.batch_id') = b.id) AS lost
+    FROM batches b WHERE b.project_id=? AND b.ended_at IS NOT NULL ORDER BY b.ended_at DESC, b.started_at DESC, b.rowid DESC LIMIT ?`)
+    .all(projectId, LOST_RUNS_IN_ROW + 1) as { lost: number }[];
+  const other = runs.findIndex((r) => !r.lost);
+  return other < 0 ? runs.length : other;
+}
+
+/**
+ * Is it time to run the whole suite on this project's main line? Never while a run is going. Not for NOT_RUN_REST_MS
+ * after a run that could not run, or after the LOST_RUNS_IN_ROW-th or a later lost run in a row, whatever merged since
+ * and even while the main line is red. Fewer lost runs do not rest.
  */
 export function isBatchDue(db: DatabaseSync, projectId: string, now: number): boolean {
   const project = projectRow(db, projectId);
   if (!project || running(db, projectId)) return false;
   const newest = newestEndedRun(db, projectId);
-  if (newest?.couldNotRun && now - newest.endedAt < NOT_RUN_REST_MS) return false;
+  if (newest && now - newest.endedAt < NOT_RUN_REST_MS && (newest.couldNotRun || lostRunsInRow(db, projectId) >= LOST_RUNS_IN_ROW)) return false;
   const red = project.red_since !== null;
-  // A run that could not run has no result, so it does not count: the one before it still does.
+  // A run that could not run or was lost has no result, so it does not count: the one before it still does.
   const last = db.prepare('SELECT sha, started_at, ended_at FROM batches WHERE project_id=? AND result IS NOT NULL ORDER BY ended_at DESC, started_at DESC LIMIT 1').get(projectId) as
     { sha: string; started_at: number; ended_at: number } | undefined;
   // A merge made while that run was going is not in the commit it tested, so it counts from the run's start.

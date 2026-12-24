@@ -50,6 +50,12 @@ export const MAIN_LINE_WORDS_2 = {
     tech: (p) => `full test run on the main line not run: ${text(p.detail, 'no reason given')}`,
     plain: (p) => `${project(p.project)}: the full test run on the main line could not be run, so it says nothing about the code. It is tried again every 30 minutes.`,
   },
+  // Runs in a row during which the machine stopped answering: the count and the rest are LOST_RUNS_IN_ROW and
+  // NOT_RUN_REST_MS in server/engine/batch.ts.
+  batch_lost_often: {
+    tech: () => 'full test run on the main line lost 3 times in a row: the machine stopped answering during each of them',
+    plain: (p) => `${project(p.project)}: the computer stopped answering during the full test run on the main line, 3 times in a row. It is tried again every 30 minutes.`,
+  },
   repair_task: {
     tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',
     plain: () => 'The tests fail on the main line. Find what broke them and make them pass again.',
