@@ -2,6 +2,7 @@
 // and is counted (Pareto), one filled button per card (Von Restorff), at most three answers before "Show all" (Hick),
 // large targets, full width on a phone (Fitts). No confirmation dialogs: whoever mounts this offers Undo.
 import { useId, useState } from 'react';
+import type { RefObject } from 'react';
 import { elsewhereLine } from '../../../../shared/questions.ts';
 import type { OpenQuestion, QuestionKind } from '../../../../shared/questions.ts';
 import { Button } from '../../components/Button.tsx';
@@ -44,13 +45,18 @@ function QuestionCard({ question: q, onAnswer, onDismiss }: { question: OpenQues
   );
 }
 
-/** `hidden` is how many questions of other projects are left out of `questions`. */
-export function NeedsYou({ questions, hidden = 0, onAnswer, onDismiss }: { questions: readonly OpenQuestion[]; hidden?: number } & Answers) {
+/**
+ * `hidden` is how many questions of other projects are left out of `questions`; `onShowAll` draws the button that shows
+ * them, beside the line that says so. `headingRef` is for moving the keyboard to the heading, which is not a tab stop.
+ */
+export function NeedsYou({ questions, hidden = 0, onShowAll, headingRef, onAnswer, onDismiss }: {
+  questions: readonly OpenQuestion[]; hidden?: number; onShowAll?: () => void; headingRef?: RefObject<HTMLHeadingElement | null>;
+} & Answers) {
   const heading = useId();
   const elsewhere = elsewhereLine(hidden);
   return (
     <section aria-labelledby={heading} data-pick="the Needs you list" className="min-w-0 space-y-2 [&_nav]:flex-wrap">
-      <h2 id={heading} className="text-lg">Needs you <span className="figures">({questions.length})</span></h2>
+      <h2 id={heading} ref={headingRef} tabIndex={-1} className="text-lg">Needs you <span className="figures">({questions.length})</span></h2>
       {questions.length === 0
         ? <p className="text-mut">Nothing needs you.</p>
         : (
@@ -58,7 +64,12 @@ export function NeedsYou({ questions, hidden = 0, onAnswer, onDismiss }: { quest
             {(q) => <QuestionCard key={q.id} question={q} onAnswer={onAnswer} onDismiss={onDismiss} />}
           </Paged>
         )}
-      {elsewhere && <p className="text-mut">{elsewhere}</p>}
+      {elsewhere && (
+        <div className="flex flex-wrap items-center gap-x-2">
+          <p className="text-mut">{elsewhere}</p>
+          {onShowAll && <Button variant="quiet" onClick={onShowAll}>Show all projects</Button>}
+        </div>
+      )}
     </section>
   );
 }

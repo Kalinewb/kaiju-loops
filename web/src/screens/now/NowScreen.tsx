@@ -3,6 +3,7 @@
 // a board that flows left to right (Jakob's Law), the figures and the team's moves. On a phone what needs the owner comes
 // first and what is broken right after it (Serial Position Effect: the first thing on a small screen is what is seen).
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import type { NowAnswer } from '../../../../shared/now.ts';
 import { STOPPABLE } from '../../../../shared/flow.ts';
 import type { TaskDetail } from '../../../../shared/task-detail.ts';
@@ -37,13 +38,25 @@ const TOPICS = ['tasks', 'events', 'loops', 'machines', 'questions'] as const;
 const QUESTION_TOPICS = ['questions', 'tasks'] as const;
 const DETAIL_TOPICS = ['tasks', 'events', 'loops', 'machines'] as const;
 
-/** The chosen project's open questions, answered or dismissed at once: each change offers Undo, and a refusal says why. */
-function Questions() {
+/**
+ * The chosen project's open questions, answered or dismissed at once: each change offers Undo, and a refusal says why.
+ * `toNeedsYou` is set by "Show all projects" until the heading has taken the keyboard.
+ */
+function Questions({ toNeedsYou }: { toNeedsYou: RefObject<boolean> }) {
   const { data, error, problem, reload } = useResource<{ questions: OpenQuestion[] }>('/api/questions', QUESTION_TOPICS);
   const [, once] = useOnce();
   // All of them are read; the project chosen in the top bar only decides which are drawn.
-  const [scope] = useScope();
+  const [scope, choose] = useScope();
   const scoped = data && questionsInScope(data.questions, scope);
+  // The pressed button goes away with its line. All projects may still have to be read, and then this whole part is drawn
+  // anew, so the wish to move the keyboard is kept above it. Focus the person has moved elsewhere meanwhile is left there.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!toNeedsYou.current || !heading.current) return;
+    toNeedsYou.current = false;
+    const at = document.activeElement;
+    if (!at?.isConnected || at === document.body) heading.current.focus();
+  });
 
   const send = (path: string, body: unknown, done: string) => once(async () => {
     try {
@@ -63,7 +76,8 @@ function Questions() {
     <div className="min-w-0 space-y-2">
       {(error || !data) && <LoadState error={error} problem={problem} onRetry={reload} />}
       {scoped && (
-        <NeedsYou questions={scoped.shown} hidden={scoped.hidden}
+        <NeedsYou questions={scoped.shown} hidden={scoped.hidden} headingRef={heading}
+          onShowAll={() => { toNeedsYou.current = true; choose(ALL_PROJECTS); }}
           onAnswer={(id, choice) => { void send(`${encodeURIComponent(id)}/answer`, { choice }, `Answered: ${choice}.`); }}
           onDismiss={(id) => { void send(`${encodeURIComponent(id)}/dismiss`, {}, 'Question dismissed.'); }} />
       )}
@@ -158,6 +172,9 @@ export function NowScreen() {
   const query = new URLSearchParams({ since: String(since) });
   if (scope !== ALL_PROJECTS) query.set('project', scope);
   const { data, error, problem, reload } = useResource<NowAnswer>(`/api/now?${query}`, TOPICS);
+  // A project chosen again before the heading took the keyboard ends that wish.
+  const toNeedsYou = useRef(false);
+  useEffect(() => { if (scope !== ALL_PROJECTS) toNeedsYou.current = false; }, [scope]);
   const [open, setOpen] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const show = useCallback((id: string) => { opener.current = document.activeElement as HTMLElement | null; setOpen(id); }, []);
@@ -184,7 +201,7 @@ export function NowScreen() {
           {!narrow && <UntestedLine untested={data.untested} />}
           <div className="grid items-start gap-4 wide:grid-cols-[18.75rem_minmax(0,1fr)]">
             <div className="min-w-0 space-y-4">
-              <Questions />
+              <Questions toNeedsYou={toNeedsYou} />
               {narrow && <RedLine red={data.red} />}
               {narrow && <UntestedLine untested={data.untested} />}
               <Unshaped tasks={data.unshaped} onOpen={show} />
