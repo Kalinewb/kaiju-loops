@@ -218,10 +218,12 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
     await discard(env, ref, p, outcome === 'aborted' ? env.log : undefined);
     return { outcome, files_changed: [], detail: notInstalled };
   }
-  // After the install, which removes whatever no commit holds.
+  // After the install, which removes whatever no commit holds. When the kept work cannot be written, the files are put back
+  // to the main line; when even that fails, this throws, the build fails on this computer and no engineer starts.
   const resumed = p.resume ? await resumeWork(env.home, ref, p.task.id, p.attempt.n, env.now(), env.log) : false;
-  // From here on what is in the files is this attempt's own work, also when this runner is killed. Not before the kept
-  // work is all there: a half written copy of it must not be committed and take the place of the whole one.
+  // From here on what is in the files is this attempt's own work, also when this runner is killed. Not before resumeWork has
+  // returned: a half written copy of the kept work must not be committed and take the place of the whole one. Only after
+  // the mark is the passed-on name removed, so that a cut at any point leaves the whole work under one of the two.
   markBuilding(env.home, ref, p.task.id, p.attempt.n);
   if (p.resume) await dropPassedOn(env.home, ref, p.task.id, p.attempt.n);
   const res = await runRole(env, 'build', chosen.adapter, {

@@ -420,7 +420,9 @@ const buildMark = (home: RunnerHome, p: { key: string }, taskId: string, n: numb
 
 /**
  * Marks that the engineer of an attempt is at work. Only then is what is not committed the attempt's own work: after the
- * build, tests and merges change the files too, and committing those could undo the finished change.
+ * build, tests and merges change the files too, and committing those could undo the finished change. Set right before the
+ * engineer starts, and for a build that goes on only after resumeWork has returned: a runner that is killed while the
+ * kept work is being written leaves no mark, so half of it is never committed as the whole.
  */
 export function markBuilding(home: RunnerHome, p: { key: string }, taskId: string, n: number): void {
   const mark = buildMark(home, p, taskId, n);
@@ -494,10 +496,35 @@ export function dropPassedOn(home: RunnerHome, p: ProjectRef, taskId: string, n:
   return serial(repo, async () => { await git(repo, ['update-ref', '--no-deref', '-d', unfinishedRef(taskId, n)]); });
 }
 
+/** Is there anything at this path? A path that leads through a file has nothing. */
+function somethingAt(path: string): boolean {
+  try { lstatSync(path); return true; } catch { return false; }
+}
+
+/**
+ * Puts the worktree at `dir` back to HEAD after writing into it failed part way: changed and removed files come back, and
+ * the new ones go. `added` are the files the write could create where there was nothing; they are removed by name, as the
+ * main line's .gitignore may hide them from git clean. Other ignored files stay, such as installed packages. Only for when
+ * nothing else uses the worktree. Throws when git cannot do it.
+ */
+async function backToHead(dir: string, branch: string, added: string[]): Promise<void> {
+  // A git command that was stopped leaves its lock.
+  await removeKilledLocks(dir, branch);
+  openFolders(dir);
+  for (const path of added) {
+    if (somethingAt(join(dir, path))) removeInPlace(join(dir, path));
+  }
+  await git(dir, [...QUIET, 'reset', '--hard', '--quiet', 'HEAD']);
+  // The folders made for the new files, which are empty now.
+  await git(dir, [...QUIET, 'clean', '-fdq']);
+}
+
 /**
  * Puts the work that the attempt before `n` left to go on from (keptWork) on top of the main line in the new worktree of
- * attempt `n`, as changes that are not committed. Returns whether it did; when not, the worktree is as it was and the log
- * says why, also when git could not read whether there is such work. It does not throw for that: the build goes on.
+ * attempt `n`, as changes that are not committed. Returns whether it did; when not, the files are those of the main line
+ * and the log says why, also when git could not read whether there is such work. It does not throw for that: the build
+ * goes on. When the writing fails part way, the files are put back first (backToHead). It throws only when that fails too:
+ * the files are then mixed, and no engineer may start on them.
  */
 export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, log: (text: string) => void): Promise<boolean> {
   const repo = home.repoDir(p), dir = home.worktreeDir(p, taskId, n);
@@ -514,8 +541,17 @@ export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: n
     if (merged.code !== 0) return clean(`the unfinished work of the last attempt could not be put on the main line (${merged.err.trim()})`);
     const tree = merged.out.split('\n')[0];
     if (tree === (await git(dir, ['rev-parse', 'HEAD^{tree}'])).out) return clean('the last attempt left nothing that the main line does not have');
+    // Asked before the write: what is there already, such as an installed file, is not removed when the write fails.
+    const added = (await gitList(dir, [...QUIET, 'diff-tree', '-r', '-z', '--name-only', '--no-renames', '--diff-filter=A', 'HEAD', tree]))
+      .filter((path) => !somethingAt(join(dir, path)));
     const put = await git(dir, [...QUIET, 'read-tree', '-m', '-u', 'HEAD', tree], { allowFail: true });
-    if (put.code !== 0) return clean(`the unfinished work of the last attempt could not be written into the files (${put.err.trim()})`);
+    if (put.code !== 0) {
+      const failed = `the unfinished work of the last attempt could not be written into the files (${oneLine(put.err.trim())})`;
+      try { await backToHead(dir, branchFor(taskId, n), added); } catch (e) {
+        throw new Error(`${failed}, and the files could not be put back: ${oneLine((e as Error).message)}`);
+      }
+      return clean(failed);
+    }
     log(`going on from the unfinished work of the last attempt (${kept.slice(0, 12)}), on top of the main line\n`);
     return true;
   });
