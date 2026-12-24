@@ -5,15 +5,18 @@ import type { Words as Wording } from '../../../shared/api.ts';
 import { useMode } from '../lib/mode.ts';
 import { Button } from './Button.tsx';
 
-/** `<Words tech=".." plain=".." />`, or `<Words t={recorded} />`. */
-export function Words(p: Wording | { t: Wording }) {
+/**
+ * `<Words tech=".." plain=".." />`, or `<Words t={recorded} />`. `about` is the id of the element that names what the text
+ * belongs to; the button is described by it, where one screen repeats it (Law of Proximity).
+ */
+export function Words(p: (Wording | { t: Wording }) & { about?: string }) {
   const { tech, plain } = 't' in p ? p.t : p;
   const simple = useMode() === 'simple';
   const [other, setOther] = useState(false);
   return (
     <span className="block">
       <span>{simple ? plain : <span className="mono">{tech}</span>}</span>
-      <Button variant="quiet" aria-expanded={other} className="ml-1 min-h-target text-sm" onClick={() => setOther(!other)}>
+      <Button variant="quiet" aria-expanded={other} aria-describedby={p.about} className="ml-1 min-h-target text-sm" onClick={() => setOther(!other)}>
         {simple ? (other ? 'Hide technical detail' : 'Show technical detail') : (other ? 'Hide plain wording' : 'Show plain wording')}
       </Button>
       {other && <span className="mono mt-1 block rounded-ui bg-sunk p-2 text-sm [overflow-wrap:anywhere]" data-other>{simple ? tech : plain}</span>}
@@ -22,6 +25,6 @@ export function Words(p: Wording | { t: Wording }) {
 }
 
 /** One sentence, or both wordings: the sentence alone, with no button, when the two say the same. */
-export function Said({ tech, plain }: Pick<Wording, 'tech' | 'plain'>) {
-  return tech === plain ? <>{plain}</> : <Words tech={tech} plain={plain} />;
+export function Said({ tech, plain, about }: Pick<Wording, 'tech' | 'plain'> & { about?: string }) {
+  return tech === plain ? <>{plain}</> : <Words tech={tech} plain={plain} about={about} />;
 }

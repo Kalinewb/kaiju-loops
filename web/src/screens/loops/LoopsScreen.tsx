@@ -43,7 +43,7 @@ function Unread({ role, line, about, problem, reading, retry }: { role: 'alert' 
     <div className="space-y-2">
       <div role={role}>
         <p>{line}</p>
-        <p><Said {...problem} /></p>
+        <p><Said {...problem} about={about} /></p>
       </div>
       <Button aria-describedby={about} disabled={reading} onClick={retry}>Try again</Button>
     </div>
@@ -52,11 +52,11 @@ function Unread({ role, line, about, problem, reading, retry }: { role: 'alert' 
 
 /**
  * "Runs on" for a project with no machine, or what stands in its place: still looking, could not be read, none joined.
- * The failed read is one for all cards, so only the card with `announce` says it as an alert.
+ * The read is one for all cards, so only the card with `announce` announces it: the search as a status, a failure as an alert.
  */
 function MachineChoice({ loop, about, announce, machines: { list, problem, reading, retry }, busy, setBusy }: { loop: LoopEntry; about: string; announce: boolean; machines: Machinery; busy: boolean; setBusy: (b: boolean) => void }) {
   if (!list) {
-    if (!problem) return <p role="status" className="text-mut">Looking for your machines…</p>;
+    if (!problem) return <p role={announce ? 'status' : undefined} className="text-mut">Looking for your machines…</p>;
     return <Unread role={announce ? 'alert' : 'status'} line="The machines could not be read." about={about} problem={problem} reading={reading} retry={retry} />;
   }
   if (!list.length) return <p className="text-mut">No machine has joined yet. Add one, then choose it here.</p>;
@@ -123,8 +123,8 @@ function LoopCard({ loop, first, announce, machines }: { loop: LoopEntry; first:
         <h2 id={heading} className="text-lg">{loop.name}</h2>
         <p className="text-mut">{STAGE[loop.stage]}{loop.machine ? ` · Runs on ${loop.machine}` : ''}</p>
         {team && <p className="text-mut">{team}</p>}
-        {loop.ramp && <Words t={loop.ramp} />}
-        <Words t={loop.reason} />
+        {loop.ramp && <Words t={loop.ramp} about={heading} />}
+        <Words t={loop.reason} about={heading} />
         <MoreLoops project={loop.project_id} about={heading} />
         {!loop.machine && (
           <div className="space-y-2">
