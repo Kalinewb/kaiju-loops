@@ -14,7 +14,8 @@ import { codeMark } from './code-mark.ts';
 import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs, removeLeftoverCheckouts, safeName } from './git.ts';
 import { cutOff, removeLeftoverRuns, removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
-import { hiddenForms, makeLogHider, redact, redactDeep, sleep } from './process.ts';
+import { hideEvents, hideResult } from './hide-report.ts';
+import { hiddenForms, makeLogHider, redact, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { words } from '../shared/words.ts';
 import { HEARTBEAT_SECONDS, MAX_KEPT_ATTEMPTS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
@@ -352,7 +353,7 @@ export class Runner {
     try {
       if (job.payload.kind === 'build' && job.payload.resume) await this.keepLeftovers(job.payload, env.log);
       const result: JobResult = await runJob(env, job.payload);
-      body = { result: redactDeep(closing() ? cutOff(job.payload.kind, result) : result, secrets) };
+      body = { result: hideResult(job.payload.kind, closing() ? cutOff(job.payload.kind, result) : result, secrets) };
     } catch (e) {
       // The runner itself failed (not the change): the server counts it as an environment failure.
       const error = redact((e as Error).message, secrets);
@@ -368,7 +369,7 @@ export class Runner {
     await flushing;
     await flushLog();
     await flushLog(); // the note about a refused piece, once
-    try { await this.client.events(job.id, redactDeep(events, secrets)); } catch (e) {
+    try { await this.client.events(job.id, hideEvents(events, secrets)); } catch (e) {
       console.error(`reporting the events of job ${job.id}: ${reasonOf(e)}`);
     }
     const lost = (e: unknown) => console.error(`reporting job ${job.id}: ${reasonOf(e)}`);
