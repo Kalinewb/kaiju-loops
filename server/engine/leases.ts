@@ -9,7 +9,9 @@
 // While the server is off no computer can be heard. So when the sweeper starts, every lease with less than one lease length
 // left, one that has already run out included, gets one lease length from the start for its computer to report, say hello
 // or send a heartbeat, and no computer is marked asleep for being quiet in that time. A longer lease keeps its own time. A
-// lease_until of 0 gets no such time.
+// lease_until of 0 gets no such time. When that time cannot be written (the database is held, say), the server goes on: each
+// turn of the timer tries again and nothing is swept until it has worked, and the time is counted from the moment it did,
+// because until then heartbeats may have failed for the same reason.
 // The sweep also ends a fast loop whose Finish-by date has come (finish-by.ts), so the date holds when no computer asks for
 // work. It does so after the lost jobs, so a task whose computer went away is back in 'ready' and does not keep its loop
 // 'stopping'. claimWork makes the same move, so that no work starts in the seconds before the next sweep.
@@ -65,15 +67,27 @@ function sweep(ctx: EngineContext, at: number, markQuiet: boolean): JobRow[] {
 
 /**
  * Runs the sweep now and then on a timer, giving the jobs and computers of before the start their time to be heard (see
- * the top of this file). The timer never keeps the server running. Returns a function that stops it.
+ * the top of this file). Nothing it does at the start or later throws: a failure is logged, the timer starts whatever
+ * happened, and no sweep runs before that time has been written, which is done once. The timer never keeps the server
+ * running. Returns a function that stops it.
  */
 export function startLeaseSweeper(ctx: EngineContext, everyMs = 15_000): () => void {
-  const startedAt = ctx.now();
-  const heardBy = startedAt + ctx.leaseMs;
-  ctx.db.prepare("UPDATE jobs SET lease_until=? WHERE state='leased' AND lease_until > 0 AND lease_until < ?").run(heardBy, heardBy);
-  const run = () => { const at = ctx.now(); sweep(ctx, at, at > heardBy); };
+  let heardBy: number | undefined; // set once the leases of before the start have their time
+  const run = () => {
+    try {
+      if (heardBy === undefined) {
+        const until = ctx.now() + ctx.leaseMs;
+        ctx.db.prepare("UPDATE jobs SET lease_until=? WHERE state='leased' AND lease_until > 0 AND lease_until < ?").run(until, until);
+        heardBy = until;
+      }
+      const at = ctx.now();
+      sweep(ctx, at, at > heardBy);
+    } catch (e) {
+      console.error(e);
+    }
+  };
   run();
-  const timer = setInterval(() => { try { run(); } catch (e) { console.error(e); } }, everyMs);
+  const timer = setInterval(run, everyMs);
   timer.unref();
   return () => clearInterval(timer);
 }
