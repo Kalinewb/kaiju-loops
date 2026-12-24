@@ -6,13 +6,16 @@
 // The names of fields are the runner's own and stay as they are, whatever the key. Names that come from outside are hidden
 // as redactDeep hides them: those in a deploy's state, of fields a reviewer's model added to a finding, and in a role's
 // answer. A role's answer keeps only what the job's schema fixes: the names it declares, and at each place that offers
-// words to choose from, a value that is one of them. In the paths of the files a build changed only the longSecrets are
-// hidden: the server judges the change by these paths, so a short key such as 'auth' must not change them. Nothing is
-// written into the given objects.
+// words to choose from, a value that is one of them.
+//
+// In paths only the longSecrets are hidden, so that a short key such as 'auth' leaves them readable. The paths are in four
+// places: `files_changed` of a build (the server judges the change by them), `files` of a merge result (the files that
+// clash), `path` of each entry in `blocks` of a checks result, and `path` of a review finding. The text beside them hides
+// every key. Nothing is written into the given objects.
 
 import { longSecrets, redact, redactDeep } from './hide-secrets.ts';
 import { MERGE_WHYS } from '../shared/runner-api.ts';
-import type { BuildResult, JobPayload, JobResult, RunnerEvent } from '../shared/runner-api.ts';
+import type { JobPayload, JobResult, RunnerEvent } from '../shared/runner-api.ts';
 
 type Fits = (value: unknown) => boolean;
 const always: Fits = () => true;
@@ -23,6 +26,27 @@ const isMergeWhy: Fits = (v) => (MERGE_WHYS as readonly unknown[]).includes(v);
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const field = (v: unknown, name: string): unknown => (isObject(v) ? v[name] : undefined);
+
+/** A path with only the longSecrets hidden. A value that is not text stays `hidden`, as it is in the rest of the report. */
+const hidePath = (path: unknown, hidden: unknown, secrets: readonly string[]): unknown =>
+  typeof path === 'string' ? redact(path, longSecrets(secrets)) : hidden;
+
+/** Hides the path in `name` by the rule for paths. */
+function hidePathIn(copy: unknown, from: unknown, name: string, secrets: readonly string[]): void {
+  if (isObject(copy) && isObject(from) && name in copy && name in from) copy[name] = hidePath(from[name], copy[name], secrets);
+}
+
+/** The same for the list of paths in `name`. */
+function hidePathList(copy: unknown, from: unknown, name: string, secrets: readonly string[]): void {
+  const given = field(from, name);
+  const hidden = field(copy, name);
+  if (isObject(copy) && Array.isArray(given) && Array.isArray(hidden)) copy[name] = hidden.map((x, i) => hidePath(given[i], x, secrets));
+}
+
+/** The same for `name` in each entry of a list. */
+function hidePathEach(copy: unknown, from: unknown, name: string, secrets: readonly string[]): void {
+  if (Array.isArray(copy) && Array.isArray(from)) copy.forEach((entry, i) => hidePathIn(entry, from[i], name, secrets));
+}
 
 /** A copy with every secret hidden in every text and every field name kept: for data whose names are the runner's own. */
 function hideValues(value: unknown, secrets: readonly string[]): unknown {
@@ -83,14 +107,13 @@ export function hideResult(kind: JobPayload['kind'], result: JobResult, secrets:
   const copy = hideValues(result, list) as JobResult;
   if (kind === 'role' && isObject(copy) && 'answer' in copy) copy.answer = hideAnswer(field(result, 'answer'), schema, list);
   if (kind === 'deploy') hideOutside(copy, result, 'state', list);
-  const files = field(result, 'files_changed');
-  if (kind === 'build' && Array.isArray(files)) {
-    const inPaths = longSecrets(list);
-    (copy as BuildResult).files_changed = files.map((path: string) => redact(path, inPaths));
-  }
   const verdict = field(copy, 'verdict');
   const findings = field(field(result, 'verdict'), 'findings');
   if (kind === 'review' && isObject(verdict) && Array.isArray(findings)) verdict.findings = findings.map((f) => hideFinding(f, list));
+  if (kind === 'build') hidePathList(copy, result, 'files_changed', list);
+  if (kind === 'merge') hidePathList(copy, result, 'files', list);
+  if (kind === 'checks') hidePathEach(field(copy, 'blocks'), field(result, 'blocks'), 'path', list);
+  if (kind === 'review') hidePathEach(field(field(copy, 'verdict'), 'findings'), field(field(result, 'verdict'), 'findings'), 'path', list);
   putBack(copy, result, 'outcome');
   for (const name of ['head_sha', 'base_sha', 'sha', 'revert_sha']) putBack(copy, result, name, isCommit);
   if (kind === 'build' || kind === 'review' || kind === 'role') putBack(field(copy, 'limit'), field(result, 'limit'), 'window', isWindow);

@@ -1,7 +1,7 @@
 // A local AI server takes any word as its key. The words, ids and commits in a job's report that are the runner's or the
 // server's own, such as the event kind 'model_run' or a commit id, must arrive as they are even when such a word stands
 // in them: the server refuses a report without them, and the work is lost. Every other text hides the key, except that a
-// key shorter than 8 characters stays in the paths of the files a build changed: the server judges the change by them.
+// key shorter than 8 characters stays in paths, such as those of the files a build changed or a finding names.
 // Every value here is made up. No model and no network.
 import test from 'node:test';
 import type { TestContext } from 'node:test';
@@ -176,15 +176,15 @@ test("with the key 'blocking' a finding keeps its severity", () => {
   assert.deepEqual((parsed.value as ReviewResult).verdict?.findings.map((f) => f.severity), ['blocking', 'follow_up']);
 });
 
-test('the same keys are hidden in the details, outputs, findings, commands and names of the same reports, and in changed paths when long', () => {
+test('the same keys are hidden in the details, outputs, findings, commands and names of the same reports, and in paths when long', () => {
   for (const key of ['pass', 'model', 'follow_up', 'zq8-made']) {
     const said = `the key is ${key}`, gone = 'the key is ***';
     const build = (t: string, path = t): JobResult => ({ outcome: 'needs_you', files_changed: [path], question: t, detail: t, limit: { window: t, tech: t } });
     assert.deepEqual(hideResult('build', build(said), [key]), build(gone, key.length < 8 ? said : gone), key);
-    const checks = (t: string): JobResult => ({ outcome: 'failed', detail: t, failed: { cmd: t, exit: 1, output_tail: t }, blocks: [{ rule: 'uncommitted', path: t, tech: t }] });
-    assert.deepEqual(hideResult('checks', checks(said), [key]), checks(gone), key);
-    const review = (t: string): JobResult => ({ outcome: 'ok', verdict: { pass: false, blocking: 1, summary: t, findings: [{ severity: 'blocking', text: t, path: t }] } });
-    assert.deepEqual(hideResult('review', review(said), [key]), review(gone), key);
+    const checks = (t: string, path = t): JobResult => ({ outcome: 'failed', detail: t, failed: { cmd: t, exit: 1, output_tail: t }, blocks: [{ rule: 'uncommitted', path, tech: t }] });
+    assert.deepEqual(hideResult('checks', checks(said), [key]), checks(gone, key.length < 8 ? said : gone), key);
+    const review = (t: string, path = t): JobResult => ({ outcome: 'ok', verdict: { pass: false, blocking: 1, summary: t, findings: [{ severity: 'blocking', text: t, path }] } });
+    assert.deepEqual(hideResult('review', review(said), [key]), review(gone, key.length < 8 ? said : gone), key);
     const bisect = (t: string): JobResult => ({ outcome: 'done', culprit: null, revert_sha: null, suspects: [], outcomes: [{ code: 'x', tech: t }], failed: { cmd: t, exit: 1, output_tail: t } });
     assert.deepEqual(hideResult('bisect', bisect(said), [key]), bisect(gone), key);
     const deploy = (t: string): JobResult => ({ outcome: 'done', state: { outcome: t, sha: t }, outcomes: [{ code: 'deploy_done', tech: t, plain: t }] });
