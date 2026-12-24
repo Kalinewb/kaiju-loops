@@ -26,7 +26,8 @@ import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import { heldReviews, localTime, lookBlock, paceHold } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { limitedJobHold, personProvider, providerHold, providerHolds } from '../engine/hold.ts';
+import { limitedJobHold, personProvider, providerHold, providerHolds, providerOfWork } from '../engine/hold.ts';
+import type { ProviderHold, WorkProvider } from '../engine/hold.ts';
 import { LOOK_JOBS, askedLookers, dueLookers, nextLook, nextTry, openLookJobs, retryLookers } from '../engine/look-job.ts';
 import { addLoopPerson, insertLoop, looksAround } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
@@ -283,67 +284,110 @@ const askOpen = (db: DatabaseSync, loop: StoredLoop) =>
   looksOnAsk(loop) ? askedLookers(db, loop.project_id, loop.id, loop.asked_at, loop.asked_people) : [];
 
 /**
+ * What holds a person's work back now, asked as the claim asks it (lookBlock): the usage limit and the loop's pace. A loop
+ * that waits for the plan's own reset is held by a limit too, and of two limits the later end counts. `endless` is a limit
+ * whose end is not known. `free` is when both are over: 0 when nothing holds, Infinity when `endless`.
+ */
+function heldNow(ctx: Pick<EngineContext, 'db' | 'now'>, holds: ProviderHold[], loopId: string, work: WorkProvider) {
+  const used = providerHold(holds, work);
+  const paced = paceHold(ctx, loopId, work);
+  const reset = paced?.phase.cause?.code === 'waiting_limit' ? paced : undefined;
+  const endless = !!used && used.phase.cause?.params?.until === undefined;
+  const limit = reset && (!used || (!endless && reset.until > used.until)) ? reset : used;
+  return { limit, paced, pace: reset ? undefined : paced, endless, free: endless ? Infinity : Math.max(limit?.until ?? 0, paced?.until ?? 0) };
+}
+type Held = ReturnType<typeof heldNow>;
+
+/** Does the pace of the loop hold this person beyond `until`? */
+const pacedBeyond = (h: Held, until: number): boolean => h.pace !== undefined && h.pace.until > until;
+
+/** The usage limit that holds a person, with its end when that is known, and the pace that goes on holding them after it. */
+function limitReason(h: Held & { limit: NonNullable<Held['limit']> }, now: number, notDue?: true) {
+  const { provider, until } = h.limit.phase.cause!.params ?? {};
+  const known = until !== undefined;
+  const pace = known && pacedBeyond(h, h.limit.until) ? h.pace!.phase.cause?.params?.next : undefined;
+  return words('loop_check_limit', { provider, until: known ? localTime(h.limit.until, now) : undefined, pace, notDue });
+}
+
+/**
  * Why, of the people who wait for a retry, the one who may try first waits after a look without an answer, and until
  * when. The provider named is the one whose limit ended that look, also when its hold is over by now or the person has moved
- * to another. The time counts the hold on the provider the person would use today; while one is on whose end is not known,
- * no time is named. Reads only.
+ * to another. The time counts the limit that holds the person today (heldNow) when a limit ended that look, and also when the
+ * loop's pace holds them beyond the wait, so that the pace is named only when it is the longest; `pace` says that it is.
+ * While a counted limit is on whose end is not known, no time is named. Reads only.
  */
-function retryParams(db: DatabaseSync, r: ViewRow, waiting: { id: string }[], now: number) {
+function retryParams(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow, waiting: { id: string }[], now: number) {
+  const { db } = ctx;
   const holds = providerHolds(db, r.machine_id ?? '', now);
   const tries = waiting.flatMap(({ id }) => {
     const next = nextTry(db, r.project_id, id);
     if (!next) return [];
-    if (!next.limited) return [{ cause: 'machine', at: next.at, known: true, provider: undefined }];
-    const hold = providerHold(holds, personProvider(db, id));
+    const held = heldNow(ctx, holds, r.id, personProvider(db, id));
+    const counted = next.limited !== undefined || (held.paced?.until ?? 0) > next.at;
+    const own = Math.max(next.at, (counted && held.limit?.until) || 0);
     return [{
-      cause: 'limit', at: Math.max(next.at, hold?.until ?? 0), known: !hold || hold.phase.cause?.params?.until !== undefined,
-      provider: limitedJobHold(db, next.limited).phase.cause?.params?.provider,
+      cause: next.limited ? 'limit' : 'machine', provider: next.limited && limitedJobHold(db, next.limited).phase.cause?.params?.provider,
+      at: Math.max(own, held.pace?.until ?? 0), own, held, endless: counted && held.endless,
     }];
   });
   const first = tries.sort((a, b) => a.at - b.at)[0];
-  return first && { cause: first.cause, provider: first.provider, until: first.known ? localTime(first.at, now) : undefined };
+  if (!first) return undefined;
+  const { cause, provider, at, own, held, endless } = first;
+  if (endless) return { cause, provider };
+  if (pacedBeyond(held, own)) return { cause, provider, pace: true, until: held.pace!.phase.cause?.params?.next };
+  return { cause, provider, until: localTime(at, now) };
+}
+
+/**
+ * Until when no look of the loop can start, and why: only when everybody in it who can look is held now with a known end.
+ * The time is the first at which one of them is free of both holds, with the hold that ends then. Reads only.
+ */
+function heldParams(
+  ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow, holds: ProviderHold[], now: number,
+): { held?: 'limit' | 'pace'; provider?: string | number | boolean; until?: string } {
+  const people = lookersOf(ctx.db, r.project_id, r.id).map((p) => heldNow(ctx, holds, r.id, personProvider(ctx.db, p.id)));
+  if (people.some((h) => h.endless || !h.free)) return {};
+  const first = people.sort((a, b) => a.free - b.free)[0];
+  if (!first) return {};
+  if (pacedBeyond(first, first.limit?.until ?? 0)) {
+    // A pace with no time to name (a share of nothing) has no known end.
+    const until = first.pace!.phase.cause?.params?.next;
+    return until === undefined ? {} : { held: 'pace', until: String(until) };
+  }
+  return { held: 'limit', provider: first.limit!.phase.cause?.params?.provider, until: localTime(first.limit!.until, now) };
 }
 
 /**
  * What a checking loop with nobody due says about its next look: the time, or what has to happen first, and that the last
  * look of that person brought no answer. A limit on their provider or the pace of the loop delays the time, as the claim
  * would (lookBlock): when the pace lasts longer than their own time, the pace is named, or the limit while one is on too.
- * A limit whose end is not known allows neither a time nor a moment; it is named when it holds everyone who can look and
- * the last look did not fail by itself. Reads only.
+ * A look with no time of its own says until when none can start (heldParams). A limit whose end is not known allows neither
+ * a time nor a moment; it is named when it holds everyone who can look and the last look did not fail by itself. Reads only.
  */
 function nextReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow, now: number) {
   const { db } = ctx;
   const holds = providerHolds(db, r.machine_id!, now);
-  const blocks = (id: string) => {
-    const work = personProvider(db, id);
-    const limit = providerHold(holds, work);
-    return { limit, pace: paceHold(ctx, r.id, work), endless: !!limit && limit.phase.cause?.params?.until === undefined };
-  };
-  const look = nextLook(db, r.project_id, r.id, now, (id) => {
-    const { limit, pace, endless } = blocks(id);
-    return endless ? Infinity : Math.max(limit?.until ?? 0, pace?.until ?? 0);
-  });
+  const blocks = (id: string) => heldNow(ctx, holds, r.id, personProvider(db, id));
+  const look = nextLook(db, r.project_id, r.id, now, (id) => blocks(id).free);
   if (!look) return words('loop_check_waiting');
   const failed = !!nextTry(db, r.project_id, look.id);
-  const { limit, pace, endless } = blocks(look.id);
-  /** The usage limit that the claim's own hold `hold` stands for, with its end when that is known. */
-  const limitReason = (hold: NonNullable<typeof limit>) => {
-    const { provider, until } = hold.phase.cause!.params ?? {};
-    return words('loop_check_limit', { provider, until: until === undefined ? undefined : localTime(hold.until, now), notDue: true });
-  };
-  if (endless && !failed && lookersOf(db, r.project_id, r.id).every((p) => blocks(p.id).endless)) return limitReason(limit!);
+  const held = blocks(look.id);
+  const { limit, paced, pace, endless } = held;
+  if (endless && !failed && lookersOf(db, r.project_id, r.id).every((p) => blocks(p.id).endless)) return limitReason({ ...held, limit: limit! }, now, true);
   // Their own time, with nothing holding them: everybody else counts as held for ever, so that nextLook answers for them.
   const own = nextLook(db, r.project_id, r.id, now, (id) => (id === look.id ? 0 : Infinity))!.at;
   // A pace that lasts longer than that is a wait of its own, and a limit that is on goes before it, however long it lasts.
-  if (!endless && pace && own !== undefined && pace.until > own) {
-    const hold = limit ?? pace;
-    if (hold.phase.cause?.code === 'waiting_limit') return limitReason(hold);
-    return words('loop_check_pace', { next: hold.phase.cause?.params?.next, notDue: true });
+  if (!endless && paced && own !== undefined && paced.until > own) {
+    if (limit) return limitReason({ ...held, limit }, now, true);
+    return words('loop_check_pace', { next: pace!.phase.cause?.params?.next, notDue: true });
   }
   const when = look.at === Infinity ? {} : { wakes: look.wakes, n: look.n, next: look.at === undefined ? undefined : localTime(look.at, now) };
-  if (!failed) return words('loop_check_waiting', when);
-  const { cause, provider } = retryParams(db, r, [look], now)!;
-  return words('loop_check_missed', { cause, provider, ...when });
+  const stopped = look.at === undefined ? heldParams(ctx, r, holds, now) : {};
+  if (!failed) return words('loop_check_waiting', { ...when, ...stopped });
+  const { cause, provider } = retryParams(ctx, r, [look], now)!;
+  // After a limit, `provider` names the one that ended the look. The limit on now can be another one: the person was moved.
+  const named = cause !== 'limit' ? {} : { provider, ...(stopped.held === 'limit' && stopped.provider !== provider && { heldProvider: stopped.provider ?? '' }) };
+  return words('loop_check_missed', { cause, ...when, ...stopped, ...named });
 }
 
 /**
@@ -366,9 +410,9 @@ function checkReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow) {
   const free = words(onAsk ? 'loop_check_asked' : 'loop_check_waiting');
   if (!due.length) {
     // Asked and not due: the last look brought no answer, and the wait after it has not passed.
-    if (onAsk) return words('loop_check_ask_retry', retryParams(db, r, asked, now));
+    if (onAsk) return words('loop_check_ask_retry', retryParams(ctx, r, asked, now));
     const waiting = retryLookers(db, r.project_id, r.id, now);
-    return waiting.length ? words('loop_check_retry', retryParams(db, r, waiting, now)) : nextReason(ctx, r, now);
+    return waiting.length ? words('loop_check_retry', retryParams(ctx, r, waiting, now)) : nextReason(ctx, r, now);
   }
   if (openLookJobs(db, r.project_id) > 0) return words('loop_check_open');
 
@@ -378,6 +422,9 @@ function checkReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow) {
   const blocks = due.map((p) => lookBlock(ctx, r.project_id, r.id, p, machine, holds, held));
   if (blocks.some((b) => !b.hold && !b.full)) return free;
 
+  // When the one of them who may start first waits for a limit, theirs is named, and the pace that outlasts it.
+  const first = due.map((p) => heldNow(ctx, holds, r.id, providerOfWork(db, p.id, p.role.provider_kind))).sort((a, b) => a.free - b.free)[0]!;
+  if (first.limit) return limitReason({ ...first, limit: first.limit }, now);
   const waits = blocks.flatMap((b) => (b.hold ? [b.hold] : [])).sort((a, b) => a.until - b.until);
   const limit = waits.find((h) => h.phase.cause?.code === 'waiting_limit');
   if (limit) {

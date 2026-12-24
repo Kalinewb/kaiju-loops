@@ -16,6 +16,28 @@ const causeTech = (p: Parameters<Template['tech']>[0]): string =>
 const causePlain = (p: Parameters<Template['plain']>[0], plan: string, wrong: string): string =>
   p.cause === 'limit' ? `${limitOf(p.provider, plan)} has reached its usage limit` : p.cause === 'machine' ? wrong : '';
 
+/** The next try that the loop's pace holds back (param pace), with the time when one is named. */
+const pacedTryTech = (p: Parameters<Template['tech']>[0]): string =>
+  ` · next try held by the loop's pace${p.until ? ` until ${text(p.until, '')}` : ''}`;
+const pacedTryPlain = (p: Parameters<Template['plain']>[0]): string =>
+  `The loop's pace holds the next try back ${p.until ? `until ${text(p.until, '')}` : 'for now'}.`;
+
+/**
+ * Until when no look starts, and why, from the params held ('limit' or 'pace'), provider and until; '' without them.
+ * `heldProvider` is there when `provider` already names another limit.
+ */
+const heldTech = (p: Parameters<Template['tech']>[0]): string => {
+  if (!p.held) return '';
+  const name = text(p.heldProvider ?? p.provider, '');
+  const why = p.held === 'pace' ? "loop's pace" : `provider limit${name ? ` (${name})` : ''}`;
+  return ` · no look before ${text(p.until, '')}: ${why}`;
+};
+const heldPlain = (p: Parameters<Template['plain']>[0]): string => {
+  if (!p.held) return '';
+  const why = p.held === 'pace' ? "of the loop's pace" : `${limitOf(p.heldProvider ?? p.provider, 'the AI plan')} has reached its usage limit`;
+  return ` No look starts before ${text(p.until, '')}, because ${why}.`;
+};
+
 /** What a checking loop waits for, from the params wakes, n and next; '' without them. */
 const momentTech = (p: Parameters<Template['tech']>[0]): string => {
   const rule = text(p.wakes, '');
@@ -87,13 +109,15 @@ export const LOOPS_WORDS_1 = {
     tech: () => 'running · due; another look job of this project is open',
     plain: () => 'Running. It is time to look around, but a look around this project is still open. The next one starts after that.',
   },
-  // tech: until, provider, notDue.  plain: the same; provider only when it is a named one that is not an AI plan. `notDue` says
-  // that nobody in the loop is due yet, here and in loop_check_pace.
+  // tech: until, provider, notDue, pace.  plain: the same; provider only when it is a named one that is not an AI plan. `notDue`
+  // says that nobody in the loop is due yet, here and in loop_check_pace. `pace` is the time until which the loop's pace still
+  // holds the look back once the limit is over.
   loop_check_limit: {
-    tech: (p) => `running · ${p.notDue ? 'checking loop' : 'due'}; provider limit${p.provider ? ` (${text(p.provider, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}`,
+    tech: (p) => `running · ${p.notDue ? 'checking loop' : 'due'}; provider limit${p.provider ? ` (${text(p.provider, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}${p.pace ? ` · then held by the loop's pace until ${text(p.pace, '')}` : ''}`,
     plain: (p) => {
       const who = p.notDue ? limitOf(p.provider, 'The AI plan') : `It is time to look around, but ${limitOf(p.provider, 'the AI plan')}`;
-      return `Running. ${who} has reached its usage limit${p.until ? ` until ${text(p.until, '')}` : ''}.`;
+      const then = p.pace ? ` After that, the loop's pace holds the look back until ${text(p.pace, '')}.` : '';
+      return `Running. ${who} has reached its usage limit${p.until ? ` until ${text(p.until, '')}` : ''}.${then}`;
     },
   },
   // tech: next, notDue.  plain: the same.
@@ -108,21 +132,22 @@ export const LOOPS_WORDS_1 = {
     tech: () => 'running · due; every engineer slot of the machine is used',
     plain: () => 'Running. It is time to look around, but its computer has no free place. It starts when one is free.',
   },
-  // tech and plain: wakes, n, next, all optional.
+  // tech and plain: wakes, n, next, held, provider, until, all optional. `held` comes with `until`, and only without `next`.
   loop_check_waiting: {
-    tech: (p) => `running · checking loop; looks when its wake rule is due${momentTech(p)}`,
-    plain: (p) => `Running. ${p.next ? `It looks around again at ${text(p.next, '')}.` : momentPlain(p) || 'It looks around when its moment comes.'}`,
+    tech: (p) => `running · checking loop; looks when its wake rule is due${momentTech(p)}${heldTech(p)}`,
+    plain: (p) => `Running. ${p.next ? `It looks around again at ${text(p.next, '')}.` : momentPlain(p) || 'It looks around when its moment comes.'}${heldPlain(p)}`,
   },
-  // Nobody is due, and the newest look of who looks next brought no answer. tech and plain: cause, provider, wakes, n, next.
+  // Nobody is due, and the newest look of who looks next brought no answer. tech and plain: cause, provider, wakes, n, next,
+  // and held and until as for loop_check_waiting, where `provider` then names the limit that is on now.
   loop_check_missed: {
     tech: (p) => {
       const cause = causeTech(p);
-      return `running · checking loop; last look gave no answer${cause ? `: ${cause}` : ''}${momentTech(p)}`;
+      return `running · checking loop; last look gave no answer${cause ? `: ${cause}` : ''}${momentTech(p)}${heldTech(p)}`;
     },
     plain: (p) => {
       const why = causePlain(p, 'the AI plan', 'something went wrong on the computer');
       const when = p.next ? `It looks again at ${text(p.next, '')}.` : momentPlain(p) || 'It looks again later.';
-      return `Running. The last look gave no answer${why ? `, because ${why}` : ''}. ${when}`;
+      return `Running. The last look gave no answer${why ? `, because ${why}` : ''}. ${when}${heldPlain(p)}`;
     },
   },
   // A loop that looks around only when asked.
@@ -139,15 +164,19 @@ export const LOOPS_WORDS_1 = {
     tech: (p) => `running · ${p.own ? 'checking loop' : 'asked'}; a look job of this loop is open`,
     plain: (p) => (p.own ? 'Running. It is looking around now.' : 'Running. You asked it to look around, and it is looking now.'),
   },
-  // tech: cause ('limit' or 'machine'), provider, until.  plain: the same; provider as for loop_check_limit.
+  // tech: cause ('limit' or 'machine'), provider, until, pace.  plain: the same; provider as for loop_check_limit. `pace` says
+  // that the loop's pace is what holds the next try back longest, and `until` is then the pace's time.
   loop_check_ask_retry: {
     tech: (p) => {
       const cause = causeTech(p);
-      return `running · asked; waits before trying again after a look without an answer${cause ? `: ${cause}` : ''}${p.until ? ` · next try ${text(p.until, '')}` : ''}`;
+      const next = p.pace ? pacedTryTech(p) : p.until ? ` · next try ${text(p.until, '')}` : '';
+      return `running · asked; waits before trying again after a look without an answer${cause ? `: ${cause}` : ''}${next}`;
     },
     plain: (p) => {
       const why = causePlain(p, 'The AI plan', 'Something went wrong on the computer');
-      const last = why ? `${why}, so the last try gave no answer. It tries again ${p.until ? `at ${text(p.until, '')}` : 'later'}.` : 'The last try gave no answer, so it tries again later.';
+      const then = p.pace ? pacedTryPlain(p) : `It tries again ${p.until ? `at ${text(p.until, '')}` : 'later'}.`;
+      const last = why ? `${why}, so the last try gave no answer. ${then}`
+        : p.pace ? `The last try gave no answer. ${then}` : 'The last try gave no answer, so it tries again later.';
       return `Running. You asked it to look around. ${last}`;
     },
   },
@@ -155,11 +184,13 @@ export const LOOPS_WORDS_1 = {
   loop_check_retry: {
     tech: (p) => {
       const cause = causeTech(p);
-      return `running · checking loop; waits before trying again after a look without an answer${cause ? `: ${cause}` : ''}${p.until ? ` · next try ${text(p.until, '')}` : ''}`;
+      const next = p.pace ? pacedTryTech(p) : p.until ? ` · next try ${text(p.until, '')}` : '';
+      return `running · checking loop; waits before trying again after a look without an answer${cause ? `: ${cause}` : ''}${next}`;
     },
     plain: (p) => {
       const why = causePlain(p, 'the AI plan', 'something went wrong on the computer');
-      return `Running. It is time to look around, but the last try gave no answer${why ? `, because ${why}` : ''}. It tries again ${p.until ? `at ${text(p.until, '')}` : 'later'}.`;
+      const then = p.pace ? pacedTryPlain(p) : `It tries again ${p.until ? `at ${text(p.until, '')}` : 'later'}.`;
+      return `Running. It is time to look around, but the last try gave no answer${why ? `, because ${why}` : ''}. ${then}`;
     },
   },
   loop_check_no_machine: {

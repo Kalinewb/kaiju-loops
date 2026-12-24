@@ -206,7 +206,7 @@ test('with both a usage limit and the pace, the limit is named', async (t) => {
     w.answered('13:00');
     w.paced('15:00');
     w.limited('13:04', resets);
-    assert.deepEqual(await w.reason('13:05'), words('loop_check_limit', { until, notDue: true }));
+    assert.deepEqual(await w.reason('13:05'), words('loop_check_limit', { until, notDue: true, ...(until === '13:45' && { pace: '15:00' }) }));
     // A limit that outlasts the pace is what the claim waits for.
     if (resets === '16:00') {
       assert.equal(w.claim('15:00'), null);
