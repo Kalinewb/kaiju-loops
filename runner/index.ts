@@ -64,6 +64,8 @@ export interface RunnerConfig {
   now?: () => number;
   /** For tests only. A real runner leaves it out and uses the sandbox of its machine. */
   sandbox?: SandboxOptions;
+  /** For the sample runner VibMngr starts itself: removing the sample data removes its key, and nobody has to act on that. */
+  quietWhenRefused?: boolean;
 }
 
 const DEFAULT_HOME = '/var/lib/vibmngr-runner';
@@ -335,7 +337,7 @@ export class Runner {
   private refusedToken(e: unknown): boolean {
     if (!(e instanceof ApiError)) return false;
     if (e.status !== 401) return e.status === 429 && this.tokenRefused;
-    if (!this.tokenRefused) printError(words('runner_token_refused').plain);
+    if (!this.tokenRefused && !this.config.quietWhenRefused) printError(words('runner_token_refused').plain);
     this.tokenRefused = true;
     return true;
   }

@@ -181,6 +181,7 @@ export async function startSampleRunner(o: SampleRunnerOptions): Promise<SampleR
     // scripted fake provider and the sample's own checks, and nothing a person typed. NEVER give this setting to a
     // runner with a real provider.
     sandbox: { allowUnsandboxed: true },
+    quietWhenRefused: true,
   };
   if (code) await joinServer(config, code);
   else if (!existsSync(config.tokenFile)) throw new Error('The sample machine has not joined yet, so it needs a join code.');

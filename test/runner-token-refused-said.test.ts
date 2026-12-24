@@ -4,13 +4,18 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { serve } from '@hono/node-server';
 import { Runner, configFromArgs } from '../runner/index.ts';
 import type { RunnerConfig } from '../runner/index.ts';
 import { registryOf } from '../runner/adapters/index.ts';
 import { fakeAdapter } from '../runner/adapters/fake.ts';
+import { startSampleRunner } from '../runner/sample-runner.ts';
+import { createJoinCode } from '../server/engine/machines.ts';
 import { words } from '../shared/words.ts';
 import { tempDir } from './helpers/git.ts';
+import { setup } from './helpers/server.ts';
 
 const TOKEN = 'vmr_madeUpTokenForThisTest_0123456789';
 const SAID = words('runner_token_refused').plain;
@@ -144,4 +149,31 @@ test('the line never holds the token', async (t) => {
   await w.runner.beat();
   assert.ok(w.logged.length > 0);
   assert.ok(!w.logged.join('\n').includes(TOKEN), w.logged.join('\n'));
+});
+
+test('the sample runner VibMngr starts itself says nothing when its key is removed', async (t) => {
+  const logged: string[] = [];
+  for (const out of ['error', 'warn'] as const) t.mock.method(console, out, (...a: unknown[]) => { logged.push(a.join(' ')); });
+  const s = setup();
+  let claims = 0;
+  const http = serve({
+    fetch: (req, env) => { if (req.url.endsWith('/api/runner/claim')) claims++; return s.app.fetch(req, env); },
+    port: 0, hostname: '127.0.0.1',
+  });
+  await new Promise<void>((done) => http.once('listening', done));
+  const folder = tempDir('vibmngr-refused-sample-');
+  const sample = await startSampleRunner({ folder, server: `http://127.0.0.1:${(http.address() as AddressInfo).port}`, joinCode: createJoinCode(s.db).code, pollMs: 5 });
+  t.after(async () => {
+    await sample.stop();
+    (http as unknown as { closeAllConnections(): void }).closeAllConnections();
+    await new Promise<void>((done) => http.close(() => done()));
+    s.close();
+    rmSync(folder, { recursive: true, force: true });
+  });
+  await until('it has asked for work', () => claims >= 1);
+  s.db.prepare("DELETE FROM api_tokens WHERE scope='runner'").run();
+  // Heartbeats are refused now, and after a few of them the answer is 429, whether or not the loop gets to a claim.
+  for (let i = 0; i < 8; i++) await sample.runner.beat();
+  await sample.stop();
+  assert.deepEqual(logged, []);
 });
