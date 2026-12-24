@@ -11,7 +11,10 @@
 // project. The suite's verdict is only what runSuite returns. The script this replaces read it back from a file that
 // every other full run rewrote, and held green releases as failed.
 // Nothing is ever force-pushed. The outcome texts live here until they move to shared/words.ts (KL-024).
+// `hide` is applied to every text before it is cut: a cut through a key leaves a part that is no longer recognised. What
+// the step decides from is always the real output.
 import type { Words } from '../shared/api.ts';
+import { redact } from './hide-secrets.ts';
 import { exec, gitEnv } from './process.ts';
 import type { ExecOptions, ExecResult } from './process.ts';
 
@@ -74,6 +77,8 @@ export interface DeployInput {
   /** git and ssh. */
   run?: Run;
   fetch?: typeof fetch;
+  /** Texts to hide, such as keys, in everything that is written down: the outcomes and the log. */
+  hide?: readonly string[];
 }
 
 export interface DeployStep {
@@ -91,23 +96,26 @@ const COMMAND_TIMEOUT_MS = 5 * 60_000;
 const MAX_SCRIPT_BYTES = 8 * 1024 * 1024;
 const SNAPSHOT_NAME = /(?<![\w-])loopdeploy_[0-9a-f]{7}_\d{12}(?![\w-])/g;
 
-/** Fit for a record: one line, not too long, and no passwords or tokens that an address carried. */
-const clean = (s: string) => hideLogins(s).replace(/\s+/g, ' ').trim().slice(0, 300);
+/** Fit for a record: no keys, one line, not too long, and no passwords or tokens that an address carried. */
+const clean = (s: string, hide: readonly string[]) => hideLogins(redact(s, hide)).replace(/\s+/g, ' ').trim().slice(0, 300);
 const hideLogins = (s: string) => s.replace(/\/\/[^/\s'"]+@/g, '//***@').replace(/(https?:\/\/[^\s'"?#]+)[?#][^\s'"]*/g, '$1');
-const why = (r: ExecResult) => clean(r.error ?? (r.timedOut ? 'timed out' : r.stderr.trim() || r.stdout.trim() || `exit ${r.code}`));
+/** A program's output as it may be written down: with `hide`, exec has hidden the keys before it kept only the end. */
+const shown = (r: ExecResult) => r.hidden ?? r;
+const why = (r: ExecResult, hide: readonly string[]) =>
+  clean(r.error ?? (r.timedOut ? 'timed out' : shown(r).stderr.trim() || shown(r).stdout.trim() || `exit ${r.code}`), hide);
 const failed = (r: ExecResult) => r.code !== 0 || r.timedOut || r.error !== undefined;
 const short = (sha: string) => sha.slice(0, 7);
 const stamp = (now: number) => new Date(now).toISOString().replace(/\D/g, '').slice(0, 12);
 
 /** What is wrong with the settings or the commit, or null. Checked before anything is run. */
-function problem(c: DeployConfig, sha: string): string | null {
-  if (typeof sha !== 'string' || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) return `the commit is not a full hex id: ${clean(String(sha))}`;
+function problem(c: DeployConfig, sha: string, hide: readonly string[]): string | null {
+  if (typeof sha !== 'string' || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) return `the commit is not a full hex id: ${clean(String(sha), hide)}`;
   if (c.health && typeof c.health !== 'string') return 'health must be an address';
   if (c.branches !== undefined && !(Array.isArray(c.branches) && c.branches.length > 0 && c.branches.every((b) => typeof b === 'string' && b !== ''))) return 'branches must be a list of branch names';
   if (!c.ssh) return null;
   // A target that starts with a dash would be read by ssh as an option.
   if (typeof c.ssh !== 'string' || !/^[^-\s]\S*$/.test(c.ssh)) return 'ssh must be a host such as user@host';
-  if (!Number.isInteger(c.ctid) || (c.ctid as number) <= 0) return `ctid must be a positive whole number, not ${clean(String(c.ctid))}`;
+  if (!Number.isInteger(c.ctid) || (c.ctid as number) <= 0) return `ctid must be a positive whole number, not ${clean(String(c.ctid), hide)}`;
   if (c.script && (typeof c.script !== 'string' || /^[/:]|(^|\/)\.\.(\/|$)|\0/.test(c.script))) return 'script must be a path to a file inside the repository';
   return null;
 }
@@ -132,15 +140,15 @@ type Git = (args: string[], options?: ExecOptions) => Promise<ExecResult>;
  * there: only a regular file with something in it counts. A folder or a link would be read as a list of names or a
  * path, and every line of that would run as a command on the server. `error` means git could not read it.
  */
-async function scriptAt(git: Git, sha: string, path: string): Promise<{ text: string | null } | { error: string }> {
+async function scriptAt(git: Git, sha: string, path: string, hide: readonly string[]): Promise<{ text: string | null } | { error: string }> {
   const tree = await git(['ls-tree', '-z', '-l', sha, '--', path]);
-  if (failed(tree)) return { error: why(tree) };
+  if (failed(tree)) return { error: why(tree, hide) };
   const name = path.replace(/^(\.\/)+/, '');
   const entry = tree.stdout.split('\0').map((line) => /^100\d{3} blob ([0-9a-f]+) +(\d+)\t([\s\S]*)$/.exec(line)).find((m) => m?.[3] === name);
   // Too large to hold whole is no script either: half of one must never run.
   if (!entry || Number(entry[2]) > MAX_SCRIPT_BYTES) return { text: null };
   const blob = await git(['cat-file', 'blob', entry[1] as string], { maxBytes: MAX_SCRIPT_BYTES });
-  if (failed(blob)) return { error: why(blob) };
+  if (failed(blob)) return { error: why(blob, hide) };
   return { text: blob.stdout.trim() ? blob.stdout : null };
 }
 
@@ -157,13 +165,15 @@ async function running(url: string, get: typeof fetch): Promise<string> {
 export async function deployStep(i: DeployInput): Promise<DeployStep> {
   const { config, repo, sha, now } = i;
   const run: Run = i.run ?? exec;
+  const hide = i.hide ?? [];
   const outcomes: DeployOutcome[] = [];
   let state: DeployState = { ...EMPTY, ...i.state };
   let log: string | undefined;
-  const say = (code: DeployCode, tech: string, plain: string) => { outcomes.push({ code, tech, plain }); };
+  // The plain wordings are fixed sentences. The technical ones also name settings, such as the branches.
+  const say = (code: DeployCode, tech: string, plain: string) => { outcomes.push({ code, tech: redact(tech, hide), plain }); };
   const done = (): DeployStep => (log === undefined ? { state, outcomes } : { state, outcomes, log });
 
-  const bad = problem(config, sha);
+  const bad = problem(config, sha, hide);
   if (bad) {
     if (state.refused !== bad) say('deploy_bad_settings', `not deployed: ${bad}`, 'The release settings are not filled in correctly, so nothing was released.');
     state.refused = bad;
@@ -177,17 +187,17 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
     const commit = await running(config.health, i.fetch ?? fetch);
     if (commit.length >= 7 && state.sha.startsWith(commit)) {
       state.live = true;
-      say('deploy_live', `${short(state.sha)} is live (${clean(config.health)})`, 'The newest version is now running on the server.');
+      say('deploy_live', `${short(state.sha)} is live (${clean(config.health, hide)})`, 'The newest version is now running on the server.');
     } else if (!state.overdue && now - state.waitingSince > OVERDUE_MS) {
       state.overdue = true;
-      say('deploy_overdue', `${short(state.sha)} was released ${Math.floor((now - state.waitingSince) / 60_000)} min ago but ${clean(config.health)} reports ${clean(commit) || 'nothing readable'}: rolled back, or auto-update is not enabled`,
+      say('deploy_overdue', `${short(state.sha)} was released ${Math.floor((now - state.waitingSince) / 60_000)} min ago but ${clean(config.health, hide)} reports ${clean(commit, hide) || 'nothing readable'}: rolled back, or auto-update is not enabled`,
         'The server has not picked up the newest version after 30 minutes. It may have gone back to the one before, or automatic updates may be switched off there.');
     }
   }
 
   const every = typeof config.every === 'number' && config.every >= 0 ? config.every : 1800;
   const tooSoon = (at: number) => at > 0 && now - at < every * 1000;
-  const git: Git = (args, o = {}) => run('git', args, { cwd: repo, env: gitEnv(), timeoutMs: COMMAND_TIMEOUT_MS, ...o });
+  const git: Git = (args, o = {}) => run('git', args, { cwd: repo, env: gitEnv(), timeoutMs: COMMAND_TIMEOUT_MS, hide: i.hide, ...o });
   const branches = config.branches ?? ['deploy'];
   const push = (commit: string) => git(['push', 'origin', ...branches.map((b) => `${commit}:refs/heads/${b}`)]);
 
@@ -209,17 +219,17 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
     return done();
   };
   const found = await git(['cat-file', '-e', `${sha}^{commit}`]);
-  if (failed(found)) return unreadable(why(found));
+  if (failed(found)) return unreadable(why(found, hide));
 
   // ssh mode: read the script first, so that a commit without one costs no test run and no restore point.
   let source = '';
   if (config.ssh) {
     const script = config.script || DEFAULT_SCRIPT;
-    const read = await scriptAt(git, sha, script);
+    const read = await scriptAt(git, sha, script, hide);
     if ('error' in read) return unreadable(read.error);
     if (read.text === null) {
       state = { ...state, held: sha, at: now };
-      say('deploy_script_missing', `${short(sha)} not deployed: no update script file ${clean(script)} at that commit`, 'The newest version has no instructions for updating the server, so it was not released.');
+      say('deploy_script_missing', `${short(sha)} not deployed: no update script file ${clean(script, hide)} at that commit`, 'The newest version has no instructions for updating the server, so it was not released.');
       return done();
     }
     source = read.text;
@@ -227,7 +237,7 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
 
   let verdict: SuiteVerdict;
   let crash = '';
-  try { verdict = await i.runSuite(sha); } catch (e) { verdict = 'could_not_run'; crash = `: ${clean(String((e as Error)?.message ?? e))}`; }
+  try { verdict = await i.runSuite(sha); } catch (e) { verdict = 'could_not_run'; crash = `: ${clean(String((e as Error)?.message ?? e), hide)}`; }
   if (verdict === 'failed') {
     state = { ...state, held: sha, at: now };
     say('deploy_tests_failed', `${short(sha)} not deployed: the full suite failed`, 'The newest version did not pass all the tests, so it was not released. The next change will be tried.');
@@ -245,7 +255,7 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
     const pushed = await push(sha);
     if (failed(pushed)) {
       state.at = now;
-      say('deploy_push_refused', `push of ${short(sha)} to ${branches.join(', ')} failed: ${why(pushed)}`,
+      say('deploy_push_refused', `push of ${short(sha)} to ${branches.join(', ')} failed: ${why(pushed, hide)}`,
         'The newest version could not be sent on for release, because the copy it goes to has changed elsewhere or could not be reached. It will be tried again.');
       return done();
     }
@@ -256,20 +266,21 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
   }
 
   const ctid = String(config.ctid);
-  const ssh = (args: string[], o: ExecOptions = {}) => run('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', config.ssh as string, ...args], { timeoutMs: COMMAND_TIMEOUT_MS, ...o });
+  const ssh = (args: string[], o: ExecOptions = {}) => run('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', config.ssh as string, ...args], { timeoutMs: COMMAND_TIMEOUT_MS, hide: i.hide, ...o });
   const snapshot = `loopdeploy_${short(sha)}_${stamp(now)}`;
   const taken = await ssh(['pct', 'snapshot', ctid, snapshot, '--description', `'loop deploy of ${sha.slice(0, 12)}'`]);
   if (failed(taken)) {
     state.at = now;
-    say('deploy_snapshot_failed', `could not snapshot container ${ctid} before deploying ${short(sha)}, so nothing was run: ${why(taken)}`,
+    say('deploy_snapshot_failed', `could not snapshot container ${ctid} before deploying ${short(sha)}, so nothing was run: ${why(taken, hide)}`,
       'A restore point could not be made on the server, so nothing was released. It will be tried again.');
     return done();
   }
 
   const update = await ssh(['pct', 'exec', ctid, '--', 'bash', '-s', '--', sha], { input: source, timeoutMs: UPDATE_TIMEOUT_MS, maxBytes: 4 * 1024 * 1024 });
-  log = hideLogins([update.stdout, update.stderr, update.error ?? '', update.timedOut ? 'stopped after 20 minutes' : ''].filter(Boolean).join('\n'));
+  const printed = shown(update);
+  log = hideLogins(redact([printed.stdout, printed.stderr, update.error ?? '', update.timedOut ? 'stopped after 20 minutes' : ''].filter(Boolean).join('\n'), hide));
   const last = lastResult(update.stdout) ?? lastResult(update.stderr);
-  const detail = `${last?.message ? `: ${clean(last.message)}` : ''} (snapshot ${snapshot})`;
+  const detail = `${last?.message ? `: ${clean(last.message, hide)}` : ''} (snapshot ${snapshot})`;
   state.snapshot = snapshot;
 
   if (last?.result === 'deployed') {
@@ -278,7 +289,7 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
     const pushed = await push(sha);
     if (failed(pushed)) {
       state.pending = { sha, at: now };
-      say('deploy_branches_not_moved', `${short(sha)} is deployed but ${branches.join(', ')} could not be moved: ${why(pushed)}`,
+      say('deploy_branches_not_moved', `${short(sha)} is deployed but ${branches.join(', ')} could not be moved: ${why(pushed, hide)}`,
         'The server has the newest version, but new installations may still get the one before. It will be tried again.');
     }
   } else {
@@ -292,20 +303,20 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
     } else if (last.result === 'refused') {
       say('deploy_server_refused', `${short(sha)} refused by the server${detail}`, `The server would not take the newest version, so it was not released. ${kept}`);
     } else {
-      say('deploy_failed', `${short(sha)} deploy ${clean(last.result)}${detail}`, `Updating the server to the newest version did not work. ${kept}`);
+      say('deploy_failed', `${short(sha)} deploy ${clean(last.result, hide)}${detail}`, `Updating the server to the newest version did not work. ${kept}`);
     }
   }
 
-  await prune(ssh, ctid, config.snapshots, say);
+  await prune(ssh, ctid, config.snapshots, say, hide);
   return done();
 }
 
 /** Keeps the newest restore points this module made and deletes the older ones of those. No other snapshot is touched. */
-async function prune(ssh: (args: string[]) => Promise<ExecResult>, ctid: string, wanted: number | undefined, say: (code: DeployCode, tech: string, plain: string) => void) {
+async function prune(ssh: (args: string[]) => Promise<ExecResult>, ctid: string, wanted: number | undefined, say: (code: DeployCode, tech: string, plain: string) => void, hide: readonly string[]) {
   const keep = Number.isInteger(wanted) && (wanted as number) > 0 ? (wanted as number) : 5;
   const plain = 'Some old restore points on the server could not be cleared away. Nothing else is affected.';
   const list = await ssh(['pct', 'listsnapshot', ctid]);
-  if (failed(list)) { say('deploy_snapshots_kept', `could not list the snapshots of container ${ctid}: ${why(list)}`, plain); return; }
+  if (failed(list)) { say('deploy_snapshots_kept', `could not list the snapshots of container ${ctid}: ${why(list, hide)}`, plain); return; }
   const at = (name: string) => name.slice(-12);
   const names = [...new Set(list.stdout.match(SNAPSHOT_NAME) ?? [])].sort((a, b) => at(a).localeCompare(at(b)));
   const stuck: string[] = [];

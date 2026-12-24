@@ -6,6 +6,7 @@ import { deployStep } from './deploy.ts';
 import type { DeployConfig, DeployState, Run } from './deploy.ts';
 import { ensureClone } from './git.ts';
 import type { ProjectRef } from './git.ts';
+import { redact } from './hide-secrets.ts';
 import type { JobEnv } from './jobs.ts';
 import { exec, serial } from './process.ts';
 import type { DeployJobResult, DeployPayload } from '../shared/runner-api.ts';
@@ -33,11 +34,13 @@ export async function runDeployJob(env: JobEnv, p: DeployPayload): Promise<Deplo
       now: env.now(),
       runSuite: async () => p.suite,
       run,
+      hide: env.hide,
     });
     if (step.log) env.log(step.log.endsWith('\n') ? step.log : `${step.log}\n`);
     return { outcome: 'done', state: step.state, outcomes: step.outcomes.map((o) => ({ code: o.code, tech: o.tech, plain: o.plain })) };
   } catch (e) {
-    const message = (e as Error)?.message ?? String(e);
+    // Hidden before notRun cuts it: a cut through a key leaves a part that is no longer recognised.
+    const message = redact((e as Error)?.message ?? String(e), env.hide ?? []);
     env.log(`${message}\n`);
     return notRun(message);
   }
