@@ -8,28 +8,20 @@
 // step's fields.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Words } from '../../../shared/api.ts';
 import { SETUP } from '../../../shared/setup-schema.ts';
-import type { SettingsChange } from '../../../shared/setup-schema.ts';
 import { Button } from '../components/Button.tsx';
 import { Refusal } from '../components/Refusal.tsx';
 import { cx } from '../lib/ui.ts';
 import { FieldList, useSettings } from './fields.tsx';
-import type { Settings, SettingsProps } from './fields.tsx';
+import type { SaveRefusal, Settings, SettingsProps } from './fields.tsx';
 
 /** Where a press of Next or Finish has got to: nothing pressed, waiting for an answer, all saved, or a save failed. */
 type Press = 'none' | 'waiting' | 'saved' | 'refused';
 
-/** Why a save was not made, when it is known. onChange may answer this, or resolve to it, in place of false. */
-export type SaveRefusal = Pick<Words, 'plain' | 'tech'>;
-
-const isRefusal = (answer: unknown): answer is SaveRefusal => {
-  const { plain, tech } = (answer ?? {}) as Partial<SaveRefusal>;
-  return typeof plain === 'string' && typeof tech === 'string';
-};
+export type { SaveRefusal };
 
 interface WizardProps extends SettingsProps {
-  /** Called when a reason onChange answered is on screen, so the screen need not say it a second time. */
+  /** Called when the wizard says why a save failed, so the screen need not say it a second time. */
   onTold?: () => void;
   onDone: () => unknown;
   /** The form's accessible name. */
@@ -47,24 +39,8 @@ interface WizardProps extends SettingsProps {
 }
 
 export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, waitWords = 'Saving…', sending = false, onTold, ...props }: WizardProps) {
-  // The reasons of failed saves, by field. A newer save of a field makes the older one's answer out of date.
-  const newest = useRef(new Map<string, object>());
-  const reasons = useRef(new Map<string, SaveRefusal>());
+  const settings = useSettings(props);
   const [reason, setReason] = useState<SaveRefusal | null>(null);
-  // The settings only know saved or not, so a reason is kept here and passed to them as false.
-  const onChange = (change: SettingsChange): unknown => {
-    const mine = {};
-    const keys = Object.keys(change);
-    for (const key of keys) { newest.current.set(key, mine); reasons.current.delete(key); }
-    const read = (answer: unknown) => {
-      if (!isRefusal(answer)) return answer;
-      for (const key of keys) if (newest.current.get(key) === mine) reasons.current.set(key, answer);
-      return false;
-    };
-    const answer = props.onChange(change);
-    return answer instanceof Promise ? answer.then(read) : read(answer);
-  };
-  const settings = useSettings({ ...props, onChange });
   const { steps } = SETUP[props.kind];
   const fields = SETUP[props.kind].fields.filter((f) => !omit.includes(f.key));
   // A step whose every field is out of the picture is not counted.
@@ -85,10 +61,14 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
   // Refs, not state: a second press, or a change, can arrive before the next draw.
   const busy = useRef(false);
   const overtaken = useRef(false);
+  // A wizard that is gone leaves what failed in the store, for the form that shows it next.
+  const gone = useRef(false);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
   const waitFor = (answer: Promise<unknown>, then: () => Press) => {
     busy.current = true;
     setPress('waiting');
     void answer.finally(() => {
+      if (gone.current) return;
       const end = then();
       busy.current = end === 'saved'; // still to be acted on, below
       setPress(end);
@@ -97,12 +77,12 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
 
   /** Asks whether every save went through, and keeps the reason of one that did not. */
   const allSaved = () => {
+    const why = settings.why();
     const saved = settings.allSaved();
-    setReason(saved ? null : [...reasons.current.values()].at(-1) ?? null);
-    reasons.current.clear();
+    setReason(saved ? null : why);
     return saved;
   };
-  useEffect(() => { if (press === 'refused' && reason) onTold?.(); }, [press, reason]);
+  useEffect(() => { if (press === 'refused') onTold?.(); }, [press, reason]);
 
   const advance = () => {
     if (!last) { go(at + 1); return; }

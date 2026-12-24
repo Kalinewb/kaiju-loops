@@ -6,6 +6,7 @@
 // "More settings", and a long list of cards shows three of them until "Show all").
 import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import type { Words } from '../../../shared/api.ts';
 import { SETUP, TEAM_MAX, isShown, validateChange, valueOf } from '../../../shared/setup-schema.ts';
 import type { Choices, Option, Problem, SettingValue, SettingsChange, SetupField, SetupKind, TeamMember } from '../../../shared/setup-schema.ts';
 import { words } from '../../../shared/words.ts';
@@ -22,8 +23,8 @@ export interface SettingsProps {
   /** The machines, providers and presets to choose from. */
   choices?: Choices;
   /**
-   * Only what changed. Answer (or resolve to) false when it was not saved: a chosen value goes back to the stored one,
-   * and typed text stays in its box, marked as not saved.
+   * Only what changed. Answer (or resolve to) false when it was not saved, or why (`SaveRefusal`) when that is known:
+   * a chosen value goes back to the stored one, and typed text stays in its box, marked as not saved.
    */
   onChange: (change: SettingsChange) => unknown;
   /**
@@ -31,10 +32,24 @@ export interface SettingsProps {
    * and says what is wrong with what was refused. Without it, typed text goes when the form does.
    */
   typed?: TypedText;
+  /**
+   * Everything a form holds beside the stored record, when the caller keeps it: typed and refused text with its reason,
+   * saves on their way and failed saves. The next form given the same store goes on from there. Use it for one record
+   * only. With it, `typed` is not read.
+   */
+  store?: SettingsStore;
 }
 
 /** Typed and not yet applied, by field. */
 export type TypedText = Map<string, string>;
+
+/** Why a save was not made, when it is known. onChange may answer this, or resolve to it, in place of false. */
+export type SaveRefusal = Pick<Words, 'plain' | 'tech'>;
+
+const isRefusal = (answer: unknown): answer is SaveRefusal => {
+  const { plain, tech } = (answer ?? {}) as Partial<SaveRefusal>;
+  return typeof plain === 'string' && typeof tech === 'string';
+};
 
 /** A date input's day, as the last moment of that day here: "finish by Friday" includes Friday. */
 function endOfDay(day: string): number | string {
@@ -66,7 +81,7 @@ function format(field: SetupField, value: SettingValue): string {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-interface Store {
+export interface SettingsStore {
   /** Typed and not yet applied. */
   typed: TypedText;
   /** Applied, and not yet seen in `values`. `base` is what was stored at the time. */
@@ -82,10 +97,25 @@ interface Store {
   pending: Set<Promise<void>>;
   /** Fields whose newest save failed, until somebody asks (`allSaved`). */
   failed: Set<string>;
+  /** Why the newest save of a field was not made, when it said, in the order the answers came. */
+  reasons: Map<string, SaveRefusal>;
+  /** Draws the form that shows the store now, which may not be the one that sent the save being answered. */
+  redraw: () => void;
   /** The cards a folded list showed last, by field, and the fields whose lists were opened in full. */
   three: Map<string, Option['value'][]>;
   open: Set<string>;
 }
+
+export const newSettingsStore = (typed: TypedText = new Map()): SettingsStore => ({
+  typed, sent: new Map(), kept: new Map(), values: {}, errors: new Map(), newest: new Map(), pending: new Set(),
+  failed: new Set(), reasons: new Map(), redraw: () => {}, three: new Map(), open: new Set(),
+});
+
+const lastReason = (store: SettingsStore, of: { has: (key: string) => boolean }): SaveRefusal | null =>
+  [...store.reasons].filter(([key]) => of.has(key)).at(-1)?.[1] ?? null;
+
+/** Why text that is still marked as not saved was not saved, when that is known. */
+export const unsavedReason = (store: SettingsStore) => lastReason(store, store.kept);
 
 /**
  * The three cards of a folded list, in the list's own order: the suggested one, the chosen one, then the first others.
@@ -99,23 +129,24 @@ function threeOf(options: readonly Option[], chosen: SettingValue, before: reado
   return options.filter((o) => picked.includes(o));
 }
 
-export function useSettings({ kind, values, choices, onChange, typed }: SettingsProps) {
+export function useSettings({ kind, values, choices, onChange, typed, store: held }: SettingsProps) {
   const check = (field: SetupField, raw: unknown) => validateChange(kind, { [field.key]: raw }, { choices, now: Date.now() });
 
   // Changed in place, not replaced: leaving a field and pressing Next arrive before the next draw, and must not send twice.
-  const [store] = useState<Store>(() => {
-    const waiting = typed ?? new Map<string, string>();
-    const errors = new Map<string, Problem>();
+  const [own] = useState<SettingsStore>(() => {
+    const made = newSettingsStore(typed);
     // Text that an earlier form refused is still wrong, and says so from the first draw.
     for (const field of SETUP[kind].fields) {
-      const raw = waiting.get(field.key);
+      const raw = made.typed.get(field.key);
       if (raw === undefined) continue;
       const result = check(field, parse(field, raw));
-      if (!result.ok) errors.set(field.key, result.errors[field.key]);
+      if (!result.ok) made.errors.set(field.key, result.errors[field.key]);
     }
-    return { typed: waiting, sent: new Map(), kept: new Map(), values, errors, newest: new Map(), pending: new Set(), failed: new Set(), three: new Map(), open: new Set() };
+    return made;
   });
+  const store = held ?? own;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
+  store.redraw = redraw;
 
   // Once the stored value moves (the save arrived, saved elsewhere, or Undo), it is what counts.
   store.values = values;
@@ -135,27 +166,35 @@ export function useSettings({ kind, values, choices, onChange, typed }: Settings
   /** Sends one change. Until the stored values move, what was sent is what is shown. `from`: the box it was typed in. */
   function send(change: SettingsChange, from?: { field: SetupField; text: string }): void {
     const mine = Object.entries(change).map(([key, v]) => [key, { value: v, base: values[key] }] as const);
-    for (const [key, entry] of mine) { store.sent.set(key, entry); store.newest.set(key, entry); store.failed.delete(key); store.kept.delete(key); }
-    const notSaved = () => {
+    for (const [key, entry] of mine) {
+      store.sent.set(key, entry);
+      store.newest.set(key, entry);
+      for (const of of [store.failed, store.kept, store.reasons]) of.delete(key);
+    }
+    const notSaved = (why?: SaveRefusal) => {
       for (const [key, entry] of mine) {
         if (store.sent.get(key) === entry) store.sent.delete(key);
         if (store.newest.get(key) !== entry) continue;
         store.failed.add(key);
+        if (why) store.reasons.set(key, why);
         // What was typed is not thrown away, unless something newer was typed while this was on its way. When the
         // record holds it already (it was saved and only the answer was lost), there is nothing to keep.
         if (!from || store.typed.has(key)) continue;
         const stored = valueOf(from.field, store.values);
         if (!same(stored, entry.value)) store.kept.set(key, { text: from.text, base: stored });
       }
-      redraw();
+      store.redraw();
+    };
+    const read = (answer: unknown) => {
+      if (isRefusal(answer)) notSaved(answer);
+      else if (answer === false) notSaved();
     };
     const answer = onChange(change);
-    if (answer === false) notSaved();
-    else if (answer instanceof Promise) {
-      const answered = (ok: unknown) => { store.pending.delete(save); if (ok === false) notSaved(); };
+    if (answer instanceof Promise) {
+      const answered = (ok: unknown) => { store.pending.delete(save); read(ok); };
       const save: Promise<void> = answer.then(answered, () => answered(false));
       store.pending.add(save);
-    }
+    } else read(answer);
   }
 
   /** Checks one value and, when it is new, sends it. False when it was refused. `text`: what was typed for it. */
@@ -214,6 +253,8 @@ export function useSettings({ kind, values, choices, onChange, typed }: Settings
     showAll: (field: SetupField) => { store.open.add(field.key); redraw(); },
     /** Resolves once every save sent so far is answered; null when none is on its way. Then ask `allSaved`. */
     pending: (): Promise<unknown> | null => (store.pending.size ? Promise.all(store.pending) : null),
+    /** Why one of the saves that failed since `allSaved` was last asked was not made, when one said. */
+    why: () => lastReason(store, store.failed),
     /** False when a save failed since the last time this was asked, and no newer one of that field took its place. */
     allSaved(): boolean {
       const fine = store.failed.size === 0;

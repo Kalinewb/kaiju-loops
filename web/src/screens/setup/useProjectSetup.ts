@@ -82,8 +82,8 @@ export function useProjectSetup() {
     return made.current?.id ?? draftId.current ?? make({});
   }
 
-  /** Saves one change. `why` is told the reason of a failure, unless the server was not reached at all. */
-  async function change(c: SettingsChange, why?: (reason: Words) => void): Promise<boolean> {
+  /** Saves one change. `why` is told the reason of a failure, and whether the server was reached at all. */
+  async function change(c: SettingsChange, why?: (reason: Words, reached: boolean) => void): Promise<boolean> {
     if (making.current) await making.current.catch(() => {}); // a second answer waits for the project the first one makes
     try {
       const id = made.current?.id ?? draftId.current; // not yet re-rendered after the first POST
@@ -96,7 +96,7 @@ export function useProjectSetup() {
       }
       return true;
     } catch (x) {
-      if (!(x instanceof ApiError && x.status === 0)) why?.(bothWords(x));
+      why?.(bothWords(x), !(x instanceof ApiError && x.status === 0));
       return fail(x);
     }
   }

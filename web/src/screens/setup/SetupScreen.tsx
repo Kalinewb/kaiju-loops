@@ -15,7 +15,8 @@ import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
 import { Words } from '../../components/Words.tsx';
 import { useResource } from '../../lib/resource.ts';
 import { useSetupView } from '../../lib/setup-view.ts';
-import type { Settings } from '../../setup/fields.tsx';
+import { newSettingsStore, unsavedReason } from '../../setup/fields.tsx';
+import type { Settings, SettingsStore } from '../../setup/fields.tsx';
 import { SettingsForm } from '../../setup/SettingsForm.tsx';
 import { Wizard } from '../../setup/Wizard.tsx';
 import { Page } from '../Page.tsx';
@@ -153,27 +154,42 @@ export function SetupScreen() {
       if (ready) setFinished({ ...ready, name });
     } finally { setBusy(false); }
   };
-  // The line at the top is cleared by a save that goes through, also when another one of the same press of Finish was
-  // refused. So the reason is kept here, and said when the page stays open because of it.
+  // What is typed, refused, on its way or not saved. One for both views, so switching loses nothing. It belongs to one
+  // draft: a new one starts with another draft, and not when this one is only just made.
+  const held = useRef<{ form: number; draft: string | null; store: SettingsStore } | null>(null);
+  const last = held.current;
+  if (!last || last.form !== s.form || (last.draft !== null && s.draftId !== null && last.draft !== s.draftId)) {
+    held.current = { form: s.form, draft: s.draftId, store: newSettingsStore() };
+  } else last.draft = s.draftId;
+  const { store } = held.current!;
+  // The line at the top is cleared by a save that goes through, also when another one of the same press of Finish
+  // failed. So the reason is kept here, and said when the page stays open because of it.
   const why = useRef<Wording | null>(null);
   const [stayed, setStayed] = useState<Wording | null>(null);
+  // The other view is told why text is still not saved: the view that was left may have said it in its own place.
+  useLayoutEffect(() => {
+    const said = unsavedReason(store);
+    if (said) setStayed((now) => now ?? said);
+  }, [view]);
   // After a choice the keyboard goes to the project it opened. A new object each time.
   const [picked, setPicked] = useState<object | null>(null);
   const opened = useRef<HTMLDivElement>(null);
   useEffect(() => { if (picked) opened.current?.focus(); }, [picked]);
   const pick = async (to: Unfinished | null) => { await s.switchTo(to); setStayed(null); setPicked({}); };
-  const props = { kind: 'project' as const, values: s.values, choices: s.choices, onChange: s.change };
-  // The guided steps say why a save failed beside Next, so they are handed the reason.
-  const guidedChange = async (c: SettingsChange) => {
-    let why: Wording | undefined;
-    const saved = await s.change(c, (reason) => { why = reason; });
-    return why ?? saved;
-  };
-  const pageChange = (c: SettingsChange) => {
+  // A refusal is answered with the server's reason. A server that was not reached is only "not saved": the guided steps
+  // have their own sentence for that.
+  const save = async (c: SettingsChange) => {
     setStayed(null);
-    return s.change(c, (reason) => { why.current = reason; });
+    let refusal: Wording | undefined;
+    const saved = await s.change(c, (reason, reached) => {
+      why.current = reason;
+      if (reached) refusal = reason;
+    });
+    return refusal ?? saved;
   };
-  const failure = s.error ?? (view === 'guided' ? null : stayed);
+  const props = { kind: 'project' as const, values: s.values, choices: s.choices, onChange: save, store };
+  const told = () => { s.clearError(); setStayed(null); };
+  const failure = s.error ?? stayed;
   if (finished) {
     return (
       <Page title="Add a project">
@@ -203,9 +219,9 @@ export function SetupScreen() {
         {s.waiting
           ? <LoadState error={s.loadError} problem={s.loadProblem} onRetry={s.reload} />
           : view === 'guided'
-            ? <Wizard {...props} onChange={guidedChange} onTold={s.clearError} onDone={done} />
+            ? <Wizard {...props} onTold={told} onDone={done} />
             : (
-              <SettingsForm {...props} onChange={pageChange} below={(settings) => (
+              <SettingsForm {...props} below={(settings) => (
                 <FinishRow settings={settings} off={!hasDraft || busy} sayNeeds={!hasDraft && !busy} onFinish={done}
                   onPress={() => { why.current = null; setStayed(null); }} onStayed={() => setStayed(why.current)} />
               )} />
