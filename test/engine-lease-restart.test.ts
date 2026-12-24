@@ -31,8 +31,10 @@ function world(t: TestContext, away?: number) {
   s.db.prepare("UPDATE machines SET state='running'").run();
   c.tick(away ?? ctx.leaseMs + 60_000);
   const start = () => t.after(startLeaseSweeper(ctx));
-  /** Moves the clock on, and lets the sweeper's timer fire once at the new time. */
-  const later = (ms: number) => { c.tick(ms); t.mock.timers.tick(EVERY_MS); };
+  /** Lets `ms` pass with the server awake: in steps no longer than the sweeper's interval, with one turn of its timer each. */
+  const later = (ms: number) => {
+    for (let left = ms; left > 0; left -= EVERY_MS) { c.tick(Math.min(left, EVERY_MS)); t.mock.timers.tick(EVERY_MS); }
+  };
   const jobState = () => getJob(s.db, job.id)!.state;
   const machineState = () => one<{ state: string }>(s.db, 'SELECT state FROM machines').state;
   const stage = () => one<{ stage: string }>(s.db, "SELECT stage FROM tasks WHERE id='N-1'").stage;

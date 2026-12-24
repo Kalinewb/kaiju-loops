@@ -45,15 +45,17 @@ function world(t: TestContext) {
   };
 
   const start = () => { watch(); const stop = startLeaseSweeper(ctx); t.after(stop); return stop; };
-  /** Moves the clock on, and lets the sweeper's timer fire once at the new time. */
-  const later = (ms: number) => { c.tick(ms); t.mock.timers.tick(EVERY_MS); };
+  /** Moves the clock on in one jump, and lets the sweeper's timer fire once at the new time. */
+  const jump = (ms: number) => { c.tick(ms); t.mock.timers.tick(EVERY_MS); };
+  /** Lets `ms` pass with the server awake: in steps no longer than the sweeper's interval, with one turn of its timer each. */
+  const later = (ms: number) => { for (let left = ms; left > 0; left -= EVERY_MS) jump(Math.min(left, EVERY_MS)); };
   const row = <T>(sql: string) => ({ ...(real(sql).get() as object) }) as T;
   const jobState = () => row<{ state: string }>('SELECT state FROM jobs').state;
   const leaseUntil = () => row<{ lease_until: number }>('SELECT lease_until FROM jobs').lease_until;
   const machineState = () => row<{ state: string }>('SELECT state FROM machines').state;
   const openings = () => asked.filter((sql) => OPENING.test(sql)).length;
   const errors = () => logged.mock.calls.map((call) => call.arguments[0]);
-  return { s, c, ctx, start, later, breakNext, asked, openings, errors, jobState, leaseUntil, machineState };
+  return { s, c, ctx, start, jump, later, breakNext, asked, openings, errors, jobState, leaseUntil, machineState };
 }
 
 test('(1) when the first database call of the start throws, the sweeper starts all the same, logs it once and can be stopped', (t) => {
@@ -89,7 +91,7 @@ test('(3) its computer is not shown as asleep in that time, and is afterwards wh
   w.s.db.prepare("UPDATE machines SET state='ready'").run();
   w.breakNext((sql) => OPENING.test(sql));
   w.start();
-  w.later(w.ctx.leaseMs); // the first turn that works, long after the start
+  w.jump(w.ctx.leaseMs); // the first turn that works, long after the start
   assert.equal(w.machineState(), 'ready');
   w.later(w.ctx.leaseMs);
   assert.equal(w.machineState(), 'ready');

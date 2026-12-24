@@ -1,6 +1,7 @@
 // The timer that frees a task whose machine went to sleep: it sweeps once when it starts, then every `everyMs`, a failing
 // sweep does not stop it, and the function it returns stops it. (`expireLeases` itself is tested in engine-apply.)
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { claimWork } from '../server/engine/claim.ts';
 import { startLeaseSweeper } from '../server/engine/leases.ts';
@@ -18,6 +19,10 @@ function world(leased = true) {
   return { s, c, ctx, job };
 }
 const jobState = (w: ReturnType<typeof world>) => getJob(w.s.db, w.job!.id)!.state;
+/** Lets `ms` pass with the server awake: in steps no longer than the sweeper's interval, with one turn of its timer each. */
+function pass(t: TestContext, w: ReturnType<typeof world>, ms: number, everyMs = 15_000) {
+  for (let left = ms; left > 0; left -= everyMs) { w.c.tick(Math.min(left, everyMs)); t.mock.timers.tick(everyMs); }
+}
 
 test('a job left leased by an earlier run, past its lease, is still leased when the sweeper starts and lost after one lease length', (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
@@ -26,7 +31,9 @@ test('a job left leased by an earlier run, past its lease, is still leased when 
   w.c.tick(LEASE_MS + 1000); // the server was stopped; the lease ended while it was down
   const stop = startLeaseSweeper(w.ctx); t.after(stop);
   assert.equal(jobState(w), 'leased', 'its computer has not had time to answer');
-  w.c.tick(LEASE_MS + 1000);
+  pass(t, w, LEASE_MS);
+  assert.equal(jobState(w), 'leased', 'one lease length has not yet passed');
+  w.c.tick(1000);
   t.mock.timers.tick(15_000);
   assert.equal(jobState(w), 'lost');
   const a = one<any>(w.s.db, 'SELECT * FROM attempts');
@@ -42,7 +49,9 @@ test('a lease that runs out later is left alone at start-up and lost after the t
   const w = world(); t.after(w.s.close);
   const stop = startLeaseSweeper(w.ctx); t.after(stop);
   assert.equal(jobState(w), 'leased', 'not touched at start-up');
-  w.c.tick(LEASE_MS + 1000);
+  pass(t, w, LEASE_MS);
+  assert.equal(jobState(w), 'leased', 'one lease length has not yet passed');
+  w.c.tick(1000);
   t.mock.timers.tick(14_999);
   assert.equal(jobState(w), 'leased', 'the timer has not fired yet');
   t.mock.timers.tick(1);
@@ -55,7 +64,9 @@ test('a different everyMs is honoured: no sweep before it, one at it', (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const w = world(); t.after(w.s.close);
   const stop = startLeaseSweeper(w.ctx, 4000); t.after(stop);
-  w.c.tick(LEASE_MS + 1000);
+  pass(t, w, LEASE_MS, 4000);
+  assert.equal(jobState(w), 'leased', 'one lease length has not yet passed');
+  w.c.tick(1000);
   t.mock.timers.tick(3999);
   assert.equal(jobState(w), 'leased');
   t.mock.timers.tick(1);
@@ -67,7 +78,9 @@ test('a sweep that throws is logged and the next tick still sweeps', (t) => {
   const logged = t.mock.method(console, 'error', () => {});
   const w = world(); t.after(w.s.close);
   const stop = startLeaseSweeper(w.ctx, 1000); t.after(stop);
-  w.c.tick(LEASE_MS + 1000);
+  pass(t, w, LEASE_MS, 1000);
+  assert.equal(jobState(w), 'leased', 'one lease length has not yet passed');
+  w.c.tick(1000);
   const real = w.ctx.db.prepare.bind(w.ctx.db); const boom = new Error('database is busy');
   let thrown = 0;
   (w.ctx.db as any).prepare = (sql: string) => { thrown++; (w.ctx.db as any).prepare = real; throw boom; };
