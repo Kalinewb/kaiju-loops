@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { Button } from '../../components/Button.tsx';
 import { Said } from '../../components/Words.tsx';
-import { api, bothWords } from '../../lib/api.ts';
+import { api, bothWords, rereadIfUnanswered } from '../../lib/api.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { Page } from '../Page.tsx';
 import { AccessTokens } from './AccessTokens.tsx';
@@ -15,7 +15,8 @@ function LogOut() {
   const [busy, once] = useOnce();
   const logOut = () => once(async () => {
     setFailed(null);
-    try { await api.logout(); } catch (x) { setFailed(bothWords(x)); }
+    // Without an answer the login may have ended: reading again then brings the login page.
+    try { await api.logout(); } catch (x) { setFailed(bothWords(x)); rereadIfUnanswered(x); }
   });
   return (
     <section aria-labelledby="account-log-out" className="space-y-3">

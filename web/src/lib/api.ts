@@ -9,9 +9,9 @@ const OFFLINE = "Can't reach VibMngr right now. Check your connection, then try 
 export const BAD_ANSWER = 'VibMngr did not answer properly. Wait a moment, then try again.';
 /** How long a request with a limit waits for its whole answer. */
 export const SEND_LIMIT_MS = 30_000;
-/** What a request with a limit ends with when the answer did not come: the sentence for sent words, or for another
- *  action. A request that names neither has no limit. */
-export type NoAnswer = 'send_no_answer' | 'action_no_answer';
+/** What a request with a limit ends with when the answer did not come: the sentence for sent words, for a new password,
+ *  or for another action. A request that names none has no limit. */
+export type NoAnswer = 'send_no_answer' | 'action_no_answer' | 'password_no_answer';
 
 /** The message is shown to people as it is, so it is always plain words. `status` 0 means the server was not reached. */
 export class ApiError extends Error {
@@ -115,11 +115,11 @@ export const TOKENS_URL = '/api/tokens';
 export const api = {
   me: () => req<Me>('GET', '/me'),
   login: (password: string) => req<{ ok: true }>('POST', '/auth/login', { password }),
-  logout: async () => { await req('POST', '/auth/logout', {}); onLoggedOut(); },
-  changePassword: (current: string, next: string) => req('POST', '/auth/change-password', { current, next }),
+  logout: async () => { await req('POST', '/auth/logout', {}, 'action_no_answer'); onLoggedOut(); },
+  changePassword: (current: string, next: string) => req('POST', '/auth/change-password', { current, next }, 'password_no_answer'),
   authStatus: () => req<{ passwordSet: boolean; loggedIn: boolean; minPassword: number }>('GET', '/auth/status'),
-  makeToken: (name: string, scope: TokenLevel) => req<MadeToken>('POST', '/tokens', { name, scope }),
-  removeToken: (id: string) => req<{ ok: true }>('DELETE', `/tokens/${encodeURIComponent(id)}`),
+  makeToken: (name: string, scope: TokenLevel) => req<MadeToken>('POST', '/tokens', { name, scope }, 'action_no_answer'),
+  removeToken: (id: string) => req<{ ok: true }>('DELETE', `/tokens/${encodeURIComponent(id)}`, undefined, 'action_no_answer'),
   sendIdea: (b: { text: string; project?: string }) => recorded<{ id: string; note?: Words }>('POST', '/ideas', b, 'send_no_answer'),
   sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }, says: NoAnswer = 'send_no_answer') => recorded<unknown>('POST', '/feedback', b, says),
 };

@@ -12,7 +12,7 @@ import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { SelectCard } from '../../components/SelectCard.tsx';
 import { Said } from '../../components/Words.tsx';
-import { TOKENS_URL, api, bothWords } from '../../lib/api.ts';
+import { TOKENS_URL, api, bothWords, rereadIfUnanswered } from '../../lib/api.ts';
 import type { AccessToken, TokenLevel } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
@@ -49,7 +49,7 @@ function Unfolded({ onRemoved }: { onRemoved: () => void }) {
       // A token that was just removed is no use to copy.
       setMade((m) => (m?.id === id ? null : m));
       onRemoved();
-    } catch (x) { setRefused(bothWords(x)); }
+    } catch (x) { setRefused(bothWords(x)); rereadIfUnanswered(x); }
   });
 
   return (
@@ -92,7 +92,7 @@ function MakeToken({ onMade }: { onMade: (made: { id: string; token: string }) =
         const { id, token } = await api.makeToken(name, level);
         setName(''); setLevel('read');
         onMade({ id, token });
-      } catch (x) { setRefused(bothWords(x)); }
+      } catch (x) { setRefused(bothWords(x)); rereadIfUnanswered(x); } // a token may have been made after all
     });
   }
 
