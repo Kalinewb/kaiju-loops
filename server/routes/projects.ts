@@ -19,7 +19,7 @@ import { dropStaleRead, READ_JOBS } from '../engine/read-job.ts';
 import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
 import { readSampleMarker, sampleMachines } from '../engine/sample-projects.ts';
 import { START_JOBS, startNote } from '../engine/start-job.ts';
-import { addLookAfterLoop, giveTeamIfNone, loopsAreUntouched, teamIsUntouched } from '../engine/team.ts';
+import { addLookAfterLoop, giveTeamIfNone, loopsAreUntouched, OF_TEAM, teamIsUntouched } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
@@ -151,6 +151,55 @@ function removeStartTalk(db: DatabaseSync, id: string): void {
   db.prepare(`DELETE FROM jobs WHERE project_id=? AND ${SETUP_JOBS}`).run(id);
 }
 
+// ---------- what setting a project up gives it ----------
+
+/**
+ * What finishing the setup gives: the team of the loop's preset when the project has none, the usual areas and rules when
+ * it has none of those, and, with the first finish of a new team, the "Look after" loop. It comes after the team and its
+ * rules, which name the Build team's people.
+ */
+function giveSetup(db: DatabaseSync, id: string, firstFinish: boolean): void {
+  const newTeam = giveTeamIfNone(db, id);
+  giveAreasIfNone(db, id);
+  giveRulesIfNone(db, id);
+  // Only with the first finish, so a "Look after" loop the owner removed stays gone.
+  if (newTeam && firstFinish) addLookAfterLoop(db, id);
+}
+
+/** The undo log's table for what goes with a removed project. Nothing registers it, so it is never undone by itself. */
+const KEPT = 'project_start';
+type Stored = Record<string, SQLInputValue>;
+interface Kept { areas: Stored[]; loop: Stored | null }
+
+/** Keeps the areas and the Build loop of a project that is about to be removed, each row whole. */
+function keepStart(db: DatabaseSync, id: string): void {
+  const kept: Kept = {
+    areas: db.prepare('SELECT * FROM sensitive_areas WHERE project_id=? ORDER BY sort, rowid').all(id) as Stored[],
+    loop: (db.prepare('SELECT * FROM loops WHERE id=?').get(id) ?? null) as Stored | null,
+  };
+  record(db, { actor: 'system', via: 'engine', table: KEPT, rowId: id, before: { ...kept }, after: null });
+}
+
+function insertRow(db: DatabaseSync, table: 'sensitive_areas' | 'loops', row: Stored): void {
+  const columns = Object.keys(row);
+  db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(',')})`).run(...Object.values(row));
+}
+
+/** Puts back what was kept when the project was last removed. False when nothing was: it was removed before that was done. */
+function putStartBack(db: DatabaseSync, id: string): boolean {
+  const line = db.prepare('SELECT before FROM changes WHERE table_name=? AND row_id=? ORDER BY rowid DESC LIMIT 1')
+    .get(KEPT, id) as { before: string } | undefined;
+  if (!line) return false;
+  const { areas, loop } = JSON.parse(line.before) as Kept;
+  for (const area of areas) insertRow(db, 'sensitive_areas', area);
+  if (loop) {
+    // A team that was removed since then cannot be named any more.
+    const gone = !db.prepare('SELECT 1 FROM presets WHERE id=?').get(loop.preset_id ?? null);
+    insertRow(db, 'loops', gone ? { ...loop, preset_id: null } : loop);
+  }
+  return true;
+}
+
 function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
   if (row === null) {
     // Removing it would lose what was planned or done for it.
@@ -162,7 +211,9 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
     // Asked before the people: somebody in an added loop is that loop's, not a goal, idea or task.
     if (!loopsAreUntouched(db, id)) throw refusal(409, 'project_has_loop');
     if (has('people') && !teamIsUntouched(db, id)) throw refusal(409, 'project_has_work');
-    removeStartTalk(db, id); // a later refusal rolls this back with the rest of the Undo
+    // A later refusal rolls these two back with the rest of the Undo.
+    removeStartTalk(db, id);
+    keepStart(db, id);
     try {
       // By project_id on purpose: removing a project removes every loop it has, not only its Build loop. None is the owner's.
       db.prepare('DELETE FROM loops WHERE project_id=?').run(id);
@@ -175,15 +226,20 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
   const refuseTakenKey = () => {
     if (db.prepare('SELECT 1 FROM projects WHERE key=? AND id<>?').get(String(row.key), id)) throw refusal(409, 'project_key_taken');
   };
-  if (db.prepare('SELECT 1 FROM projects WHERE id=?').get(id)) {
+  const stored = db.prepare('SELECT setup_state FROM projects WHERE id=?').get(id) as Pick<ProjectRow, 'setup_state'> | undefined;
+  if (stored) {
     refuseMoveUnderWork(db, id, row);
     refuseTakenKey();
     db.prepare(`UPDATE projects SET ${COLUMNS.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...values, id);
     dropStaleRead(db, id);
+    // A finish taken back and then taken back again, after the project was removed in between, finds nobody there.
+    if (stored.setup_state === 'setting_up' && row.setup_state === 'ready' && !db.prepare(`SELECT 1 FROM people WHERE ${OF_TEAM}`).get(id)) {
+      giveSetup(db, id, true);
+    }
   } else {
     refuseTakenKey();
     db.prepare(`INSERT INTO projects (id, ${COLUMNS.join(', ')}, created_at) VALUES (?,${COLUMNS.map(() => '?').join(',')},?)`).run(id, ...values, Date.now());
-    if (row.loop !== null) db.prepare('INSERT INTO loops (project_id, state) VALUES (?,?)').run(id, String(row.loop));
+    if (!putStartBack(db, id) && row.loop !== null) db.prepare('INSERT INTO loops (project_id, state) VALUES (?,?)').run(id, String(row.loop));
   }
 }
 registerUndoable('projects', { topic: 'loops', read: readProject, write: writeProject });
@@ -278,13 +334,8 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
       if (!db.prepare('SELECT 1 FROM tasks WHERE project_id=?').get(id)) {
         db.prepare('UPDATE projects SET key=? WHERE id=?').run(uniqueKey(db, p.name, id), id);
       }
-      // The loop's team: the people of its preset, only when it has none (Undo leaves them, so finishing again adds nobody).
-      const newTeam = giveTeamIfNone(db, id);
-      giveAreasIfNone(db, id);
-      giveRulesIfNone(db, id);
-      // The second loop comes with the first finish only, so one the owner removed stays gone. After the rules, which
-      // name the Build team's people.
-      if (newTeam && p.setup_state !== 'ready') addLookAfterLoop(db, id);
+      // Undo of a finish leaves what was given, so finishing again adds nothing.
+      giveSetup(db, id, p.setup_state !== 'ready');
       const after = readProject(db, id)!;
       return { id, changeId: JSON.stringify(before) === JSON.stringify(after) ? null : log(c, id, before), note: startNote(db, id) };
     });
