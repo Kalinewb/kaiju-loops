@@ -1,6 +1,8 @@
 // The runner's git: one clone per project, one worktree per attempt on `loop/<task>-a<n>`, and a safety net for
 // discarded attempts under `refs/attempts/<task>/<time>` (kept for 14 days). `refs/unfinished/<task>/a<n>` names what
-// attempt n kept, so that the attempt after it can go on from it. Layout under the runner's home:
+// attempt n kept, so that the attempt after it can go on from it. While an attempt that goes on is being set up, its own
+// name stands for the work of the one before, so that it is not lost with an attempt whose engineer never started.
+// Layout under the runner's home:
 //   repos/<project>/                      the clone (no files checked out; worktrees do the work)
 //   worktrees/<project>/<task>-a<n>/      one attempt's files
 //   building/<project>/<task>-a<n>        there while the engineer of that attempt is at work
@@ -450,9 +452,10 @@ async function damagedKeptRef(repo: string, taskId: string, now: number, maxAgeM
 }
 
 /**
- * The work that attempt `n` of a task kept on this machine, when it is not older than it is kept for. Null when that
- * attempt kept nothing here. Throws a GitError when git cannot read whether it did: also when no kept ref that can be
- * read points at that work and one of the task's kept refs is damaged.
+ * The work that attempt `n` of a task left to go on from on this machine, when it is not older than it is kept for: what
+ * it kept itself or, when it was lost before its engineer started, what it was to go on from (passOnKept). Null when there
+ * is none here. Throws a GitError when git cannot read whether there is: also when no kept ref that can be read points at
+ * that work and one of the task's kept refs is damaged.
  */
 async function keptWork(repo: string, taskId: string, n: number, now: number): Promise<string | null> {
   const marked = await refCommit(repo, unfinishedRef(taskId, n));
@@ -466,9 +469,35 @@ async function keptWork(repo: string, taskId: string, n: number, now: number): P
 }
 
 /**
- * Puts the work that the attempt before `n` kept on top of the main line in the new worktree of attempt `n`, as changes
- * that are not committed. Returns whether it did; when not, the worktree is as it was and the log says why, also when
- * git could not read whether there is such work. It does not throw for that: the build goes on.
+ * For an attempt `n` that is to go on, before its install: the work of the attempt before it gets attempt n's name too.
+ * An attempt that is lost here, before the work is in its files, so leaves it for the next one. The name holds only until
+ * resumeWork has returned (dropPassedOn). Does not throw: the build goes on, and the log says what did not work.
+ */
+export function passOnKept(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, log: (text: string) => void): Promise<void> {
+  const repo = home.repoDir(p);
+  return serial(repo, async () => {
+    try {
+      const kept = await keptWork(repo, taskId, n - 1, now);
+      if (kept) await git(repo, ['update-ref', '--no-deref', unfinishedRef(taskId, n), kept]);
+    } catch (e) {
+      log(`the unfinished work of the last attempt could not be noted for the next one (${oneLine((e as Error).message)})\n`);
+    }
+  });
+}
+
+/**
+ * Takes away the name passOnKept gave attempt `n`. From here on only what the attempt itself leaves counts: work that its
+ * engineer threw away, or that it could not put into its files, must not come back.
+ */
+export function dropPassedOn(home: RunnerHome, p: ProjectRef, taskId: string, n: number): Promise<void> {
+  const repo = home.repoDir(p);
+  return serial(repo, async () => { await git(repo, ['update-ref', '--no-deref', '-d', unfinishedRef(taskId, n)]); });
+}
+
+/**
+ * Puts the work that the attempt before `n` left to go on from (keptWork) on top of the main line in the new worktree of
+ * attempt `n`, as changes that are not committed. Returns whether it did; when not, the worktree is as it was and the log
+ * says why, also when git could not read whether there is such work. It does not throw for that: the build goes on.
  */
 export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, log: (text: string) => void): Promise<boolean> {
   const repo = home.repoDir(p), dir = home.worktreeDir(p, taskId, n);
@@ -498,6 +527,8 @@ export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: n
  * has what is not committed committed first, so that it is kept too; when that does not work, the log says so and the
  * rest goes on. Work is removed only once git has said whether there is something to keep: when it cannot answer (a clone
  * or a branch file it cannot read), this throws a GitError and the worktree, the branch and the merge marker all stay.
+ * The attempt's name under refs/unfinished gets the commit only when that holds something the main line does not have:
+ * an attempt with no work of its own, also one the main line has moved past, leaves a passed-on name (passOnKept) as it is.
  */
 export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, unfinished?: (text: string) => void): Promise<string | null> {
   const repo = home.repoDir(p);
@@ -516,7 +547,8 @@ export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, 
         while ((await git(repo, ['rev-parse', '--verify', '--quiet', `refs/attempts/${taskId}/${at}`], { allowFail: true })).code === 0) at++;
         kept = `refs/attempts/${taskId}/${at}`;
         await git(repo, ['update-ref', kept, head]);
-        await git(repo, ['update-ref', '--no-deref', unfinishedRef(taskId, n), head]);
+        const inMain = await git(repo, ['merge-base', '--is-ancestor', head, `refs/remotes/origin/${p.main_branch}`], { allowFail: true });
+        if (inMain.code !== 0) await git(repo, ['update-ref', '--no-deref', unfinishedRef(taskId, n), head]);
       }
     }
     // A marker that outlives its attempt would let a later, different commit of the same name skip the changed-files check.

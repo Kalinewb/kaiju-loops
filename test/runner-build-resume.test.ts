@@ -538,3 +538,97 @@ test('the Stop of a task that waits after being cut off also means a clean start
   assert.equal(w.payload().resume, undefined);
   assert.equal(w.seen[1].status, '');
 });
+
+/** Makes the project's install hang for as long as the file `hold` is there; `holding` says that it does. */
+function holdableInstall(w: World) {
+  const hold = join(w.home, 'hold'), holding = join(w.home, 'holding');
+  w.s.db.prepare('UPDATE projects SET check_config=?').run(JSON.stringify({ install: `test ! -f '${hold}' || { touch '${holding}'; sleep 60; }` }));
+  return { hold, holding };
+}
+
+/**
+ * The next build never reaches its engineer: during its install the computer stops answering (`killed`), or the runner is
+ * closed. A new runner is there afterwards, and installs go through again.
+ */
+async function loseInInstall(w: World, install: ReturnType<typeof holdableInstall>, how: 'killed' | 'closed') {
+  const runs = w.seen.length;
+  writeFileSync(install.hold, '');
+  w.rest();
+  const job = await w.runner().claimOne();
+  assert.ok(job, 'there was a job');
+  for (let i = 0; !existsSync(install.holding); i++) { assert.ok(i < 1000, 'the install started'); await new Promise((done) => setTimeout(done, 20)); }
+  if (how === 'killed') expireLeases(w.s.app.engine, Date.now() + 130_000);
+  else { await w.runner().stop(); await job.done; }
+  assert.equal(w.attempts().at(-1), how === 'killed' ? 'lost' : 'stopped');
+  assert.equal(w.seen.length, runs, 'no engineer started');
+  rmSync(install.hold); rmSync(install.holding);
+  w.newRunner();
+}
+
+/** The run started with the files of the main line and nothing of the first try. */
+function assertStartedClean(w: World, run: Seen) {
+  assert.equal(run.status, '');
+  assert.equal(run.head, sh(w.remote.remote, 'rev-parse', 'main'));
+  for (const path of ['committed.txt', 'fresh/new.txt']) assert.equal(run.files[path], null, path);
+  assert.equal(run.files['old.txt'], 'old\n');
+  assert.doesNotMatch(run.files['README.md']!, /changed but not committed/);
+  assert.doesNotMatch(run.prompt, CUT_SENTENCES);
+}
+
+for (const { name, how, moving } of [
+  { name: 'kept work is passed on by an attempt that was lost during its install', how: 'killed', moving: false },
+  { name: 'kept work is passed on by a lost attempt also when the main line moved on before and after it', how: 'killed', moving: true },
+  { name: 'kept work is passed on by an attempt whose runner was closed during its install', how: 'closed', moving: false },
+] as const) {
+  test(name, async (t) => {
+    const w = await world(t);
+    w.config.heartbeatMs = NO_HEARTBEAT;
+    const install = holdableInstall(w);
+    await w.build((dir) => { halfDone(dir); return 'limit'; });
+    if (moving) pushCommit(w.remote.remote, { 'other.txt': 'unrelated\n' }, 'Unrelated work');
+    await loseInInstall(w, install, how);
+    if (moving) {
+      pushCommit(w.remote.remote, { 'more.txt': 'unrelated too\n' }, 'More unrelated work');
+      // As another job of the project does: the clone knows the newer main line when the lost attempt is cleared away.
+      sh(w.repo, 'fetch', '-q', 'origin');
+    }
+    await w.build(() => 'error');
+    assert.equal(w.payload().resume, true);
+    assertWentOn(w, w.seen[1]);
+  });
+}
+
+test('kept work that the next engineer put back as on the main line does not come back', async (t) => {
+  const w = await world(t);
+  await w.build((dir) => { halfDone(dir); return 'limit'; });
+  await w.build((dir) => { sh(dir, 'reset', '-q', '--hard'); sh(dir, 'clean', '-qfd'); return 'limit'; });
+  assertWentOn(w, w.seen[1]);
+  await w.build(() => 'error');
+  assert.equal(w.payload().resume, true);
+  assertStartedClean(w, w.seen[2]);
+});
+
+test('kept work that did not fit the next attempt does not come back, also when the conflict is gone', async (t) => {
+  const w = await world(t);
+  await w.build((dir) => { put(dir, 'shared.txt', 'the unfinished version\n'); return 'limit'; });
+  pushCommit(w.remote.remote, { 'shared.txt': 'the newer main version\n' }, 'Newer work');
+  await w.build(() => 'limit');
+  assert.match(w.log(), /conflicts with the main line, so this attempt starts clean/);
+  pushCommit(w.remote.remote, { 'shared.txt': 'main\n' }, 'The newer work is taken back');
+  await w.build(() => 'error');
+  assert.equal(w.payload().resume, true);
+  assert.equal(w.seen[2].files['shared.txt'], 'main\n');
+  assertStartedClean(w, w.seen[2]);
+});
+
+test('work that failed its tests is not passed on by a later attempt that was cut off with nothing written', async (t) => {
+  const w = await world(t);
+  await w.build((dir) => { halfDone(dir); put(dir, 'bad.txt', 'breaks the tests\n'); commit(dir, 'Breaks the tests'); return 'ok'; });
+  await w.job(); // checks
+  await w.build(() => 'limit');
+  assert.equal(w.payload().resume, undefined);
+  await w.build(() => 'error');
+  assert.equal(w.payload().resume, true);
+  assert.equal(w.seen[2].files['bad.txt'], null);
+  assertStartedClean(w, w.seen[2]);
+});

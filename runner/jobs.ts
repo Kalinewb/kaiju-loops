@@ -9,7 +9,7 @@ import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { runChecks } from './checks.ts';
-import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, openFolders, removeCheckout, removeKilledLocks, resumeWork, safeName, removeOpening, removeThrowaway, shownPath } from './git.ts';
+import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, openFolders, removeCheckout, removeKilledLocks, resumeWork, passOnKept, dropPassedOn, safeName, removeOpening, removeThrowaway, shownPath } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { installAgain, installPackages } from './install.ts';
@@ -208,6 +208,8 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
 /** The build in its new worktree. What it throws, runBuild answers by discarding the attempt. */
 async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: ProviderAdapter; model: string }, ref: ProjectRef, wt: Awaited<ReturnType<typeof createWorktree>>): Promise<BuildResult> {
   env.log(`worktree ${p.attempt.branch} from ${wt.baseSha.slice(0, 12)}\n`);
+  // An install takes long, and the computer or this runner can go away during it: the next attempt still finds the work.
+  if (p.resume) await passOnKept(env.home, ref, p.task.id, p.attempt.n, env.now(), env.log);
   // Before the engineer starts: it may not install packages itself.
   const notInstalled = p.install ? await installPackages({ ...env, building: true }, wt.dir, ref.main_branch, p.install) : null;
   if (notInstalled) {
@@ -216,10 +218,12 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
     await discard(env, ref, p, outcome === 'aborted' ? env.log : undefined);
     return { outcome, files_changed: [], detail: notInstalled };
   }
-  // From here on what is in the files is this attempt's own work, also when this runner is killed.
-  markBuilding(env.home, ref, p.task.id, p.attempt.n);
   // After the install, which removes whatever no commit holds.
   const resumed = p.resume ? await resumeWork(env.home, ref, p.task.id, p.attempt.n, env.now(), env.log) : false;
+  // From here on what is in the files is this attempt's own work, also when this runner is killed. Not before the kept
+  // work is all there: a half written copy of it must not be committed and take the place of the whole one.
+  markBuilding(env.home, ref, p.task.id, p.attempt.n);
+  if (p.resume) await dropPassedOn(env.home, ref, p.task.id, p.attempt.n);
   const res = await runRole(env, 'build', chosen.adapter, {
     cwd: wt.dir, system: systemText(ENGINEER, p.instructions), prompt: buildPrompt(p, resumed), model: chosen.model, effort: p.role.effort,
     access: { mode: 'write', writable: [wt.dir], tools: ['read', 'edit', 'shell'], network: false }, output: { schema: BUILD_SCHEMA }, maxSeconds: p.max_seconds, maxUsd: p.max_usd,
