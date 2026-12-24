@@ -126,7 +126,7 @@ test('a reverted culprit with no failed command goes back to ready and keeps the
 const ENDINGS: { code: string; culprit?: string; revert?: boolean }[] = [
   { code: 'no_green' }, { code: 'moved_by_hand' }, { code: 'flaky' }, { code: 'could_not_run' }, { code: 'outside_code' },
   { code: 'several_suspects' }, { code: 'not_a_task' }, { code: 'revert_conflict', culprit: 'N-2' }, { code: 'already_gone', culprit: 'N-2' },
-  { code: 'main_rewritten', culprit: 'N-2' }, { code: 'push_failed', culprit: 'N-2' }, { code: 'error' }, { code: 'culprit_found', culprit: 'N-2' },
+  { code: 'main_rewritten', culprit: 'N-2' }, { code: 'push_failed', culprit: 'N-2' }, { code: 'revert_unknown', culprit: 'N-2' }, { code: 'error' }, { code: 'culprit_found', culprit: 'N-2' },
 ];
 
 test('every other ending changes no task and says so in its own words', (t) => {

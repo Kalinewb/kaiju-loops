@@ -6,8 +6,8 @@ import { BISECT_CODES } from '../shared/words.ts';
 
 const result = (code: string) => ({ outcome: 'done', culprit: null, revert_sha: null, suspects: [], outcomes: [{ code, tech: 'x' }] });
 
-test('each of the 14 bisect codes is accepted as a step code', () => {
-  assert.equal(BISECT_CODES.length, 14);
+test('each of the 15 bisect codes is accepted as a step code', () => {
+  assert.equal(BISECT_CODES.length, 15);
   for (const code of BISECT_CODES) assert.equal(parseResult('bisect', result(code)).ok, true, code);
 });
 

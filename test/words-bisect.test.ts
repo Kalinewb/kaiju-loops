@@ -19,12 +19,13 @@ const SENTENCES: Record<BisectCode, string> = {
   already_gone: 'The change that broke the tests is no longer on the main line, so there was nothing to take back out.',
   main_rewritten: 'The main line was rewritten while the tests were being checked, so nothing was taken back out.',
   push_failed: 'The change that broke the tests could not be taken back out, because the main line did not accept the update. It is still there.',
+  revert_unknown: 'The connection was lost while the change that broke the tests was being taken back out, so VibMngr does not know yet whether that worked. It looks again.',
   error: 'Something on the computer went wrong while looking for the change that broke the tests. Nothing was taken back out.',
 };
 const CODES = Object.keys(SENTENCES) as BisectCode[];
 
 test('every way a bisect ends is a word code and is listed', () => {
-  assert.equal(CODES.length, 14);
+  assert.equal(CODES.length, 15);
   for (const c of CODES) {
     assert.ok(isWordCode(c), c);
     assert.ok((BISECT_CODES as readonly string[]).includes(c), c);

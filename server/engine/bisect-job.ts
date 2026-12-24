@@ -26,8 +26,9 @@ interface PastJob { id: string; state: string; result: string | null; ended_at: 
 /**
  * Whether a finished job's search never got an answer: it was not run, it ended on tests or an install that could not
  * run ('could_not_run'), or it was broken off by a fault of the computer or the network ('error', for example a fetch that
- * failed). Only the last step counts; every other ending, 'push_failed' among them, is an answer. A job with no stored
- * result, or one that cannot be read, counts as answered.
+ * failed; 'revert_unknown', such a fault after a push of the revert, which may have arrived). Only the last step counts;
+ * every other ending, 'push_failed' among them, is an answer. A job with no stored result, or one that cannot be read,
+ * counts as answered.
  */
 function couldNotRun(job: PastJob): boolean {
   if (job.state !== 'done' || job.result === null) return false;
@@ -35,7 +36,7 @@ function couldNotRun(job: PastJob): boolean {
     const r = JSON.parse(job.result) as { outcome?: unknown; outcomes?: unknown } | null;
     if (r?.outcome === 'not_run') return true;
     const last = Array.isArray(r?.outcomes) ? r.outcomes.at(-1) as { code?: unknown } | null | undefined : undefined;
-    return last?.code === 'could_not_run' || last?.code === 'error';
+    return last?.code === 'could_not_run' || last?.code === 'error' || last?.code === 'revert_unknown';
   } catch { return false; }
 }
 
@@ -76,9 +77,10 @@ function takeBackPromises(ctx: EngineContext, ob: Outbox, machine: { id: string 
  * For each Maintained project on this machine whose loop is running and whose main line is red, with no whole-suite run
  * going: makes the bisect job of its latest red run for this machine, leases it and returns it. One red commit has at most
  * one job queued or leased, and at most 3 jobs in all. A done job that answered ends the search. A lost or failed job is
- * followed by the next one at once, a done job with no answer (not run, or a last step 'could_not_run' or 'error') only
- * 30 minutes after it ended, and the project's story says once when that is. A job that follows an earlier one of the same
- * red commit is said too, and a promised time is taken back while the loop is stopped or the stage is not Maintained.
+ * followed by the next one at once, a done job with no answer (not run, or a last step 'could_not_run', 'error' or
+ * 'revert_unknown') only 30 minutes after it ended, and the project's story says once when that is. A job that follows an
+ * earlier one of the same red commit is said too, and a promised time is taken back while the loop is stopped or the
+ * stage is not Maintained.
  */
 export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string }): JobRow | null {
   const { db } = ctx;

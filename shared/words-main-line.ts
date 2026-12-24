@@ -92,6 +92,7 @@ export const MAIN_LINE_WORDS_3 = {
   already_gone: { tech: (p) => text(p.detail, 'already_gone'), plain: () => 'The change that broke the tests is no longer on the main line, so there was nothing to take back out.' },
   main_rewritten: { tech: (p) => text(p.detail, 'main_rewritten'), plain: () => 'The main line was rewritten while the tests were being checked, so nothing was taken back out.' },
   push_failed: { tech: (p) => text(p.detail, 'push_failed'), plain: () => 'The change that broke the tests could not be taken back out, because the main line did not accept the update. It is still there.' },
+  revert_unknown: { tech: (p) => text(p.detail, 'revert_unknown'), plain: () => 'The connection was lost while the change that broke the tests was being taken back out, so VibMngr does not know yet whether that worked. It looks again.' },
   error: { tech: (p) => text(p.detail, 'error'), plain: () => 'Something on the computer went wrong while looking for the change that broke the tests. Nothing was taken back out.' },
   bisect_given_up: { tech: () => 'red main line: the searches of this commit were lost, failed or could not run 3 times, no more jobs are made', plain: () => 'The main line is red. VibMngr tried three times to find the change that broke it and could not, so it has stopped trying. You can look at the machine that runs the work.' },
   // tech, plain: next (the time of day the rest is over, HH:MM).
@@ -115,4 +116,4 @@ export const MAIN_LINE_WORDS_3 = {
 } satisfies Record<string, Template>;
 
 export const RED_MAIN_CODES = ['red_main_prototype', 'red_main_development', 'red_main_maintained'] as const satisfies readonly (keyof typeof MAIN_LINE_WORDS_1 | keyof typeof MAIN_LINE_WORDS_2 | keyof typeof MAIN_LINE_WORDS_3)[];
-export const BISECT_CODES = ['no_green', 'moved_by_hand', 'flaky', 'could_not_run', 'outside_code', 'several_suspects', 'not_a_task', 'culprit_found', 'reverted', 'revert_conflict', 'already_gone', 'main_rewritten', 'push_failed', 'error'] as const satisfies readonly (keyof typeof MAIN_LINE_WORDS_1 | keyof typeof MAIN_LINE_WORDS_2 | keyof typeof MAIN_LINE_WORDS_3)[];
+export const BISECT_CODES = ['no_green', 'moved_by_hand', 'flaky', 'could_not_run', 'outside_code', 'several_suspects', 'not_a_task', 'culprit_found', 'reverted', 'revert_conflict', 'already_gone', 'main_rewritten', 'push_failed', 'revert_unknown', 'error'] as const satisfies readonly (keyof typeof MAIN_LINE_WORDS_1 | keyof typeof MAIN_LINE_WORDS_2 | keyof typeof MAIN_LINE_WORDS_3)[];
