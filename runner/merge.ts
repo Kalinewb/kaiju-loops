@@ -6,7 +6,9 @@
 // Merges to a project's main line happen only on the project's one machine, one at a time per repository (serial()),
 // which is why no lock across machines is needed. Nothing is forced. A conflict is answered when files clash, when the
 // checks fail on the combined commit, and when the change, or a part of it, was on the main line and has been taken back
-// out since: any other failure of git, in a rebase or a push, is an error that carries git's own reason.
+// out since: any other failure of git, in a rebase, a push or the look for a change that was taken out, is an error that
+// carries git's own reason. That look never turns a merge that is known to be on the main line into an error when all it
+// was for is the choice of the commit to name (standing).
 // A stop (the job's signal: the runner is closing, or the server dropped the job) ends a test run or an install that is
 // under way, starts no new one and pushes nothing from then on. The answer is an error, never a conflict, so the attempt
 // is kept and can be merged again. What the main line already holds comes first: a change that is on it is answered as
@@ -87,19 +89,24 @@ const sameChanges = (repo: string, head: string, tip: string) => markedSame(repo
  * Does `tip`, on the main line or rebased onto it, have all of the change of `head`? merge-tree works out, without
  * touching a file, what merging `head` into `tip` would give: the tip's own tree when all of the change is there, another
  * one when some of it is missing. A commit that was pushed is in the tip's own history, so the two would always agree:
- * give asOneCommit() of it instead. The limit: a conflict means that later work changed the same lines, and whether the
- * change was taken out under that work cannot be told. It counts as still there, and so does any other failure of the
- * command.
+ * give asOneCommit() of it instead. The limit: a conflict (exit code 1) means that later work changed the same lines, and
+ * whether the change was taken out under that work cannot be told. It counts as still there. Any other failure of the
+ * command is no answer (a git older than 2.38 does not know --write-tree): this throws, with git's own reason and the
+ * texts in `hide` hidden.
  */
-async function stillThere(repo: string, tip: string, head: string): Promise<boolean> {
+async function stillThere(repo: string, tip: string, head: string, hide?: readonly string[]): Promise<boolean> {
   const merged = await git(repo, ['merge-tree', '--write-tree', '--no-messages', tip, head], { allowFail: true });
-  return merged.code !== 0 || merged.out === (await git(repo, ['rev-parse', `${tip}^{tree}`])).out;
+  if (merged.code === 1) return true;
+  if (merged.code !== 0) {
+    throw new Error(withReason('It could not be checked whether the change is still on the main line, so nothing more was pushed. Git said: ', reasonOf(merged, hide)));
+  }
+  return merged.out === (await git(repo, ['rev-parse', `${tip}^{tree}`])).out;
 }
 
 /**
  * All that `made` added to the main line, as one new commit that no branch holds. Its parent is the commit `made` was put
  * on, so that is also where it parts from any later main line. merge-tree can be told where two commits part, but only
- * by git 2.40 and newer, and an older one that refuses the option would look like a conflict.
+ * by git 2.40 and newer, and an older one refuses the option.
  */
 const asOneCommit = async (repo: string, made: Pushed) =>
   (await git(repo, ['commit-tree', `${made.sha}^{tree}`, '-p', made.onto, '-m', 'The change that was pushed'])).out;
@@ -181,7 +188,15 @@ export async function mergeAttempt(
    * asOneCommit() gives it, when that is known, and for the built commit otherwise. `what` starts the detail.
    */
   const takenOut = async (commit: string, base: string, change = p.head_sha, what = 'This change'): Promise<MergeResult | null> => {
-    if (await stillThere(repo, commit, change)) return null;
+    let there: boolean;
+    try {
+      there = await stillThere(repo, commit, change, hide);
+    } catch (e) {
+      // The branch goes back to the attempt's commits here too (see below); git's first reason is the one to answer with.
+      await restore(wt.dir, p.head_sha).catch(() => {});
+      throw e;
+    }
+    if (there) return null;
     // The rebase left the branch at another commit. A discard keeps what the branch holds, which must be the attempt's
     // commits, also after a stop: the server may discard the attempt then.
     await restore(wt.dir, p.head_sha);
@@ -202,11 +217,16 @@ export async function mergeAttempt(
   /**
    * The commit that stands for `sha`, which was pushed and whose `change` (asOneCommit) `tip` has: the newest later one
    * that makes the change once more where it had been taken out, and `sha` itself otherwise. git reads the same edit in
-   * another place as the same change, so a later commit counts only when the change was missing just before it.
+   * another place as the same change, so a later commit counts only when the change was missing just before it. When that
+   * cannot be checked, the answer is `sha`: the change is known to be on the main line.
    */
   const standing = async (tip: string, sha: string, change: string) => {
-    for (const later of await sameChanges(repo, p.head_sha, tip)) {
-      if ((await has(sha, later)) && !(await stillThere(repo, `${later}^`, change))) return later;
+    try {
+      for (const later of await sameChanges(repo, p.head_sha, tip)) {
+        if ((await has(sha, later)) && !(await stillThere(repo, `${later}^`, change, hide))) return later;
+      }
+    } catch (e) {
+      log(`Which commit on ${main} holds the change now could not be checked, so the pushed one is named: ${hidden((e as Error).message, hide).replace(/\s*[\r\n]+\s*/g, ' ')}\n`);
     }
     return sha;
   };
