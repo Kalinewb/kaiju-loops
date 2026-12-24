@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setPhase } from '../server/engine/apply.ts';
+import { waitingLead } from '../shared/ask.ts';
 import type { AskAnswer } from '../shared/ask.ts';
 import type { Words } from '../shared/api.ts';
 import type { Cause } from '../shared/flow.ts';
@@ -151,9 +152,9 @@ test('Ask gives the same reason', async (t) => {
   w.sleep();
   const res = await w.s.call('GET', '/api/ask?q=waiting&since=0');
   assert.equal(res.status, 200, JSON.stringify(res.json));
-  const { lead } = res.json as AskAnswer;
+  const { lead, groups } = res.json as AskAnswer;
   const line = await idle(w);
   assert.deepEqual(line, both(w.away()));
-  assert.ok(lead.plain.endsWith(line.plain), lead.plain);
-  assert.ok(lead.tech.endsWith(line.tech), lead.tech);
+  assert.deepEqual(both(lead), both(waitingLead(1)));
+  assert.deepEqual(groups.map((g) => both(g.text)), [line]);
 });

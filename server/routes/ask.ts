@@ -39,8 +39,11 @@ function candidates(db: DatabaseSync, project: string | null): Row[] {
 
 const causeOf = (t: Row) => recorded(t.cause_code, t.cause_tech, t.cause_plain);
 
-/** A ready task and a held one always wait. Work under way, or a task still being shaped, waits only when a cause was recorded. */
-const waits = (t: Row) => t.stage === 'ready' || t.stage === 'held' || causeOf(t) !== null;
+/**
+ * A ready task and a held one always wait. Work under way, or a task still being shaped, waits when a cause was recorded or
+ * its computer is away (awayWhy).
+ */
+const waits = (t: Row, now: number) => t.stage === 'ready' || t.stage === 'held' || causeOf(t) !== null || awayWhy(t, now) !== null;
 
 /** The group a waiting task belongs to, and what the group says. First match wins. */
 function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: Words; projectName: string | null } {
@@ -65,7 +68,7 @@ function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: 
 /** The waiting tasks in groups: largest first, then the longest waiting. Each group lists its longest waits first. */
 function waitingGroups(db: DatabaseSync, now: number, project: string | null): AskGroup[] {
   const by = new Map<string, { text: Words; projectName: string | null; tasks: AskTask[] }>();
-  for (const t of candidates(db, project).filter(waits)) {
+  for (const t of candidates(db, project).filter((t) => waits(t, now))) {
     const r = reasonFor(db, t, now);
     const g = by.get(r.key) ?? { text: r.text, projectName: r.projectName, tasks: [] };
     g.tasks.push({ id: t.id, title: t.title, projectName: t.project_name, at: t.phase_since ?? t.stage_since });
