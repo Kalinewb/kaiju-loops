@@ -54,8 +54,20 @@ function capacity(r: Capacity): { max: number | undefined; slots: number | undef
   return own !== undefined && slots !== undefined && slots < own ? { max: slots, slots } : { max: own, slots: undefined };
 }
 
+/** The reasons that say a loop can be started. Without a computer it cannot. */
+const SAYS_STARTABLE = ['loop_stopped_ready', 'loop_stopped_owner', 'loop_waits_release'];
+
+type Reasoned = Capacity & Pick<LoopRow, 'setup_state' | 'machine_id' | 'code' | 'tech' | 'plain'>;
+
 /** What a loop says about itself. Shared with Now and Ask, so a task's card and the answer give the same reason for a loop that is not running. */
-export function reasonOf(r: Capacity & Pick<LoopRow, 'setup_state' | 'code' | 'tech' | 'plain'>, state: LoopState) {
+export function reasonOf(r: Reasoned, state: LoopState) {
+  const own = ownReason(r, state);
+  const idle = state !== 'running' && state !== 'stopping';
+  return idle && r.setup_state === 'ready' && r.machine_id === null && SAYS_STARTABLE.includes(own.code) ? words('loop_no_machine') : own;
+}
+
+/** The reason from the loop's state and what is stored, before the computer is looked at. */
+function ownReason(r: Reasoned, state: LoopState) {
   // Setup finished, loop never started: it is ready, whatever the stored reason says.
   if (state === 'setting_up' && r.setup_state === 'ready') return words('loop_stopped_ready');
   // A loop added to a project that is still being set up is stored as ready, but cannot be started yet.
@@ -75,7 +87,7 @@ export function reasonOf(r: Capacity & Pick<LoopRow, 'setup_state' | 'code' | 't
  */
 export function currentReason(
   ctx: Pick<EngineContext, 'db' | 'now'>,
-  r: Capacity & Pick<LoopRow, 'setup_state' | 'code' | 'tech' | 'plain' | 'machine' | 'machine_state' | 'machine_seen_at'>,
+  r: Reasoned & Pick<LoopRow, 'machine' | 'machine_state' | 'machine_seen_at'>,
   projectId: string,
   state: LoopState,
 ) {

@@ -29,10 +29,14 @@ const DOES: Record<LoopJob, string> = {
 };
 
 const paused = (l: ProjectLoopEntry) => l.state === 'stopped' || l.state === 'setting_up';
+/** For the all-paused line: a loop never started is not paused, and without a computer no idea is turned into a task. */
+const pausedByNow = (l: ProjectLoopEntry) => l.state === 'stopped' && l.reason.code !== 'loop_no_machine';
 
 function stateChip(l: ProjectLoopEntry, ready: boolean | undefined): [Tone, string] {
   if (l.state === 'running') return ['ok', 'Running'];
   if (l.state === 'stopping') return ['warn', 'Stopping'];
+  // Stored as setting up and never started, so nobody paused it. Its reason says whether it could be started.
+  if (l.state === 'setting_up') return ['neutral', l.reason.code === 'loop_stopped_ready' ? 'Ready to start' : 'Not started'];
   return ['neutral', ready === false ? 'Not started' : 'Paused'];
 }
 
@@ -42,6 +46,7 @@ function Row({ loop, ready, changing, onChange, onClose }: { loop: ProjectLoopEn
   const [tone, state] = stateChip(loop, ready);
   const running = loop.state === 'running';
   const stopping = loop.state === 'stopping';
+  const noMachine = loop.reason.code === 'loop_no_machine';
 
   // Stop now goes away once the loop has stopped. A keyboard that was on it goes to Start.
   const wasOnStopNow = useRef(false);
@@ -117,7 +122,7 @@ function Row({ loop, ready, changing, onChange, onClose }: { loop: ProjectLoopEn
           if (document.activeElement === e.currentTarget) wasOnStopNow.current = true;
           void move('stop');
         }}>Stop now</Button>}
-        {!running && ready !== false && <Button ref={start} disabled={busy} aria-label={`Start: ${loop.name}`} onClick={() => void move('start')}>Start</Button>}
+        {!running && ready !== false && !noMachine && <Button ref={start} disabled={busy} aria-label={`Start: ${loop.name}`} onClick={() => void move('start')}>Start</Button>}
         {/* Named by hidden words, not by aria-label: the name still says which loop. */}
         {loop.id !== loop.project_id && <Button ref={change} className="relative" aria-expanded={changing} onClick={changing ? closeForm : onChange}>Change<span className="sr-only">: {loop.name}</span></Button>}
         {paused(loop) && loop.id !== loop.project_id && <Button variant="danger" disabled={busy} aria-label={`Remove: ${loop.name}`} onClick={() => void remove()}>Remove</Button>}
@@ -190,7 +195,9 @@ function AddForm({ project, loops, ready, onClose }: { project: string; loops: r
         name, job, ...(job === 'check' ? { wakes } : {}), ...checked.change,
         people: people.map((template) => ({ template, count: template === 'engineer' ? Math.max(1, engineers) : 1 })),
       });
-      tellChange(changeId, `Added ${name}. It is paused. ${ready === false ? 'Finish the setup, then start it.' : 'Press Start when you want it to run.'}`);
+      const next = ready === false ? 'Finish the setup, then start it.'
+        : loops.some((l) => l.reason.code === 'loop_no_machine') ? 'Choose a machine, then start it.' : 'Press Start when you want it to run.';
+      tellChange(changeId, `Added ${name}. It is paused. ${next}`);
       onClose();
     });
   }
@@ -254,7 +261,7 @@ export function ProjectLoops({ project, ready }: { project: string; ready: boole
       )}
       {loops && (
         <>
-          {ready && loops.length > 0 && loops.every(paused) && <p>All loops are paused. New ideas are still turned into tasks, which uses a little.</p>}
+          {ready && loops.length > 0 && loops.every(pausedByNow) && <p>All loops are paused. New ideas are still turned into tasks, which uses a little.</p>}
           <ul className="space-y-3">{loops.map((l) => <Row key={l.id} loop={l} ready={ready} changing={open === l.id} onChange={() => setOpen(l.id)} onClose={() => close(l.id)} />)}</ul>
           {open === ADD
             ? <AddForm project={project} loops={loops} ready={ready} onClose={() => close(ADD)} />

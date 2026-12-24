@@ -37,7 +37,7 @@ const LAST_MOMENT = 8.64e15;
 type BoardStage = 'triage' | 'held' | 'dropped' | 'ready' | 'building' | 'tests' | 'review' | 'merging' | 'merged';
 
 /** The columns that say how a task's loop and computer are doing; `p` is the project, `l` its loop and `m` its machine. */
-export const LOOP_FIELDS = `p.setup_state, l.state AS loop_state, l.engineers_max,
+export const LOOP_FIELDS = `p.setup_state, p.machine_id, l.state AS loop_state, l.engineers_max,
   l.state_reason_code AS loop_code, l.state_reason_tech AS loop_tech, l.state_reason_plain AS loop_plain,
   ${hasWorkLoop('p.id')} AS others_run,
   m.name AS machine_name, m.state AS machine_state, m.last_seen_at AS machine_seen_at`;
@@ -46,7 +46,7 @@ export const LOOP_FIELDS = `p.setup_state, l.state AS loop_state, l.engineers_ma
 export const MERGE_QUEUED = `EXISTS (SELECT 1 FROM jobs WHERE jobs.task_id=t.id AND jobs.kind='merge' AND jobs.state='queued') AS merge_queued`;
 
 export interface LoopFields {
-  setup_state: LoopRow['setup_state']; loop_state: string | null; engineers_max: number | null;
+  setup_state: LoopRow['setup_state']; machine_id: string | null; loop_state: string | null; engineers_max: number | null;
   /** 1 when some loop of the project takes work, whichever loop this row's task is shown with. */
   others_run: number;
   loop_code: string | null; loop_tech: string | null; loop_plain: string | null;
@@ -130,13 +130,13 @@ export function taskLine(db: DatabaseSync, id: string, now: number, problem: Wor
 
 /**
  * Why a task whose loop is not running is not being taken: the loop's own reason (its recorded one, or the one for
- * stopping, being set up, or ready to start). Null when the loop is running. Now's cards and the answer to Ask use this one rule.
+ * stopping, being set up, ready to start, or no computer chosen). Null when the loop is running. Now's cards and the answer to Ask use this one rule.
  */
 export function loopWhy(t: LoopFields & { stage?: string }): Words | null {
   if (t.loop_state === 'running') return null;
   // A ready task is shown with the loop that does not run although another one does: only a new feature can be.
   if (t.stage === 'ready' && t.others_run) return say('waiting_build_loop');
-  const w = reasonOf({ setup_state: t.setup_state, engineers_max: t.engineers_max, code: t.loop_code, tech: t.loop_tech, plain: t.loop_plain }, (t.loop_state ?? 'setting_up') as LoopState);
+  const w = reasonOf({ setup_state: t.setup_state, machine_id: t.machine_id, engineers_max: t.engineers_max, code: t.loop_code, tech: t.loop_tech, plain: t.loop_plain }, (t.loop_state ?? 'setting_up') as LoopState);
   return { tech: w.tech, plain: w.plain };
 }
 

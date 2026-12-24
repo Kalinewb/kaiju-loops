@@ -85,6 +85,7 @@ const OTHER_LOOPS: [key: string, words: string][] = [
   ['loop_finished', 'finished'],
   ['loop_setting_up', 'not started yet'],
   ['loop_waits_release', 'off until the first release'],
+  ['loop_no_machine', 'waiting for a machine'],
 ];
 
 const countedAs = (l: ProjectLoopEntry) => {
@@ -95,7 +96,7 @@ const countedAs = (l: ProjectLoopEntry) => {
 /**
  * The line for the loops of a project besides Build, e.g. '3 more loops: 1 running, 1 paused, 1 finished'; nothing when
  * there is none. A loop that is running or stopping counts by its state. A stopped one is called paused only when it is
- * not ready to start, finished, not started yet or off until the first release: nobody paused those.
+ * not ready to start, finished, not started yet, off until the first release or waiting for a machine: nobody paused those.
  * A list that was never read is said to be unread, as a status because every card can say it at once.
  */
 function MoreLoops({ project, about }: { project: string; about: string }) {
