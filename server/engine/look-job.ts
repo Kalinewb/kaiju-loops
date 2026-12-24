@@ -292,14 +292,16 @@ export function dueLookers(db: DatabaseSync, projectId: string, now: number): Lo
 }
 
 /**
- * The people of one checking loop who wait for a retry: not due now, their newest look ended without an answer, the wait
- * after it (nextTry) is not over, and by its end they are due. Reads only.
+ * The people of one checking loop who wait for a retry: their newest look ended without an answer, the wait after it
+ * (nextTry) is not over, and they become due at its end, not before. A rule that counts its own time from that look, as every
+ * so many minutes does, can be due sooner; such a person waits for their moment and not for the retry. Reads only.
  */
 export function retryLookers(db: DatabaseSync, projectId: string, loopId: string, now: number): { id: string }[] {
   return checkers(db, projectId).flatMap(({ p, rule }) => {
-    if (p.loop !== loopId || isDue(db, projectId, rule, now)) return [];
+    if (p.loop !== loopId) return [];
     const next = nextTry(db, projectId, p.id);
-    return next && next.at > now && isDue(db, projectId, rule, next.at) ? [{ id: p.id }] : [];
+    // Not due just before its end also says not due now: with the same data, who is due stays due.
+    return next && next.at > now && !isDue(db, projectId, rule, next.at - 1) && isDue(db, projectId, rule, next.at) ? [{ id: p.id }] : [];
   });
 }
 

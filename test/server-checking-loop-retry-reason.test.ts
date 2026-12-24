@@ -23,7 +23,7 @@ const limit = (resets?: string): FinishRequest =>
 const ONE = [{ template: 'polish-auditor', count: 1 }];
 const TWO = [...ONE, { template: 'security-auditor', count: 1 }];
 
-async function world(t: TestContext, o: { wakes?: string; people?: typeof ONE } = {}) {
+async function world(t: TestContext, o: { wakes?: string; wakes_arg?: number; people?: typeof ONE } = {}) {
   const c = clock();
   c.now = at('12:00');
   const s = setup({ app: { now: () => c.now } });
@@ -36,7 +36,7 @@ async function world(t: TestContext, o: { wakes?: string; people?: typeof ONE } 
   const project = made.json.id as string;
   assert.equal((await s.call('POST', `/api/projects/${project}/finish`)).status, 200);
   const added = await s.call('POST', `/api/projects/${project}/loops`,
-    { name: 'Release check', job: 'check', wakes: o.wakes ?? 'every_change', people: o.people ?? ONE });
+    { name: 'Release check', job: 'check', wakes: o.wakes ?? 'every_change', wakes_arg: o.wakes_arg, people: o.people ?? ONE });
   assert.equal(added.status, 201, JSON.stringify(added.json));
   const loop = added.json.id as string;
   assert.equal((await s.call('POST', `/api/project-loops/${loop}/start`)).status, 200);
@@ -111,6 +111,24 @@ test('a daily loop that is not due again within the retry time still waits for i
   const w = await world(t, { wakes: 'daily' });
   w.look('13:00', NO_DISK);
   assert.deepEqual(await w.reason('13:10'), words('loop_check_waiting'));
+});
+
+for (const wakes of ['every_minutes', 'queue_low']) {
+  test(`${wakes}: a person who is due before the retry wait ends is not said to try at its end`, async (t) => {
+    const w = await world(t, { wakes });
+    w.look('13:00', NO_DISK);
+    assert.deepEqual(await w.reason('13:05'), words('loop_check_waiting'));
+    assert.equal(w.claim('13:09'), null);
+    assert.ok(w.claim('13:10'));
+  });
+}
+
+test('every 30 minutes: the person becomes due as the retry wait ends, so that time is named', async (t) => {
+  const w = await world(t, { wakes: 'every_minutes', wakes_arg: 30 });
+  w.look('13:00', NO_DISK);
+  assert.deepEqual(await w.reason('13:05'), words('loop_check_retry', { cause: 'machine', until: '13:30' }));
+  assert.equal(w.claim('13:29'), null);
+  assert.ok(w.claim('13:30'));
 });
 
 test('after a look with an answer the loop waits for its moment again', async (t) => {
