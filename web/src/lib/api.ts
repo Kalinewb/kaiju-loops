@@ -1,11 +1,14 @@
 // The fetch wrapper: one place that talks to /api, turns every failure into an ApiError with plain words, and tells
 // connection.ts whether the server was reached. Lifted from Kaiju Planner's api.ts, with its types stripped.
 import type { ApiProblem, Me, PrefsPatch, Words } from '../../../shared/api.ts';
+import { words } from '../../../shared/words.ts';
 import { connection } from './connection.ts';
 
 const OFFLINE = "Can't reach VibMngr right now. Check your connection, then try again.";
 /** What an ApiError says when the reply carried no words of the server's own. */
 export const BAD_ANSWER = 'VibMngr did not answer properly. Wait a moment, then try again.';
+/** How long a sent idea or feedback waits for its whole answer. No other request has a limit. */
+export const SEND_LIMIT_MS = 30_000;
 
 /** The message is shown to people as it is, so it is always plain words. `status` 0 means the server was not reached. */
 export class ApiError extends Error {
@@ -41,14 +44,30 @@ export const rereadDue = () => bumpTimer !== undefined;
 /** After logging in again: every list on screen reads again, as what failed while logged out can be read now. */
 export const readAgain = () => bump();
 
+/** The reply and its whole text. With a limit, one that is not all there in time is given up on: the request is
+ *  aborted, and whatever it brings later is ignored, also where the abort is. */
+async function whole(url: string, init: RequestInit, limitMs?: number): Promise<{ res: Response; raw: string }> {
+  const abort = limitMs === undefined ? undefined : new AbortController();
+  const read = async () => { const res = await fetch(url, { ...init, signal: abort?.signal }); return { res, raw: await res.text() }; };
+  if (limitMs === undefined) return read();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => {
+    timer = setTimeout(() => {
+      const w = words('send_no_answer', { seconds: limitMs / 1000 });
+      no(new ApiError(0, { error: w.plain, tech: w.tech, code: w.code })); // first, so the abort's own error comes second
+      abort!.abort();
+    }, limitMs);
+  });
+  try { return await Promise.race([read(), late]); } finally { clearTimeout(timer); }
+}
+
 /** One request. A dropped connection, or a reply that is not JSON (a proxy's error page), becomes an ApiError. */
-async function send(method: string, url: string, body?: unknown, seen?: (headers: Headers) => void): Promise<unknown> {
+async function send(method: string, url: string, body?: unknown, seen?: (headers: Headers) => void, limitMs?: number): Promise<unknown> {
   const text = body === undefined ? undefined : JSON.stringify(body);
   let res: Response, raw: string;
   try {
-    res = await fetch(url, { method, headers: text === undefined ? undefined : { 'content-type': 'application/json' }, body: text });
-    raw = await res.text();
-  } catch { connection.report(false); throw new ApiError(0, { error: OFFLINE }); }
+    ({ res, raw } = await whole(url, { method, headers: text === undefined ? undefined : { 'content-type': 'application/json' }, body: text }, limitMs));
+  } catch (x) { connection.report(false); throw x instanceof ApiError ? x : new ApiError(0, { error: OFFLINE }); }
   let json: unknown;
   try { json = raw ? JSON.parse(raw) : null; } catch { json = undefined; }
   // The server always answers in JSON, and from 502 up it names its error. Anything else there (an empty gateway
@@ -68,9 +87,9 @@ export const req = <T>(method: string, path: string, body?: unknown) => send(met
 export const getUrl = <T>(url: string) => send('GET', url) as Promise<T>;
 
 /** A send with any method that also returns the id of the change it recorded (the X-Change-Id header), which is what Undo needs. */
-export async function recorded<T>(method: string, path: string, body?: unknown): Promise<{ reply: T; changeId: string | undefined }> {
+export async function recorded<T>(method: string, path: string, body?: unknown, limitMs?: number): Promise<{ reply: T; changeId: string | undefined }> {
   let changeId: string | undefined;
-  const reply = await send(method, '/api' + path, body, (h) => { changeId = h?.get('x-change-id') ?? undefined; }) as T;
+  const reply = await send(method, '/api' + path, body, (h) => { changeId = h?.get('x-change-id') ?? undefined; }, limitMs) as T;
   return { reply, changeId };
 }
 
@@ -91,6 +110,6 @@ export const api = {
   authStatus: () => req<{ passwordSet: boolean; loggedIn: boolean; minPassword: number }>('GET', '/auth/status'),
   makeToken: (name: string, scope: TokenLevel) => req<MadeToken>('POST', '/tokens', { name, scope }),
   removeToken: (id: string) => req<{ ok: true }>('DELETE', `/tokens/${encodeURIComponent(id)}`),
-  sendIdea: (b: { text: string; project?: string }) => recorded<{ id: string; note?: Words }>('POST', '/ideas', b),
-  sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }) => recorded<unknown>('POST', '/feedback', b),
+  sendIdea: (b: { text: string; project?: string }) => recorded<{ id: string; note?: Words }>('POST', '/ideas', b, SEND_LIMIT_MS),
+  sendFeedback: (b: { verdict: 'good' | 'bad'; about: { kind: 'last' | 'task' | 'screen'; id?: string; name?: string }; note?: string }) => recorded<unknown>('POST', '/feedback', b, SEND_LIMIT_MS),
 };

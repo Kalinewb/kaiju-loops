@@ -53,7 +53,7 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   const [picking, setPicking] = useState(false);
   const [reply, setReply] = useState('');
   // A send goes on when the panel closes, so the next panel shows it too, and why it failed (lib/drafts.ts).
-  const { busy, problem, send: sendOnce } = useSend(feedbackDraft);
+  const { busy, problem, said, send: sendOnce } = useSend(feedbackDraft);
   // On a phone the panel covers the whole page, so while picking it shrinks to a strip and the page can be tapped. The
   // rest of the form is only out of sight: what was chosen and typed is kept here and comes back.
   const narrow = useNarrow();
@@ -141,13 +141,16 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
     const subject = about === 'screen' ? { kind: about, name: picked } : about === 'task' ? { kind: about, id: taskId } : { kind: about };
     const { reply: r, changeId } = await api.sendFeedback({ verdict, about: subject, note: note.trim() || undefined });
     feedbackDraft.sent(sent);
-    setReply(outcome(r, verdict));
+    const sentence = outcome(r, verdict);
+    setReply(sentence);
     // Undo takes the feedback back, and the form comes back with what was chosen, to change or send again.
     if (changeId) offerUndo('Feedback sent.', async () => { await undoChange(changeId); feedbackDraft.restore(sent); }, 'Feedback taken back.');
+    return sentence;
   }, (x) => (x instanceof ApiError && x.status === 404 ? { plain: NOT_BUILT, tech: NOT_BUILT } : bothWords(x)));
 
   return (
     <SidePanel title="Tell the team" onClose={onClose} scrim={!picking} trap={!picking} docked={docked}>
+      {said && !reply && !docked && <p role="status" className="mb-5">{said}</p>}
       {reply ? (
         <div className="space-y-4"><p role="status">{reply}</p><Button variant="plain" onClick={onClose}>Close</Button></div>
       ) : (

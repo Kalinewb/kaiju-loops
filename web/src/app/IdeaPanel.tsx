@@ -43,19 +43,22 @@ export function IdeaPanel({ onClose }: { onClose: () => void }) {
   const retry = () => { select.current?.focus(); setRetrying(true); reload(); };
   const [saved, setSaved] = useState(''); // the sentence after a send; empty while the form shows
   // A send goes on when the panel closes, so the next panel shows it too, and why it failed (lib/drafts.ts).
-  const { busy, problem, send: sendOnce } = useSend(ideaDraft);
+  const { busy, problem, said, send: sendOnce } = useSend(ideaDraft);
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => area.current?.focus(), []); // after the panel has taken the keyboard
   const send = () => sendOnce(async () => {
     const sent = draft;
     const { reply, changeId } = await api.sendIdea({ text: text.trim(), project: project === ALL_PROJECTS ? undefined : project });
     ideaDraft.sent(sent);
-    setSaved(reply.note?.plain ?? IDEA_SAVED);
+    const sentence = reply.note?.plain ?? IDEA_SAVED;
+    setSaved(sentence);
     // Undo takes the idea back and puts the form back with what was written, to change or send again.
     if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); ideaDraft.restore(sent); }, 'Idea taken back.');
+    return sentence;
   }, (x) => (x instanceof ApiError && x.status === 404 ? { plain: NOT_BUILT, tech: NOT_BUILT } : bothWords(x)));
   return (
     <SidePanel title="Idea" onClose={onClose}>
+      {said && !saved && <p role="status" className="mb-4">{said}</p>}
       {saved ? (
         <div className="space-y-4">
           <p role="status">{saved}</p>

@@ -27,6 +27,8 @@ export const IDEAS_WORDS_1 = {
   feedback_name_too_long: { tech: () => 'feedback refused: about.name is longer than 200 characters', plain: () => 'What you picked has too long a name to save. Pick something smaller on the screen. Nothing was saved.' },
   feedback_note_not_text: { tech: () => 'feedback refused: note is not a string', plain: () => 'What you wrote under "Say more" could not be read. Type it again. Nothing was saved.' },
   feedback_note_too_long: { tech: (p) => `feedback refused: note is longer than ${count(p.max) ?? 1000} characters`, plain: (p) => `What you wrote under "Say more" is too long. Keep it under ${count(p.max) ?? 1000} characters. Nothing was saved.` },
+  // A send from Idea or Feedback that had no answer within its time limit (web/src/lib/api.ts). tech: seconds.
+  send_no_answer: { tech: (p) => `no answer to the send within the time limit of ${count(p.seconds) ?? 'some'} seconds; the server may have processed the request`, plain: () => 'VibMngr did not answer in time. It may still have arrived, so look before you send it again. Your words are kept.' },
   feedback_saved_good: { tech: () => 'feedback stored; a lesson was made from it (verdict good)', plain: () => 'Saved as a lesson: the team keeps doing this.' },
   feedback_saved_bad: { tech: () => 'feedback stored (verdict bad, outcome task); an idea was made from it and shaped into a task in triage', plain: () => 'Saved. The product manager turns it into a task or a rule, and tells you which.' },
   feedback_saved_bad_no_project: { tech: () => 'feedback stored (verdict bad, outcome null); it names no project, so an idea with no project was made from it (state new)', plain: () => 'Saved as an idea on Plan. Choose a project for it there and press "Shape it".' },

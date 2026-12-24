@@ -1,8 +1,9 @@
 // What was typed in the Idea and Feedback panels and not yet sent, kept per device in localStorage (like the chosen
 // project), so closing a panel loses nothing. UX: what a person has put in is never thrown away (Postel, Peak-End).
 // When storage is blocked, full or holds something unreadable, a panel still keeps what is typed while it is open.
-// Whether a send is on its way, and why the last one failed, is kept in memory only: it outlives the panel that started
-// the send, and a page loaded again never starts with a button that is stuck.
+// Whether a send is on its way, why the last one failed, and what was said about one accepted after its panel was closed
+// and another opened, is kept in memory only: it outlives the panel that started the send, and a page loaded again never
+// starts with a button that is stuck.
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { bothWords } from './api.ts';
 
@@ -16,14 +17,15 @@ export interface FeedbackDraft { verdict: 'good' | 'bad' | null; about: 'last' |
 
 interface OpenPanel<T> { current: () => T; put: (draft: T, restored: boolean) => void }
 
-interface Sending { busy: boolean; problem: ReturnType<typeof bothWords> | null }
-const IDLE: Sending = { busy: false, problem: null };
+/** `said` is the sentence of an accepted send, for an open panel that did not send it. */
+interface Sending { busy: boolean; problem: ReturnType<typeof bothWords> | null; said: string | null }
+const IDLE: Sending = { busy: false, problem: null, said: null };
 const forgets: (() => void)[] = [];
 /** Forgets every send on its way and every failure, as loading the page again does. For tests. */
 export const forgetSends = () => forgets.forEach((forget) => forget());
 
-/** One box's send: at most one is on its way, whichever panel started it. */
-function sender() {
+/** One box's send: at most one is on its way, whichever panel started it. `panels` are the box's open ones. */
+function sender(panels: ReadonlySet<unknown>) {
   let state = IDLE;
   const listeners = new Set<() => void>();
   const set = (next: Sending) => { state = next; listeners.forEach((l) => l()); };
@@ -31,13 +33,20 @@ function sender() {
   return {
     state: () => state,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    async run(job: () => Promise<void>, explain: (x: unknown) => NonNullable<Sending['problem']>) {
+    /** The person has moved on from the sentence of the accepted send. */
+    hush() { if (state.said !== null) set({ ...state, said: null }); },
+    /** `job` sends, and resolves with the sentence about what was accepted. */
+    async run(job: () => Promise<string | void>, explain: (x: unknown) => NonNullable<Sending['problem']>) {
       if (state.busy) return; // also a second press before the button is drawn as off
-      const mine: Sending = { busy: true, problem: null };
+      const mine: Sending = { ...IDLE, busy: true };
       set(mine);
+      const from = [...panels].at(-1);
       let problem: Sending['problem'] = null;
-      try { await job(); } catch (x) { problem = explain(x); }
-      if (state === mine) set({ busy: false, problem }); // not after it was forgotten
+      let sentence: string | void = undefined;
+      try { sentence = await job(); } catch (x) { problem = explain(x); }
+      // The panel that sent says it itself; another one that is open now is told here.
+      const said = sentence && [...panels].some((p) => p !== from) ? sentence : null;
+      if (state === mine) set({ busy: false, problem, said }); // not after it was forgotten
     },
   };
 }
@@ -63,10 +72,10 @@ function draftBox<T extends object>(key: string, empty: T, read: (stored: Record
     // A draft that cannot be written must not leave an older one behind to come back later.
     try { localStorage.setItem(key, JSON.stringify(draft)); } catch { remove(); }
   };
-  const sending = sender();
+  const sending = sender(panels);
   return {
     empty, load, save, sending,
-    open(panel: OpenPanel<T>) { panels.add(panel); return () => { panels.delete(panel); }; },
+    open(panel: OpenPanel<T>) { panels.add(panel); return () => { panels.delete(panel); sending.hush(); }; },
     /** The server took this. The draft is emptied, unless other words were typed while it was being sent. */
     sent(draft: T) {
       const now = [...panels].at(-1)?.current() ?? load();
@@ -76,6 +85,7 @@ function draftBox<T extends object>(key: string, empty: T, read: (stored: Record
     },
     /** Undo: what was sent is back, in the open panel or for the next one. Newer words and choices stay. */
     restore(draft: T) {
+      sending.hush();
       if (!panels.size) save(merge(draft, load()));
       panels.forEach((p) => p.put(merge(draft, p.current()), true));
     },
@@ -112,7 +122,7 @@ export function useDraft<T extends object>(box: ReturnType<typeof draftBox<T>>, 
   const latest = useRef(draft);
   const restored = useRef(onRestored);
   restored.current = onRestored;
-  const change = (part: Partial<T>) => { latest.current = { ...latest.current, ...part }; setDraft(latest.current); box.save(latest.current); };
+  const change = (part: Partial<T>) => { box.sending.hush(); latest.current = { ...latest.current, ...part }; setDraft(latest.current); box.save(latest.current); };
   useLayoutEffect(() => box.open({
     current: () => latest.current,
     put: (next, undone) => { latest.current = next; setDraft(next); box.save(next); if (undone) restored.current(); },
@@ -120,7 +130,7 @@ export function useDraft<T extends object>(box: ReturnType<typeof draftBox<T>>, 
   return [draft, change];
 }
 
-/** Whether a send of this box is on its way, why the last one failed, and the way to send. */
+/** Whether a send of this box is on its way, why the last one failed, what to say about an accepted one, and the way to send. */
 export function useSend<T extends object>(box: ReturnType<typeof draftBox<T>>) {
   const state = useSyncExternalStore(box.sending.subscribe, box.sending.state, box.sending.state);
   return { ...state, send: box.sending.run };
