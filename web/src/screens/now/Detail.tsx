@@ -22,7 +22,8 @@ export interface DetailActions {
   onClose: () => void;
   /** The `value` of the chosen assignee. */
   onAssign?: (value: string) => void;
-  onHint?: (text: string) => void;
+  /** A promise of false says the hint was not taken: the form then stays open with the text. */
+  onHint?: (text: string) => void | Promise<boolean>;
   onTop?: () => void;
   onStop?: () => void;
   /** Puts a held task back in the queue. */
@@ -48,13 +49,13 @@ function Strip({ stage }: { stage: Stage }) {
   );
 }
 
-function Hint({ onHint }: { onHint: (text: string) => void }) {
-  const [text, setText] = useState('');
+/** The text is held by Body, so closing the form does not throw it away. While the answer is awaited it cannot be changed or sent again. */
+function Hint({ text, sending, onText, onSend }: { text: string; sending: boolean; onText: (text: string) => void; onSend: (hint: string) => void }) {
   const hint = text.trim();
   return (
-    <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); if (hint) onHint(hint); }}>
-      <Field label="Your hint">{(c) => <input {...c} type="text" value={text} onChange={(e) => setText(e.target.value)} />}</Field>
-      <Button type="submit" variant="filled" disabled={!hint}>Send</Button>
+    <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); if (hint && !sending) onSend(hint); }}>
+      <Field label="Your hint">{(c) => <input {...c} type="text" value={text} readOnly={sending} onChange={(e) => onText(e.target.value)} />}</Field>
+      <Button type="submit" variant="filled" disabled={!hint || sending}>{sending ? 'Sending…' : 'Send'}</Button>
     </form>
   );
 }
@@ -63,6 +64,16 @@ function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, log, onFe
   const simple = useMode() === 'simple';
   const say = (w: Wording) => (simple ? w.plain : w.tech);
   const [hinting, setHinting] = useState(false);
+  const [hintText, setHintText] = useState('');
+  const [sending, setSending] = useState(false);
+  // Only an answer of false keeps the form: what was written is thrown away only once it has been taken.
+  const sendHint = (text: string) => {
+    const settle = (taken: boolean) => { if (taken) { setHinting(false); setHintText(''); } };
+    const answer = onHint?.(text);
+    if (!(answer instanceof Promise)) { settle(true); return; }
+    setSending(true);
+    void answer.then(settle).finally(() => setSending(false));
+  };
   return (
     <div className="space-y-4 [overflow-wrap:anywhere]">
       <p className="text-mut">
@@ -118,8 +129,8 @@ function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, log, onFe
         </div>
       )}
       {log}
-      {/* Sending closes the input; whoever mounts this says whether it arrived. */}
-      {onHint && hinting && <Hint onHint={(text) => { setHinting(false); onHint(text); }} />}
+      {/* Whoever mounts this says why a hint was not taken. */}
+      {onHint && hinting && <Hint text={hintText} sending={sending} onText={setHintText} onSend={sendHint} />}
     </div>
   );
 }

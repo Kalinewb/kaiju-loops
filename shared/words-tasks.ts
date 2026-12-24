@@ -177,6 +177,8 @@ export const TASKS_WORDS_4 = {
   hint_saved_sample: { tech: () => 'hint saved on the task; sample project on a sample machine that takes no work', plain: () => 'Hint saved. No team works on this sample project, so no attempt will read it.' },
   hint_same: { tech: () => 'hint unchanged: the task already holds this text', plain: () => 'This hint is already saved. The next attempt at this task will read it.' },
   hint_same_sample: { tech: () => 'hint unchanged: the task already holds this text; sample project on a sample machine that takes no work', plain: () => 'This hint is already saved. No team works on this sample project, so no attempt will read it.' },
+  // Said by the screen itself (web/src/screens/now/NowScreen.tsx): another change of the same card has no answer yet.
+  hint_not_sent_busy: { tech: () => 'hint not sent: another change from this card is still waiting for its answer', plain: () => 'Another change is still on its way. Press Send again in a moment.' },
   // The line in a task's story when a build is sent the owner's hint (server/engine/apply.ts). tech: n.  plain: n (the attempt number).
   hint_read: {
     tech: (p) => `hint read: sent to the build of ${attempt(p.n).toLowerCase()} in the job payload`,

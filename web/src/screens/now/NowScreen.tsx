@@ -8,6 +8,7 @@ import { STOPPABLE } from '../../../../shared/flow.ts';
 import type { TaskDetail } from '../../../../shared/task-detail.ts';
 import { questionsInScope } from '../../../../shared/questions.ts';
 import type { OpenQuestion } from '../../../../shared/questions.ts';
+import { words } from '../../../../shared/words.ts';
 import { LoadState } from '../../components/LoadState.tsx';
 import { api, req, recorded } from '../../lib/api.ts';
 import { useNarrow } from '../../lib/narrow.ts';
@@ -98,13 +99,22 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
       else toast(reply.note.plain);
     } catch (x) { tellRefusal(x); reload(); } // Refused: the choice goes back to what the server holds.
   });
-  const hint = (text: string) => once(async () => {
-    try {
-      const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/hint`, { text });
-      if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
-      else toast(reply.note.plain);
-    } catch (x) { tellRefusal(x); reload(); }
-  });
+  // Answers whether the server took the hint, so the form keeps the text of one it did not.
+  const hint = async (text: string) => {
+    let ran = false, taken = false;
+    await once(async () => {
+      ran = true;
+      try {
+        const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/hint`, { text });
+        taken = true;
+        if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
+        else toast(reply.note.plain);
+      } catch (x) { tellRefusal(x); reload(); }
+    });
+    // Another action was on its way, so this one was never sent: say so, as nothing else will.
+    if (!ran) toast(words('hint_not_sent_busy'));
+    return taken;
+  };
   const stop = () => once(async () => {
     try {
       const { reply, changeId } = await recorded<{ note: { plain: string } }>('POST', `/tasks/${encodeURIComponent(id)}/stop`, {});
@@ -131,7 +141,7 @@ function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const ended = data.stage === 'merged' || data.stage === 'dropped';
   return (
     <Detail task={data} onClose={onClose} onFeedback={feedback}
-      {...(ended ? {} : { onAssign: (to: string) => { void assign(to); }, onHint: (text: string) => { void hint(text); } })}
+      {...(ended ? {} : { onAssign: (to: string) => { void assign(to); }, onHint: hint })}
       {...(data.stage === 'ready' ? { onTop: () => { void top(); } } : {})}
       {...(STOPPABLE.includes(data.stage) ? { onStop: () => { void stop(); } } : {})}
       {...(data.logJob ? { onLog: () => setLogOpen((n) => Math.abs(n) + 1), ...(logOpen > 0 ? { log: <JobLogView key={`${data.logJob}-${logOpen}`} jobId={data.logJob} onClose={() => setLogOpen(0)} /> } : {}) } : {})}
