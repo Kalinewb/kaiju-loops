@@ -29,8 +29,16 @@ const DOES: Record<LoopJob, string> = {
 };
 
 const paused = (l: ProjectLoopEntry) => l.state === 'stopped' || l.state === 'setting_up';
-/** For the all-paused line: a loop never started is not paused, and without a computer no idea is turned into a task. */
-const pausedByNow = (l: ProjectLoopEntry) => l.state === 'stopped' && l.reason.code !== 'loop_no_machine';
+/** Stored reasons of a stopped maintenance loop that was never started. */
+const NEVER_RAN = ['loop_waits_release', 'loop_stopped_ready'];
+
+/**
+ * Says the line about ideas for a paused project: nothing runs, some loop that takes work was paused (a loop never
+ * started is not), and a computer is chosen, without which no idea is turned into a task.
+ */
+const pausedProject = (loops: readonly ProjectLoopEntry[]) => loops.every(paused)
+  && !loops.some((l) => l.reason.code === 'loop_no_machine')
+  && loops.some((l) => l.state === 'stopped' && (l.job === 'build' || (l.job === 'maintain' && !NEVER_RAN.includes(l.reason.code))));
 
 function stateChip(l: ProjectLoopEntry, ready: boolean | undefined): [Tone, string] {
   if (l.state === 'running') return ['ok', 'Running'];
@@ -261,7 +269,7 @@ export function ProjectLoops({ project, ready }: { project: string; ready: boole
       )}
       {loops && (
         <>
-          {ready && loops.length > 0 && loops.every(pausedByNow) && <p>All loops are paused. New ideas are still turned into tasks, which uses a little.</p>}
+          {ready && pausedProject(loops) && <p>All loops are paused. New ideas are still turned into tasks, which uses a little.</p>}
           <ul className="space-y-3">{loops.map((l) => <Row key={l.id} loop={l} ready={ready} changing={open === l.id} onChange={() => setOpen(l.id)} onClose={() => close(l.id)} />)}</ul>
           {open === ADD
             ? <AddForm project={project} loops={loops} ready={ready} onClose={() => close(ADD)} />

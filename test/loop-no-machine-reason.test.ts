@@ -181,3 +181,21 @@ test('(6) the project page: ready to start or not started, never paused for a lo
   await m.settle();
   assert.match(m.view(), /It is paused\. Choose a machine, then start it\./);
 });
+
+test('(6) a paused maintenance loop keeps the line about ideas, although Build was never started', async (t) => {
+  const w = await world(t);
+  const id = await w.project('Cared');
+  w.choose(id);
+  let answer = { loops: await w.loops(id) };
+  const m = await mount(t, () => createElement(ProjectLoops, { project: id, ready: true }));
+  m.net.on(`GET /api/projects/${id}/loops`, () => answer);
+  const read = async () => { answer = { loops: await w.loops(id) }; await act(async () => markStale()); await m.settle(); };
+
+  await read();
+  assert.equal(m.view().includes(ALL_PAUSED), false, 'no loop was ever started');
+
+  // As after Start and then Pause of 'Look after' alone.
+  w.store(id, 'maintain', 'stopped', 'loop_stopped_owner');
+  await read();
+  assert.ok(m.view().includes(ALL_PAUSED));
+});
