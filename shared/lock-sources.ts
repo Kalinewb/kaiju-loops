@@ -61,6 +61,28 @@ const HOST = /^(?:\[.*|\d{1,3}(?:\.\d{1,3}){3}|(?:[\w-]+\.)*[a-z][\w-]*)$/i;
 const NOT_HOST = /^(?:v\d+|latest|next|main|master|head|beta|alpha|canary|nightly|stable|dev|develop|edge|release|trunk)$|\.(?:tgz|tar|gz|bz2|xz|zip|whl|jar|pom|gem|crate|egg|nupkg|deb|rpm|png|jpe?g|gif|svg|webp|[mc]?js|ts|css|json|txt|git)$/i;
 /** A host of numbers only, which may be anywhere on the internet. */
 const NUMBER_HOST = /^(?:0x[\da-f]*|\d+)$/i;
+/** A character that no host name can hold. */
+const NOT_IN_HOST = /[+=~!$*%]/;
+/** Where the first part of an address ends: a quote, also as the code `decoded` writes for it, and for a space and the like. */
+const FIRST_END = /['`]|%(?:0[9ad]|2[027]|3[ce]|5c|60)/i;
+/** As far as a sign-in part without a ":" can go when it has quotes and more than one "/" in it. */
+const UP_TO_SIGN = /[^\s"<>\\?#:]*/y;
+/** What follows an "@", as far as it can be a host. */
+const AFTER_SIGN = /[^\s"'`<>\\/?#]{0,256}/y;
+
+/*
+ * Left as they are, on purpose. Naming the right host comes first, so where form alone cannot tell a token from a path,
+ * or a password from a port, the host part is named and the line stays. In an address written as it is:
+ * - A sign-in part without ":" whose first part (up to the first "/", apostrophe or backtick) could be a host name, when
+ *   it has a dot before the "/" (`ab.cd/ef@host`), two or more "/" (`ab/cd/ef@host`) or an apostrophe followed by
+ *   punctuation (`made',up@host`). Internal hosts have names such as `nexus.lan2` or `build_1`.
+ * - A sign-in part whose first part cannot be a host, when the "@" comes right after a "/" or after a dot that follows
+ *   a "/", or when a "?", "#" or ":" stands before it: so are paths, queries and ports written.
+ * - A password that begins with digits followed by "/", "?" or "#". It cannot be told from a port with a path, and
+ *   `http://localhost:4873/@scope/x.tgz` is the common address of a private registry.
+ * In an encoded address: a sign-in name with a dot before a ":" and digits, and a password that ends in "/". Neither can
+ * be told from a port with a path.
+ */
 
 /** Whether what stands before the first "/" of an address is a host by its form, and so no start of a sign-in part. */
 function isHost(name: string, scheme: string): boolean {
@@ -71,11 +93,19 @@ function isHost(name: string, scheme: string): boolean {
 /** Whether what follows an "@" is a host, and not a version or a file name in a path. */
 const isAfterSign = (host: string) => HOST.test(host) && !NOT_HOST.test(host);
 
+/** Whether the text that follows an "@" begins with such a host, maybe with a port and what closes an address. */
+const beginsWithHost = (text: string) => isAfterSign(text.split(/[,;)}|]/)[0]!.replace(/:\d*$/, ''));
+
+/** Whether the first part of an address is no host by its form. With a ":" it has a port or a password, read as such. */
+function isNoHost(text: string): boolean {
+  const first = text.split(FIRST_END, 1)[0]!;
+  return !first.includes(':') && NOT_IN_HOST.test(first);
+}
+
 /**
  * Where the "@" stands that ends a sign-in name or token with one "/" in it, counted from the start of the address, or
- * -1. `first` is what stands before the "/". Naming the right host comes first: a token that cannot be told from a path
- * by its form, such as one with a dot before the "/" or with more than one "/", is left as it is. A path with one "/"
- * whose "@" is followed by a bare word or a domain looks like a token, and is hidden.
+ * -1. `first` is what stands before the "/". A token that cannot be told from a path is left as it is, see above. A path
+ * with one "/" whose "@" is followed by a bare word or a domain looks like a token, and is hidden.
  */
 function slashedSign(line: string, start: number, first: string, scheme: string): number {
   // Quotes at the end are not part of a host. Counted from the end, as in `hideValues`.
@@ -86,8 +116,27 @@ function slashedSign(line: string, start: number, first: string, scheme: string)
   SLASHED.lastIndex = start + first.length;
   const found = SLASHED.exec(line);
   if (!found) return -1;
-  const host = found[1]!.split(/[,;)}|]/)[0]!.replace(/:\d*$/, '');
-  return isAfterSign(host) ? first.length + found[0].indexOf('@') : -1;
+  return beginsWithHost(found[1]!) ? first.length + found[0].indexOf('@') : -1;
+}
+
+/**
+ * Where the "@" stands that ends a sign-in part whose first part is no host, counted from the start of the address, or
+ * -1. Such a part may have a dot before its "/", more than one "/", or an apostrophe followed by punctuation. As for any
+ * sign-in part, it is the last "@" before the first "/", or else, as in `SLASHED`, one after it with no dot between
+ * them and no "/" right before the "@".
+ */
+function noHostSign(line: string, start: number): number {
+  UP_TO_SIGN.lastIndex = start;
+  const part = UP_TO_SIGN.exec(line)![0];
+  const slash = part.indexOf('/');
+  let sign = part.slice(0, slash < 0 ? part.length : slash).lastIndexOf('@');
+  if (sign < 0 && slash >= 0) {
+    sign = part.indexOf('@', slash);
+    if (part[sign - 1] === '/' || part.slice(slash, sign).includes('.')) return -1;
+  }
+  if (sign < 0) return -1;
+  AFTER_SIGN.lastIndex = start + sign + 1;
+  return beginsWithHost(AFTER_SIGN.exec(line)![0]) ? sign : -1;
 }
 
 /**
@@ -130,9 +179,7 @@ const decodedCodes = (text: string) => text.replace(CODE, (code) => {
 /**
  * Where the "%40" or "@" stands that ends a sign-in part with a "/", "?" or "#" in it, in an encoded address whose host
  * part begins at `from`, or -1. It is read before decoding, so that `me%3A12%2Fx%40host` is not taken for the port 12 and
- * a path. An "@" right after a "/" begins a name in a path, such as `/@scope`, and ends nothing. Not covered, on purpose:
- * a sign-in name with a dot before a ":" and digits, and a password that ends in "/". Neither can be told from a port with
- * a path, and naming the right host comes first.
+ * a path. An "@" right after a "/" begins a name in a path, such as `/@scope`, and ends nothing.
  */
 function encodedSign(address: string, from: number, scheme: string): number {
   ENCODED_PATH.lastIndex = from;
@@ -242,8 +289,7 @@ function addresses(line: string): { places: string[]; shown: string } {
     // Where the "@" stands that ends a sign-in part which goes on past the host part.
     let past = -1;
     // A password with a "/", "#", apostrophe or backtick in it ends the host part too early: what looks like a port is not
-    // a number. Not covered, on purpose: a password that begins with digits followed by "/", "?" or "#". It cannot be told
-    // from a port with a path, and `http://localhost:4873/@scope/x.tgz` is the common address of a private registry.
+    // a number.
     const next = line.slice(start + auth.length, start + auth.length + 2);
     // Only what follows the last "]" is looked at for a port: one pattern for both is slow on a very long run of ":".
     if (sign < 0 && (/:(?!\d*(?:$|[,;)}|]))/.test(auth.slice(auth.lastIndexOf(']') + 1)) || (/:\d*$/.test(auth) && /^['`][^\s,;)}\]|"<>\\]/.test(next)))) {
@@ -262,6 +308,7 @@ function addresses(line: string): { places: string[]; shown: string } {
       if (closed >= 0) name = name.slice(0, closed);
       past = name.lastIndexOf('@');
       if (past < 0) past = slashedSign(line, start, name, scheme);
+      if (past < 0 && isNoHost(auth)) past = noHostSign(line, start);
     }
     const further = past > sign;
     if (further) sign = past;
