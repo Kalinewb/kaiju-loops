@@ -112,12 +112,25 @@ function globsOverlap(a: string, b: string): boolean {
 const fixedStart = (glob: string) => glob.slice(0, WILD.test(glob) ? glob.search(WILD) : glob.length);
 
 /**
+ * The ways one area entry is read. As in git, '**\/' at the start also stands for no folder and '/**\/' in the middle
+ * for a single '/', so '**\/auth/**' covers 'auth/login.ts'. Several in a row count as one. An entry with neither is
+ * read only as written. The patterns below are fixed, never made from an entry, and take one pass over it.
+ */
+function readings(glob: string): string[] {
+  const area = bare(glob);
+  let start = 0;
+  while (area.startsWith('**/', start)) start += 3;
+  const rest = area.slice(start);
+  const atStart = start > 0 ? [`**/${rest}`, rest] : [rest];
+  return rest.includes('/**/') ? atStart.flatMap((form) => [form, form.replace(/\/(?:\*\*\/)+/g, '/')]) : atStart;
+}
+
+/**
  * A planned entry counts as touching an area glob when it is that very file, when it is a pattern that could match
  * some of the same paths, or when it is a folder the glob lies under. A literal entry is not taken for a folder
  * against a suffix glob such as "*.service": at merge time the entries are real changed files.
  */
-function covers(glob: string, entry: string): boolean {
-  const area = bare(glob);
+function covers(area: string, entry: string): boolean {
   const planned = bare(entry);
   if (WILD.test(planned)) return globsOverlap(area, planned);
   if (matches(area, planned)) return true;
@@ -154,7 +167,8 @@ export function sensitiveHits(files: string[], areas: Area[]): Hit[] {
     return areas.filter((area) => area.globs.length > 0).map((area) => ({ name: area.name, globs: area.globs, files: [...first] }));
   }
   return areas.flatMap((area) => {
-    const touched = files.filter((file) => area.globs.some((glob) => covers(glob, file)));
+    const globs = area.globs.flatMap(readings);
+    const touched = files.filter((file) => globs.some((glob) => covers(glob, file)));
     return touched.length ? [{ name: area.name, globs: area.globs, files: touched }] : [];
   });
 }
