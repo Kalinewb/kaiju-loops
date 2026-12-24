@@ -19,12 +19,14 @@ export const STAGES: readonly ProjectStage[] = ['prototype', 'development', 'mai
 
 const object = (properties: Record<string, object>) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
 const line = (description: string) => ({ type: 'string', description: `${description} One line, at most ${MAX_LINE} characters.` });
+/** Asked of every line that says something about the project: the owner may not know what a command is. */
+const PLAIN = 'in plain words, without commands or file names';
 
 export const READ_SCHEMA = object({
   tools: line('The language and the tools the project uses.'),
-  how_to_test: line('How the project is tested.'),
-  release: line('How the project is released.'),
-  activity: line('How active the project is.'),
+  how_to_test: line(`How the project is tested, ${PLAIN}.`),
+  release: line(`How the project is released, ${PLAIN}.`),
+  activity: line(`How active the project is, ${PLAIN}.`),
   checks: {
     type: 'array', minItems: MIN_CHECKS, maxItems: MAX_CHECKS, description: `${MIN_CHECKS} to ${MAX_CHECKS} commands that say a change works.`,
     items: object({
@@ -38,7 +40,7 @@ export const READ_SCHEMA = object({
     items: { type: 'string' },
   },
   install: { type: 'string', description: `The one command that installs the project's packages in a fresh copy, on one line of at most ${MAX_INSTALL_CHARS} characters. An empty text when it has none.` },
-  stage_why: line('Why this stage fits, in plain words, without commands or file names.'),
+  stage_why: line(`Why this stage fits, ${PLAIN}.`),
   preset: { type: 'string', enum: BUILTIN_PRESETS.map((p) => p.id), description: 'The id of the team that fits the project best.' },
 });
 
@@ -127,9 +129,10 @@ export function buildReadPrompt(facts: { name: string; files?: string[] }): stri
   return [
     'Read the facts below about a code repository and suggest how to set it up.',
     'Say the language and tools, how it is tested, how it is released and how active it is, each on one line.',
+    `Write the last three ${PLAIN}. The commands themselves still go in the checks and in install.`,
     `Give ${MIN_CHECKS} to ${MAX_CHECKS} checks: a command and what it must show (exit0, or contains: and some text).`,
     'Say whether it is a prototype, in development or maintained, and list the files or folders that need extra care.',
-    'As stage_why, say on one line why that stage fits, in plain words, without commands or file names.',
+    `As stage_why, say on one line why that stage fits, ${PLAIN}.`,
     'As preset, give the id of the team that fits best. The teams:',
     ...BUILTIN_PRESETS.map((p) => `- ${p.id}: ${p.name}. ${p.line}`),
     'As install, give the one command that installs exactly what the lock file names (for example npm ci) and leaves no changed or new file for git, or an empty text when nothing has to be installed.',
