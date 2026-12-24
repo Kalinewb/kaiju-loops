@@ -47,6 +47,13 @@ const bare = (path: string) => path.replace(/^\.\//, '');
 
 const WILD = /[*?]/;
 
+/**
+ * The form two entries are compared in, so that upper and lower case do not count. It never changes the length, so '?'
+ * still takes one character: 'İ' would otherwise become two, and a Greek capital sigma two different small letters
+ * depending on what follows it.
+ */
+const caseless = (text: string) => text.replace(/İ/g, 'i').toLowerCase().replace(/ς/g, 'σ');
+
 // Counted, not /\/+$/: that takes quadratic time on a long run of slashes in the middle.
 function unslashed(path: string): string {
   let end = path.length;
@@ -136,13 +143,19 @@ function readings(glob: string): string[] {
  * A planned entry counts as touching an area glob when it is that very file, when it is a pattern that could match
  * some of the same paths, or when it is a folder the glob lies under. A literal entry is not taken for a folder
  * against a suffix glob such as "*.service": at merge time the entries are real changed files.
+ *
+ * Upper and lower case do not count: both sides arrive here through `caseless`. A literal entry also counts as a folder
+ * when the glob ends in '/*' or '/**' and matches it with one '/' after it, so 'src/auth' counts for '**\/auth/**'. A
+ * folder higher up, such as 'src', does not: every folder could then.
  */
 function covers(area: string, entry: string): boolean {
   const planned = bare(entry);
   if (WILD.test(planned)) return globsOverlap(area, planned);
   if (matches(area, planned)) return true;
   const folder = unslashed(planned);
-  return folder !== '' && fixedStart(area).startsWith(`${folder}/`);
+  if (folder === '') return false;
+  return fixedStart(area).startsWith(`${folder}/`)
+    || ((area.endsWith('/*') || area.endsWith('/**')) && matches(area, `${folder}/`));
 }
 
 /** An area entry with no wildcard may name a folder: then every path below it is covered too. */
@@ -156,12 +169,12 @@ function folderCovers(area: string, entry: string): boolean {
 
 /**
  * True when the entries of one area hold the whole of a found path, not only a part of what lies in it: an entry is that
- * path, is a folder the path lies in, or is the path followed by '*', '/*' or '/**'.
+ * path, is a folder the path lies in, or is the path followed by '*', '/*' or '/**'. Upper and lower case do not count.
  */
 export function areaHolds(globs: readonly string[], path: string): boolean {
-  const found = unslashed(bare(path));
+  const found = unslashed(bare(caseless(path)));
   return globs.some((glob) => {
-    const entry = unslashed(bare(glob));
+    const entry = unslashed(bare(caseless(glob)));
     return [found, `${found}*`, `${found}/*`, `${found}/**`].includes(entry)
       || (entry !== '' && !WILD.test(entry) && found.startsWith(`${entry}/`));
   });
@@ -192,11 +205,14 @@ export function sensitiveHits(files: string[], areas: Area[]): Hit[] {
     const first = files.slice(0, CAUTIOUS_FILES);
     return areas.filter((area) => area.globs.length > 0).map((area) => ({ name: area.name, globs: area.globs, files: [...first] }));
   }
+  // Only what is compared changes case; the answer keeps the files and entries as they were written.
+  const compared = files.map(caseless);
   return areas.flatMap((area) => {
-    const globs = area.globs.flatMap(readings);
-    const touched = files.filter((file) => globs.some((glob) => covers(glob, file))
+    const entries = area.globs.map(caseless);
+    const globs = entries.flatMap(readings);
+    const touched = files.filter((_, i) => globs.some((glob) => covers(glob, compared[i]!))
       // Asked of the entry as written: '**/auth' is a pattern, though one of its readings has no wildcard.
-      || area.globs.some((glob) => folderCovers(glob, file)));
+      || entries.some((glob) => folderCovers(glob, compared[i]!)));
     return touched.length ? [{ name: area.name, globs: area.globs, files: touched }] : [];
   });
 }
