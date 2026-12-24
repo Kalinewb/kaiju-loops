@@ -1,7 +1,8 @@
 // One pill per project in the top bar: "Notch · running". The word comes from the loop's state, except that a running loop
 // whose reason says nothing moves says why instead (a sample project that stands still, or a computer that is away), and a
-// stopping loop whose computer is away says both: "stopping, computer away". The dot is filled only for "running" and
-// hollow for the rest, so it is never told by colour alone. It reads again when a loop or a computer changes. While
+// stopping loop whose computer is away says both: "stopping, computer away". A loop that is set up and was never started
+// is still stored as setting up, so it says "ready to start", as the Loops page does. The dot is filled only for "running"
+// and hollow for the rest, so it is never told by colour alone. It reads again when a loop or a computer changes. While
 // loading, failed or with no loops nothing is drawn.
 import { Link } from 'react-router-dom';
 import type { LoopEntry, LoopState, LoopsAnswer } from '../../../shared/loops.ts';
@@ -14,6 +15,7 @@ const NOT_WORKING: Record<string, string> = { loop_sample_still: 'sample, standi
 
 function wordOf({ state, reason }: LoopEntry): string {
   if (state === 'stopping' && reason.code === 'loop_stopping_away') return 'stopping, computer away';
+  if (state === 'setting_up' && reason.code === 'loop_stopped_ready') return 'ready to start';
   return (state === 'running' ? NOT_WORKING[reason.code] : undefined) ?? WORD[state] ?? state;
 }
 
