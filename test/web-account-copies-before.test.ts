@@ -12,7 +12,7 @@ import { timeOfDay } from '../shared/time-of-day.ts';
 const { SafetyCopies } = await import('../web/src/screens/account/SafetyCopies.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 
-const ASKED = new Date(2026, 8, 13, 7, 0).getTime(), KEPT = new Date(2026, 8, 14, 8, 30).getTime();
+const ASKED = new Date(new Date().getFullYear(), 8, 13, 7, 0).getTime(), KEPT = new Date(new Date().getFullYear(), 8, 14, 8, 30).getTime();
 const TITLE = 'Made before a copy was put back';
 const LINE = 'Put one of these back to return to how things were before.';
 const PUT = 'Put this copy back';

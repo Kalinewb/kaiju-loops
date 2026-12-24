@@ -13,7 +13,7 @@ const { SafetyCopies } = await import('../web/src/screens/account/SafetyCopies.t
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 
-const TODAY = new Date(2026, 8, 15, 9, 5).getTime(), BEFORE = new Date(2026, 8, 14, 23, 40).getTime(), ASKED = new Date(2026, 8, 13, 7, 0).getTime();
+const TODAY = new Date(new Date().getFullYear(), 8, 15, 9, 5).getTime(), BEFORE = new Date(new Date().getFullYear(), 8, 14, 23, 40).getTime(), ASKED = new Date(new Date().getFullYear(), 8, 13, 7, 0).getTime();
 const daily = (name: string, made: number) => ({ name, day: '2026-09-15', bytes: 1000, made: new Date(made).toISOString() });
 const FULL = {
   daily: [daily('vibmngr-2026-09-15.db', TODAY), daily('vibmngr-2026-09-14.db', BEFORE)],

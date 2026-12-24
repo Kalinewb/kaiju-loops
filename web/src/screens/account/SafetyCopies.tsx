@@ -3,7 +3,7 @@
 // status). Putting a copy back asks nothing first: the server keeps how things are now, and the message offers Undo,
 // which puts that copy back. Nothing offers a download, because a copy holds the login.
 import { useEffect, useRef, useState } from 'react';
-import { dayMonth } from '../../../../shared/day-month.ts';
+import { dayMonthYear } from '../../../../shared/day-month.ts';
 import { timeOfDay, timeOfDayWithSeconds } from '../../../../shared/time-of-day.ts';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -41,14 +41,16 @@ const size = (bytes: number) => {
 };
 
 /**
- * When each copy was made, as its row and its button say it, by `kind/name`. No two copies on the page read the same:
- * those of one minute show their seconds, and those of one second are numbered, the oldest first.
+ * When each copy was made, as its row and its button say it, by `kind/name`. A copy of another year than this one says
+ * its year. No two copies on the page read the same: those of one minute show their seconds, and those of one second
+ * are numbered, the oldest first.
  */
 function times(copies: { kind: Kind; copy: Copy }[]): Map<string, string> {
   const all = copies.map(({ kind, copy }) => ({ key: `${kind}/${copy.name}`, name: copy.name, made: new Date(copy.made).getTime() }))
     .sort((a, b) => a.made - b.made || a.name.localeCompare(b.name, undefined, { numeric: true }));
-  const toMinute = (ms: number) => `${dayMonth(ms)} ${timeOfDay(ms)}`;
-  const toSecond = (ms: number) => `${dayMonth(ms)} ${timeOfDayWithSeconds(ms)}`;
+  const now = Date.now();
+  const toMinute = (ms: number) => `${dayMonthYear(ms, now)} ${timeOfDay(ms)}`;
+  const toSecond = (ms: number) => `${dayMonthYear(ms, now)} ${timeOfDayWithSeconds(ms)}`;
   return new Map(all.map((c) => {
     if (all.filter((o) => toMinute(o.made) === toMinute(c.made)).length === 1) return [c.key, toMinute(c.made)];
     const same = all.filter((o) => toSecond(o.made) === toSecond(c.made));

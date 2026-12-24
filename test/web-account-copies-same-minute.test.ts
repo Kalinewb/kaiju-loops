@@ -12,7 +12,7 @@ import { timeOfDay, timeOfDayWithSeconds } from '../shared/time-of-day.ts';
 const { SafetyCopies } = await import('../web/src/screens/account/SafetyCopies.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 
-const at = (second: number, ms = 0, minute = 30) => new Date(2026, 8, 14, 8, minute, second, ms).getTime();
+const at = (second: number, ms = 0, minute = 30) => new Date(new Date().getFullYear(), 8, 14, 8, minute, second, ms).getTime();
 const PUT = 'Put this copy back';
 const copy = (name: string, made: number, why: 'asked' | 'restore' = 'asked') => ({ name: `vibmngr-${name}.db`, bytes: 1000, made, why });
 
