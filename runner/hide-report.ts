@@ -1,10 +1,12 @@
 // The copy of a job's report, its result and its events, that the runner sends to the server. Every secret is hidden in
 // every text, and a key can be any short word, such as 'model' or 'error' for a local AI server. So the fixed words, ids
 // and commits that are the runner's or the server's own are put back afterwards, each at its known place only: the server
-// refuses a report without them. They are put back whatever the key's length. None of them can carry a key, except the
-// commands of a full test run and what each was expected to show: those may, and are put back because the server sent them
-// with the job and has them stored already, so nothing new reaches it. It makes its repair task and its search for the
-// breaking change from them, which a hidden word would weaken or break. Commands elsewhere stay hidden.
+// refuses a report without them. They are put back whatever the key's length. None of them can carry a key, except two
+// kinds of command: those of a full test run, with what each was expected to show, and the one a task's test run failed
+// on. Both are put back because the server sent them with the job and has them stored already, so nothing new reaches it.
+// It makes its repair task and its search for the breaking change from the first, which a hidden word would weaken or
+// break, and it compares the second with the first to tell a failure of the main line from one of the change. Every
+// other command stays hidden.
 //
 // The names of fields are the runner's own and stay as they are, whatever the key. Names that come from outside are hidden
 // as redactDeep hides them: those in a deploy's state, of fields a reviewer's model added to a finding, and in a role's
@@ -125,6 +127,7 @@ export function hideResult(kind: JobPayload['kind'], result: JobResult, secrets:
   if (kind === 'build' || kind === 'review' || kind === 'role') putBack(field(copy, 'limit'), field(result, 'limit'), 'window', isWindow);
   if (kind === 'merge') putBack(copy, result, 'why', isMergeWhy);
   if (kind === 'review') putBackEach(field(field(copy, 'verdict'), 'findings'), field(field(result, 'verdict'), 'findings'), 'severity', isSeverity);
+  if (kind === 'checks') putBack(field(copy, 'failed'), field(result, 'failed'), 'cmd');
   if (kind === 'checks') putBackEach(field(copy, 'blocks'), field(result, 'blocks'), 'rule');
   if (kind === 'batch') for (const name of ['cmd', 'expect']) putBackEach(field(copy, 'failures'), field(result, 'failures'), name);
   if (kind === 'bisect' || kind === 'deploy') putBackEach(field(copy, 'outcomes'), field(result, 'outcomes'), 'code');

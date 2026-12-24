@@ -1,15 +1,18 @@
 // A local AI server takes any word as its key, also one that stands in a test command. The commands of a full test run
 // and what each was expected to show are the server's own, sent with the job: the server makes the repair task and the
-// search for the breaking change from them, so they arrive as they are. So do the two limit windows a connected AI server
-// gives. Every other text still hides the key. Every value here is made up. No model and no network.
+// search for the breaking change from them, so they arrive as they are. So does the command a task's test run failed on,
+// which the server compares with those of the main line, and so do the two limit windows a connected AI server gives.
+// Every other text still hides the key. Every value here is made up. No model and no network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyBatchResult, startBatch } from '../server/engine/batch.ts';
 import { takeBisect } from '../server/engine/bisect-job.ts';
+import { claimWork } from '../server/engine/claim.ts';
+import { finishWork } from '../server/engine/report.ts';
 import { Outbox } from '../server/engine/context.ts';
 import { hideEvents, hideResult } from '../runner/hide-report.ts';
 import { parseResult } from '../shared/runner-api.ts';
-import type { BatchResult, BisectPayload, JobPayload, JobResult, RunnerEvent } from '../shared/runner-api.ts';
+import type { BatchResult, BisectPayload, ClaimedJob, JobPayload, JobResult, RunnerEvent } from '../shared/runner-api.ts';
 import { setup } from './helpers/server.ts';
 import { T0, clock, joinMachine, makeCtx, one, seedProject } from './helpers/engine.ts';
 
@@ -62,14 +65,33 @@ test('the same keys stay hidden in details, in other reports and in events', () 
   for (const key of KEYS) {
     const said = `the key is ${key}`, gone = 'the key is ***';
     assert.equal(arrived(key).detail, gone, key);
-    const checks = (t: string): JobResult => ({ outcome: 'failed', failed: { cmd: t, exit: 1, output_tail: t } });
-    assert.deepEqual(hideResult('checks', checks(said), [key]), checks(gone), key);
+    const checks = (cmd: string, t: string): JobResult => ({ outcome: 'failed', detail: t, failed: { cmd, exit: 1, output_tail: t }, blocks: [{ rule: 'uncommitted', tech: t }] });
+    assert.deepEqual(hideResult('checks', checks(said, said), [key]), checks(said, gone), key);
     const bisect = (t: string): JobResult => ({ outcome: 'done', culprit: null, revert_sha: null, suspects: [], outcomes: [], failed: { cmd: t, exit: 1, output_tail: t } });
     assert.deepEqual(hideResult('bisect', bisect(said), [key]), bisect(gone), key);
     const events = (cmd: string): RunnerEvent[] => [{ id: '00000000-0000-4000-8000-000000000001', kind: 'check_run',
       data: { layer: 'full', cmd, tree_sha: 'a'.repeat(40), exit: 1, ok: false, cached: false, flaky: false, queued_ms: null, duration_ms: 1 } }];
     assert.deepEqual(hideEvents(events(said), [key]), events(gone), key);
   }
+});
+
+test("a task's test run that fails as the main line does is not counted", (t) => {
+  const s = setup(); t.after(s.close);
+  const c = clock(), ctx = s.app.engine;
+  ctx.now = () => c.now;
+  const m = joinMachine(s.db);
+  seedProject(s.db, m.machine_id, { checks: [CHECKS[0]!], files: ['one'] });
+  const claim = () => { c.tick(); return claimWork(ctx, m.machine_id, { free_engineer_slots: 1, free_test_slots: 1 })!; };
+  const finish = (job: ClaimedJob, result: JobResult) => finishWork(ctx, m.machine_id, job.id, { result: hideResult(job.payload.kind, result, ['test']) });
+  const build = claim();
+  // The main line turns red while the task is being built.
+  const batch = startBatch(s.db, 'p1', 'a'.repeat(40), c.tick())!;
+  applyBatchResult(s.db, batch, { result: 'red', failures: arrived('test').failures! }, c.tick());
+  finish(build, { outcome: 'ok', head_sha: 'abc1234', base_sha: 'def5678', files_changed: ['one'] });
+  const checks = claim();
+  assert.equal(checks.payload.kind, 'checks');
+  finish(checks, { outcome: 'failed', failed: { cmd: 'npm test', exit: 1, output_tail: 'not ok' } });
+  assert.deepEqual({ ...one<object>(s.db, "SELECT outcome, counted FROM attempts WHERE task_id='N-1'") }, { outcome: 'requeued_red', counted: 0 });
 });
 
 const LIMITED: [JobPayload['kind'], (window: string, tech: string) => JobResult][] = [

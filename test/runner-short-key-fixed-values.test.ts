@@ -182,7 +182,7 @@ test('the same keys are hidden in the details, outputs, findings, commands and n
     const build = (t: string, path = t): JobResult => ({ outcome: 'needs_you', files_changed: [path], question: t, detail: t, limit: { window: t, tech: t } });
     assert.deepEqual(hideResult('build', build(said), [key]), build(gone, key.length < 8 ? said : gone), key);
     const checks = (t: string, path = t): JobResult => ({ outcome: 'failed', detail: t, failed: { cmd: t, exit: 1, output_tail: t }, blocks: [{ rule: 'uncommitted', path, tech: t }] });
-    assert.deepEqual(hideResult('checks', checks(said), [key]), checks(gone, key.length < 8 ? said : gone), key);
+    assert.deepEqual(hideResult('checks', checks(said), [key]), { ...checks(gone, key.length < 8 ? said : gone), failed: { cmd: said, exit: 1, output_tail: gone } }, key);
     const review = (t: string, path = t): JobResult => ({ outcome: 'ok', verdict: { pass: false, blocking: 1, summary: t, findings: [{ severity: 'blocking', text: t, path }] } });
     assert.deepEqual(hideResult('review', review(said), [key]), review(gone, key.length < 8 ? said : gone), key);
     const bisect = (t: string): JobResult => ({ outcome: 'done', culprit: null, revert_sha: null, suspects: [], outcomes: [{ code: 'x', tech: t }], failed: { cmd: t, exit: 1, output_tail: t } });
