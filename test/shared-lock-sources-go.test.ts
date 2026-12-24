@@ -22,7 +22,7 @@ test('the rare host comes first, with its two lines and its first line', () => {
   const { places, leftOut } = lockSources([...usual(30), ...strange]);
   assert.equal(places.length, 2);
   assert.deepEqual(places[0], { place: 'go module at example.invalid', lines: 2, first: strange[0]!.slice(0, 200) });
-  assert.deepEqual([places[1]!.place, places[1]!.lines], ['go module at github.com', 30]);
+  assert.deepEqual([places[1]!.place, places[1]!.lines], ['go module at github.com/some', 30]);
   assert.equal(leftOut, 0);
 });
 
@@ -90,6 +90,6 @@ test('a reviewer that cannot open files is told the strange host of a big go.sum
   const [first, second, ...rest] = prompts[0]!.split('\n').filter((l) => l.startsWith('  - '));
   assert.equal(rest.length, 0);
   assert.ok(first!.startsWith('  - "go module at example.invalid", named by 2 line(s), the first: '), first);
-  assert.ok(second!.startsWith('  - "go module at github.com", named by 3000 line(s)'), second);
+  assert.ok(second!.startsWith('  - "go module at github.com/some", named by 3000 line(s)'), second);
   assert.doesNotMatch(prompts[0]!, /No address was found/);
 });

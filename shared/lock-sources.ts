@@ -2,7 +2,7 @@
 // open files: the places are named so that a strange one stands out. Pure: no I/O.
 
 export interface LockPlace {
-  /** The scheme and host of an address, a short form such as `github:`, or `go module at host`. */
+  /** The scheme and host of an address, a short form such as `github:`, or `go module at` a host, maybe with its owner. */
   place: string;
   /** How many of the added lines name it. */
   lines: number;
@@ -36,10 +36,15 @@ const ENCODED_PATH = /%2f|%3f|%23|[/?#]/gi;
  */
 const ENCODED_HOST = /%5b|\[|(?:(?!%(?:2f|3f|23|3a|40))[^/?#:@,;)}|'`]){0,256}/iy;
 /**
- * A line of go.sum or go.work.sum: module path, version, sum. It has no scheme, so the whole form is what tells it apart.
- * A host with ":" or "@" in it is not a module's, and could hold a sign-in.
+ * A line of go.sum or go.work.sum: module path, version, sum, with spaces or tabs between them. It has no scheme, so the
+ * whole form is what tells it apart. A host with ":" or "@" in it is not a module's, and could hold a sign-in. Each part
+ * ends where the next cannot begin, so that a very long line stays fast.
  */
-const GO_SUM = /^([^\s/:@]+)(?:\/\S*)? v\S* h1:\S+\r?$/;
+const GO_SUM = /^([^\s/:@]+)(\/\S*)?[ \t]+v\S*[ \t]+h1:\S+\r?$/;
+/** Code hosts where anybody can publish: there the host alone says too little about where a module comes from. */
+const SHARED_HOSTS = new Set(['github.com', 'gitlab.com', 'bitbucket.org']);
+/** The owner that begins a module path. One with ":" or "@" in it could hold a sign-in, and is not named. */
+const OWNER = /^\/([^/:@]+)(?=\/|$)/;
 /** A part of a query or fragment whose name says that its value opens something. */
 const SECRET_NAME = /token|auth|key|secret|pass|pwd|sig|cred/i;
 /** What may stand after a value without being part of it, such as the quote and comma that close an address. */
@@ -201,6 +206,15 @@ function hostOf(text: string): string {
   return host.slice(0, Math.min(end, LOCK_LINE_MAX)).toLowerCase();
 }
 
+/** The Go module place a line of go.sum names: the host, and on a shared code host the owner too. */
+function goPlace(line: string): string | null {
+  const found = GO_SUM.exec(line);
+  if (!found) return null;
+  const host = found[1]!.toLowerCase();
+  const owner = SHARED_HOSTS.has(host) ? OWNER.exec(found[2] ?? '')?.[1] : undefined;
+  return `go module at ${owner ? `${host}/${owner.toLowerCase()}` : host}`;
+}
+
 /** The places a line names, and the line with the sign-in part of each one, and every secret value, replaced. */
 function addresses(line: string): { places: string[]; shown: string } {
   const places: string[] = [];
@@ -277,8 +291,8 @@ function addresses(line: string): { places: string[]; shown: string } {
   shown = hideValues(shown);
   for (const m of line.matchAll(SHORT)) places.push(`${m[1]!.toLowerCase()}:`);
   for (const m of line.matchAll(SSH_SHORT)) places.push(`git@${m[1]!.toLowerCase()}:`);
-  const go = GO_SUM.exec(line)?.[1];
-  if (go) places.push(`go module at ${go.toLowerCase()}`);
+  const go = goPlace(line);
+  if (go) places.push(go);
   return { places, shown };
 }
 
