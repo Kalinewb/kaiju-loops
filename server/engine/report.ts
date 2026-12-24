@@ -95,6 +95,8 @@ export function finishWork(ctx: EngineContext, machineId: string, jobId: string,
     // no task; a start, read, looks, mock or promises job's answer is only read when it is shown (start-job.ts, read-job.ts, looks-job.ts, mock-job.ts, promises-job.ts);
     // and a plain-words answer changes one text of one attempt (plain-job.ts). The payload says which one this was.
     if (job.kind === 'role') {
+      // Its end changes who is at work on the Loop page.
+      ob.add('loops');
       const done = 'error' in req ? { error: req.error } : { result: result as RoleJobResult };
       const role = (JSON.parse(job.payload) as { role_name?: string }).role_name;
       if (role === 'start' || role === 'read' || role === 'looks' || role === 'mock' || role === 'promises') ob.add('loops');

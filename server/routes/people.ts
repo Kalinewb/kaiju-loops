@@ -16,6 +16,7 @@ import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
 import { projectOf } from './project-of.ts';
+import { teamLoad } from './team-load.ts';
 
 /** One person as the screen shows it. */
 export interface PersonView {
@@ -229,7 +230,7 @@ function refused(errors: Record<string, Problem>): never {
 
 const stored = (key: string, v: unknown): SQLInputValue => (key === 'working' ? (v ? 1 : 0) : (v as SQLInputValue));
 
-export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publish'>): void {
+export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publish'> & Partial<Pick<EngineContext, 'now'>>): void {
   const { db } = ctx;
   const by = (c: Context<Env>) => ({ actor: c.get('actor'), via: c.get('via') });
 
@@ -244,7 +245,7 @@ export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
 
   app.get('/api/projects/:project/people', (c) => {
     const project = projectOf(db, c.req.param('project'));
-    return c.json({ people: list(db, project), choices: { providers: providersOf(db, project) } });
+    return c.json({ people: list(db, project), choices: { providers: providersOf(db, project) }, load: teamLoad(db, project, (ctx.now ?? Date.now)()) });
   });
 
   app.get('/api/project-loops/:id/people', (c) => {

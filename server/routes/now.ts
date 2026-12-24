@@ -514,7 +514,7 @@ function testNote(db: DatabaseSync, project: string | null) {
   });
 }
 
-function figures(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): NowFigures {
+export function figures(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): NowFigures {
   const atWork = atWorkOf(tasks);
   // Loops on one machine share its places. A machine that is away has none to give.
   const { engineers } = db.prepare(`SELECT coalesce(sum(n), 0) AS engineers FROM (SELECT min(sum(l.engineers_max), m.engineer_slots) AS n

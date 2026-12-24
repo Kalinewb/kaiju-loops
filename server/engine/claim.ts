@@ -794,6 +794,8 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
       takeSplit(ctx, ob, machine, holds, held, false);
       startAttempt(ctx, ob, machine, holds, held, req.free_engineer_slots > 0 ? engineerLeased : Math.max(engineerLeased, machine.engineer_slots));
     }
+    // A role job that is handed out changes who is at work on the Loop page.
+    if (job?.kind === 'role') ob.add('loops');
     if (job) db.prepare("UPDATE machines SET state='running' WHERE id=?").run(machineId);
     return job ? claimed(ctx, job) : null;
   });

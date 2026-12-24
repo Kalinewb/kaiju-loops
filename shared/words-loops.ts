@@ -1,5 +1,5 @@
 // Wordings: a project's loops.
-import type { Template } from './words-parts.ts';
+import type { Template, WordParams } from './words-parts.ts';
 import { text, count, plural, who, project, since } from './words-parts.ts';
 import { PROVIDER_KINDS } from './words-waits.ts';
 
@@ -55,6 +55,12 @@ const momentPlain = (p: Parameters<Template['plain']>[0]): string => {
     case 'daily': return 'It looks around once a day, when something was merged since its last look.';
     default: return '';
   }
+};
+
+/** The most engineers there can be at work, when it says something: not for a loop that is stopping. */
+const loadLimit = (p: WordParams): number | undefined => {
+  const max = count(p.max);
+  return max !== undefined && max >= (count(p.n) ?? 0) && max > 0 ? max : undefined;
 };
 
 export const LOOPS_WORDS_1 = {
@@ -285,6 +291,24 @@ export const LOOPS_WORDS_3 = {
 export const LOOPS_WORDS_4 = {
   loop_finish_hidden: { tech: () => 'loop settings refused: finish_by sent while goal is not fast', plain: () => 'A finish date only applies when the loop goes fast. Nothing was changed.' },
   loop_share_hidden: { tech: () => 'loop settings refused: week_share sent while goal is not steady', plain: () => 'A share of the week only applies when the loop goes steady. Nothing was changed.' },
+  // The line under "Who is in this loop". n, max (plain): figures; who (plain): the person's name. A plain text starts
+  // with a capital, so the figures come after the words.
+  load_engineers: {
+    tech: (p) => `engineers at work: ${count(p.n) ?? 'unknown'}${loadLimit(p) === undefined ? '' : ` of ${loadLimit(p)}`}`,
+    plain: (p) => {
+      const n = count(p.n);
+      return n === undefined ? 'Engineers are at work.' : `Engineers at work: ${n}${loadLimit(p) === undefined ? '' : ` of ${loadLimit(p)}`}.`;
+    },
+  },
+  load_look: { tech: (p) => `${who(p.who, 'unknown person')}: look-around job leased`, plain: (p) => `${who(p.who, 'Somebody')} is looking around for something to report.` },
+  load_lead: { tech: (p) => `${who(p.who, 'unknown person')}: lead job leased`, plain: (p) => `${who(p.who, 'The lead')} is going through the queue.` },
+  load_shaping: { tech: (p) => `${who(p.who, 'unknown person')}: shaping job leased`, plain: (p) => `${who(p.who, 'The product manager')} is shaping a task.` },
+  load_split: { tech: (p) => `${who(p.who, 'unknown person')}: split job leased`, plain: (p) => `${who(p.who, 'The product manager')} is cutting a task into smaller parts.` },
+  load_goals: { tech: (p) => `${who(p.who, 'unknown person')}: goals job leased`, plain: (p) => `${who(p.who, 'The product manager')} is planning tasks from your goals.` },
+  load_review: {
+    tech: (p) => `tasks waiting for review: ${count(p.n) ?? 'unknown'}`,
+    plain: (p) => (count(p.n) === undefined ? 'Changes wait for the reviewer.' : `Changes waiting for the reviewer: ${count(p.n)}.`),
+  },
 } satisfies Record<string, Template>;
 
 export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_no_machine', 'loop_running_no_machine', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_stopping_away', 'loop_sample_still', 'loop_waits_release', 'loop_check_nobody', 'loop_check_open', 'loop_check_limit', 'loop_check_pace', 'loop_check_full', 'loop_check_waiting', 'loop_check_missed', 'loop_check_on_ask', 'loop_check_asked', 'loop_check_looking', 'loop_check_ask_retry', 'loop_check_retry', 'loop_check_no_machine'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];

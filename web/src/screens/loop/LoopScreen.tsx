@@ -1,6 +1,7 @@
 // One project's loop: the Guided / All settings switch and "Who gets what", the rules the lead follows when it assigns
 // work. Move and Remove act at once and offer Undo (UX: Flow); a failed call says why and leaves the list as it was.
 // Add a person, Add a rule and Edit each open a form under their list (never a dialog); a save is one recorded change.
+import type { Words } from '../../../../shared/api.ts';
 import type { LoopsAnswer } from '../../../../shared/loops.ts';
 import type { SettingsChange, Choices } from '../../../../shared/setup-schema.ts';
 import { Fragment, useState } from 'react';
@@ -34,6 +35,8 @@ import { StageRisk } from './StageRisk.tsx';
 
 // The server publishes `loops` whenever a rule changes.
 const TOPICS = ['loops'] as const;
+// The people's read also says who is at work, which tasks and computers change.
+const PEOPLE_TOPICS = ['loops', 'tasks', 'machines'] as const;
 
 interface Changed { changeId: string | null; note: { plain: string } }
 
@@ -56,7 +59,7 @@ export function LoopScreen() {
   const noMachine = entry?.setup_state === 'ready' && entry.machine === null;
   const rows = rules.data?.rules.map(({ id, labelPlain, labelTech }) => ({ id, labelPlain, labelTech }));
 
-  const people = useResource<{ people: PersonRow[]; choices?: Choices }>(`/api/projects/${encodeURIComponent(project)}/people`, TOPICS);
+  const people = useResource<{ people: PersonRow[]; choices?: Choices; load?: Words[] }>(`/api/projects/${encodeURIComponent(project)}/people`, PEOPLE_TOPICS);
 
   const areas = useResource<{ areas: AreaRow[] }>(`/api/projects/${encodeURIComponent(project)}/areas`, TOPICS);
 
@@ -165,7 +168,7 @@ export function LoopScreen() {
         {(areas.error || !areas.data) && <LoadState what="the sensitive areas" error={areas.error} problem={areas.problem} onRetry={areas.reload} />}
         {areas.data && <Areas rows={areas.data.areas} onRemove={removeArea} onAdd={addArea} onChange={changeArea} />}
         {(people.error || !people.data) && <LoadState what="the people" error={people.error} problem={people.problem} onRetry={people.reload} />}
-        {people.data && <People rows={people.data.people} choices={people.data.choices} onChange={change} />}
+        {people.data && <People rows={people.data.people} choices={people.data.choices} load={people.data.load} onChange={change} />}
         {people.data && <AddPerson choices={people.data.choices} onAdd={add} />}
         <ProjectDetails project={project} asked={asking === project} onAnswered={() => setAsking(null)} />
       </Fragment>

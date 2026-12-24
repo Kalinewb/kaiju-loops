@@ -2,6 +2,7 @@
 // button that opens that person's settings. It is given its rows and reports what was pressed; it fetches nothing.
 // Resting keeps the person: nothing is deleted, so there is no Remove and no dialog; the caller offers Undo.
 import { useEffect, useId, useState } from 'react';
+import type { Words } from '../../../../shared/api.ts';
 import { SETUP, tierWord } from '../../../../shared/setup-schema.ts';
 import type { Choices, Option, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
@@ -66,13 +67,15 @@ export const valuesOf = (p: PersonRow): Record<string, unknown> => ({
   model_id: p.modelId, effort: p.effort, spend_share: p.spendShare,
 });
 
-export function People({ rows, choices, onChange, heading, loopName }: {
+export function People({ rows, choices, load, onChange, heading, loopName }: {
   /** Says whose list this is, when it stands inside a loop's row. Its headings are then one level below the row's name. */
   heading?: string;
   /** That loop's name. The same person can stand in the team's list too, so the names of the controls here hold it. */
   loopName?: string;
   rows: PersonRow[];
   choices?: Choices;
+  /** Who is at work now, one sentence each. */
+  load?: Words[];
   /** Only what changed. Resolves to false when it was not saved, and the stored value comes back. */
   onChange: (id: string, change: SettingsChange) => unknown;
 }) {
@@ -99,6 +102,7 @@ export function People({ rows, choices, onChange, heading, loopName }: {
   return (
     <section aria-labelledby={headingId} className="space-y-3">
       <Title id={headingId} className="text-lg font-semibold [overflow-wrap:anywhere]">{heading ?? 'Who is in this loop'}</Title>
+      {!!load?.length && <p className="text-mut [overflow-wrap:anywhere]">{load.map((l) => (advanced ? l.tech : l.plain)).join(advanced ? ' · ' : ' ')}</p>}
       {rows.length === 0
         ? <p>{NOBODY}</p>
         : (
