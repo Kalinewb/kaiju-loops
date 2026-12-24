@@ -86,11 +86,11 @@ test('a draft that exists is resumed with its values and nothing is made', async
   assert.deepEqual(writes(m).map((w) => [w.method, w.path, w.body]), [['PATCH', '/api/projects/p2', { name: 'Thing two' }]]);
 });
 
-test('a refused change shows the plain reason and the stored value comes back', async (t) => {
+test('a refused change shows the plain reason and keeps what was typed', async (t) => {
   const m = await page(t, { projects: [{ id: 'p2', name: 'Thing', setup_state: 'setting_up', values: { name: 'Thing' } }], refuse: 'That name is taken.' });
   await fill(m, 'Name', 'Other');
   assert.match(alertText(m), /That name is taken\./);
-  assert.equal(props(control(m.box, 'Name')).value, 'Thing');
+  assert.equal(props(control(m.box, 'Name')).value, 'Other');
 });
 
 test('Finish calls the finish route, offers Undo and shows the Start step', async (t) => {

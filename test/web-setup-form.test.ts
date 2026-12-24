@@ -286,12 +286,12 @@ test('preset: the last person cannot be removed, and it says why', async (t) => 
   assert.deepEqual(m.sent, []);
 });
 
-test('a save that fails brings the stored value back, and so does Undo', async (t) => {
+test('a save that fails keeps what was typed, and Undo brings the stored value back', async (t) => {
   for (const answer of [() => false, () => Promise.resolve(false), () => Promise.reject(new Error('offline'))]) {
     const m = await screen(t, 'page', 'loop', { values: { engineers_max: 2 }, answer });
     await fill(m, 'Engineers at most', '4');
     await m.settle();
-    assert.equal(props(control(m.box, 'Engineers at most')).value, '2');
+    assert.equal(props(control(m.box, 'Engineers at most')).value, '4');
   }
   const m = await screen(t, 'page', 'loop', { values: { engineers_max: 2 } });
   await fill(m, 'Engineers at most', '4');

@@ -1,7 +1,8 @@
 // "Guided": one step at a time, with Back, Next and "Step n of m". It edits the same settings as the page, with the
 // same controls and the same checks (fields.tsx), and each step is saved as it is filled in, so it can be left and
 // resumed. Next and Finish wait for the saves on their way, and stay when one failed, saying why: the reason onChange
-// answered, in both wordings, or else to check the connection. UX: one question first; progress
+// answered, in both wordings, or else to check the connection. Text that was not saved stays in its box, and the next
+// press of Next or Finish sends it again. UX: one question first; progress
 // towards an end is shown; one filled button; a wait says what it is (Doherty Threshold); the end is true (Peak-End Rule).
 // A screen may name the form, word the last button and the wait, leave fields out and draw something above the first
 // step's fields.
@@ -141,6 +142,8 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
     type: (field, raw) => { overtake(); settings.type(field, raw); },
     choose: (field, raw) => { overtake(); return settings.choose(field, raw); },
     commit: (field) => { if (settings.typing(field)) overtake(); return settings.commit(field); },
+    // Enter also presses Next here, and Next sends again what was not saved: sent from here too, it would go twice.
+    enter: (field) => byHand.commit(field),
   };
   const waiting = press === 'waiting' || press === 'saved';
 
@@ -165,7 +168,8 @@ export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, 
       <div className="flex justify-between gap-3">
         <Button disabled={at === 0 || waiting} onClick={() => { overtake(); settings.flush(own); go(at - 1); }}>Back</Button>
         <p role="status" className="self-center text-sm text-mut">{(waiting || sending) && waitWords}</p>
-        <Button type="submit" variant="filled" disabled={waiting || (last && sending)}>{last ? finishLabel : 'Next'}</Button>
+        {/* The box is not left by pressing here: a save refused before the press ends would be sent a second time by it. */}
+        <Button type="submit" variant="filled" disabled={waiting || (last && sending)} onMouseDown={(e) => e.preventDefault()}>{last ? finishLabel : 'Next'}</Button>
       </div>
     </form>
   );

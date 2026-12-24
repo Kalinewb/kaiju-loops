@@ -149,7 +149,7 @@ const PLACES: Place[] = [
       await act(async () => { props(name()).onBlur({}); });
       await m.settle();
     },
-    kept: (m) => assert.equal(props(fieldIn(m.box, 'Name')).value, 'App'),
+    kept: (m) => assert.equal(props(fieldIn(m.box, 'Name')).value, 'Other'),
   },
 ];
 

@@ -1,12 +1,14 @@
 // One control per input type of the settings model (shared/setup-schema.ts), and the state the wizard and the page
 // share, so the same input gives the same change from both. A change is applied at once: a choice when it is made, typed
 // text when the field is left or Enter is pressed. There is no Save button and no confirmation; the screen that shows
-// the form offers Undo. UX: chunking, and few choices at a time (Hick's Law: the rest waits behind "More settings", and a
-// long list of cards shows three of them until "Show all").
+// the form offers Undo. Text whose save failed stays in its box, marked as not saved (Postel's Law, Peak-End Rule: what a
+// person has put in is never thrown away). UX: chunking, and few choices at a time (Hick's Law: the rest waits behind
+// "More settings", and a long list of cards shows three of them until "Show all").
 import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { SETUP, TEAM_MAX, isShown, validateChange, valueOf } from '../../../shared/setup-schema.ts';
 import type { Choices, Option, Problem, SettingValue, SettingsChange, SetupField, SetupKind, TeamMember } from '../../../shared/setup-schema.ts';
+import { words } from '../../../shared/words.ts';
 import { Button } from '../components/Button.tsx';
 import { Field } from '../components/Field.tsx';
 import { SelectCard } from '../components/SelectCard.tsx';
@@ -19,7 +21,10 @@ export interface SettingsProps {
   values: Readonly<Record<string, unknown>>;
   /** The machines, providers and presets to choose from. */
   choices?: Choices;
-  /** Only what changed. Answer (or resolve to) false when it was not saved, and the stored value comes back. */
+  /**
+   * Only what changed. Answer (or resolve to) false when it was not saved: a chosen value goes back to the stored one,
+   * and typed text stays in its box, marked as not saved.
+   */
   onChange: (change: SettingsChange) => unknown;
   /**
    * Where typed text waits until it is applied, when the caller keeps it: the next form given the same store shows it,
@@ -66,6 +71,10 @@ interface Store {
   typed: TypedText;
   /** Applied, and not yet seen in `values`. `base` is what was stored at the time. */
   sent: Map<string, { value: SettingValue; base: unknown }>;
+  /** Typed, sent and not saved. Apart from `typed`: only Next, Finish and Enter send it again. `base` as above. */
+  kept: Map<string, { text: string; base: SettingValue }>;
+  /** The stored record of the newest draw, for an answer that comes later. */
+  values: Readonly<Record<string, unknown>>;
   errors: Map<string, Problem>;
   /** The newest save of each field, so an older one that fails late says nothing about it. */
   newest: Map<string, object>;
@@ -95,21 +104,27 @@ export function useSettings({ kind, values, choices, onChange, typed }: Settings
 
   // Changed in place, not replaced: leaving a field and pressing Next arrive before the next draw, and must not send twice.
   const [store] = useState<Store>(() => {
-    const kept = typed ?? new Map<string, string>();
+    const waiting = typed ?? new Map<string, string>();
     const errors = new Map<string, Problem>();
     // Text that an earlier form refused is still wrong, and says so from the first draw.
     for (const field of SETUP[kind].fields) {
-      const raw = kept.get(field.key);
+      const raw = waiting.get(field.key);
       if (raw === undefined) continue;
       const result = check(field, parse(field, raw));
       if (!result.ok) errors.set(field.key, result.errors[field.key]);
     }
-    return { typed: kept, sent: new Map(), errors, newest: new Map(), pending: new Set(), failed: new Set(), three: new Map(), open: new Set() };
+    return { typed: waiting, sent: new Map(), kept: new Map(), values, errors, newest: new Map(), pending: new Set(), failed: new Set(), three: new Map(), open: new Set() };
   });
   const [, redraw] = useReducer((n: number) => n + 1, 0);
 
-  // Once the stored value moves (the save arrived, or Undo), it is what counts.
+  // Once the stored value moves (the save arrived, saved elsewhere, or Undo), it is what counts.
+  store.values = values;
   for (const [key, s] of store.sent) if (!same(values[key], s.base)) store.sent.delete(key);
+  // Compared as shown: a record that is only now written out in full, with its defaults, has not moved.
+  for (const field of SETUP[kind].fields) {
+    const k = store.kept.get(field.key);
+    if (k && !same(valueOf(field, values), k.base)) store.kept.delete(field.key);
+  }
 
   const value = (field: SetupField): SettingValue => {
     const s = store.sent.get(field.key);
@@ -117,14 +132,20 @@ export function useSettings({ kind, values, choices, onChange, typed }: Settings
   };
   const allValues = (): Record<string, unknown> => ({ ...values, ...Object.fromEntries([...store.sent].map(([k, s]) => [k, s.value])) });
 
-  /** Sends one change. Until the stored values move, what was sent is what is shown. */
-  function send(change: SettingsChange): void {
+  /** Sends one change. Until the stored values move, what was sent is what is shown. `from`: the box it was typed in. */
+  function send(change: SettingsChange, from?: { field: SetupField; text: string }): void {
     const mine = Object.entries(change).map(([key, v]) => [key, { value: v, base: values[key] }] as const);
-    for (const [key, entry] of mine) { store.sent.set(key, entry); store.newest.set(key, entry); store.failed.delete(key); }
+    for (const [key, entry] of mine) { store.sent.set(key, entry); store.newest.set(key, entry); store.failed.delete(key); store.kept.delete(key); }
     const notSaved = () => {
       for (const [key, entry] of mine) {
         if (store.sent.get(key) === entry) store.sent.delete(key);
-        if (store.newest.get(key) === entry) store.failed.add(key);
+        if (store.newest.get(key) !== entry) continue;
+        store.failed.add(key);
+        // What was typed is not thrown away, unless something newer was typed while this was on its way. When the
+        // record holds it already (it was saved and only the answer was lost), there is nothing to keep.
+        if (!from || store.typed.has(key)) continue;
+        const stored = valueOf(from.field, store.values);
+        if (!same(stored, entry.value)) store.kept.set(key, { text: from.text, base: stored });
       }
       redraw();
     };
@@ -137,8 +158,8 @@ export function useSettings({ kind, values, choices, onChange, typed }: Settings
     }
   }
 
-  /** Checks one value and, when it is new, sends it. False when it was refused. */
-  function apply(field: SetupField, raw: unknown): boolean {
+  /** Checks one value and, when it is new, sends it. False when it was refused. `text`: what was typed for it. */
+  function apply(field: SetupField, raw: unknown, text?: string): boolean {
     const { key } = field;
     const result = check(field, raw);
     if (!result.ok) { store.errors.set(key, result.errors[key]); redraw(); return false; }
@@ -148,7 +169,7 @@ export function useSettings({ kind, values, choices, onChange, typed }: Settings
     // A stored null shows the default, so typing that default still has to be saved.
     const unsaved = !store.sent.has(key) && values[key] === null && !field.nullable;
     if (unsaved || !same(next, value(field))) {
-      send({ [key]: next });
+      send({ [key]: next }, text === undefined ? undefined : { field, text });
     }
     redraw();
     return true;
@@ -156,7 +177,14 @@ export function useSettings({ kind, values, choices, onChange, typed }: Settings
 
   const commit = (field: SetupField): boolean => {
     const raw = store.typed.get(field.key);
-    return raw === undefined ? true : apply(field, parse(field, raw));
+    return raw === undefined ? true : apply(field, parse(field, raw), raw);
+  };
+
+  /** `commit`, and text whose save failed is sent once more: it counts as typed and not applied again. */
+  const commitAgain = (field: SetupField): boolean => {
+    const k = store.kept.get(field.key);
+    if (k) { store.typed.set(field.key, k.text); store.kept.delete(field.key); }
+    return commit(field);
   };
 
   const shown = (field: SetupField) => isShown(kind, field, allValues());
@@ -165,13 +193,17 @@ export function useSettings({ kind, values, choices, onChange, typed }: Settings
     choices,
     value,
     shown,
-    text: (field: SetupField) => store.typed.get(field.key) ?? format(field, value(field)),
+    text: (field: SetupField) => store.typed.get(field.key) ?? store.kept.get(field.key)?.text ?? format(field, value(field)),
+    /** True while this box holds text whose save failed. */
+    unsaved: (field: SetupField) => store.kept.has(field.key),
     error: (field: SetupField) => store.errors.get(field.key),
-    type: (field: SetupField, raw: string) => { store.typed.set(field.key, raw); redraw(); },
+    type: (field: SetupField, raw: string) => { store.typed.set(field.key, raw); store.kept.delete(field.key); redraw(); },
     /** True while this field holds typed text that is not applied yet. */
     typing: (field: SetupField) => store.typed.has(field.key),
     commit,
-    choose: apply,
+    /** Enter in a box. */
+    enter: commitAgain,
+    choose: (field: SetupField, value: unknown) => apply(field, value),
     /** The cards of a long list that are drawn now: all of them once it was opened, three until then. */
     cards(field: SetupField, options: readonly Option[]): readonly Option[] {
       if (options.length <= 3 || store.open.has(field.key)) return options;
@@ -190,12 +222,15 @@ export function useSettings({ kind, values, choices, onChange, typed }: Settings
     },
     /** Applies what is still being typed. A field that is out of the picture is left alone. */
     flush: (fields: readonly SetupField[]) => fields.filter(shown).forEach(commit),
-    /** Applies what is typed and marks what is still missing. True when these fields may be left behind. */
+    /**
+     * For Next and Finish: applies what is typed, sends what was not saved once more, and marks what is still missing.
+     * True when these fields may be left behind.
+     */
     complete(fields: readonly SetupField[]): boolean {
       let fine = true;
       // Hidden fields never hold anyone back: there would be nothing on screen to put right.
       for (const field of fields.filter(shown)) {
-        if (!commit(field)) { fine = false; continue; }
+        if (!commitAgain(field)) { fine = false; continue; }
         // It was filled in, and the save failed: "Fill this in" would be wrong. `allSaved` tells the caller.
         if (store.failed.has(field.key)) continue;
         const result = field.validation.required ? validateChange(kind, { [field.key]: value(field) }, { choices }) : null;
@@ -309,8 +344,12 @@ function SelectControl({ field, settings, error }: ControlProps) {
 
 function TypedControl({ field, settings, error }: ControlProps) {
   const lines = field.input === 'textarea' || field.input === 'list';
+  const simple = useMode() === 'simple';
+  // Said in the field's own note, not as an alert: why it was not saved is announced elsewhere.
+  const said = words('setting_not_saved');
+  const hint = settings.unsaved(field) ? `${simple ? said.plain : `${said.tech}.`} ${field.help}` : field.help;
   return (
-    <Field label={field.label} hint={field.help} error={error}>
+    <Field label={field.label} hint={hint} error={error}>
       {(c) => {
         const shared = {
           ...c,
@@ -325,7 +364,7 @@ function TypedControl({ field, settings, error }: ControlProps) {
           <input {...shared} type={field.input === 'date' ? 'date' : field.input === 'number' ? 'number' : 'text'}
             inputMode={field.input === 'number' ? 'numeric' : undefined}
             min={min === undefined ? undefined : min / (field.scale ?? 1)} max={max === undefined ? undefined : max / (field.scale ?? 1)}
-            onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Enter') settings.commit(field); }} />
+            onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Enter') settings.enter(field); }} />
         );
       }}
     </Field>
@@ -360,7 +399,7 @@ export function FieldControl({ field, settings }: { field: SetupField; settings:
 
 /**
  * The fields of one step or section. In Simple mode the advanced ones wait behind "More settings"; one with something
- * wrong is never hidden.
+ * wrong, or with text that was not saved, is never hidden.
  */
 export function FieldList({ fields, settings }: { fields: readonly SetupField[]; settings: Settings }) {
   const simple = useMode() === 'simple';
@@ -369,7 +408,9 @@ export function FieldList({ fields, settings }: { fields: readonly SetupField[];
   const visible = fields.filter((f) => settings.shown(f));
   if (!simple) return <>{visible.map(draw)}</>;
   const more = visible.filter((f) => f.advanced);
-  const forced = more.some((f) => settings.error(f));
+  // Typing takes the "not saved" mark away, and must not fold away the box that is being typed in.
+  if (!asked && more.some((f) => settings.unsaved(f))) setAsked(true);
+  const forced = more.some((f) => settings.error(f) || settings.unsaved(f));
   const open = asked || forced;
   return (
     <>

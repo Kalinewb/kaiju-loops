@@ -47,6 +47,8 @@ export const PROJECTS_WORDS_5 = {
 } satisfies Record<string, Template>;
 
 export const PROJECTS_WORDS_6 = {
+  // Said in a setting's own note while its box holds text whose save failed.
+  setting_not_saved: { tech: () => 'not saved: the box holds typed text, the stored value is unchanged', plain: () => 'This is not saved. What you typed is still here, so you can change it or try again.' },
   project_has_work: { tech: () => 'project refused: it holds goals, ideas, tasks, people or sensitive areas, or its rows cannot be removed', plain: () => 'This project already has goals, ideas or tasks, so it was kept. Nothing was changed.' },
   project_has_loop: { tech: () => 'project refused: it has a loop the owner added or changed', plain: () => 'You added or changed a loop in this project, so it was kept. Nothing was changed.' },
   project_needs_repo: { tech: () => 'project finish refused: repo_url is empty', plain: () => 'Say where the code is before you finish: add the web address of the repository, or the folder on the machine. Nothing was changed.' },

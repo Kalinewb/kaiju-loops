@@ -143,7 +143,7 @@ test('a save refused or rejected late on the first step does not let Next move o
     await (how === 'refused' ? slow.answer(false) : slow.fail());
     assert.equal(at(m), 1, how);
     assert.match(refusal(m) ?? '', /press Next\.$/, how);
-    assert.equal(shown(m, 'Where is the code?'), '', `${how}: the stored value is shown again`);
+    assert.equal(shown(m, 'Where is the code?'), '/srv/thing', `${how}: what was typed is still there`);
   }
 });
 
@@ -157,11 +157,12 @@ test('typed text refused at once by the save that Next makes: the words show and
   assert.doesNotMatch(m.view(), /Fill this in\./, 'it was filled in');
   await m.settle();
   assert.ok(refusal(m), 'and they stay');
-  // The box is empty now, so the next press asks for it, as always.
+  // The text is still in its box, so the next press sends it once more.
   await next(m);
+  assert.deepEqual(m.sent, [{ repo_url: '/srv/thing' }, { repo_url: '/srv/thing' }]);
   assert.equal(at(m), 1);
-  assert.equal(refusal(m), undefined);
-  assert.match(m.view(), /Fill this in\./);
+  assert.ok(refusal(m), 'and that save failed too');
+  assert.doesNotMatch(m.view(), /Fill this in\./);
 });
 
 test('a save that failed before Next was pressed is told when it is pressed, once', async (t) => {
@@ -314,7 +315,7 @@ test('Next waits for every save, and one failure among them is enough to stay', 
   await first.answer(true);
   assert.equal(at(m), 1);
   assert.ok(refusal(m));
-  assert.equal(shown(m, 'Main line'), 'main', 'the one that failed is back');
+  assert.equal(shown(m, 'Main line'), 'trunk', 'the one that failed keeps what was typed');
   assert.equal(shown(m, 'Where is the code?'), '/srv/other', 'the one that was saved stays');
 });
 
