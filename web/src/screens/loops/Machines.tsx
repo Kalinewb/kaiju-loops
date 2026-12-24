@@ -174,6 +174,7 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
     <li className="space-y-1">
       <p className="font-medium">{m.name}</p>
       <Words t={m.status} />
+      {m.limits && <Words t={m.limits} />}
       {m.outdated && <Outdated name={m.name} said={m.outdated} />}
       {m.detail && <p className="text-mut">{m.detail}</p>}
       <p className="text-mut">{m.runs.length ? `Runs ${m.runs.join(', ')}` : 'Runs no project yet.'}</p>

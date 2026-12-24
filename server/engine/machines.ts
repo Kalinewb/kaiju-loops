@@ -77,6 +77,20 @@ const toldOn = (db: DatabaseSync): Map<string, string> => toldAtHello.get(db) ??
 /** The settings key that holds whether a provider kind can edit on a machine. */
 export const editsKey = (machineId: string, kind: string): string => `provider_edits:${machineId}:${kind}`;
 
+/** The settings key that holds what a machine last said about its sandbox. */
+export const sandboxKey = (machineId: string): string => `machine_sandbox:${machineId}`;
+
+/** Stores the report, or removes it when the machine said nothing, for then nothing is known. True when this differs from before. */
+function keepSandbox(db: DatabaseSync, machineId: string, report: HelloRequest['sandbox']): boolean {
+  const key = sandboxKey(machineId);
+  const before = (db.prepare('SELECT value FROM settings WHERE key=?').get(key) as { value: string } | undefined)?.value;
+  const next = report && JSON.stringify(report);
+  if (next === before) return false;
+  if (next) db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, next);
+  else db.prepare('DELETE FROM settings WHERE key=?').run(key);
+  return true;
+}
+
 /** The kinds a hello may create a provider for, and the plain name each gets. 'openai-compat' needs an address the owner gives. */
 const PROVIDER_NAMES: Record<string, string> = { 'claude-code': 'Claude', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', opencode: 'OpenCode' };
 
@@ -110,9 +124,10 @@ export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, no
     extendLeases(db, machineId, resume, now, leaseMs);
     const state = machineState(db, machineId);
     db.prepare('UPDATE machines SET state=? WHERE id=?').run(state, machineId);
+    const sandboxChanged = keepSandbox(db, machineId, req.sandbox);
     const slots = savedSlots(db, machineId);
     toldOn(db).set(machineId, JSON.stringify(slots));
-    return { response: { machine_id: machineId, heartbeat_s: HEARTBEAT_SECONDS, lease_s: Math.round(leaseMs / 1000) || LEASE_SECONDS, resume, discard, ...slots }, stateChanged: before.state !== state, versionChanged: before.version !== req.version };
+    return { response: { machine_id: machineId, heartbeat_s: HEARTBEAT_SECONDS, lease_s: Math.round(leaseMs / 1000) || LEASE_SECONDS, resume, discard, ...slots }, stateChanged: before.state !== state || sandboxChanged, versionChanged: before.version !== req.version };
   });
 }
 

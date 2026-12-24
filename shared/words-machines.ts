@@ -22,6 +22,15 @@ export const MACHINES_WORDS_1 = {
       return `Run this line on ${name ? `"${name}"` : 'that computer'}, as the same user as before. It updates VibMngr there and starts it again. The computer keeps its place and its settings. Work that is running there is cut off and starts again.`;
     },
   },
+  // What a computer's row says when nothing keeps the AI inside the project folder there. tech: tech (the computer's own reason).
+  machine_sandbox_refuses: {
+    tech: (p) => text(p.tech, 'no sandbox: builds and checks are not started'),
+    plain: () => 'This computer cannot keep the AI inside the project folder, so nothing is built or tested here. Ask whoever looks after it to set that up.',
+  },
+  machine_sandbox_open: {
+    tech: (p) => text(p.tech, 'no sandbox: processes start directly'),
+    plain: () => 'On this computer nothing keeps the AI inside the project folder. Only the AI\'s own permissions limit it.',
+  },
   // Shown with the one-time line for adding a machine.
   // Refused before any join code is made: the address in the request could not be pasted safely into a shell.
   // A piece of the job log was refused by the server for good; the runner leaves this note in its place. No params.

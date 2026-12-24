@@ -31,6 +31,8 @@ export interface MachineEntry {
   testSlots: number;
   /** Present only when the computer runs older code than this server, in both wordings (machine_outdated). */
   outdated?: Words & { code: string };
+  /** Present only when nothing keeps the AI inside the project folder on this computer (machine_sandbox_<state>). */
+  limits?: Words & { code: string };
 }
 export interface MachinesAnswer { machines: MachineEntry[] }
 

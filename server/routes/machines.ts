@@ -4,9 +4,10 @@
 import type { Hono } from 'hono';
 import { SLOT_REFUSAL_CODE, isSlotCount } from '../../shared/machines.ts';
 import type { JoinCodeAnswer, MachineEntry, MachineSettings, MachineState, MachinesAnswer } from '../../shared/machines.ts';
+import { sandboxReport } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { createJoinCode } from '../engine/machines.ts';
+import { createJoinCode, sandboxKey } from '../engine/machines.ts';
 import type { Env } from '../http/guard.ts';
 import { sampleMachines } from '../engine/start-job.ts';
 import { servedCodeMark } from './runner-package.ts';
@@ -42,6 +43,16 @@ function outdated(version: string | null, mark: string | null): MachineEntry['ou
   return words('machine_outdated', { version, mark });
 }
 
+/** What the computer's last hello said it cannot do to keep the AI in. A stored value that cannot be read says nothing. */
+function limits(db: DatabaseSync, id: string): MachineEntry['limits'] {
+  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(sandboxKey(id)) as { value: string } | undefined;
+  if (!row) return undefined;
+  let stored: unknown;
+  try { stored = JSON.parse(row.value); } catch { return undefined; }
+  const report = sandboxReport(stored);
+  return report && report.state !== 'on' ? words(`machine_sandbox_${report.state}`, { tech: report.tech }) : undefined;
+}
+
 const readMachine = (db: DatabaseSync, id: string): ChangeRow | null => {
   const row = db.prepare('SELECT name, engineer_slots, test_slots FROM machines WHERE id=?').get(id) as ChangeRow | undefined;
   return row ? { ...row } : null;
@@ -72,6 +83,7 @@ export function machineRoutes(app: Hono<Env>, ctx: EngineContext): void {
       runs: projects.filter((p) => p.machine_id === r.id).map((p) => p.name),
       lastSeenAt: r.last_seen_at, engineerSlots: r.engineer_slots, testSlots: r.test_slots,
       outdated: isSample(r.id) ? undefined : outdated(r.version, mark),
+      limits: isSample(r.id) ? undefined : limits(db, r.id),
     }));
     const answer: MachinesAnswer = { machines };
     return c.json(answer);

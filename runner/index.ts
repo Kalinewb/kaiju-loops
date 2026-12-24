@@ -18,8 +18,9 @@ import { hideEvents, hideResult } from './hide-report.ts';
 import { hiddenForms, makeLogHider, redact, sleep } from './process.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { words } from '../shared/words.ts';
-import { HEARTBEAT_SECONDS, MAX_KEPT_ATTEMPTS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
-import type { BuildPayload, ClaimedJob, FinishRequest, HelloRequest, JobPayload, KeptAttempt, JobResult, MachineSlots, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
+import { sandboxStatus } from './sandbox.ts';
+import { HEARTBEAT_SECONDS, MAX_KEPT_ATTEMPTS, MAX_LOG_CHUNK, MAX_SANDBOX_TECH } from '../shared/runner-api.ts';
+import type { BuildPayload, ClaimedJob, FinishRequest, HelloRequest, JobPayload, KeptAttempt, JobResult, MachineSlots, ProviderReport, RunnerEvent, SandboxReport } from '../shared/runner-api.ts';
 
 export const RUNNER_VERSION = '0.1.0';
 /**
@@ -180,7 +181,7 @@ export class Runner {
     }
     const req: HelloRequest = {
       version: SENT_VERSION, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), providers,
-      in_flight: this.held().map((job_id) => ({ job_id })),
+      in_flight: this.held().map((job_id) => ({ job_id })), sandbox: this.sandboxReport(),
     };
     const res = await this.client.hello(req);
     for (const id of res.discard) this.active.get(id)?.abort.abort();
@@ -189,6 +190,14 @@ export class Runner {
     this.connected = true;
     this.startHeartbeat();
     await this.client.flush().catch(() => false);
+  }
+
+  /** What hello says about this machine's sandbox, looked up with the options its jobs run with. */
+  private sandboxReport(): SandboxReport {
+    const options = this.config.sandbox ?? {};
+    const { sandboxed, tech } = sandboxStatus(options);
+    const refuses = (options.platform ?? platform()) === 'linux' && !options.allowUnsandboxed;
+    return { state: sandboxed ? 'on' : refuses ? 'refuses' : 'open', tech: tech.slice(0, MAX_SANDBOX_TECH) };
   }
 
   /** For hello and claim alike: a usable folder replaces the known one. An older server sends none, and nothing unusable stops the hiding. */

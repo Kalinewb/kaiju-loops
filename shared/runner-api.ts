@@ -43,6 +43,20 @@ export interface HelloRequest {
   version: string; os: string; cores: number; mem_mb: number; labels?: string[];
   providers: ProviderReport[];
   in_flight: InFlight[];
+  /** Whether this machine keeps the AI inside the project folder. An older runner says nothing. */
+  sandbox?: SandboxReport;
+}
+/** 'on': a working sandbox. 'refuses': Linux without one, where builds and checks are not started. 'open': processes start directly. */
+export const SANDBOX_STATES = ['on', 'refuses', 'open'] as const;
+export interface SandboxReport { state: (typeof SANDBOX_STATES)[number]; tech: string }
+/** The most characters of the sandbox's technical text. The runner cuts to it; the server takes no longer one. */
+export const MAX_SANDBOX_TECH = 500;
+/** A report in the right shape, or nothing: a bad one is as if it was not sent. */
+export function sandboxReport(raw: unknown): SandboxReport | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const { state, tech } = raw as Record<string, unknown>;
+  const known = SANDBOX_STATES.find((s) => s === state);
+  return known && typeof tech === 'string' && tech.length <= MAX_SANDBOX_TECH ? { state: known, tech } : undefined;
 }
 /**
  * The numbers the owner saved for this computer. The answer to hello always says them; the answer to a heartbeat says them
@@ -770,9 +784,10 @@ export function parseHello(raw: unknown): Parsed<HelloRequest> {
     if (!isObj(j) || typeof j.job_id !== 'string' || !SAFE_ID.test(j.job_id)) return bad('A job the runner is working on needs its id.');
     inFlight.push({ job_id: j.job_id });
   }
+  const sandbox = sandboxReport(raw.sandbox);
   return { ok: true, value: {
     version: str(raw.version, 100) ? raw.version as string : 'unknown', os: str(raw.os, 100) ? raw.os as string : 'unknown', cores: n(raw.cores), mem_mb: n(raw.mem_mb),
-    labels: strList(raw.labels ?? [], 50) ? (raw.labels as string[] | undefined) ?? [] : [], providers, in_flight: inFlight,
+    labels: strList(raw.labels ?? [], 50) ? (raw.labels as string[] | undefined) ?? [] : [], providers, in_flight: inFlight, ...(sandbox ? { sandbox } : {}),
   } };
 }
 
