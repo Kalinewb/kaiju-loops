@@ -5,7 +5,7 @@ import { useRef, useState } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import type { SettingsChange } from '../../../../shared/setup-schema.ts';
 import { words } from '../../../../shared/words.ts';
-import { ApiError, BAD_ANSWER, bothWords, recorded } from '../../lib/api.ts';
+import { ApiError, BAD_ANSWER, bothWords, recorded, rereadIfUnanswered } from '../../lib/api.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 
@@ -14,6 +14,12 @@ interface Answer { projects: Listed[]; choices: { machines: { value: string; lab
 
 /** A project that is still being set up. */
 export interface Unfinished { id: string; values: Record<string, unknown> }
+
+/** A change with a time limit. One that got no answer may have been made, so the lists are then read again. */
+async function ask<T>(method: string, path: string, body: unknown) {
+  try { return await recorded<T>(method, path, body, 'action_no_answer'); }
+  catch (x) { rereadIfUnanswered(x); throw x; }
+}
 
 export function useProjectSetup() {
   const list = useResource<Answer>('/api/projects', ['loops', 'machines']);
@@ -70,7 +76,7 @@ export function useProjectSetup() {
 
   /** Makes the draft. Call only when there is none; later callers wait for `making`. */
   async function make(c: SettingsChange): Promise<string> {
-    const p = recorded<{ id?: string; values?: Record<string, unknown> } | null>('POST', '/projects', c).then(({ reply, changeId }) => {
+    const p = ask<{ id?: string; values?: Record<string, unknown> } | null>('POST', '/projects', c).then(({ reply, changeId }) => {
       if (!reply?.id) throw new Error(BAD_ANSWER);
       return { id: reply.id, values: reply.values ?? {}, changeId };
     });
@@ -95,7 +101,7 @@ export function useProjectSetup() {
       const id = made.current?.id ?? draftId.current; // not yet re-rendered after the first POST
       if (!id) await make(c);
       else {
-        const { reply, changeId } = await recorded<{ values?: Record<string, unknown> } | null>('PATCH', `/projects/${encodeURIComponent(id)}`, c);
+        const { reply, changeId } = await ask<{ values?: Record<string, unknown> } | null>('PATCH', `/projects/${encodeURIComponent(id)}`, c);
         if (!reply) throw new Error(BAD_ANSWER);
         if (made.current?.id === id) made.current = { id, values: reply.values ?? made.current.values };
         saved(changeId, 'Project details saved.');
@@ -104,7 +110,8 @@ export function useProjectSetup() {
     } catch (x) {
       failed.current = { reason: bothWords(x) };
       if (!why) failedOutside.current = failed.current;
-      why?.(failed.current.reason, !(x instanceof ApiError && x.status === 0));
+      // A request that got no answer has a reason of its own to show; only a dropped connection has none.
+      why?.(failed.current.reason, !(x instanceof ApiError && x.status === 0 && !(x.body as { code?: unknown } | undefined)?.code));
       return fail(x);
     }
   }
@@ -143,7 +150,7 @@ export function useProjectSetup() {
       return null;
     }
     try {
-      const { reply, changeId } = await recorded<{ note?: Words } | null>('POST', `/projects/${encodeURIComponent(id)}/finish`, {});
+      const { reply, changeId } = await ask<{ note?: Words } | null>('POST', `/projects/${encodeURIComponent(id)}/finish`, {});
       if (!reply) throw new Error(BAD_ANSWER);
       made.current = null; seen.current = false;
       saved(changeId, 'The project is set up and its loop can start.', undone);
