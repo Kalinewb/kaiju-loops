@@ -4,7 +4,9 @@
 # Safe to run again: it updates the files, keeps the token it already has and restarts the service.
 #
 # Options: --join CODE (or the VIBMNGR_JOIN_CODE setting)   --server URL (or VIBMNGR_SERVER)
-#   --home DIR (the runner's folder, default ~/.local/share/vibmngr-runner)   --name NAME (how this machine is shown)
+#   --home DIR (the runner's folder)   --name NAME (how this machine is shown)
+#     Left out: the folder and name in the service file of the runner that is already here, if that folder holds a token;
+#     otherwise ~/.local/share/vibmngr-runner and this computer's name. A folder you give always wins.
 #   --source DIR (a VibMngr folder to install from instead of downloading)   --dry-run (say what would happen, change nothing)
 #   --node PATH --git PATH --curl PATH --tar PATH --systemctl PATH --loginctl PATH --unit-dir DIR (stand-ins for tools and folders)
 # The join code and the token are never printed and never written to a log or to the service file.
@@ -25,7 +27,9 @@ Installs the VibMngr runner for the current user and joins it to a server, in on
 Safe to run again: it updates the files, keeps the token it already has and restarts the service.
 
 Options: --join CODE (or the VIBMNGR_JOIN_CODE setting)   --server URL (or VIBMNGR_SERVER)
-  --home DIR (the runner's folder, default ~/.local/share/vibmngr-runner)   --name NAME (how this machine is shown)
+  --home DIR (the runner's folder)   --name NAME (how this machine is shown)
+    Left out: the folder and name of the runner that is already on this computer, as its service file has them;
+    on a computer without one, ~/.local/share/vibmngr-runner and the computer's name. A folder you give always wins.
   --source DIR (a VibMngr folder to install from instead of downloading)   --dry-run (say what would happen, change nothing)
   --node PATH --git PATH --curl PATH --tar PATH --systemctl PATH --loginctl PATH --unit-dir DIR (stand-ins for tools and folders)
 The join code and the token are never printed and never written to a log or to the service file.
@@ -86,8 +90,33 @@ esac
 
 [ "$(id -u)" != "0" ] || [ -n "${VIBMNGR_ALLOW_ROOT:-}" ] || fail "This was started as the administrator (root). The runner should run as your own user." "Run the same line again as the user that should run the loops, without sudo."
 [ -n "${HOME:-}" ] || fail "I cannot tell which folder is your home." "Run it as your own user, in a normal terminal."
-[ -n "$HOME_DIR" ] || HOME_DIR="$HOME/.local/share/vibmngr-runner"
 [ -n "$UNIT_DIR" ] || UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+UNIT="$UNIT_DIR/vibmngr-runner.service"
+
+# No folder given: update the runner that is already here, wherever it is. Its service file is only read as text,
+# never sourced or evaluated, and only the start line in the form this script writes (further down) counts.
+unit_unescape() { local v="$1"; v="${v//\$\$/\$}"; v="${v//\\\\/\\}"; printf '%s' "$v"; }
+FOUND=0
+find_existing() {
+  local line="" start="" count=0 dir name
+  local form='^ExecStart="[^"]*" "[^"]*/runner/index\.ts" --server "[^"]*" --home "([^"]*)" --name "([^"]*)"$'
+  local doubled='^([^\\$]|\\\\|\$\$)*$' # Every $ and \ comes in a pair, as unit_escape writes them.
+  [ -f "$UNIT" ] && [ -r "$UNIT" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in ExecStart=*) start="$line"; count=$((count + 1)) ;; esac
+  done < "$UNIT"
+  [ "$count" = 1 ] && [[ "$start" =~ $form ]] || return 0
+  dir="${BASH_REMATCH[1]}"; name="${BASH_REMATCH[2]}"
+  [[ "$dir" =~ $doubled ]] && [[ "$name" =~ $doubled ]] || return 0
+  dir="$(unit_unescape "$dir")"
+  [ -n "$dir" ] || return 0
+  case "$dir" in /*) ;; *) dir="$HOME/$dir" ;; esac # The service starts in the home folder.
+  [ -f "$dir/token" ] && [ -s "$dir/token" ] || return 0
+  HOME_DIR="$dir"; FOUND=1
+  [ -n "$NAME" ] || NAME="$(unit_unescape "$name")"
+}
+[ -n "$HOME_DIR" ] || find_existing
+[ -n "$HOME_DIR" ] || HOME_DIR="$HOME/.local/share/vibmngr-runner"
 [ -n "$NAME" ] || NAME="$( (hostname) 2>/dev/null || echo this-machine)"
 case "$HOME_DIR$SERVER$NAME" in *$'\n'*|*'"'*|*'%'*) fail "The folder, address or name has a character I cannot put in a service file (a quote, a percent sign or a line break)." "Use plain letters, numbers, dots and dashes." ;; esac
 
@@ -106,7 +135,7 @@ else
   [ -f "$SOURCE/runner/index.ts" ] || fail "The folder \"$SOURCE\" does not hold the runner." "Point --source at a VibMngr folder, or leave it out to download the runner."
 fi
 
-APP="$HOME_DIR/app"; TOKEN="$HOME_DIR/token"; UNIT="$UNIT_DIR/vibmngr-runner.service"
+APP="$HOME_DIR/app"; TOKEN="$HOME_DIR/token"
 JOINED=0; [ -s "$TOKEN" ] && JOINED=1
 # The paths that go into the service file (and the folder the runner is copied from) get the same check, before anything is written.
 case "$NODE_PATH_FULL$APP$SOURCE" in *$'\n'*|*'"'*|*'%'*) fail "The path to Node or to the runner folder has a character I cannot put in a service file (a quote, a percent sign or a line break)." "Use a Node and a folder whose paths have only plain letters, numbers, dots and dashes." ;; esac
@@ -114,12 +143,15 @@ case "$NODE_PATH_FULL$APP$SOURCE" in *$'\n'*|*'"'*|*'%'*) fail "The path to Node
 # Sentences the plan and the real run both say, so the preview cannot drift from what happens.
 LINGER_ON_SAID="The runner keeps running after you log out."
 NO_MANAGER_SAID="This machine has no service manager I know, so the runner is not started."
+found_line() { printf 'Found the runner that is already on this computer, in %s. This updates it.' "$HOME_DIR"; }
+STOP_OLD_SAID="If the runner is running now, stop it first: it still runs the older version."
 by_hand_line() { printf 'Start it by hand with: "%s" "%s/runner/index.ts" --server "%s" --home "%s"' "$NODE_PATH_FULL" "$APP" "$SERVER" "$HOME_DIR"; }
 linger_manual_line() { printf 'The runner will stop when you log out. To keep it running, run this once: loginctl enable-linger %s' "$1"; }
 
 if [ "$DRY" = 1 ]; then
   say "Dry run: nothing will be changed and nothing will be downloaded."
   say "  Node $NODEV and git are here."
+  [ "$FOUND" = 0 ] || say "  $(found_line)"
   say "  Runner folder: $HOME_DIR"
   if [ -n "$SOURCE" ]; then say "  Install the runner from: $SOURCE"; else say "  Download the runner from: $SERVER/runner-package.tgz"; fi
   if [ "$JOINED" = 1 ]; then say "  This machine has joined already: the join code is kept unused."; else say "  Join $SERVER once as \"$NAME\" with the code you gave (it is not shown)."; fi
@@ -135,10 +167,13 @@ if [ "$DRY" = 1 ]; then
     esac
   else
     say "  Write the service: $UNIT, but do not start it. $NO_MANAGER_SAID"
+    [ "$JOINED" = 0 ] || say "  $STOP_OLD_SAID"
     say "  $(by_hand_line)"
   fi
   exit 0
 fi
+
+[ "$FOUND" = 0 ] || say "$(found_line)"
 
 # Install (a new copy next to the old one, then swapped in, so a stopped download leaves the old one working).
 mkdir -p "$HOME_DIR" || fail "I could not make the folder $HOME_DIR." "Check that you may write there, or choose another with --home."
@@ -220,6 +255,7 @@ if have "$SYSTEMCTL"; then
   fi
 else
   say "$NO_MANAGER_SAID"
+  [ "$JOINED" = 0 ] || say "$STOP_OLD_SAID"
   say "$(by_hand_line)"
 fi
 say "Done. The machine shows up under \"Where the loops run\"."

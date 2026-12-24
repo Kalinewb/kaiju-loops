@@ -19,7 +19,7 @@ export const MACHINES_WORDS_1 = {
     tech: () => 'running the install line again: the installer replaces the files, keeps the token, leaves the join code unused and restarts the service',
     plain: (p) => {
       const name = text(p.machineName, '');
-      return `Run this line on ${name ? `"${name}"` : 'that computer'}, as the same user as before. It updates VibMngr there and starts it again. The computer keeps its place and its settings. Work that is running there is cut off and starts again.`;
+      return `Run this line on ${name ? `"${name}"` : 'that computer'}, as the same user as before. It updates VibMngr there and starts it again. If it says that VibMngr is not started there, stop the old one and start it with the line it shows. The computer keeps its place and its settings. Work that is running there is cut off and starts again.`;
     },
   },
   // What a computer's row says when nothing keeps the AI inside the project folder there. tech: tech (the computer's own reason).
