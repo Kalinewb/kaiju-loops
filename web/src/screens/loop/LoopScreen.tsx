@@ -18,7 +18,7 @@ import { AddPerson } from './AddPerson.tsx';
 import { Approvals } from './Approvals.tsx';
 import { Checks } from './Checks.tsx';
 import { Areas } from './Areas.tsx';
-import type { AreaRow } from './Areas.tsx';
+import type { AreaEdit, AreaRow } from './Areas.tsx';
 import { LoopSettings } from './LoopSettings.tsx';
 import { MyPresets } from './MyPresets.tsx';
 import { People } from './People.tsx';
@@ -117,6 +117,19 @@ export function LoopScreen() {
     }
   };
 
+  const changeArea = async (id: string, edit: AreaEdit): Promise<boolean> => {
+    try {
+      const done = await req<Changed>('PATCH', `/areas/${encodeURIComponent(id)}`, edit);
+      const changeId = done.changeId;
+      if (changeId) offerUndo(done.note.plain, () => undoChange(changeId));
+      else toast(done.note.plain);
+      return true;
+    } catch (x) {
+      tellRefusal(x);
+      return false;
+    }
+  };
+
   // A save posts or patches; the server's note is told, and a refusal comes back in both wordings for the form to show.
   const saveRule = async (id: string | null, body: RuleBody): Promise<ReturnType<typeof bothWords> | null> => {
     try {
@@ -162,7 +175,7 @@ export function LoopScreen() {
         <Approvals project={project} />
         <Checks project={project} />
         {(areas.error || !areas.data) && <LoadState what="the sensitive areas" error={areas.error} problem={areas.problem} onRetry={areas.reload} />}
-        {areas.data && <Areas rows={areas.data.areas} onRemove={removeArea} onAdd={addArea} />}
+        {areas.data && <Areas rows={areas.data.areas} onRemove={removeArea} onAdd={addArea} onChange={changeArea} />}
         {(people.error || !people.data) && <LoadState what="the people" error={people.error} problem={people.problem} onRetry={people.reload} />}
         {people.data && <People rows={people.data.people} choices={people.data.choices} onChange={change} />}
         {people.data && <AddPerson choices={people.data.choices} onAdd={add} />}
