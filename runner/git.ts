@@ -157,6 +157,8 @@ export async function removeCheckout(repo: string, dir: string, log: (text: stri
 /** The marker a merge sets in the clone while it works on an attempt (see mergeAttempt); it must not outlive the attempt. */
 export const mergeMarkRef = (taskId: string, n: number) => `refs/merging/${branchFor(taskId, n)}`;
 
+const hasClone = (dir: string) => existsSync(join(dir, '.git')) || existsSync(join(dir, 'HEAD'));
+
 /**
  * The clone of the project, made on first use and brought up to date. Serialised per repository. When the project's
  * address has changed since the clone was made, `origin` is pointed at the new one before the fetch, so that nothing is
@@ -165,7 +167,7 @@ export const mergeMarkRef = (taskId: string, n: number) => `refs/merging/${branc
 export function ensureClone(home: RunnerHome, p: ProjectRef): Promise<string> {
   const dir = home.repoDir(p);
   return serial(dir, async () => {
-    if (!existsSync(join(dir, '.git')) && !existsSync(join(dir, 'HEAD'))) {
+    if (!hasClone(dir)) {
       if (!p.repo_url) throw new Error('This project has no repository address yet, so there is nothing to clone.');
       mkdirSync(join(dir, '..'), { recursive: true });
       await git(undefined, ['clone', '--no-checkout', '--', p.repo_url, dir]);
@@ -471,13 +473,15 @@ async function keptWork(repo: string, taskId: string, n: number, now: number): P
 }
 
 /**
- * For an attempt `n` that is to go on, before its install: the work of the attempt before it gets attempt n's name too.
- * An attempt that is lost here, before the work is in its files, so leaves it for the next one. The name holds only until
- * resumeWork has returned (dropPassedOn). Does not throw: the build goes on, and the log says what did not work.
+ * For an attempt `n` that is to go on, before anything else it does: the work of the attempt before it gets attempt n's name
+ * too. An attempt that fails or is lost before the work is in its files (no connection to the repository, a failed install)
+ * so leaves it for the next one. The name holds only until resumeWork has returned (dropPassedOn). With no clone yet there
+ * is nothing to pass on. Does not throw: the build goes on, and the log says what did not work.
  */
 export function passOnKept(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, log: (text: string) => void): Promise<void> {
   const repo = home.repoDir(p);
   return serial(repo, async () => {
+    if (!hasClone(repo)) return;
     try {
       const kept = await keptWork(repo, taskId, n - 1, now);
       if (kept) await git(repo, ['update-ref', '--no-deref', unfinishedRef(taskId, n), kept]);

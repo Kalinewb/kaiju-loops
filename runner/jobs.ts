@@ -192,11 +192,13 @@ async function discard(env: JobEnv, ref: ProjectRef, p: BuildPayload | ChecksPay
 }
 
 export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResult> {
+  const ref = project(p);
+  // First of all: whatever fails from here on, also reaching the repository, the next attempt still finds the work.
+  if (p.resume) await passOnKept(env.home, ref, p.task.id, p.attempt.n, env.now(), env.log);
   const chosen = pick(env, p.role);
   if (typeof chosen === 'string') return { outcome: 'env_failed', files_changed: [], detail: chosen };
   // A build changes files. A provider that cannot is this machine's set-up problem, so it must not use up an attempt.
   if (!chosen.adapter.capabilities.edits) return { outcome: 'env_failed', files_changed: [], detail: `The "${chosen.adapter.kind}" provider can only read, so it cannot build this task.` };
-  const ref = project(p);
   const wt = await createWorktree(env.home, ref, p.task.id, p.attempt.n);
   try { return await buildIn(env, p, chosen, ref, wt); } catch (e) {
     // What the engineer had not committed is kept too; only a build that reached the engineer has any.
@@ -208,8 +210,6 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
 /** The build in its new worktree. What it throws, runBuild answers by discarding the attempt. */
 async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: ProviderAdapter; model: string }, ref: ProjectRef, wt: Awaited<ReturnType<typeof createWorktree>>): Promise<BuildResult> {
   env.log(`worktree ${p.attempt.branch} from ${wt.baseSha.slice(0, 12)}\n`);
-  // An install takes long, and the computer or this runner can go away during it: the next attempt still finds the work.
-  if (p.resume) await passOnKept(env.home, ref, p.task.id, p.attempt.n, env.now(), env.log);
   // Before the engineer starts: it may not install packages itself.
   const notInstalled = p.install ? await installPackages({ ...env, building: true }, wt.dir, ref.main_branch, p.install) : null;
   if (notInstalled) {
@@ -255,7 +255,9 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
     else result = { outcome: 'ok', head_sha: head, base_sha: wt.baseSha, files_changed: await changedFiles(wt.dir, wt.baseSha, head) };
   }
   if (result.outcome === 'ok') markBuilt(env.home, ref, p.task.id, p.attempt.n);
-  else await discard(env, ref, p, CUT_OFF.includes(result.outcome) ? env.log : undefined);
+  // A failure of the computer after the kept work was written, as when the engineer could not be started: the passed-on
+  // name is gone by now, so what is in the files is committed to be found again. The server decides whether it is used.
+  else await discard(env, ref, p, CUT_OFF.includes(result.outcome) || (resumed && result.outcome === 'env_failed') ? env.log : undefined);
   return resumed ? { ...result, resumed } : result;
 }
 
