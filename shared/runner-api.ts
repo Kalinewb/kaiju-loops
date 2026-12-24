@@ -44,7 +44,14 @@ export interface HelloRequest {
   providers: ProviderReport[];
   in_flight: InFlight[];
 }
-export interface HelloResponse {
+/**
+ * The numbers the owner saved for this computer. The answer to hello always says them; the answer to a heartbeat says them
+ * once they are no longer the ones that hello gave. The runner counts its free room against the last ones it heard. An
+ * older server sends none, and the runner then keeps the ones it was started with.
+ */
+export interface MachineSlots { engineer_slots?: number; test_slots?: number }
+
+export interface HelloResponse extends MachineSlots {
   machine_id: string;
   heartbeat_s: number;
   lease_s: number;
@@ -64,7 +71,7 @@ export const MAX_KEPT_ATTEMPTS = 200;
 /** POST /api/runner/heartbeat every 15 s: extends the leases of the jobs it is running. */
 export interface HeartbeatRequest { running: string[] }
 export type Command = { type: 'stop'; job_id: string; why: string };
-export interface HeartbeatResponse { commands: Command[] }
+export interface HeartbeatResponse extends MachineSlots { commands: Command[] }
 
 /**
  * POST /api/runner/worktrees, with each heartbeat when there is something to ask: `kept` names the attempts whose worktrees

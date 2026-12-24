@@ -5,7 +5,7 @@ import { ApiTokens } from '../auth.ts';
 import { transaction } from '../db.ts';
 import { JOIN_CODE_MS } from '../../shared/machines.ts';
 import { HEARTBEAT_SECONDS, LEASE_SECONDS } from '../../shared/runner-api.ts';
-import type { Command, HelloRequest, HelloResponse, JoinRequest, JoinResponse, DiscardAttempt, KeptAttempt } from '../../shared/runner-api.ts';
+import type { Command, HelloRequest, HelloResponse, JoinRequest, JoinResponse, DiscardAttempt, KeptAttempt, MachineSlots } from '../../shared/runner-api.ts';
 import { extendLeases, getJob } from './jobs.ts';
 
 /** A join code works once, for JOIN_CODE_MS (defined in shared/machines.ts). */
@@ -62,6 +62,18 @@ export function machineState(db: DatabaseSync, machineId: string): 'ready' | 'ru
   return n > 0 ? 'running' : 'ready';
 }
 
+/** The numbers of engineers and test runs saved for a machine, which its runner is told to go by. */
+const savedSlots = (db: DatabaseSync, machineId: string): Required<MachineSlots> =>
+  ({ ...(db.prepare('SELECT engineer_slots, test_slots FROM machines WHERE id=?').get(machineId) as Required<MachineSlots>) });
+
+/**
+ * The numbers each machine's last hello was answered with, until they change. A heartbeat says nothing about numbers the
+ * machine already has. From the first change on, and after a server start, every heartbeat says them until the next
+ * hello, so a lost answer or a change that was taken back leaves no runner with old ones.
+ */
+const toldAtHello = new WeakMap<DatabaseSync, Map<string, string>>();
+const toldOn = (db: DatabaseSync): Map<string, string> => toldAtHello.get(db) ?? toldAtHello.set(db, new Map()).get(db)!;
+
 /** The settings key that holds whether a provider kind can edit on a machine. */
 export const editsKey = (machineId: string, kind: string): string => `provider_edits:${machineId}:${kind}`;
 
@@ -98,7 +110,9 @@ export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, no
     extendLeases(db, machineId, resume, now, leaseMs);
     const state = machineState(db, machineId);
     db.prepare('UPDATE machines SET state=? WHERE id=?').run(state, machineId);
-    return { response: { machine_id: machineId, heartbeat_s: HEARTBEAT_SECONDS, lease_s: Math.round(leaseMs / 1000) || LEASE_SECONDS, resume, discard }, stateChanged: before.state !== state, versionChanged: before.version !== req.version };
+    const slots = savedSlots(db, machineId);
+    toldOn(db).set(machineId, JSON.stringify(slots));
+    return { response: { machine_id: machineId, heartbeat_s: HEARTBEAT_SECONDS, lease_s: Math.round(leaseMs / 1000) || LEASE_SECONDS, resume, discard, ...slots }, stateChanged: before.state !== state, versionChanged: before.version !== req.version };
   });
 }
 
@@ -116,13 +130,16 @@ export function endedAttempts(db: DatabaseSync, machineId: string, kept: KeptAtt
 }
 
 /** Extends the leases of the jobs the machine is running and tells it to stop any that are no longer its own. */
-export function heartbeat(db: DatabaseSync, machineId: string, running: string[], now: number, leaseMs: number): { commands: Command[]; stateChanged: boolean } {
+export function heartbeat(db: DatabaseSync, machineId: string, running: string[], now: number, leaseMs: number): { commands: Command[]; slots: MachineSlots; stateChanged: boolean } {
   return transaction(db, () => {
     const before = (db.prepare('SELECT state FROM machines WHERE id=?').get(machineId) as { state: string }).state;
     const kept = new Set(extendLeases(db, machineId, running, now, leaseMs));
     const commands: Command[] = running.filter((id) => !kept.has(id)).map((id) => ({ type: 'stop', job_id: id, why: 'The server no longer holds this job for this machine, so it was handed back.' }));
     const state = machineState(db, machineId);
     db.prepare('UPDATE machines SET last_seen_at=?, state=? WHERE id=?').run(now, state, machineId);
-    return { commands, stateChanged: before !== state };
+    const slots = savedSlots(db, machineId);
+    const known = toldOn(db).get(machineId) === JSON.stringify(slots);
+    if (!known) toldOn(db).delete(machineId);
+    return { commands, slots: known ? {} : slots, stateChanged: before !== state };
   });
 }

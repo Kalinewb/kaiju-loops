@@ -18,7 +18,7 @@ import { hiddenForms, makeLogHider, redact, redactDeep, sleep } from './process.
 import type { SandboxOptions } from './sandbox.ts';
 import { words } from '../shared/words.ts';
 import { HEARTBEAT_SECONDS, MAX_KEPT_ATTEMPTS, MAX_LOG_CHUNK } from '../shared/runner-api.ts';
-import type { BuildPayload, ClaimedJob, FinishRequest, HelloRequest, JobPayload, KeptAttempt, JobResult, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
+import type { BuildPayload, ClaimedJob, FinishRequest, HelloRequest, JobPayload, KeptAttempt, JobResult, MachineSlots, ProviderReport, RunnerEvent } from '../shared/runner-api.ts';
 
 export const RUNNER_VERSION = '0.1.0';
 /**
@@ -152,6 +152,8 @@ export class Runner {
   private connected = false;
   /** Where the server keeps its data: the last usable folder from a hello or a claimed job. Hidden from every job, never written anywhere. */
   private serverData?: string;
+  /** How many of each it may run at once: as started, until the server says what the owner saved for this computer. */
+  private slots: { engineers: number; tests: number };
   private stopped = false;
   private heartbeatTimer?: NodeJS.Timeout;
   private loopDone?: Promise<void>;
@@ -159,6 +161,7 @@ export class Runner {
 
   constructor(config: RunnerConfig) {
     this.config = config;
+    this.slots = { engineers: config.engineerSlots, tests: config.testSlots };
     this.home = new RunnerHome(config.home);
     this.adapters = config.adapters ?? defaultAdapters();
     this.now = config.now ?? Date.now;
@@ -181,6 +184,7 @@ export class Runner {
     const res = await this.client.hello(req);
     for (const id of res.discard) this.active.get(id)?.abort.abort();
     this.keepServerData(res.data_folder);
+    this.keepSlots(res);
     this.connected = true;
     this.startHeartbeat();
     await this.client.flush().catch(() => false);
@@ -189,6 +193,12 @@ export class Runner {
   /** For hello and claim alike: a usable folder replaces the known one. An older server sends none, and nothing unusable stops the hiding. */
   private keepServerData(sent: unknown) {
     this.serverData = serverDataFolder(sent) ?? this.serverData;
+  }
+
+  /** For hello and heartbeat alike. A lower number stops nothing that runs: free() only offers no more until there is room. */
+  private keepSlots(sent: MachineSlots) {
+    const usable = (v: unknown, kept: number) => (Number.isInteger(v) && (v as number) >= 0 ? v as number : kept);
+    this.slots = { engineers: usable(sent.engineer_slots, this.slots.engineers), tests: usable(sent.test_slots, this.slots.tests) };
   }
 
   private startHeartbeat() {
@@ -250,7 +260,9 @@ export class Runner {
   /** One heartbeat: keeps the leases of the jobs it holds, obeys what the server says (stop a job), and tidies up. */
   async beat(): Promise<void> {
     try {
-      const { commands } = await this.client.heartbeat(this.held());
+      const answer = await this.client.heartbeat(this.held());
+      this.keepSlots(answer);
+      const { commands } = answer;
       for (const c of commands) if (c.type === 'stop') this.active.get(c.job_id)?.abort.abort();
       await this.client.flush();
       await this.clearEnded(); // what is left over is asked about again at the next heartbeat
@@ -263,7 +275,7 @@ export class Runner {
 
   private free() {
     const used = (kinds: string[]) => [...this.active.values()].filter((a) => kinds.includes(a.kind)).length;
-    return { free_engineer_slots: Math.max(0, this.config.engineerSlots - used(['build', 'review', 'role'])), free_test_slots: Math.max(0, this.config.testSlots - used(['checks', 'batch', 'bisect', 'deploy'])) };
+    return { free_engineer_slots: Math.max(0, this.slots.engineers - used(['build', 'review', 'role'])), free_test_slots: Math.max(0, this.slots.tests - used(['checks', 'batch', 'bisect', 'deploy'])) };
   }
 
   /** Asks for one job and starts it. Returns the job's promise, or null when there was nothing, no room, or the runner is stopping. */
@@ -271,7 +283,8 @@ export class Runner {
     if (!this.connected) await this.connect();
     if (this.stopped) return null; // stop() came while this was saying hello
     const room = this.free();
-    if (room.free_engineer_slots + room.free_test_slots === 0) return null;
+    // With nothing running and both numbers saved as 0 it still asks: the server then records why each task waits.
+    if (room.free_engineer_slots + room.free_test_slots === 0 && this.active.size) return null;
     const { job, data_folder } = await this.client.claim(room);
     if (!job) return null;
     this.keepServerData(data_folder); // before the job starts

@@ -61,9 +61,9 @@ export function runnerRoutes(app: Hono<Env>, ctx: EngineContext) {
     const id = machine(c);
     const body = parseHeartbeat(await jsonObject(c));
     if (!body.ok) throw refusal(400, 'runner_heartbeat_bad_body', { problem: body.problem });
-    const { commands, stateChanged } = heartbeat(ctx.db, id, body.value.running, ctx.now(), ctx.leaseMs);
+    const { commands, slots, stateChanged } = heartbeat(ctx.db, id, body.value.running, ctx.now(), ctx.leaseMs);
     if (stateChanged) ctx.publish({ topic: 'machines' });
-    return c.json({ commands } satisfies HeartbeatResponse);
+    return c.json({ commands, ...slots } satisfies HeartbeatResponse);
   });
 
   // Which of the worktrees the machine still has are of attempts that are over (a task stopped or dropped while its change
