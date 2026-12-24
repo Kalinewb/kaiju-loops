@@ -9,7 +9,7 @@ import type { BisectJobResult } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
 import { record } from '../changes.ts';
 import { eventRow, getTask, setPhase } from './apply.ts';
-import { endingOf } from './bisect-job.ts';
+import { MAX_BISECT_JOBS, endingOf, gotNowhere, searchesOf } from './bisect-job.ts';
 import type { PastJob } from './bisect-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import type { JobRow } from './jobs.ts';
@@ -72,8 +72,9 @@ function pushedAt(db: DatabaseSync, projectId: string, red: string): number | un
  * A bisect job ended: the runner's result, or an error (the runner itself failed). Writes one project event saying how it
  * ended, notes the culprit and its revert on the red run, and, only when the culprit's change was really taken back out
  * of the main line, puts that merged task back to ready. Every other ending changes no task, and so does a look that finds
- * the revert of a task merged again since that red run. Texts always come from shared/words.ts; the runner's own text is
- * only the technical detail.
+ * the revert of a task merged again since that red run. A search that got no further after one that ended
+ * 'revert_unknown' says what that one said: it is not known whether the change is out. Texts always come from
+ * shared/words.ts; the runner's own text is only the technical detail.
  */
 export function finishBisect(ctx: EngineContext, ob: Outbox, job: JobRow, done: { error: string } | { result: BisectJobResult }): void {
   const { db } = ctx;
@@ -81,10 +82,14 @@ export function finishBisect(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
   // The first finish ends the job; a second one must not write a second line, whoever calls.
   if (db.prepare("SELECT 1 FROM events WHERE project_id=? AND task_id IS NULL AND kind IN ('red','reverted') AND json_extract(data, '$.job_id') = ?").get(job.project_id, job.id)) return;
   const end = ending(done);
-  const text = words(end.code, { detail: end.detail });
   const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(job.project_id) as { key: string };
 
   const { red, only_look: onlyLook } = JSON.parse(job.payload) as { red?: string; only_look?: string };
+  // A search that got no further says nothing about an earlier push that could not be checked: the story must not claim
+  // that nothing was taken out. The technical words stay this search's own.
+  const searches = red === undefined ? [] : searchesOf(db, job.project_id, red);
+  const unknown = gotNowhere(end.code) && searches.some((j) => j.id !== job.id && endingOf(j) === 'revert_unknown');
+  const text = words(unknown ? 'revert_unknown' : end.code, { detail: end.detail ?? end.code, last: searches.length >= MAX_BISECT_JOBS });
   const batch = red === undefined ? undefined : db.prepare("SELECT * FROM batches WHERE project_id=? AND ended_at IS NOT NULL AND result='red' AND sha=? ORDER BY ended_at DESC, started_at DESC, rowid DESC LIMIT 1")
     .get(job.project_id, red) as ({ id: string; culprit_task_id: string | null; revert_sha: string | null } & Record<string, unknown>) | undefined;
   // The culprit must be a task of this project: the run's column is a reference, and another project's task is not ours to touch.

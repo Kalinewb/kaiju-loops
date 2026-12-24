@@ -16,7 +16,7 @@ import { systemEvent, systemEventOnce } from './system-event.ts';
 import { hasWorkLoop } from './project-loops.ts';
 
 /** The most bisect jobs one red commit gets, in any state: a job that gave no answer is followed by another, up to here. */
-const MAX_BISECT_JOBS = 3;
+export const MAX_BISECT_JOBS = 3;
 
 /** How long after a search with no answer the next one waits, so a short outage does not use up every job. */
 const BISECT_REST_MS = 30 * 60 * 1000;
@@ -44,13 +44,25 @@ export function endingOf(job: PastJob): unknown {
  */
 function couldNotRun(job: PastJob): boolean {
   const ending = endingOf(job);
-  return ending === 'not_run' || ending === 'could_not_run' || ending === 'error' || ending === 'revert_unknown';
+  return gotNowhere(ending) || ending === 'revert_unknown';
+}
+
+/** Whether an ending is of a search that got no further: not run, tests that could not run, or a fault. */
+export const gotNowhere = (ending: unknown): boolean => ending === 'not_run' || ending === 'could_not_run' || ending === 'error';
+
+/**
+ * Whether it is still not known if the change was taken out, from the jobs of one red commit, the one that ended last
+ * first: the newest done job ended 'revert_unknown', or it got no further and an earlier done one ended 'revert_unknown'.
+ */
+function stillUnknown(jobs: PastJob[]): boolean {
+  const [last, ...earlier] = jobs.filter((j) => j.state === 'done').map(endingOf);
+  return last === 'revert_unknown' || (gotNowhere(last) && earlier.includes('revert_unknown'));
 }
 
 /**
  * The earlier red runs whose search is left open, the oldest first: not the red commit the project is red on now
- * (`redNow`), its newest done job ended 'revert_unknown', and the task it named still counts as merged, with the change
- * that was in that run, with no revert on record. One whose 3 jobs are used up is no longer open.
+ * (`redNow`), it is still not known whether the change is out (stillUnknown), and the task it named still counts as
+ * merged, with the change that was in that run, with no revert on record. One whose 3 jobs are used up is no longer open.
  */
 function leftOpen(db: DatabaseSync, projectId: string, redNow: string | undefined): { sha: string; task: string; jobs: PastJob[] }[] {
   const runs = db.prepare(`SELECT b.sha, t.id AS task FROM batches b JOIN tasks t ON t.id = b.culprit_task_id AND t.project_id = b.project_id
@@ -60,10 +72,7 @@ function leftOpen(db: DatabaseSync, projectId: string, redNow: string | undefine
   return [...new Map(runs.map((r) => [r.sha, r])).values()]
     .filter((r) => r.sha !== redNow)
     .map((r) => ({ ...r, jobs: searchesOf(db, projectId, r.sha) }))
-    .filter((r) => {
-      const last = r.jobs.find((j) => j.state === 'done');
-      return last !== undefined && endingOf(last) === 'revert_unknown' && (r.jobs.some(activeJob) || r.jobs.length < MAX_BISECT_JOBS);
-    });
+    .filter((r) => stillUnknown(r.jobs) && (r.jobs.some(activeJob) || r.jobs.length < MAX_BISECT_JOBS));
 }
 
 /** Makes a bisect job for this machine, leases it and returns it. */
@@ -85,7 +94,7 @@ const activeJob = (j: PastJob) => j.state === 'queued' || j.state === 'leased';
 const answered = (j: PastJob) => j.state === 'done' && !couldNotRun(j);
 
 /** Every bisect job of one red commit, the one that ended last first; those still going come after all that ended. */
-function searchesOf(db: DatabaseSync, projectId: string, red: string): PastJob[] {
+export function searchesOf(db: DatabaseSync, projectId: string, red: string): PastJob[] {
   return db.prepare("SELECT id, state, result, ended_at FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ? ORDER BY ended_at DESC, rowid DESC")
     .all(projectId, red) as unknown as PastJob[];
 }
@@ -104,8 +113,12 @@ function searchChecks(batch: RedBatch, checkConfig: string): CheckSpec[] {
   return [...new Map(readCheckConfig(checkConfig).full.map((f) => [f.cmd, { cmd: f.cmd, expect: 'exit0' }])).values()];
 }
 
+/** Whether a run of this red commit has on record the task that broke it. */
+const culpritFound = (db: DatabaseSync, projectId: string, red: string): boolean =>
+  db.prepare("SELECT 1 FROM batches WHERE project_id=? AND sha=? AND result='red' AND culprit_task_id IS NOT NULL").get(projectId, red) !== undefined;
+
 /** How the search for the newest red commit stands. 'on': one is running or coming. */
-export type SearchStanding = 'on' | 'stopped' | 'given_up' | 'no_command' | 'ended';
+export type SearchStanding = 'on' | 'stopped' | 'given_up' | 'given_up_found' | 'no_command' | 'ended';
 
 /**
  * How the search for the newest red commit of a Maintained project stands. It only reads. What starting the loop would
@@ -118,7 +131,7 @@ export function bisectStanding(db: DatabaseSync, projectId: string): SearchStand
   const jobs = searchesOf(db, projectId, batch.sha);
   if (jobs.some(answered)) return 'ended';
   if (jobs.some(activeJob)) return 'on';
-  if (jobs.length >= MAX_BISECT_JOBS) return 'given_up';
+  if (jobs.length >= MAX_BISECT_JOBS) return culpritFound(db, projectId, batch.sha) ? 'given_up_found' : 'given_up';
   if (searchChecks(batch, project.check_config).length === 0) return 'no_command';
   return project.looped ? 'on' : 'stopped';
 }
@@ -215,7 +228,7 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
     if (jobs.some((j) => activeJob(j) || answered(j))) continue;
     if (jobs.length >= MAX_BISECT_JOBS) {
       // No job of this red commit gave an answer and no more are made: say so once (takeBisect runs on every claim).
-      if (systemEventOnce(db, { at: now, projectId: p.id, kind: 'red', text: words('bisect_given_up'), data: {}, oncePerRed: batch.sha })) ob.add('events', p.key);
+      if (systemEventOnce(db, { at: now, projectId: p.id, kind: 'red', text: words('bisect_given_up', { found: culpritFound(db, p.id, batch.sha) }), data: {}, oncePerRed: batch.sha })) ob.add('events', p.key);
       continue;
     }
     const resting = restingJob(jobs, now);

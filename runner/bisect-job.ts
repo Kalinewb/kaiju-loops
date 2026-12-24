@@ -1,8 +1,9 @@
 // The bisect job (KL-019): find the merged task that broke a project's main line, take its change out, report how it ended.
 // The decisions are runner/bisect.ts's; this file validates the ids, makes sure the clone is there, gives it the suite to
 // run and maps the answer to what the server is sent. A project that cannot be reached, has no tests, or a job that was
-// stopped is "not run": it never blames a task. A job with `only_look` only asks whether an earlier revert is on the main
-// line: it installs nothing and runs nothing, and a repository that cannot be reached leaves that not known.
+// stopped is "not run": it never blames a task. A stop after a push that could not be checked stays not known. A job with
+// `only_look` only asks whether an earlier revert is on the main line: it installs nothing and runs nothing, and a
+// repository that cannot be reached leaves that not known.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { bisectAndRevert, lookForRevert } from './bisect.ts';
@@ -77,6 +78,7 @@ export async function runBisectJob(env: JobEnv, p: BisectPayload): Promise<Bisec
     log: env.log,
     signal: env.signal,
   });
-  if (env.signal.aborted && r.culprit && !r.revertSha) return notRun('The job was stopped before the change was taken out, so nothing was changed.');
+  // After a push that could not be checked nobody knows whether anything changed: that answer is sent as it is.
+  if (env.signal.aborted && r.culprit && !r.revertSha && r.outcomes.at(-1)?.code !== 'revert_unknown') return notRun('The job was stopped before the change was taken out, so nothing was changed.');
   return done(r);
 }

@@ -9,6 +9,7 @@ import { text, count, plural, lastedTech, forPlain, project, since } from './wor
 const SEARCH_OVER: Record<string, { tech: string; plain: string }> = {
   stopped: { tech: 'no bisect while no loop that takes tasks is running', plain: 'The change that broke it is not looked for while the loop is stopped.' },
   given_up: { tech: 'bisect given up after 3 searches without an answer', plain: 'VibMngr could not find the change that broke it and has stopped looking.' },
+  given_up_found: { tech: 'bisect given up after 3 searches: a culprit was found, its revert was not finished', plain: 'VibMngr found the change that broke it but could not finish taking it back out in three tries, and has stopped trying.' },
   no_command: { tech: 'no bisect: no test command is known', plain: 'VibMngr cannot look for the change that broke it, because it knows no test command to run.' },
   ended: { tech: 'bisect ended with an answer', plain: 'The search for the change that broke it has ended. The project\'s history says what it found.' },
 };
@@ -104,9 +105,18 @@ export const MAIN_LINE_WORDS_3 = {
   already_gone: { tech: (p) => text(p.detail, 'already_gone'), plain: () => 'The change that broke the tests is no longer on the main line, so there was nothing to take back out.' },
   main_rewritten: { tech: (p) => text(p.detail, 'main_rewritten'), plain: () => 'The main line was rewritten while the tests were being checked, so nothing was taken back out.' },
   push_failed: { tech: (p) => text(p.detail, 'push_failed'), plain: () => 'The change that broke the tests could not be taken back out, because the main line did not accept the update. It is still there.' },
-  revert_unknown: { tech: (p) => text(p.detail, 'revert_unknown'), plain: () => 'The connection was lost while the change that broke the tests was being taken back out, so VibMngr does not know yet whether that worked. It looks again.' },
+  // plain: last (no further search follows).
+  revert_unknown: {
+    tech: (p) => text(p.detail, 'revert_unknown'),
+    plain: (p) => `The connection was lost while the change that broke the tests was being taken back out, so VibMngr does not know yet whether that worked. ${p.last ? 'It has stopped looking. Look at the main line to see whether the change is still there.' : 'It looks again.'}`,
+  },
   error: { tech: (p) => text(p.detail, 'error'), plain: () => 'Something on the computer went wrong while looking for the change that broke the tests. Nothing was taken back out.' },
-  bisect_given_up: { tech: () => 'red main line: the searches of this commit were lost, failed or could not run 3 times, no more jobs are made', plain: () => 'The main line is red. VibMngr tried three times to find the change that broke it and could not, so it has stopped trying. You can look at the machine that runs the work.' },
+  // tech, plain: found (a task is on record as what broke the main line).
+  bisect_given_up: {
+    tech: (p) => p.found ? 'red main line: a culprit was found, but 3 searches of this commit did not finish its revert, no more jobs are made' : 'red main line: the searches of this commit were lost, failed or could not run 3 times, no more jobs are made',
+    plain: (p) => p.found ? 'The main line is red. VibMngr found the change that broke it but could not finish taking it back out in three tries, and has stopped trying. Look at the main line to see whether the change is still there.'
+      : 'The main line is red. VibMngr tried three times to find the change that broke it and could not, so it has stopped trying. You can look at the machine that runs the work.',
+  },
   // tech, plain: next (the time of day the rest is over, HH:MM).
   bisect_again: {
     tech: (p) => `red main line: no answer from the bisect, the next job is made ${p.next ? `at ${p.next}` : 'after a rest'}`,

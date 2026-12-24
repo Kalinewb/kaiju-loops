@@ -12,7 +12,8 @@
 //     done, whichever try or job made it, also when later work changed the same lines. A revert that a later commit
 //     reverted does not count, unless that commit was itself reverted.
 //   - After a push was tried, a main line that cannot be looked at ends the job as not known: the change may be out.
-//   - A stop pushes nothing more, but after a push was tried the main line is looked at once: what arrived is reported.
+//   - A stop pushes nothing more, but after a push was tried the main line is looked at once: what arrived is reported,
+//     and a main line that cannot be looked at ends the job as not known.
 //   - A later job may only look for that revert (lookForRevert): it runs no suite and pushes nothing.
 // The suite is the caller's (it runs repository code, so the caller decides how); this file only picks the commit it
 // runs on. Reopening the task and telling people is the caller's too.
@@ -286,28 +287,30 @@ async function revert(dir: string, step: Step, task: string, input: BisectInput,
     }
     return null;
   };
-  /** The answer after a stop, or null when there is none. It pushes nothing. */
-  const stopped = async () => {
-    if (!input.signal?.aborted) return null;
-    // Only a fresh look can show that a push arrived; when it fails, the record of the main line is from before the push.
-    if (sent.length > 0 && (await git(repo, fetch, { allowFail: true })).code === 0) {
-      const done = await arrived();
-      if (done) return done;
-    }
-    return end('could_not_run', `${STOPPED}: ${task} was found to have broken the suite and its change is still in ${mainBranch}`);
-  };
   /**
    * Fetches the main line; null when that worked. When it fails after a push was tried, nobody knows whether the change
    * is out, so the job ends saying that. Before any push the error is thrown on.
    */
-  const unseen = async () => {
+  const unseen = async (when = 'after a push') => {
     try {
       await git(repo, fetch);
       return null;
     } catch (e) {
       if (sent.length === 0) throw e;
-      return end('revert_unknown', `the revert of ${task} may or may not be on ${mainBranch}, which could not be looked at after a push: ${(e as Error).message}`);
+      return end('revert_unknown', `the revert of ${task} may or may not be on ${mainBranch}, which could not be looked at ${when}: ${(e as Error).message}`);
     }
+  };
+  /** The answer after a stop, or null when there is none. It pushes nothing. */
+  const stopped = async () => {
+    if (!input.signal?.aborted) return null;
+    // Only a fresh look can show that a push arrived; when it fails, the record of the main line is from before the push.
+    if (sent.length > 0) {
+      const lost = await unseen('after the job was stopped following a push');
+      if (lost) return lost;
+      const done = await arrived();
+      if (done) return done;
+    }
+    return end('could_not_run', `${STOPPED}: ${task} was found to have broken the suite and its change is still in ${mainBranch}`);
   };
   const early = await stopped();
   if (early) return early;

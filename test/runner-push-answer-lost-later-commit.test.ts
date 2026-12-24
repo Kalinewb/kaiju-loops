@@ -242,11 +242,11 @@ test('a stop after a revert\'s push that did not arrive ends as the stop', async
   assert.equal(hook.tries(), 1);
 });
 
-test('a stop when the main line cannot be looked at ends as the stop', async (t) => {
+test('a stop when the main line cannot be looked at ends as not known', async (t) => {
   const w = await broken(t);
   losePushes(w.repo, 1, { arrived: `${w.stop}; mv "$2" "$2.away"` });
   const r = await w.run();
   renameSync(`${w.remote}.away`, w.remote);
-  assert.deepEqual(codes(r), ['culprit_found', 'could_not_run']);
+  assert.deepEqual(codes(r), ['culprit_found', 'revert_unknown']);
   assert.equal(r.revertSha, null);
 });
