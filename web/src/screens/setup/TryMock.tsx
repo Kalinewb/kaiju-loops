@@ -12,7 +12,7 @@ import { Button } from '../../components/Button.tsx';
 import { LockedFrame } from '../../components/LockedFrame.tsx';
 import { offWhile, Saving } from '../../components/Saving.tsx';
 import { Said, Words } from '../../components/Words.tsx';
-import { bothWords, req } from '../../lib/api.ts';
+import { bothWords, req, rereadIfUnanswered } from '../../lib/api.ts';
 import { useHandOver } from '../../lib/hand-over.ts';
 import { useMode } from '../../lib/mode.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
@@ -113,12 +113,12 @@ export function TryMock({ draftId }: { draftId: string }) {
     setRefused(null);
     keep(() => heading.current);
     try {
-      const reply = await req<MockState>('POST', path, {});
+      const reply = await req<MockState>('POST', path, {}, 'action_no_answer');
       waited.current = true;
       setSent({ mock: reply, over: latest.current });
     } catch (x) {
       setRefused({ at: null, why: bothWords(x) });
-      read.reload();
+      if (!rereadIfUnanswered(x)) read.reload();
     }
   });
 
@@ -127,12 +127,12 @@ export function TryMock({ draftId }: { draftId: string }) {
     setRefused(null);
     keep(() => heading.current);
     try {
-      const reply = await req<MockState>('POST', `${path}/back`);
+      const reply = await req<MockState>('POST', `${path}/back`, undefined, 'action_no_answer');
       setSent({ mock: reply, over: latest.current });
       markStale('loops'); // the promises come back too
     } catch (x) {
       setRefused({ at: null, why: bothWords(x) });
-      read.reload();
+      if (!rereadIfUnanswered(x)) read.reload();
     }
   });
 
@@ -141,7 +141,7 @@ export function TryMock({ draftId }: { draftId: string }) {
     setRefused(null);
     keep(() => heading.current);
     try {
-      const done = await req<Chosen>('POST', `${path}/parts`, { ...body, kept });
+      const done = await req<Chosen>('POST', `${path}/parts`, { ...body, kept }, 'action_no_answer');
       after?.();
       const said = advanced ? done.note.tech : done.note.plain;
       const { changeId } = done;
@@ -150,7 +150,7 @@ export function TryMock({ draftId }: { draftId: string }) {
       markStale('loops'); // the frame and the pressed button, at once
     } catch (x) {
       setRefused({ at, why: bothWords(x) });
-      read.reload();
+      if (!rereadIfUnanswered(x)) read.reload();
     }
   });
 

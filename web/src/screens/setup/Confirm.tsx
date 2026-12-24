@@ -1,13 +1,14 @@
 // "Confirm the plan" on Add a project (PRODUCT.md "From idea to a working app", step 5): what would go into the plan from the
 // mock and the promises, in three short lists (UX: Chunking), and one press that adds it, with Undo. The end of the dry run
 // is one clear step (Peak-End Rule). Nothing is built or started. The texts are shown as text, never as markup.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { ConfirmState } from '../../../../shared/confirm.ts';
 import type { Looks } from '../../../../shared/looks.ts';
 import { Button } from '../../components/Button.tsx';
+import { offWhile, Saving } from '../../components/Saving.tsx';
 import { Said, Words } from '../../components/Words.tsx';
-import { bothWords, req } from '../../lib/api.ts';
+import { bothWords, req, rereadIfUnanswered } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
@@ -30,7 +31,8 @@ export function Confirm({ draftId }: { draftId: string }) {
   const chosen = looks.data !== undefined && looks.data.chosen !== null;
   const read = useResource<ConfirmState>(chosen ? `/api${project}/confirm` : null, ['loops', 'plan']);
   const advanced = useMode() === 'advanced';
-  const [, once] = useOnce();
+  const [busy, once] = useOnce(); // one request at a time: the button is off while it is on its way
+  const savingId = useId();
   // Why the last press was refused. A new object each time, so the same words take the keyboard again.
   const [refused, setRefused] = useState<{ why: ReturnType<typeof bothWords> } | null>(null);
   const data = chosen ? read.data : undefined;
@@ -62,7 +64,7 @@ export function Confirm({ draftId }: { draftId: string }) {
     pressed.current = null;
     const from = button.current;
     try {
-      const done = await req<Confirmed>('POST', `${project}/confirm`, {});
+      const done = await req<Confirmed>('POST', `${project}/confirm`, {}, 'action_no_answer');
       const said = advanced ? done.note.tech : done.note.plain;
       const { changeId } = done;
       if (changeId) offerUndo(said, () => undoChange(changeId));
@@ -71,7 +73,7 @@ export function Confirm({ draftId }: { draftId: string }) {
       markStale('plan'); // the state, at once
     } catch (x) {
       setRefused({ why: bothWords(x) });
-      read.reload();
+      if (!rereadIfUnanswered(x)) read.reload();
     }
   });
 
@@ -111,7 +113,7 @@ export function Confirm({ draftId }: { draftId: string }) {
           {state === 'ready' && data.can_confirm && (
             <div className="space-y-2">
               {added > 0 && <p>{data.missing === 1 ? '1 is not in your plan yet.' : `${data.missing} are not in your plan yet.`}</p>}
-              <Button ref={button} onClick={confirm}>{added > 0 ? 'Add what is new' : 'Confirm the plan'}</Button>
+              <Button ref={button} {...offWhile(busy, savingId)} onClick={confirm}>{added > 0 ? 'Add what is new' : 'Confirm the plan'}</Button>
             </div>
           )}
           {state === 'confirmed' && (
@@ -123,6 +125,7 @@ export function Confirm({ draftId }: { draftId: string }) {
         </div>
       )}
       {refused && <p ref={alertLine} role="alert" tabIndex={-1} className="text-bad"><Said {...refused.why} /></p>}
+      {busy && <Saving id={savingId} />}
     </section>
   );
 }

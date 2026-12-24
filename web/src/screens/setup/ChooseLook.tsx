@@ -12,7 +12,7 @@ import { Field } from '../../components/Field.tsx';
 import { LockedFrame } from '../../components/LockedFrame.tsx';
 import { offWhile, Saving } from '../../components/Saving.tsx';
 import { Said, Words } from '../../components/Words.tsx';
-import { bothWords, req } from '../../lib/api.ts';
+import { bothWords, req, rereadIfUnanswered } from '../../lib/api.ts';
 import { useHandOver } from '../../lib/hand-over.ts';
 import { useMode } from '../../lib/mode.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
@@ -107,14 +107,14 @@ export function ChooseLook({ draftId }: { draftId: string }) {
     keep(() => heading.current);
     const typed = note;
     try {
-      const reply = await req<Looks>('POST', path, body);
+      const reply = await req<Looks>('POST', path, body, 'action_no_answer');
       waited.current = true;
       setSent({ looks: reply, over: latest.current });
       setNote((now) => (now === typed ? '' : now)); // what was typed during the wait stays
       setMarked({ of: '', marks: [] });
     } catch (x) {
       setRefused({ at: 'draw', why: bothWords(x) });
-      read.reload();
+      if (!rereadIfUnanswered(x)) read.reload();
     }
   });
 
@@ -123,13 +123,13 @@ export function ChooseLook({ draftId }: { draftId: string }) {
     setRefused(null);
     keep(() => heading.current);
     try {
-      const reply = await req<Looks>('POST', `${path}/back`);
+      const reply = await req<Looks>('POST', `${path}/back`, undefined, 'action_no_answer');
       waited.current = false; // these were not waited for, so the keyboard stays where the person has moved it
       setSent({ looks: reply, over: latest.current });
       markStale('loops'); // the mock and the promises come back too
     } catch (x) {
       setRefused({ at: 'back', why: bothWords(x) });
-      read.reload();
+      if (!rereadIfUnanswered(x)) read.reload();
     }
   });
   const backButton = looks?.back && <Button {...sends} onClick={goBack}>Go back to the last examples</Button>;
@@ -139,7 +139,7 @@ export function ChooseLook({ draftId }: { draftId: string }) {
     setRefused(null);
     keep(to);
     try {
-      const done = await req<Chosen>('POST', `${path}/choose`, { look });
+      const done = await req<Chosen>('POST', `${path}/choose`, { look }, 'action_no_answer');
       const said = advanced ? done.note.tech : done.note.plain;
       const { changeId } = done;
       if (changeId) offerUndo(said, () => undoChange(changeId));
@@ -147,7 +147,7 @@ export function ChooseLook({ draftId }: { draftId: string }) {
       markStale('loops'); // the card says 'Chosen' at once
     } catch (x) {
       setRefused({ at: place, why: bothWords(x) });
-      read.reload();
+      if (!rereadIfUnanswered(x)) read.reload();
     }
   });
 

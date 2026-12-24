@@ -11,7 +11,7 @@ import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { offWhile, Saving } from '../../components/Saving.tsx';
 import { Said, Words } from '../../components/Words.tsx';
-import { bothWords, req } from '../../lib/api.ts';
+import { bothWords, req, rereadIfUnanswered } from '../../lib/api.ts';
 import { useHandOver } from '../../lib/hand-over.ts';
 import { useMode } from '../../lib/mode.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
@@ -91,12 +91,12 @@ export function Promises({ draftId }: { draftId: string }) {
     setRefused(null);
     keep(() => heading.current);
     try {
-      const reply = await req<PromiseState>('POST', `${project}/promises`, {});
+      const reply = await req<PromiseState>('POST', `${project}/promises`, {}, 'action_no_answer');
       waited.current = true;
       setSent({ list: reply, over: latest.current });
     } catch (x) {
       setRefused({ at: 'write', why: bothWords(x) });
-      read.reload();
+      if (!rereadIfUnanswered(x)) read.reload();
     }
   });
 
@@ -105,12 +105,12 @@ export function Promises({ draftId }: { draftId: string }) {
     setRefused(null);
     keep(() => heading.current);
     try {
-      const reply = await req<PromiseState>('POST', `${project}/promises/back`);
+      const reply = await req<PromiseState>('POST', `${project}/promises/back`, undefined, 'action_no_answer');
       setSent({ list: reply, over: latest.current });
       markStale('loops');
     } catch (x) {
       setRefused({ at: 'write', why: bothWords(x) });
-      read.reload();
+      if (!rereadIfUnanswered(x)) read.reload();
     }
   });
 
@@ -118,7 +118,7 @@ export function Promises({ draftId }: { draftId: string }) {
   const change = (at: string, method: 'POST' | 'PATCH' | 'DELETE', path: string, body: object | undefined, done: () => void) => once(async () => {
     setRefused(null);
     try {
-      const reply = await req<Changed>(method, `${project}/promises/lines${path}`, body);
+      const reply = await req<Changed>(method, `${project}/promises/lines${path}`, body, 'action_no_answer');
       const said = advanced ? reply.note.tech : reply.note.plain;
       const { changeId } = reply;
       if (changeId) offerUndo(said, () => undoChange(changeId));
@@ -127,7 +127,7 @@ export function Promises({ draftId }: { draftId: string }) {
       markStale('loops'); // the list, at once
     } catch (x) {
       setRefused({ at, why: bothWords(x) });
-      read.reload();
+      if (!rereadIfUnanswered(x)) read.reload();
     }
   });
 
