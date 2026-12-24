@@ -9,7 +9,8 @@
 // A stop (the job's signal: the runner is closing, or the server dropped the job) ends a test run or an install that is
 // under way, starts no new one and pushes nothing from then on. The answer is an error, never a conflict, so the attempt
 // is kept and can be merged again. What the main line already holds comes first: a change that is on it is answered as
-// merged, and a push that has started is not cut off and is answered as what it did.
+// merged, and a push that has started is not cut off and is answered as what it did. A push can arrive and still end with
+// an error, so after the last one the main line is looked at before the answer says it failed.
 import { posix } from 'node:path';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { runChecks } from './checks.ts';
@@ -221,6 +222,12 @@ export async function mergeAttempt(
         });
         const refused = `The push to ${main} was refused ${PUSH_TRIES} times`;
         if (now === null) return { outcome: 'error', detail: withReason(`${refused}: `, reason) };
+        // The push arrived and only its answer was lost, perhaps with somebody else's commit on top by now.
+        if ((await git(repo, ['merge-base', '--is-ancestor', sha, now], { allowFail: true })).code === 0) {
+          await tidy(drop);
+          log(`${sha.slice(0, 12)} is on ${main}, although the push reported a failure\n`);
+          return { outcome: 'merged', sha };
+        }
         if (now === tip) return { outcome: 'error', detail: withReason(`${refused}, although the main line did not move: `, reason) };
         break;
       }
