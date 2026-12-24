@@ -8,12 +8,11 @@ import { SidePanel } from '../components/SidePanel.tsx';
 import { Said } from '../components/Words.tsx';
 import type { ChoiceTask, FeedbackChoices } from '../../../shared/feedback.ts';
 import { ApiError, api, bothWords } from '../lib/api.ts';
-import { feedbackDraft, useDraft, type FeedbackDraft } from '../lib/drafts.ts';
+import { feedbackDraft, useDraft, useSend, type FeedbackDraft } from '../lib/drafts.ts';
 import { useMode } from '../lib/mode.ts';
 import { useNarrow } from '../lib/narrow.ts';
 import { useResource } from '../lib/resource.ts';
 import { offerUndo, undoChange } from '../lib/undo.ts';
-import { useOnce } from '../lib/ui.ts';
 import { words } from '../../../shared/words.ts';
 import { CHOICES_URL, NOT_BUILT } from './IdeaPanel.tsx';
 
@@ -52,8 +51,9 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
   const { verdict, picked, taskId, note } = draft;
   const about = draft.about ?? 'last';
   const [picking, setPicking] = useState(false);
-  const [problem, setProblem] = useState<ReturnType<typeof bothWords> | null>(null); const [reply, setReply] = useState('');
-  const [busy, once] = useOnce();
+  const [reply, setReply] = useState('');
+  // A send goes on when the panel closes, so the next panel shows it too, and why it failed (lib/drafts.ts).
+  const { busy, problem, send: sendOnce } = useSend(feedbackDraft);
   // On a phone the panel covers the whole page, so while picking it shrinks to a strip and the page can be tapped. The
   // rest of the form is only out of sight: what was chosen and typed is kept here and comes back.
   const narrow = useNarrow();
@@ -135,19 +135,16 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
       : about === 'screen' && !picked ? 'Pick something on the screen first.' : '';
   const ready = reason === '';
   const shownReason = busy ? '' : reason;
-  const send = () => once(async () => {
+  const send = () => sendOnce(async () => {
     if (!verdict) return;
-    setProblem(null);
     const sent = draft;
-    try {
-      const subject = about === 'screen' ? { kind: about, name: picked } : about === 'task' ? { kind: about, id: taskId } : { kind: about };
-      const { reply: r, changeId } = await api.sendFeedback({ verdict, about: subject, note: note.trim() || undefined });
-      feedbackDraft.sent(sent);
-      setReply(outcome(r, verdict));
-      // Undo takes the feedback back, and the form comes back with what was chosen, to change or send again.
-      if (changeId) offerUndo('Feedback sent.', async () => { await undoChange(changeId); feedbackDraft.restore(sent); }, 'Feedback taken back.');
-    } catch (x) { setProblem(x instanceof ApiError && x.status === 404 ? { plain: NOT_BUILT, tech: NOT_BUILT } : bothWords(x)); }
-  });
+    const subject = about === 'screen' ? { kind: about, name: picked } : about === 'task' ? { kind: about, id: taskId } : { kind: about };
+    const { reply: r, changeId } = await api.sendFeedback({ verdict, about: subject, note: note.trim() || undefined });
+    feedbackDraft.sent(sent);
+    setReply(outcome(r, verdict));
+    // Undo takes the feedback back, and the form comes back with what was chosen, to change or send again.
+    if (changeId) offerUndo('Feedback sent.', async () => { await undoChange(changeId); feedbackDraft.restore(sent); }, 'Feedback taken back.');
+  }, (x) => (x instanceof ApiError && x.status === 404 ? { plain: NOT_BUILT, tech: NOT_BUILT } : bothWords(x)));
 
   return (
     <SidePanel title="Tell the team" onClose={onClose} scrim={!picking} trap={!picking} docked={docked}>

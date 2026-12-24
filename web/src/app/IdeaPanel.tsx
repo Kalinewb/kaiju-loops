@@ -8,11 +8,10 @@ import { Said } from '../components/Words.tsx';
 import type { FeedbackChoices } from '../../../shared/feedback.ts';
 import { words } from '../../../shared/words.ts';
 import { ApiError, api, bothWords } from '../lib/api.ts';
-import { ideaDraft, useDraft } from '../lib/drafts.ts';
+import { ideaDraft, useDraft, useSend } from '../lib/drafts.ts';
 import { useResource } from '../lib/resource.ts';
 import { ALL_PROJECTS, useProjectChoices, useScope } from '../lib/scope.ts';
 import { offerUndo, undoChange } from '../lib/undo.ts';
-import { useOnce } from '../lib/ui.ts';
 
 export const NOT_BUILT = 'This is not built yet.';
 /** Shown when a reply carries no sentence of its own. */
@@ -42,22 +41,19 @@ export function IdeaPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => { if (!refreshing) setRetrying(false); }, [refreshing]);
   const loading = !choices && (!error || retrying);
   const retry = () => { select.current?.focus(); setRetrying(true); reload(); };
-  const [problem, setProblem] = useState<ReturnType<typeof bothWords> | null>(null); const [saved, setSaved] = useState(''); // the sentence after a send; empty while the form shows
-  const [busy, once] = useOnce();
+  const [saved, setSaved] = useState(''); // the sentence after a send; empty while the form shows
+  // A send goes on when the panel closes, so the next panel shows it too, and why it failed (lib/drafts.ts).
+  const { busy, problem, send: sendOnce } = useSend(ideaDraft);
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => area.current?.focus(), []); // after the panel has taken the keyboard
-  const send = () => once(async () => {
-    setProblem(null);
+  const send = () => sendOnce(async () => {
     const sent = draft;
-    try {
-      const { reply, changeId } = await api.sendIdea({ text: text.trim(), project: project === ALL_PROJECTS ? undefined : project });
-      ideaDraft.sent(sent);
-      setSaved(reply.note?.plain ?? IDEA_SAVED);
-      // Undo takes the idea back and puts the form back with what was written, to change or send again.
-      if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); ideaDraft.restore(sent); }, 'Idea taken back.');
-    }
-    catch (x) { setProblem(x instanceof ApiError && x.status === 404 ? { plain: NOT_BUILT, tech: NOT_BUILT } : bothWords(x)); }
-  });
+    const { reply, changeId } = await api.sendIdea({ text: text.trim(), project: project === ALL_PROJECTS ? undefined : project });
+    ideaDraft.sent(sent);
+    setSaved(reply.note?.plain ?? IDEA_SAVED);
+    // Undo takes the idea back and puts the form back with what was written, to change or send again.
+    if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); ideaDraft.restore(sent); }, 'Idea taken back.');
+  }, (x) => (x instanceof ApiError && x.status === 404 ? { plain: NOT_BUILT, tech: NOT_BUILT } : bothWords(x)));
   return (
     <SidePanel title="Idea" onClose={onClose}>
       {saved ? (

@@ -1,7 +1,10 @@
 // What was typed in the Idea and Feedback panels and not yet sent, kept per device in localStorage (like the chosen
 // project), so closing a panel loses nothing. UX: what a person has put in is never thrown away (Postel, Peak-End).
 // When storage is blocked, full or holds something unreadable, a panel still keeps what is typed while it is open.
-import { useLayoutEffect, useRef, useState } from 'react';
+// Whether a send is on its way, and why the last one failed, is kept in memory only: it outlives the panel that started
+// the send, and a page loaded again never starts with a button that is stuck.
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { bothWords } from './api.ts';
 
 export const IDEA_DRAFT_KEY = 'vibmngr-draft-idea';
 export const FEEDBACK_DRAFT_KEY = 'vibmngr-draft-feedback';
@@ -12,6 +15,32 @@ export interface IdeaDraft { text: string; project: string | null }
 export interface FeedbackDraft { verdict: 'good' | 'bad' | null; about: 'last' | 'task' | 'screen' | null; picked: string; taskId: string; note: string }
 
 interface OpenPanel<T> { current: () => T; put: (draft: T, restored: boolean) => void }
+
+interface Sending { busy: boolean; problem: ReturnType<typeof bothWords> | null }
+const IDLE: Sending = { busy: false, problem: null };
+const forgets: (() => void)[] = [];
+/** Forgets every send on its way and every failure, as loading the page again does. For tests. */
+export const forgetSends = () => forgets.forEach((forget) => forget());
+
+/** One box's send: at most one is on its way, whichever panel started it. */
+function sender() {
+  let state = IDLE;
+  const listeners = new Set<() => void>();
+  const set = (next: Sending) => { state = next; listeners.forEach((l) => l()); };
+  forgets.push(() => set(IDLE));
+  return {
+    state: () => state,
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    async run(job: () => Promise<void>, explain: (x: unknown) => NonNullable<Sending['problem']>) {
+      if (state.busy) return; // also a second press before the button is drawn as off
+      const mine: Sending = { busy: true, problem: null };
+      set(mine);
+      let problem: Sending['problem'] = null;
+      try { await job(); } catch (x) { problem = explain(x); }
+      if (state === mine) set({ busy: false, problem }); // not after it was forgotten
+    },
+  };
+}
 
 /** The words typed since follow the sent ones; nothing is repeated when they already start with them. */
 function joined(sent: string, now: string, between: string): string {
@@ -34,8 +63,9 @@ function draftBox<T extends object>(key: string, empty: T, read: (stored: Record
     // A draft that cannot be written must not leave an older one behind to come back later.
     try { localStorage.setItem(key, JSON.stringify(draft)); } catch { remove(); }
   };
+  const sending = sender();
   return {
-    empty, load, save,
+    empty, load, save, sending,
     open(panel: OpenPanel<T>) { panels.add(panel); return () => { panels.delete(panel); }; },
     /** The server took this. The draft is emptied, unless other words were typed while it was being sent. */
     sent(draft: T) {
@@ -88,4 +118,10 @@ export function useDraft<T extends object>(box: ReturnType<typeof draftBox<T>>, 
     put: (next, undone) => { latest.current = next; setDraft(next); box.save(next); if (undone) restored.current(); },
   }), [box]);
   return [draft, change];
+}
+
+/** Whether a send of this box is on its way, why the last one failed, and the way to send. */
+export function useSend<T extends object>(box: ReturnType<typeof draftBox<T>>) {
+  const state = useSyncExternalStore(box.sending.subscribe, box.sending.state, box.sending.state);
+  return { ...state, send: box.sending.run };
 }
