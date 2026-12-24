@@ -21,6 +21,7 @@ import { localTime } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { WORK_JOBS, hasWorkLoop, taskLoopSql } from '../engine/project-loops.ts';
 import { checkDurations, median, queuedChecks } from '../engine/queue.ts';
+import { standsStill } from '../engine/sample-projects.ts';
 import { splitNotBegun } from '../engine/split.ts';
 import { limitWait, taskStuckLimitsReader } from '../engine/stuck-limits.ts';
 import { TRIAGE_JOBS, gaveUp } from '../engine/triage.ts';
@@ -39,7 +40,7 @@ const LAST_MOMENT = 8.64e15;
 type BoardStage = 'triage' | 'held' | 'dropped' | 'ready' | 'building' | 'tests' | 'review' | 'merging' | 'merged';
 
 /** The columns that say how a task's loop and computer are doing; `p` is the project, `l` its loop and `m` its machine. */
-export const LOOP_FIELDS = `p.setup_state, p.machine_id, l.state AS loop_state, l.engineers_max,
+export const LOOP_FIELDS = `p.setup_state, p.machine_id, p.created_at AS project_made_at, l.state AS loop_state, l.engineers_max,
   l.state_reason_code AS loop_code, l.state_reason_tech AS loop_tech, l.state_reason_plain AS loop_plain,
   ${hasWorkLoop('p.id')} AS others_run,
   m.name AS machine_name, m.state AS machine_state, m.last_seen_at AS machine_seen_at`;
@@ -48,7 +49,7 @@ export const LOOP_FIELDS = `p.setup_state, p.machine_id, l.state AS loop_state, 
 export const MERGE_QUEUED = `EXISTS (SELECT 1 FROM jobs WHERE jobs.task_id=t.id AND jobs.kind='merge' AND jobs.state='queued') AS merge_queued`;
 
 export interface LoopFields {
-  setup_state: LoopRow['setup_state']; machine_id: string | null; loop_state: string | null; engineers_max: number | null;
+  setup_state: LoopRow['setup_state']; machine_id: string | null; project_made_at: number; loop_state: string | null; engineers_max: number | null;
   /** 1 when some loop of the project takes work, whichever loop this row's task is shown with. */
   others_run: number;
   loop_code: string | null; loop_tech: string | null; loop_plain: string | null;
@@ -117,7 +118,7 @@ export function taskStatus(db: DatabaseSync, id: string, now: number): Words | n
   if (t.stage === 'triage') return statusOf(t, now, 0, !!db.prepare(`SELECT 1 FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS} AND state='leased'`).get(t.id));
   if (t.stage !== 'ready') return statusOf(t, now, 0, false, splitWhy(db, t, now));
   const queue = db.prepare(`${TASK_COLUMNS} WHERE t.stage='ready' AND t.project_id=? ORDER BY t.stage_since, t.id`).all(t.project_id) as unknown as TaskRow[];
-  return statusOf(t, now, placesAhead(readyInOrder(queue)).get(t.id));
+  return statusOf(t, now, placesAhead(readyInOrder(queue)).get(t.id), false, null, sampleStillWhy(db, t));
 }
 
 /**
@@ -167,6 +168,20 @@ export function noMachineWhy(t: LoopFields & { stage: string; assignee_owner: nu
   if (t.machine_id !== null || t.loop_state !== 'running' || t.assignee_owner) return null;
   const waits = t.stage === 'ready' || (t.stage === 'triage' && !NOT_WAITING_FOR_MACHINE.includes(t.cause_code ?? ''));
   return waits ? say('loop_running_no_machine') : null;
+}
+
+/**
+ * Why a ready task of a sample project that stands still (standsStill) waits: no team works on it, so no turn ever comes.
+ * Null otherwise. Only for a task of a running loop that would else be said to wait for its turn, and only for a wait that
+ * began once its project was there: the sample data's own ready-made waits begin before, and keep their words.
+ * Worked out when read, never stored. Now's cards, the task's detail and the answer to Ask use this one rule.
+ */
+export function sampleStillWhy(db: DatabaseSync, t: LoopFields & {
+  project_id: string; stage: string; stage_since: number; assignee_owner: number; phase_since: number | null; cause_code: string | null;
+}): Words | null {
+  if (t.stage !== 'ready' || t.assignee_owner || t.loop_state !== 'running') return null;
+  if ((t.cause_code ?? 'waiting_start') !== 'waiting_start' || (t.phase_since ?? t.stage_since) < t.project_made_at) return null;
+  return standsStill(db, t.project_id) ? say('waiting_sample') : null;
 }
 
 /**
@@ -231,9 +246,10 @@ function triageStatus(t: TaskRow, now: number, shaping: boolean): Words {
 
 /**
  * What is happening to a task and for how long. The board adds the project's name and, once merged, the time. `unsplit` is
- * why a held task's split cannot begin (splitWhy), which goes before what was recorded.
+ * why a held task's split cannot begin (splitWhy), which goes before what was recorded. `still` is why a ready task of a
+ * sample project gets no turn (sampleStillWhy).
  */
-function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false, unsplit: Words | null = null): Words {
+function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false, unsplit: Words | null = null, still: Words | null = null): Words {
   // These are not on the board, but the task's detail says them.
   if (t.stage === 'held') return unsplit ?? causeOf(t) ?? say('held');
   if (t.stage === 'triage') return triageStatus(t, now, shaping);
@@ -246,7 +262,7 @@ function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false, unsplit: 
   // A ready task of a loop that is not running is not waiting for its turn: the loop is why.
   const waitsForTurn = !causeOf(t) || t.cause_code === 'waiting_start';
   const loop = t.stage === 'ready' ? loopWhy(t) : null;
-  const wait = awayWhy(t, now) ?? noMachineWhy(t) ?? loop ?? (t.stage === 'ready' && ahead >= 1 && waitsForTurn ? say('waiting_start', { ahead }) : waitOf(t)), lasted = say('status_lasted', { minutes });
+  const wait = awayWhy(t, now) ?? noMachineWhy(t) ?? loop ?? still ?? (t.stage === 'ready' && ahead >= 1 && waitsForTurn ? say('waiting_start', { ahead }) : waitOf(t)), lasted = say('status_lasted', { minutes });
   return { tech: `${wait.tech} · ${lasted.tech}`, plain: `${wait.plain} ${lasted.plain}` };
 }
 
@@ -280,14 +296,14 @@ export function stuckOf(db: DatabaseSync, read: StatementSync, t: Pick<TaskRow, 
   return verdict.stuck ? say(verdict.code, verdict.params) : null;
 }
 
-function card(t: TaskRow, now: number, ahead = 0, stuck: Words | null = null): BoardCard {
+function card(t: TaskRow, now: number, ahead = 0, stuck: Words | null = null, still: Words | null = null): BoardCard {
   const problem = t.stage === 'merged' ? null : recorded(t.fail_code, t.fail_tech, t.fail_plain);
   const assignee = assigneeOf(t);
   // The same cases in which assigneeOf words a person.
   const person = t.stage === 'merged' || t.assignee_owner ? null : t.person_name;
   const line = lineOf(t, now, problem);
   return {
-    id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, now, ahead),
+    id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, now, ahead, false, null, still),
     ...(line && { line }),
     ...(assignee && { assignee }), ...(person && { person }), ...(problem && { problem }), ...(stuck && { stuck }), ...(t.stage === 'merged' && { mergedAt: t.merged_at! }),
   };
@@ -433,7 +449,7 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
   // more than one whose project has no computer chosen.
   const chosen = ready.filter((t) => t.machine_id !== null);
   const next = chosen.find((t) => t.machine_state !== 'asleep') ?? chosen[0] ?? ready[0];
-  if (next) return awayWhy(next, now) ?? noMachineWhy(next) ?? waitOf(next);
+  if (next) return awayWhy(next, now) ?? noMachineWhy(next) ?? sampleStillWhy(db, next) ?? waitOf(next);
   // Only new features are ready while the Build loop does not run: "nothing is ready" would not be true.
   const features = tasks.some((t) => t.stage === 'ready' && t.loop_state !== 'running' && t.others_run && !t.assignee_owner);
   const started = startedAway(tasks, now);
@@ -566,7 +582,7 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
     const limits = taskStuckLimitsReader(db);
     const answer: NowAnswer = {
       projects: (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n,
-      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id), stuckOf(db, attempts, t, now, limits(t.id)))), red: redLines(db, now, project), figures: figures(db, tasks, now, project), moves: moves(db, project),
+      since, cards: tasks.map((t) => card(t, now, ahead.get(t.id), stuckOf(db, attempts, t, now, limits(t.id)), sampleStillWhy(db, t))), red: redLines(db, now, project), figures: figures(db, tasks, now, project), moves: moves(db, project),
     };
     const stopped = stoppedTasks(db, project);
     if (stopped.length) answer.stopped = stopped;

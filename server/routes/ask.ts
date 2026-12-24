@@ -13,7 +13,7 @@ import { refusal } from '../http/refusal.ts';
 import { words } from '../../shared/words.ts';
 import type { Env } from '../http/guard.ts';
 import { projectId } from './plan.ts';
-import { LOOP_FIELDS, MERGE_QUEUED, atWorkOf, awayWhy, boardTasks, idleWhy, loopWhy, noMachineWhy, recorded, say, splitWhy, startOfDay } from './now.ts';
+import { LOOP_FIELDS, MERGE_QUEUED, atWorkOf, awayWhy, boardTasks, idleWhy, loopWhy, noMachineWhy, recorded, sampleStillWhy, say, splitWhy, startOfDay } from './now.ts';
 import type { LoopFields } from './now.ts';
 
 /** The plain text of `ask_bad_question`. */
@@ -58,7 +58,10 @@ function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: 
   // one of those: the loop is why.
   const loop = t.stage === 'ready' || t.stage === 'triage' ? noMachineWhy(t) ?? loopWhy(t) : split;
   if (loop) return { key: `${t.project_id}|loop|${loop.plain}`, text: loop, projectName: t.project_name };
-  // 4. What was recorded. A ready task with no open phase waits for its turn, a held one with no cause is held.
+  // 4. A ready task of a sample project that no team works on: one group per project.
+  const still = sampleStillWhy(db, t);
+  if (still) return { key: `${t.project_id}|sample`, text: still, projectName: t.project_name };
+  // 5. What was recorded. A ready task with no open phase waits for its turn, a held one with no cause is held.
   const cause = causeOf(t);
   const code = t.cause_code ?? (t.stage === 'held' ? 'held' : t.stage === 'ready' ? 'waiting_start' : '');
   if ((QUEUE_CODES as readonly string[]).includes(code)) return { key: `${t.project_id}|${code}`, text: say(code as (typeof QUEUE_CODES)[number]), projectName: t.project_name };

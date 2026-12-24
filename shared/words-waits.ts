@@ -13,6 +13,12 @@ export const WAITS_WORDS_1 = {
     tech: (p) => `waiting to start${count(p.ahead) === undefined ? '' : ` · ${count(p.ahead)} ahead`}`,
     plain: (p) => `Waiting for its turn${count(p.ahead) === undefined ? '' : `: ${count(p.ahead)} ${count(p.ahead) === 1 ? 'task is' : 'tasks are'} ahead of it`}.`,
   },
+  // A ready task of a sample project that stands still: no turn ever comes. Worked out when read (server/routes/now.ts
+  // sampleStillWhy), never stored, so it is not one of WAIT_CODES.
+  waiting_sample: {
+    tech: () => 'waiting · sample project on a sample machine that takes no work',
+    plain: () => 'No team works on this sample project, so this task stays where it is.',
+  },
   // Something on the machine failed, and the task rests before the next try. tech: until.  plain: until.
   waiting_retry: {
     tech: (p) => `retry after an environment failure${p.until ? `, not before ${text(p.until, '')}` : ''}`,
