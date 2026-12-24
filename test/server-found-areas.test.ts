@@ -7,12 +7,15 @@ import { claimWork } from '../server/engine/claim.ts';
 import { DEFAULT_AREAS } from '../server/engine/areas-default.ts';
 import { finishWork } from '../server/engine/report.ts';
 import { seedPresets } from '../server/presets-seed.ts';
+import { sensitiveHits } from '../shared/risk.ts';
 import { words } from '../shared/words.ts';
 import { all, joinMachine } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
 import type { Reply } from './helpers/server.ts';
 
 const PATHS = ['server/auth.ts', 'deploy/keys/**'];
+/** The found paths, then what lies inside each one that is not already a pattern. */
+const GLOBS = [...PATHS, 'server/auth.ts/*'];
 const USUAL = DEFAULT_AREAS.map((a) => a.name);
 const ALL = [...USUAL, 'found in the code'];
 
@@ -62,10 +65,34 @@ test('one press gives the usual areas and the found paths, as one undo line, and
   assert.deepEqual(r.json.note, words('found_areas_added', { count: 4 }));
   assert.equal(r.json.note.plain, 'Added. These files now get extra care. The usual areas were added as well.');
   assert.deepEqual(await w.names(), ALL);
-  assert.deepEqual((await w.areas())[3]!.globs, PATHS);
+  assert.deepEqual((await w.areas())[3]!.globs, GLOBS);
   assert.equal(lines(), 1);
   await w.finish();
   assert.deepEqual(await w.names(), ALL);
+});
+
+const hitBy = async (w: Awaited<ReturnType<typeof world>>, file: string) =>
+  sensitiveHits([file], (await w.areas()).filter((a) => a.name === 'found in the code')).length === 1;
+
+test('a found folder gives extra care to the files inside it, with or without a closing slash', async (t) => {
+  const w = await world(t);
+  await w.read(['server/db', 'migrations/', 'server/auth.ts']);
+  await w.use();
+  for (const file of ['server/db/schema.ts', 'migrations/001.sql', 'server/auth.ts']) assert.ok(await hitBy(w, file), file);
+  assert.ok(!await hitBy(w, 'server/other.ts'));
+  assert.equal((await w.use()).json.note.code, 'found_areas_there');
+});
+
+test('twenty found paths stay within what one area may hold, still cover folders and count as there', async (t) => {
+  const w = await world(t);
+  const paths = Array.from({ length: 20 }, (_, i) => `part${i}/`);
+  await w.read(paths);
+  await w.use();
+  const area = (await w.areas())[3]!;
+  assert.equal(area.globs.length, 20);
+  for (const file of ['part0/a.ts', 'part19/deep/b.ts']) assert.ok(await hitBy(w, file), file);
+  assert.equal((await w.s.call('PATCH', `/api/areas/${area.id}`, { globs: area.globs })).status, 200);
+  assert.equal((await w.use()).json.note.code, 'found_areas_there');
 });
 
 test('Undo removes all four and Finish then gives the usual three', async (t) => {
@@ -157,7 +184,7 @@ test('refusals have both wordings and change nothing, and paths in the request a
   await none(); // the reading is of an older address
   w.s.db.prepare("UPDATE projects SET repo_url='https://example.com/me/recipes.git' WHERE id=?").run(w.id);
   assert.equal((await w.use({ paths: ['x/**'] })).status, 200);
-  assert.deepEqual((await w.areas())[3]!.globs, PATHS);
+  assert.deepEqual((await w.areas())[3]!.globs, GLOBS);
 });
 
 test("a read token and a machine's token are refused", async (t) => {

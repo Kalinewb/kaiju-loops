@@ -123,7 +123,7 @@ function Suggestions({ draftId, found, stage, onChange }: { draftId: string; fou
           <p>These need extra care:</p>
           <ul className="list-disc pl-6 [overflow-wrap:anywhere]">{paths.map((a) => <li key={a}>{a}</li>)}</ul>
           <Suggestion label="Use these areas" onUse={useAreas}
-            inUse={!!areas.data?.areas?.some((a) => paths.every((p) => a.globs.includes(p)))} />
+            inUse={!!areas.data?.areas?.some((a) => paths.every((p) => a.globs.includes(p) || a.globs.includes(`${p.replace(/(?<!\/)\/+$/, '')}*`)))} />
           {areasRefused && <p role="alert" className="text-bad"><Said {...areasRefused} /></p>}
           <p className="text-sm text-mut">You can change them under "Sensitive areas" on the Loop page.</p>
         </div>

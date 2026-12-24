@@ -63,6 +63,15 @@ test('a project whose area already holds the files says In use', async (t) => {
   assert.ok(!button(m));
 });
 
+test('an area holding the wider pattern for each file says In use', async (t) => {
+  const m = await page(t);
+  m.server.areas = [{ globs: ['server/auth.ts*', 'deploy/**'] }];
+  const { markStale } = await import('../web/src/lib/resource.ts');
+  await act(async () => markStale('loops'));
+  await m.settle();
+  assert.ok(!button(m));
+});
+
 for (const mode of ['simple', 'advanced'] as const) {
   test(`${mode}: a refusal is an alert beside the button, with both wordings`, async (t) => {
     const m = await page(t, { mode });
