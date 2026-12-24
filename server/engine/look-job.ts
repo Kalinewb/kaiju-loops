@@ -257,11 +257,11 @@ function overdue(db: DatabaseSync, projectId: string, p: Rule, startedAt: number
 }
 
 /**
- * The people of a project who are due to look around, the one who has waited longest first: working people of a running
- * checking loop who may read or add tasks, by that loop's rule. Never the engineers, the reviewer, the lead or the product
- * manager, and nobody of a sample project.
+ * The people of a project who may be asked to look around, each with the rule they are judged by, the one who has waited
+ * longest first: working people of a running checking loop who may read or add tasks. Never the engineers, the reviewer,
+ * the lead or the product manager, and nobody of a sample project.
  */
-export function dueLookers(db: DatabaseSync, projectId: string, now: number): Looker[] {
+function checkers(db: DatabaseSync, projectId: string): { p: PersonRow; rule: Rule }[] {
   if (readSampleMarker(db)?.projects.includes(projectId)) return [];
   const people = db.prepare(`SELECT p.id, p.may, p.model_id, p.model_tier, p.effort, v.kind, v.models, l.id AS loop, l.wakes, l.wakes_arg, l.asked_at, l.asked_people, l.started_at, l.of_team,
       EXISTS (SELECT 1 FROM loops b WHERE b.id = p.project_id AND b.state='running') AS building
@@ -271,16 +271,35 @@ export function dueLookers(db: DatabaseSync, projectId: string, now: number): Lo
     .all(projectId, ...OWN_WAY) as unknown as PersonRow[];
   if (!people.length) return [];
   const someoneCodes = db.prepare("SELECT 1 FROM people WHERE project_id=? AND working=1 AND may='code' LIMIT 1").get(projectId) !== undefined;
-  return people.flatMap((p): Looker[] => {
+  return people.map((p) => {
     const codes = p.of_team !== 1 || someoneCodes;
     const to = findingsGoTo(p);
     const rule: Rule = {
       id: p.id, runs: p.wakes, runs_arg: p.wakes_arg, askedAt: storedList(p.asked_people).includes(p.id) ? p.asked_at : null, codes, waitsForMerge: p.of_team === 1 && p.building === 1 && codes,
       unfillable: p.wakes === 'queue_low' && to === 'ideas', filesForQueue: p.wakes === 'queue_low' && to === 'tasks',
     };
+    return { p, rule };
+  });
+}
+
+/** The people of a project who are due to look around, by their loop's rule, the one who has waited longest first. */
+export function dueLookers(db: DatabaseSync, projectId: string, now: number): Looker[] {
+  return checkers(db, projectId).flatMap(({ p, rule }): Looker[] => {
     if (!isDue(db, projectId, rule, now)) return [];
     const role: RoleInfo = { provider_kind: p.kind, model: p.model_id ?? modelFor(p.kind, p.models, p.model_tier) ?? null, tier: p.model_tier, effort: p.effort };
     return [{ id: p.id, role, check: { loop: p.loop, overdue: overdue(db, projectId, rule, p.started_at, now) } }];
+  });
+}
+
+/**
+ * The people of one checking loop who wait for a retry: not due now, their newest look ended without an answer, the wait
+ * after it (nextTry) is not over, and by its end they are due. Reads only.
+ */
+export function retryLookers(db: DatabaseSync, projectId: string, loopId: string, now: number): { id: string }[] {
+  return checkers(db, projectId).flatMap(({ p, rule }) => {
+    if (p.loop !== loopId || isDue(db, projectId, rule, now)) return [];
+    const next = nextTry(db, projectId, p.id);
+    return next && next.at > now && isDue(db, projectId, rule, next.at) ? [{ id: p.id }] : [];
   });
 }
 

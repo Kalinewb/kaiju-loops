@@ -27,7 +27,7 @@ import { transaction } from '../db.ts';
 import { heldReviews, localTime, lookBlock } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { limitedJobHold, personProvider, providerHold, providerHolds } from '../engine/hold.ts';
-import { askedLookers, dueLookers, nextTry, openLookJobs } from '../engine/look-job.ts';
+import { askedLookers, dueLookers, nextTry, openLookJobs, retryLookers } from '../engine/look-job.ts';
 import { addLoopPerson, insertLoop, looksAround } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
@@ -278,13 +278,14 @@ const askOpen = (db: DatabaseSync, loop: StoredLoop) =>
   looksOnAsk(loop) ? askedLookers(db, loop.project_id, loop.id, loop.asked_at, loop.asked_people) : [];
 
 /**
- * Why the asked person who may try first waits after a look without an answer, and until when. The provider named is the one
- * whose limit ended that look, also when its hold is over by now or the person has moved to another. The time counts the hold
- * on the provider the person would use today; while one is on whose end is not known, no time is named. Reads only.
+ * Why, of the people who wait for a retry, the one who may try first waits after a look without an answer, and until
+ * when. The provider named is the one whose limit ended that look, also when its hold is over by now or the person has moved
+ * to another. The time counts the hold on the provider the person would use today; while one is on whose end is not known,
+ * no time is named. Reads only.
  */
-function retryParams(db: DatabaseSync, r: ViewRow, asked: { id: string }[], now: number) {
+function retryParams(db: DatabaseSync, r: ViewRow, waiting: { id: string }[], now: number) {
   const holds = providerHolds(db, r.machine_id ?? '', now);
-  const tries = asked.flatMap(({ id }) => {
+  const tries = waiting.flatMap(({ id }) => {
     const next = nextTry(db, r.project_id, id);
     if (!next) return [];
     if (!next.limited) return [{ cause: 'machine', at: next.at, known: true, provider: undefined }];
@@ -301,7 +302,7 @@ function retryParams(db: DatabaseSync, r: ViewRow, asked: { id: string }[], now:
 /**
  * What a running checking loop says about itself: why nobody has looked yet, asked as takeLook asks it
  * (server/engine/claim.ts). A wait is named only when none of the due people could start. A loop that looks when asked
- * says first whether an ask is open. Reads only.
+ * says first whether an ask is open. Without a machine nobody can look, whoever is due. Reads only.
  */
 function checkReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow) {
   const { db } = ctx;
@@ -310,12 +311,16 @@ function checkReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow) {
   const asked = askOpen(db, r);
   if (onAsk && !asked.length) return words('loop_check_on_ask');
   if (asked.some((p) => p.looking)) return words('loop_check_looking');
+  if (r.machine_id === null) return words('loop_check_no_machine');
   const now = ctx.now();
   const due = dueLookers(db, r.project_id, now).filter((p) => p.check.loop === r.id);
   const free = words(onAsk ? 'loop_check_asked' : 'loop_check_waiting');
-  // Asked and not due: the last look brought no answer, and the wait after it has not passed.
-  if (!due.length) return onAsk ? words('loop_check_ask_retry', retryParams(db, r, asked, now)) : free;
-  if (r.machine_id === null) return free;
+  if (!due.length) {
+    // Asked and not due: the last look brought no answer, and the wait after it has not passed.
+    if (onAsk) return words('loop_check_ask_retry', retryParams(db, r, asked, now));
+    const waiting = retryLookers(db, r.project_id, r.id, now);
+    return waiting.length ? words('loop_check_retry', retryParams(db, r, waiting, now)) : free;
+  }
   if (openLookJobs(db, r.project_id) > 0) return words('loop_check_open');
 
   const machine = { id: r.machine_id, engineer_slots: r.engineer_slots! };

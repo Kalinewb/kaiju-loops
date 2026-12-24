@@ -9,6 +9,13 @@ const limitOf = (provider: unknown, plan: string): string => {
   return name && !PROVIDER_KINDS.includes(name) ? name : plan;
 };
 
+/** Why a look brought no answer, from the params of a wait for a retry (cause 'limit' or 'machine'); '' without a cause. */
+const causeTech = (p: Parameters<Template['tech']>[0]): string =>
+  p.cause === 'limit' ? `provider limit${p.provider ? ` (${text(p.provider, '')})` : ''}` : p.cause === 'machine' ? 'machine failure' : '';
+/** The same in plain words; `plan` and `wrong` say it at the start or in the middle of a sentence. */
+const causePlain = (p: Parameters<Template['plain']>[0], plan: string, wrong: string): string =>
+  p.cause === 'limit' ? `${limitOf(p.provider, plan)} has reached its usage limit` : p.cause === 'machine' ? wrong : '';
+
 export const LOOPS_WORDS_1 = {
   // ---------- why a loop is in its state (loops.state_reason) ----------
   // tech: engineers (at work now), or else max (how many may work) and slots (only when the machine is the limit).
@@ -95,15 +102,29 @@ export const LOOPS_WORDS_1 = {
   // tech: cause ('limit' or 'machine'), provider, until.  plain: the same; provider as for loop_check_limit.
   loop_check_ask_retry: {
     tech: (p) => {
-      const cause = p.cause === 'limit' ? `provider limit${p.provider ? ` (${text(p.provider, '')})` : ''}` : p.cause === 'machine' ? 'machine failure' : '';
+      const cause = causeTech(p);
       return `running · asked; waits before trying again after a look without an answer${cause ? `: ${cause}` : ''}${p.until ? ` · next try ${text(p.until, '')}` : ''}`;
     },
     plain: (p) => {
-      const why = p.cause === 'limit' ? `${limitOf(p.provider, 'The AI plan')} has reached its usage limit`
-        : p.cause === 'machine' ? 'Something went wrong on the computer' : '';
+      const why = causePlain(p, 'The AI plan', 'Something went wrong on the computer');
       const last = why ? `${why}, so the last try gave no answer. It tries again ${p.until ? `at ${text(p.until, '')}` : 'later'}.` : 'The last try gave no answer, so it tries again later.';
       return `Running. You asked it to look around. ${last}`;
     },
+  },
+  // The same wait in a loop that looks by itself. tech and plain: as loop_check_ask_retry.
+  loop_check_retry: {
+    tech: (p) => {
+      const cause = causeTech(p);
+      return `running · checking loop; waits before trying again after a look without an answer${cause ? `: ${cause}` : ''}${p.until ? ` · next try ${text(p.until, '')}` : ''}`;
+    },
+    plain: (p) => {
+      const why = causePlain(p, 'the AI plan', 'something went wrong on the computer');
+      return `Running. It is time to look around, but the last try gave no answer${why ? `, because ${why}` : ''}. It tries again ${p.until ? `at ${text(p.until, '')}` : 'later'}.`;
+    },
+  },
+  loop_check_no_machine: {
+    tech: () => 'running · checking loop; the project has no machine',
+    plain: () => 'Running, but no machine is chosen for this project, so nobody can look around. Choose one under "Runs on" on Loops.',
   },
 } satisfies Record<string, Template>;
 
@@ -185,7 +206,7 @@ export const LOOPS_WORDS_4 = {
   loop_share_hidden: { tech: () => 'loop settings refused: week_share sent while goal is not steady', plain: () => 'A share of the week only applies when the loop goes steady. Nothing was changed.' },
 } satisfies Record<string, Template>;
 
-export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_stopping_away', 'loop_sample_still', 'loop_waits_release', 'loop_check_nobody', 'loop_check_open', 'loop_check_limit', 'loop_check_pace', 'loop_check_full', 'loop_check_waiting', 'loop_check_on_ask', 'loop_check_asked', 'loop_check_looking', 'loop_check_ask_retry'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
+export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_stopping_away', 'loop_sample_still', 'loop_waits_release', 'loop_check_nobody', 'loop_check_open', 'loop_check_limit', 'loop_check_pace', 'loop_check_full', 'loop_check_waiting', 'loop_check_on_ask', 'loop_check_asked', 'loop_check_looking', 'loop_check_ask_retry', 'loop_check_retry', 'loop_check_no_machine'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
 /** The three reasons the loops routes refuse a start or an Undo. */
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
 /** The reasons the routes for a project's loops refuse (a refused limit or team carries the schema's own code, not one of these). */
