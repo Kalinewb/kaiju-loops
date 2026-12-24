@@ -204,7 +204,8 @@ function ended(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, o: Ended): Tr
     const inRow = (task.envFailedInRow ?? 0) + 1;
     if (inRow >= ENV_FAILED_CAP) {
       const detail = typeof o.params.detail === 'string' ? o.params.detail : undefined;
-      ask({ code: 'question_env_cap', params: { n: inRow, last: detail } }, 'the machine failed repeatedly', { env_failures: inRow });
+      const cause = typeof o.params.cause === 'string' ? o.params.cause : undefined;
+      ask({ code: 'question_env_cap', params: { n: inRow, last: detail, cause } }, 'the machine failed repeatedly', { env_failures: inRow });
     }
   }
   return t;
@@ -266,8 +267,8 @@ function stepAgain(stage: KeptStage, a: FlowAttempt, phase: PhaseSpec, text: Cau
  * A run of a step that did not finish: it is run again, up to `ENV_FAILED_CAP` times for one attempt, and the next one ends the
  * attempt as an environment failure. `lost` is the wait of a lost lease, which says the computer stopped answering.
  */
-function stepFailed(stage: KeptStage, task: FlowTask, a: FlowAttempt, policy: FlowPolicy, detail: string, lost?: PhaseSpec): Transition {
-  if ((task.stepFailedRuns ?? 0) > ENV_FAILED_CAP) return ended(task, a, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail }, counted: false, ...(lost ? { phase: lost } : {}) });
+function stepFailed(stage: KeptStage, task: FlowTask, a: FlowAttempt, policy: FlowPolicy, detail: string, lost?: PhaseSpec, cause?: string): Transition {
+  if ((task.stepFailedRuns ?? 0) > ENV_FAILED_CAP) return ended(task, a, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail, cause }, counted: false, ...(lost ? { phase: lost } : {}) });
   const text: Cause = stage === 'review'
     ? { code: 'review_retry', params: { n: a.n, detail } }
     : { code: 'step_retry', params: { n: a.n, step: KEPT_STEPS[stage].step, detail } };
@@ -283,7 +284,7 @@ function stepStopped(stage: KeptStage, a: FlowAttempt): Transition {
 function buildFailure(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, r: BuildResult): Transition {
   switch (r.outcome) {
     case 'limit': return limited(task, a, policy, r.limit);
-    case 'env_failed': return ended(task, a, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail }, counted: false });
+    case 'env_failed': return ended(task, a, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail, cause: r.cause }, counted: false });
     // Only a closing runner gets here: the owner's Stop ends the attempt itself (`owner_stop`), and the late result of its job is ignored.
     case 'aborted': return ended(task, a, policy, { outcome: 'stopped', code: 'build_cut_off', params: {}, counted: false });
     case 'no_change': return ended(task, a, policy, { outcome: 'checks_failed', code: 'build_failed', params: { why: 'no new commits' }, counted: true });
@@ -372,7 +373,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
         return ended(task, attempt, policy, { outcome: 'checks_failed', code: 'checks_failed', params: { cmd, exit: r.failed?.exit ?? undefined }, counted: true });
       }
       if (r.outcome === 'blocked') return ended(task, attempt, policy, { outcome: 'guard_blocked', code: 'guard_blocked', params: { rule: r.blocks?.[0]?.rule, path: r.blocks?.[0]?.path }, counted: true });
-      return r.stopped ? stepStopped('tests', attempt) : stepFailed('tests', task, attempt, policy, r.detail ?? 'the checks could not run');
+      return r.stopped ? stepStopped('tests', attempt) : stepFailed('tests', task, attempt, policy, r.detail ?? 'the checks could not run', undefined, r.cause);
     }
 
     case 'review_done': {
@@ -405,7 +406,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
         };
       }
       if (r.outcome === 'conflict') return ended(task, attempt, policy, { outcome: 'conflict', code: 'conflict', params: { files: r.files?.join(', '), base: r.base, why: r.why, detail: r.detail }, counted: true, solo: true });
-      return r.stopped ? stepStopped('merging', attempt) : stepFailed('merging', task, attempt, policy, r.detail ?? 'the merge did not finish');
+      return r.stopped ? stepStopped('merging', attempt) : stepFailed('merging', task, attempt, policy, r.detail ?? 'the merge did not finish', undefined, r.cause);
     }
 
     case 'job_failed':

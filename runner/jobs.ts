@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { signInFor } from './adapters/index.ts';
 import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
-import { runChecks } from './checks.ts';
+import { installCause, runChecks } from './checks.ts';
 import { hideInAddresses, printError } from './console.ts';
 import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, openFolders, removeCheckout, removeKilledLocks, resumeWork, passOnKept, dropPassedOn, safeName, removeOpening, removeThrowaway, shownPath } from './git.ts';
 import type { ProjectRef } from './git.ts';
@@ -19,7 +19,7 @@ import { runBisectJob } from './bisect-job.ts';
 import { runDeployJob } from './deploy-job.ts';
 import { mergeAttempt } from './merge.ts';
 import { redact, serial } from './process.ts';
-import { checkSandbox, hiding, spawnerForRun } from './run-sandbox.ts';
+import { checkSandbox, installSandbox, hiding, spawnerForRun } from './run-sandbox.ts';
 import type { RunSandbox } from './run-sandbox.ts';
 import { SandboxError, spawnerWithStatus } from './sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
@@ -228,8 +228,10 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
   if (notInstalled) {
     // An install that was stopped with the job, as when this runner is closing, says nothing about this computer.
     const outcome = env.signal.aborted ? 'aborted' as const : 'env_failed' as const;
+    // Asked before the attempt's folder is cleared away.
+    const cause = outcome === 'env_failed' ? await installCause(installSandbox(env, true), wt.dir) : undefined;
     await discard(env, ref, p, outcome === 'aborted' ? env.log : undefined);
-    return { outcome, files_changed: [], detail: notInstalled };
+    return { outcome, files_changed: [], detail: notInstalled, ...(cause ? { cause } : {}) };
   }
   // After the install, which removes whatever no commit holds. When the kept work cannot be written, the files are put back
   // to the main line; when even that fails, this throws, the build fails on this computer and no engineer starts.
@@ -376,7 +378,7 @@ export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<Check
   }
   if (stray) env.log(`${stray}\n`);
   const notInstalled = p.install ? await installPackages(env, wt.dir, ref.main_branch, p.install) : null;
-  if (notInstalled) return { outcome: 'could_not_run', detail: notInstalled };
+  if (notInstalled) return { outcome: 'could_not_run', detail: notInstalled, ...(env.signal.aborted ? {} : { cause: await installCause(installSandbox(env), wt.dir) }) };
   const tree = (await git(wt.dir, ['rev-parse', 'HEAD^{tree}'])).out;
   const cacheDir = join(env.home.root, 'cache', 'pass', safeName(p.project.id));
   const opts = { cwd: wt.dir, sandbox: checkSandbox(env, p.install), timeoutS: p.timeout_s, treeSha: tree, expectedCommit: head, signal: env.signal, log: env.log, clock: env.now, cacheDir, rerun: true, hide: env.hide };

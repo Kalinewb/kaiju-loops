@@ -26,7 +26,7 @@
 // and the newest commit of all when none does.
 import { posix } from 'node:path';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
-import { runChecks } from './checks.ts';
+import { installCause, runChecks } from './checks.ts';
 import type { CheckSandbox } from './checks.ts';
 import { hideInAddresses } from './console.ts';
 import { installPackages } from './install.ts';
@@ -326,7 +326,7 @@ export async function mergeAttempt(
           if (near.length > 0) {
             log(`${main} changed files near this change (${near.slice(0, 20).map(shownPath).join(', ')}): running the checks again\n`);
             const notInstalled = await install(wt.dir);
-            if (notInstalled) return { outcome: 'error', detail: notInstalled };
+            if (notInstalled) return { outcome: 'error', detail: notInstalled, ...(signal?.aborted ? {} : { cause: await installCause(sandbox, wt.dir) }) };
             const result = await recheck(wt.dir, sha, p.task.checks, sandbox, p.timeout_s ?? CHECK_TIMEOUT_S, log, hide, signal);
             if (result === null) return stopped();
             if (result.outcome === 'failed') {
@@ -337,7 +337,7 @@ export async function mergeAttempt(
             if (result.outcome !== 'passed') {
               const detail = `The checks could not run again after ${main} moved, so nothing was pushed: ${result.detail}`;
               log(`${detail}\n`);
-              return { outcome: 'error', detail: detail.slice(0, 4000) };
+              return { outcome: 'error', detail: detail.slice(0, 4000), ...(result.cause ? { cause: result.cause } : {}) };
             }
           }
         }

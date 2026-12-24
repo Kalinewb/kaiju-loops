@@ -35,7 +35,7 @@ test('a refused check carries its own two wordings, could not run, and the try i
 
   const checks = [{ cmd: 'true', expect: 'exit0' }];
   const outcome = await runChecks(checks, { cwd: wt.dir, sandbox: checkSandbox({ home, sandbox: MISSING }), timeoutS: 30 });
-  assert.deepEqual(outcome, { result: { outcome: 'could_not_run', detail: `${PLAIN} (${TECH})` }, runs: [] });
+  assert.deepEqual(outcome, { result: { outcome: 'could_not_run', detail: `${PLAIN} (${TECH})`, cause: 'no_sandbox' }, runs: [] });
 
   const result = await runChecksJob(
     { home, sandbox: MISSING, adapters: {} as never, defaultAdapter: null, secrets: {}, emit: () => {}, log: () => {}, signal: new AbortController().signal, now: Date.now },
@@ -46,7 +46,7 @@ test('a refused check carries its own two wordings, could not run, and the try i
       ownerOnlyGlobs: [], testGlobs: DEFAULT_TEST_GLOBS, protectedGlobs: [], appendOnlyGlobs: [], allowPaths: [], ownerAllowPaths: [],
     },
   );
-  assert.deepEqual(result, { outcome: 'could_not_run', detail: `${PLAIN} (${TECH})` });
+  assert.deepEqual(result, { outcome: 'could_not_run', detail: `${PLAIN} (${TECH})`, cause: 'no_sandbox' });
 
   const s = setup(); t.after(s.close);
   const ctx = makeCtx(s.db, clock()); const m = joinMachine(s.db); seedProject(s.db, m.machine_id);

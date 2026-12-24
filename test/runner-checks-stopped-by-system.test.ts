@@ -47,7 +47,7 @@ for (const [signal, code, detail] of [['9', 137, OUT_OF_MEMORY], ['15', 143, ASK
     const kept = { cacheDir: cache, treeSha: git(dir, 'rev-parse', 'HEAD^{tree}') };
     const cmd = `echo x >> runs; sh -c 'kill -${signal} $$'; exit $?`;
     const r = await run(dir, [{ cmd, expect: 'exit0' }], kept);
-    assert.deepEqual(r.result, { outcome: 'could_not_run', detail: detail(cmd) });
+    assert.deepEqual(r.result, { outcome: 'could_not_run', detail: detail(cmd), cause: code === 137 ? 'memory' : 'shutdown' });
     assert.equal(r.runs[0].report.exit, code); assert.equal(r.runs[0].report.ok, false);
     assert.equal(runsOf(dir), 1);
     assert.deepEqual(readdirSync(cache), []);
@@ -60,7 +60,7 @@ for (const [signal, code, detail] of [['9', 137, OUT_OF_MEMORY], ['15', 143, ASK
     const dir = folder(t);
     const cmd = 'echo x >> runs';
     const r = await run(dir, [{ cmd, expect: 'exit0' }], { sandbox: endsWith(code) });
-    assert.deepEqual(r.result, { outcome: 'could_not_run', detail: detail(cmd) });
+    assert.deepEqual(r.result, { outcome: 'could_not_run', detail: detail(cmd), cause: code === 137 ? 'memory' : 'shutdown' });
     assert.equal(r.runs[0].report.exit, code);
     assert.equal(runsOf(dir), 1);
   });

@@ -13,15 +13,15 @@
 // The output is cut to its end in several places, so keys are hidden before that (`hide`). What a command really printed
 // is used for one thing only: to judge whether it passed.
 import type { ChildProcess } from 'node:child_process';
-import type { CheckRunReport, CheckSpec, ChecksResult } from '../shared/runner-api.ts';
+import type { CheckRunReport, CheckSpec, ChecksResult, NotRunCause } from '../shared/runner-api.ts';
 import type { Spawner } from './adapters/types.ts';
 import { parseExpect } from '../shared/runner-api.ts';
 import { hideInAddresses } from './console.ts';
 import { isCleanTree, openPassCache } from './pass-cache.ts';
 import { exec, redact, shortEnv } from './process.ts';
 import type { ExecResult } from './process.ts';
-import { sandboxStartFailure } from './sandbox.ts';
-import type { SandboxError, SandboxStatus, StartReportOptions } from './sandbox.ts';
+import { SandboxError, sandboxStartFailure } from './sandbox.ts';
+import type { SandboxStatus, StartReportOptions } from './sandbox.ts';
 
 export interface CheckRun { report: CheckRunReport; output: string }
 export interface ChecksOutcome {
@@ -82,6 +82,25 @@ async function movedCommit(cwd: string, expected: string): Promise<string | null
   return now ? `now ${now.slice(0, 12)}, was ${expected.slice(0, 12)}` : 'it can no longer be read';
 }
 
+/** Why a command that could not run did not. None when the job was stopped: that says nothing about the computer. */
+function causeOf(r: ExecResult, stopped: boolean | undefined): NotRunCause | undefined {
+  if (stopped) return undefined;
+  if (r.timedOut) return 'too_long';
+  if (r.error) return 'no_start';
+  if (r.signal === 'SIGKILL' || r.code === 137) return 'memory';
+  if (r.signal === 'SIGTERM' || r.code === 143) return 'shutdown';
+  return undefined;
+}
+
+/**
+ * Why an install before a job did not work: the machine has no sandbox to run it in, or else the packages themselves.
+ * `sandbox` is asked for the folder the install ran in; nothing is started.
+ */
+export async function installCause(sandbox: CheckSandbox, cwd: string): Promise<NotRunCause> {
+  try { await sandbox(cwd); } catch (e) { if (e instanceof SandboxError) return 'no_sandbox'; }
+  return 'packages';
+}
+
 /** Runs the checks in order and stops at the first one that fails or cannot run. */
 export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promise<ChecksOutcome> {
   const clock = o.clock ?? Date.now;
@@ -93,7 +112,7 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
     // Nothing ran, so this says nothing about the change. A SandboxError's message holds both of its wordings.
     const detail = redact(hideInAddresses((e as Error).message), o.hide ?? []).slice(0, 4000);
     o.log?.(`${detail}\n`);
-    return { result: { outcome: 'could_not_run', detail }, runs };
+    return { result: { outcome: 'could_not_run', detail, ...(e instanceof SandboxError ? { cause: 'no_sandbox' as const } : {}) }, runs };
   }
   if (sandbox.status) o.log?.(`${o.label ?? 'checks'}: ${sandbox.status.code}: ${sandbox.status.tech}\n`);
   if (sandbox.note) o.log?.(`${o.label ?? 'checks'}: ${sandbox.note}\n`);
@@ -152,11 +171,12 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
     runs.push({ report: { ...base, exit: r.code, ok, flaky: ok && tries > 1, duration_ms: duration }, output });
     if (notStarted) {
       o.log?.(`${notStarted.message}\n`);
-      return { result: { outcome: 'could_not_run', detail: notStarted.message.slice(0, 4000) }, runs };
+      return { result: { outcome: 'could_not_run', detail: notStarted.message.slice(0, 4000), cause: 'no_start' }, runs };
     }
     if (couldNotRun) {
       const why = r.timedOut ? `"${spec.cmd}" ran longer than ${o.timeoutS} seconds and was stopped` : r.error ? `"${spec.cmd}" could not start: ${r.error}` : r.signal ? `"${spec.cmd}" was stopped by a signal (${r.signal})` : o.signal?.aborted ? `"${spec.cmd}" was stopped because the job was stopped` : r.code === 137 ? `"${spec.cmd}" was stopped by the system (exit 137); the computer may have run out of memory.` : `"${spec.cmd}" was asked to stop by the system (exit 143), as happens when the computer shuts down.`;
-      return { result: { outcome: 'could_not_run', detail: why }, runs };
+      const cause = causeOf(r, o.signal?.aborted);
+      return { result: { outcome: 'could_not_run', detail: why, ...(cause ? { cause } : {}) }, runs };
     }
     if (!ok) return { result: { outcome: 'failed', failed: { cmd: spec.cmd, exit: r.code, output_tail: tail(output) } }, runs };
     // A command that changed the files did not pass on this tree alone.

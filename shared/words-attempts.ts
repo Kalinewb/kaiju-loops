@@ -1,6 +1,19 @@
 // Wordings: why an attempt ended, the questions about it, and what the team did.
+import type { NotRunCause } from './runner-api.ts';
 import type { Template } from './words-parts.ts';
 import { text, count, plural, attempt, who, project, okTech, okPlain, keptStep } from './words-parts.ts';
+
+/** What stopped the tests or the install, by the cause the computer reported (NOT_RUN_CAUSES in shared/runner-api.ts). */
+const NOT_RUN: Record<NotRunCause, string> = {
+  memory: 'The computer stopped the tests, most likely because it ran out of memory.',
+  shutdown: 'The tests were cut off, as happens when the computer shuts down.',
+  too_long: 'The tests took longer than this project allows, so they were stopped. The limit is under "How it is tested" on the Loop page.',
+  no_start: 'The tests could not be started on the computer.',
+  no_sandbox: 'The computer cannot keep the tests inside the project folder, so they were not run. Ask whoever looks after it to set that up.',
+  packages: 'The project\'s packages could not be installed. Check how they are installed, under "How it is tested" on the Loop page.',
+};
+/** The sentence for a cause, or nothing when there is none or it is not one of these. */
+const notRun = (v: unknown): string | undefined => (typeof v === 'string' && Object.hasOwn(NOT_RUN, v) ? NOT_RUN[v as NotRunCause] : undefined);
 
 export const ATTEMPTS_WORDS = {
   // ---------- why an attempt ended without a merge: the attempt's failure (attempts.outcome) ----------
@@ -70,10 +83,14 @@ export const ATTEMPTS_WORDS = {
     tech: (p) => `provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}: attempt not counted`,
     plain: (p) => `The AI plan's usage limit was reached, so the work paused${p.until ? ` until ${text(p.until, '')}` : ' until it resets'}. It does not count against the task.`,
   },
-  // tech: detail.  plain: none.
+  // tech: detail.  plain: cause.
   env_failed: {
     tech: (p) => `environment failure${p.detail ? `: ${text(p.detail, '')}` : ''}: attempt not counted`,
-    plain: () => 'Something on the computer went wrong, not the change itself, so this try does not count against the task. It starts again.',
+    plain: (p) => {
+      const why = notRun(p.cause);
+      return why ? `${why} This try does not count against the task. It starts again.`
+        : 'Something on the computer went wrong, not the change itself, so this try does not count against the task. It starts again.';
+    },
   },
   // A review that hit a usage limit: the change is kept and reviewed later. tech: n, window, until.  plain: until.
   review_limit: {
@@ -121,10 +138,13 @@ export const ATTEMPTS_WORDS = {
     plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working. Tell them what to try next, or drop the task.`,
   },
 
-  // The question asked when the machine failed several times in a row. tech: n, last.  plain: none.
+  // The question asked when the machine failed several times in a row. tech: n, last.  plain: cause.
   question_env_cap: {
     tech: (p) => `environment failed ${count(p.n) ?? '?'} attempts in a row; stopped${p.last ? `; last: ${text(p.last, '')}` : ''}`,
-    plain: () => 'Something on the computer went wrong several times in a row, so the work has stopped and is not costing any more money. Fix the cause and try again, or drop the task.',
+    plain: (p) => {
+      const why = notRun(p.cause);
+      return `${why ? `${why} This happened` : 'Something on the computer went wrong'} several times in a row, so the work has stopped and is not costing any more money. Fix the cause and try again, or drop the task.`;
+    },
   },
 
   // The question asked when a finished change needs the owner's OK before it merges. tech: kind.  plain: kind (every_change, high_risk or sensitive_area).

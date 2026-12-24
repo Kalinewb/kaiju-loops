@@ -296,7 +296,7 @@ test('a failed install is a failure of the machine, with the end of its output, 
     const row = one<{ counted: number; outcome: string; fail_tech: string; fail_plain: string }>(s.db, 'SELECT counted, outcome, fail_tech, fail_plain FROM attempts ORDER BY n');
     assert.deepEqual([row.counted, row.outcome], [0, 'env_failed']);
     assert.match(row.fail_tech, /could not reach the registry/);
-    assert.equal(row.fail_plain, words('env_failed').plain);
+    assert.equal(row.fail_plain, words('env_failed', { cause: 'packages' }).plain);
     assert.equal(one<{ attempts_count: number }>(s.db, "SELECT attempts_count FROM tasks WHERE id='N-1'").attempts_count, 0);
   }
 });
