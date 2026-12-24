@@ -12,6 +12,7 @@
 //     done, whichever try or job made it, also when later work changed the same lines. A revert that a later commit
 //     reverted does not count, unless that commit was itself reverted.
 //   - After a push was tried, a main line that cannot be looked at ends the job as not known: the change may be out.
+//   - An accepted push is done. A later step that fails after a push was tried is an error only after one more look.
 //   - A stop pushes nothing more, but after a push was tried the main line is looked at once: what arrived is reported,
 //     and a main line that cannot be looked at ends the job as not known.
 //   - A later job may only look for that revert (lookForRevert): it runs no suite and pushes nothing.
@@ -331,56 +332,71 @@ async function revert(dir: string, step: Step, task: string, input: BisectInput,
   const broke = result.failed ? `\`${result.failed.cmd}\` fails with it.\n` : '';
   const message = `${subject}\n\n${broke}Found by bisecting the merges since ${short(input.green!)}.\n\nTask: ${task}`;
   let refused = '';
-  for (let tries = 0; tries < PUSH_TRIES; tries++) {
-    const halt = await stopped();
-    if (halt) return halt;
+  try {
+    for (let tries = 0; tries < PUSH_TRIES; tries++) {
+      const halt = await stopped();
+      if (halt) return halt;
+      const lost = await unseen();
+      if (lost) return lost;
+      const tip = (await git(repo, ['rev-parse', remoteMain])).out;
+      if (!(await contains(repo, tip, red))) return end('main_rewritten', `${mainBranch} (${short(tip)}) no longer contains ${short(red)}: not reverting`);
+      await checkout(dir, tip);
+      const takeOut = () => git(dir, ['revert', '--no-commit', whole], { allowFail: true });
+      let r = await takeOut();
+      // The checkout works, and opens nothing, when no file in a read-only folder differs; the revert is then what cannot
+      // replace one. A real conflict fails the second time too.
+      if (r.code !== 0) {
+        openFolders(dir);
+        await checkout(dir, tip);
+        r = await takeOut();
+      }
+      // An earlier push of ours whose answer was lost: the task is still to be told. Later work on the same lines makes a
+      // second revert clash.
+      const alreadyOurs = async () => {
+        const ours = await revertOnMain(repo, red, tip, subject, task);
+        return ours ? reverted(ours, ': it was already on the main line') : null;
+      };
+      if (r.code !== 0) {
+        const done = await alreadyOurs();
+        if (done) return done;
+        const files = await gitList(dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U', '-z']).catch(() => []);
+        return end('revert_conflict', `reverting ${task} on ${short(tip)} conflicts in ${files.map(shownPath).join(', ') || r.err.trim()}`);
+      }
+      if ((await git(dir, ['diff', '--cached', '--quiet'], { allowFail: true })).code === 0) {
+        const done = await alreadyOurs();
+        if (done) return done;
+        return end('already_gone', `${short(tip)} no longer holds the change of ${task}: nothing to revert`);
+      }
+      await git(dir, ['commit', '-q', '-m', message]);
+      const sha = (await git(dir, ['rev-parse', 'HEAD'])).out;
+      const last = await stopped();
+      if (last) return last;
+      const pushed = await git(dir, ['push', 'origin', `HEAD:refs/heads/${mainBranch}`], { allowFail: true });
+      if (pushed.code === 0) {
+        // The change is out, whether or not the clone can write its own record of the main line.
+        await git(repo, ['update-ref', remoteMain, sha])
+          .catch((e: Error) => input.log?.(hidden(`could not record ${short(sha)} as ${remoteMain}: ${e.message}\n`, input.hide)));
+        return reverted(sha);
+      }
+      refused = pushed.err.trim();
+      sent.push(sha);
+    }
+    // The last push too may have arrived.
     const lost = await unseen();
     if (lost) return lost;
-    const tip = (await git(repo, ['rev-parse', remoteMain])).out;
-    if (!(await contains(repo, tip, red))) return end('main_rewritten', `${mainBranch} (${short(tip)}) no longer contains ${short(red)}: not reverting`);
-    await checkout(dir, tip);
-    const takeOut = () => git(dir, ['revert', '--no-commit', whole], { allowFail: true });
-    let r = await takeOut();
-    // The checkout works, and opens nothing, when no file in a read-only folder differs; the revert is then what cannot
-    // replace one. A real conflict fails the second time too.
-    if (r.code !== 0) {
-      openFolders(dir);
-      await checkout(dir, tip);
-      r = await takeOut();
-    }
-    // An earlier push of ours whose answer was lost: the task is still to be told. Later work on the same lines makes a
-    // second revert clash.
-    const alreadyOurs = async () => {
-      const ours = await revertOnMain(repo, red, tip, subject, task);
-      return ours ? reverted(ours, ': it was already on the main line') : null;
-    };
-    if (r.code !== 0) {
-      const done = await alreadyOurs();
-      if (done) return done;
-      const files = await gitList(dir, ['diff', '--ignore-submodules=dirty', '--name-only', '--diff-filter=U', '-z']).catch(() => []);
-      return end('revert_conflict', `reverting ${task} on ${short(tip)} conflicts in ${files.map(shownPath).join(', ') || r.err.trim()}`);
-    }
-    if ((await git(dir, ['diff', '--cached', '--quiet'], { allowFail: true })).code === 0) {
-      const done = await alreadyOurs();
-      if (done) return done;
-      return end('already_gone', `${short(tip)} no longer holds the change of ${task}: nothing to revert`);
-    }
-    await git(dir, ['commit', '-q', '-m', message]);
-    const sha = (await git(dir, ['rev-parse', 'HEAD'])).out;
-    const last = await stopped();
-    if (last) return last;
-    const pushed = await git(dir, ['push', 'origin', `HEAD:refs/heads/${mainBranch}`], { allowFail: true });
-    if (pushed.code === 0) {
-      await git(repo, ['update-ref', remoteMain, sha]);
-      return reverted(sha);
-    }
-    refused = pushed.err.trim();
-    sent.push(sha);
+    const done = await arrived();
+    if (done) return done;
+    return end('push_failed', `the push of the revert of ${task} to ${mainBranch} was refused ${PUSH_TRIES} times: ${refused}`);
+  } catch (e) {
+    // Before any push nothing of ours can have arrived.
+    if (sent.length === 0) throw e;
+    const first = (e as Error).message;
+    input.log?.(hidden(`failed after a push: ${first}\n`, input.hide));
+    // Whatever failed, a push may have arrived, so the main line says what to report. Nothing is pushed again.
+    const lost = await unseen(`after a push and then this error (${first})`);
+    if (lost) return lost;
+    const done = await arrived();
+    if (done) return done;
+    throw e;
   }
-  // The last push too may have arrived.
-  const lost = await unseen();
-  if (lost) return lost;
-  const done = await arrived();
-  if (done) return done;
-  return end('push_failed', `the push of the revert of ${task} to ${mainBranch} was refused ${PUSH_TRIES} times: ${refused}`);
 }
