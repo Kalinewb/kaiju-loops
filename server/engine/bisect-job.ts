@@ -2,13 +2,14 @@
 // does with it is in runner/bisect.ts; this file only decides when one is made and what it carries.
 import { parseExpect } from '../../shared/runner-api.ts';
 import type { BisectPayload, CheckSpec, ProjectInfo } from '../../shared/runner-api.ts';
+import { timeOfDay } from '../../shared/time-of-day.ts';
 import { words } from '../../shared/words.ts';
 import { bisectMoves } from './bisect-moves.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { readCheckConfig, withInstall } from './payload.ts';
-import { systemEventOnce } from './system-event.ts';
+import { systemEvent, systemEventOnce } from './system-event.ts';
 import { hasWorkLoop } from './project-loops.ts';
 
 /** The most bisect jobs one red commit gets, in any state: a job that gave no answer is followed by another, up to here. */
@@ -19,7 +20,7 @@ const BISECT_REST_MS = 30 * 60 * 1000;
 
 interface RedBatch { sha: string; from_sha: string | null; failures: string }
 
-interface PastJob { state: string; result: string | null; ended_at: number | null }
+interface PastJob { id: string; state: string; result: string | null; ended_at: number | null }
 
 /**
  * Whether a finished job's search never got an answer: it was not run, it ended on tests or an install that could not
@@ -42,7 +43,7 @@ function couldNotRun(job: PastJob): boolean {
  * going: makes the bisect job of its latest red run for this machine, leases it and returns it. One red commit has at most
  * one job queued or leased, and at most 3 jobs in all. A done job that answered ends the search. A lost or failed job is
  * followed by the next one at once, a done job with no answer (not run, or a last step 'could_not_run' or 'error') only
- * 30 minutes after it ended.
+ * 30 minutes after it ended, and the project's story says once when that is.
  */
 export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string }): JobRow | null {
   const { db } = ctx;
@@ -54,14 +55,23 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
     const batch = db.prepare("SELECT sha, from_sha, failures FROM batches WHERE project_id=? AND ended_at IS NOT NULL AND result='red' ORDER BY ended_at DESC, started_at DESC, rowid DESC LIMIT 1")
       .get(p.id) as RedBatch | undefined;
     if (!batch) continue;
-    const jobs = db.prepare("SELECT state, result, ended_at FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ?").all(p.id, batch.sha) as unknown as PastJob[];
+    const jobs = db.prepare("SELECT id, state, result, ended_at FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ?").all(p.id, batch.sha) as unknown as PastJob[];
     if (jobs.some((j) => j.state === 'queued' || j.state === 'leased' || (j.state === 'done' && !couldNotRun(j)))) continue;
     if (jobs.length >= MAX_BISECT_JOBS) {
       // No job of this red commit gave an answer and no more are made: say so once (takeBisect runs on every claim).
       if (systemEventOnce(db, { at: now, projectId: p.id, kind: 'red', text: words('bisect_given_up'), data: {}, oncePerRed: batch.sha })) ob.add('events', p.key);
       continue;
     }
-    if (jobs.some((j) => couldNotRun(j) && j.ended_at !== null && now < j.ended_at + BISECT_REST_MS)) continue;
+    const resting = jobs.filter((j) => couldNotRun(j) && j.ended_at !== null && now < j.ended_at + BISECT_REST_MS).sort((a, b) => b.ended_at! - a.ended_at!)[0];
+    if (resting) {
+      // Say that another search is coming, once for each search without an answer. The key is not 'job_id': finishBisect
+      // reads an event with that key as the end of the job.
+      if (!db.prepare("SELECT 1 FROM events WHERE project_id=? AND task_id IS NULL AND text_code='bisect_again' AND json_extract(data, '$.after_job') = ?").get(p.id, resting.id)) {
+        systemEvent(db, { at: now, projectId: p.id, taskId: null, kind: 'red', text: words('bisect_again', { next: timeOfDay(resting.ended_at! + BISECT_REST_MS) }), data: { after_job: resting.id } });
+        ob.add('events', p.key);
+      }
+      continue;
+    }
     const moves = batch.from_sha === null ? null : bisectMoves(db, p.id, batch.from_sha, batch.sha);
     let failures: { cmd: string; expect?: string }[] = [];
     try { const parsed = JSON.parse(batch.failures) as unknown; if (Array.isArray(parsed)) failures = parsed as typeof failures; } catch { /* no usable list */ }

@@ -94,6 +94,11 @@ export const MAIN_LINE_WORDS_3 = {
   push_failed: { tech: (p) => text(p.detail, 'push_failed'), plain: () => 'The change that broke the tests could not be taken back out, because the main line did not accept the update. It is still there.' },
   error: { tech: (p) => text(p.detail, 'error'), plain: () => 'Something on the computer went wrong while looking for the change that broke the tests. Nothing was taken back out.' },
   bisect_given_up: { tech: () => 'red main line: the searches of this commit were lost, failed or could not run 3 times, no more jobs are made', plain: () => 'The main line is red. VibMngr tried three times to find the change that broke it and could not, so it has stopped trying. You can look at the machine that runs the work.' },
+  // tech, plain: next (the time of day the rest is over, HH:MM).
+  bisect_again: {
+    tech: (p) => `red main line: no answer from the bisect, the next job is made ${p.next ? `at ${p.next}` : 'after a rest'}`,
+    plain: (p) => `The main line is still red. The search for the change that broke it gave no answer, so VibMngr looks again ${p.next ? `at ${p.next}` : 'later'}.`,
+  },
   bisect_no_command: { tech: () => 'red main line: the red run names no failing command and the project has no whole-suite commands, so no bisect job is made', plain: () => 'The main line is red, but VibMngr does not know which tests to run to find the change that broke it, so it is not looking. Add the whole-suite checks in the project\'s settings.' },
 } satisfies Record<string, Template>;
 
