@@ -93,10 +93,10 @@ async function world(t: TestContext, o: { wakes?: string; wakes_arg?: number; pe
     finishWork(ctx, m.machine_id, job.id, OK);
   };
   /** A usage limit of the provider, hit by another job at `time`; without `resets` its end is not known. */
-  const limited = (time: string, resets?: string) => {
+  const limited = (time: string, resets?: string, resetsDay?: number) => {
     const id = createJob(s.db, { kind: 'role', projectId: project, machineId: m.machine_id, priority: 0, payload: { role_name: 'lead', role: { provider_kind: 'claude-code' }, provider_id: 'v1' } }, at(time));
     s.db.prepare("UPDATE jobs SET state='done', result=?, ended_at=? WHERE id=?")
-      .run(JSON.stringify({ outcome: 'limit', limit: { window: 'five_hour', ...(resets ? { resets_at: at(resets) } : {}) } }), at(time), id);
+      .run(JSON.stringify({ outcome: 'limit', limit: { window: 'five_hour', ...(resets ? { resets_at: at(resets, resetsDay) } : {}) } }), at(time), id);
   };
   /** A week's figure that holds the loop's steady pace (half of a week that began on the 16th) until `time`. */
   const paced = (time: string, day?: number) => {
@@ -201,13 +201,28 @@ test('a limit that holds only one of the people is not named for the loop', asyn
 });
 
 test('with both a usage limit and the pace, the limit is named', async (t) => {
-  for (const [resets, until] of [[undefined, undefined], ['13:45', '13:45']]) {
+  for (const [resets, until] of [[undefined, undefined], ['13:45', '13:45'], ['16:00', '16:00']]) {
     const w = await world(t, HALF_HOUR);
     w.answered('13:00');
     w.paced('15:00');
     w.limited('13:04', resets);
     assert.deepEqual(await w.reason('13:05'), words('loop_check_limit', { until, notDue: true }));
+    // A limit that outlasts the pace is what the claim waits for.
+    if (resets === '16:00') {
+      assert.equal(w.claim('15:00'), null);
+      assert.ok(w.claim('16:00'));
+    }
   }
+});
+
+test('a limit that ends after the pace is named, also after a look without an answer', async (t) => {
+  const w = await world(t, { wakes: 'daily' });
+  w.look('13:00', NO_DISK);
+  w.paced('15:00', 21);
+  w.limited('13:04', '16:00', 21);
+  assert.deepEqual(await w.reason('13:05'), words('loop_check_limit', { until: '16:00 on Monday', notDue: true }));
+  assert.equal(w.claim('15:59', 21), null);
+  assert.ok(w.claim('16:00', 21));
 });
 
 test('a loop that looks when asked says what it said before, and reading writes nothing', async (t) => {

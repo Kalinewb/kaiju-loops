@@ -307,9 +307,9 @@ function retryParams(db: DatabaseSync, r: ViewRow, waiting: { id: string }[], no
 /**
  * What a checking loop with nobody due says about its next look: the time, or what has to happen first, and that the last
  * look of that person brought no answer. A limit on their provider or the pace of the loop delays the time, as the claim
- * would (lookBlock): when the pace is what delays it, the pace is named, or the limit while one is on too. A limit whose end
- * is not known allows neither a time nor a moment; it is named when it holds everyone who can look and the last look did not
- * fail by itself. Reads only.
+ * would (lookBlock): when the pace lasts longer than their own time, the pace is named, or the limit while one is on too.
+ * A limit whose end is not known allows neither a time nor a moment; it is named when it holds everyone who can look and
+ * the last look did not fail by itself. Reads only.
  */
 function nextReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow, now: number) {
   const { db } = ctx;
@@ -332,8 +332,10 @@ function nextReason(ctx: Pick<EngineContext, 'db' | 'now'>, r: ViewRow, now: num
     return words('loop_check_limit', { provider, until: until === undefined ? undefined : localTime(hold.until, now), notDue: true });
   };
   if (endless && !failed && lookersOf(db, r.project_id, r.id).every((p) => blocks(p.id).endless)) return limitReason(limit!);
-  // A time that is not past the pace's end is the pace's: the person's own time, and any limit, are over before it.
-  if (!endless && pace && look.at !== undefined && look.at <= pace.until) {
+  // Their own time, with nothing holding them: everybody else counts as held for ever, so that nextLook answers for them.
+  const own = nextLook(db, r.project_id, r.id, now, (id) => (id === look.id ? 0 : Infinity))!.at;
+  // A pace that lasts longer than that is a wait of its own, and a limit that is on goes before it, however long it lasts.
+  if (!endless && pace && own !== undefined && pace.until > own) {
     const hold = limit ?? pace;
     if (hold.phase.cause?.code === 'waiting_limit') return limitReason(hold);
     return words('loop_check_pace', { next: hold.phase.cause?.params?.next, notDue: true });
