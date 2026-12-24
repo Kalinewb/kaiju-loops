@@ -1,8 +1,9 @@
 // The signed-in person and their two choices (mode, setup view), read from GET /api/me and changed with PATCH /api/me/prefs.
-// A change shows at once; if the server refuses it the old value comes back and a message says why.
+// A change shows at once; if the server refuses it or does not answer in time the old value comes back and a message
+// says why. With no answer the change may have been made, so what the server holds is read again.
 import { useSyncExternalStore } from 'react';
 import type { Me, PrefsPatch } from '../../../shared/api.ts';
-import { api, recorded } from './api.ts';
+import { ApiError, api, recorded } from './api.ts';
 import { tellRefusal } from './tell.ts';
 
 let me: Me | null = null;
@@ -17,20 +18,32 @@ export const useMe = (): Me | null => useSyncExternalStore(subscribe, getMe, () 
 /** Reads again, for example when another device changed a preference (stream topic "prefs"). */
 export async function reloadMe() { try { setMe(await api.me()); } catch { /* the screen keeps what it has; a 401 is handled by the app */ } }
 
-/** Applies the change on screen first, sends it, then takes the server's answer. `saved` says whether it was kept; `changeId` is what Undo needs. */
-export async function patchPrefsRecorded(patch: PrefsPatch): Promise<{ saved: boolean; changeId?: string }> {
+/** Shows the change at once, sends it and takes the server's answer. When that fails the old value comes back and it
+ *  throws. `changeId` is what the server's Undo needs. */
+export async function savePrefs(patch: PrefsPatch): Promise<string | undefined> {
   const before = me;
-  if (!before) return { saved: false };
-  setMe({ ...before, ...patch });
-  try { const { reply, changeId } = await recorded<Me>('PATCH', '/me/prefs', patch); setMe(reply); return { saved: true, changeId }; }
-  catch (x) { setMe(before); tellRefusal(x, 'Not saved.'); return { saved: false }; }
+  if (before) setMe({ ...before, ...patch });
+  try {
+    const { reply, changeId } = await recorded<Me>('PATCH', '/me/prefs', patch, 'action_no_answer');
+    setMe(reply);
+    return changeId;
+  } catch (x) {
+    setMe(before);
+    if (unanswered(x)) void reloadMe(); // not awaited: the reason is said at once
+    throw x;
+  }
+}
+
+const unanswered = (x: unknown) => x instanceof ApiError && (x.body as { code?: unknown } | undefined)?.code === 'action_no_answer';
+
+/** Saves and says why when it did not work. `saved` says whether it was kept; `changeId` is what Undo needs. */
+export async function patchPrefsRecorded(patch: PrefsPatch): Promise<{ saved: boolean; changeId?: string }> {
+  if (!me) return { saved: false };
+  try { return { saved: true, changeId: await savePrefs(patch) }; }
+  catch (x) { tellRefusal(x, unanswered(x) ? '' : 'Not saved.'); return { saved: false }; }
 }
 
 /** The same, for callers that only need to know whether it was saved. */
 export async function patchPrefs(patch: PrefsPatch): Promise<boolean> {
-  const before = me;
-  if (!before) return false;
-  setMe({ ...before, ...patch });
-  try { setMe(await api.patchPrefs(patch)); return true; }
-  catch (x) { setMe(before); tellRefusal(x, 'Not saved.'); return false; }
+  return (await patchPrefsRecorded(patch)).saved;
 }

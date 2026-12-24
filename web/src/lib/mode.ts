@@ -1,6 +1,6 @@
 // Simple or Advanced (UX: Simple mode speaks plainly). Kept on the server with the person, so every device agrees.
 import type { Mode } from '../../../shared/api.ts';
-import { useMe, getMe, patchPrefs } from './me.ts';
+import { useMe, getMe, patchPrefs, savePrefs } from './me.ts';
 import { offerUndo } from './undo.ts';
 import { getView, useView } from './view.ts';
 
@@ -18,5 +18,5 @@ export function useMode(): Mode {
 export async function setMode(next: Mode) {
   const old: Mode = getMe()?.mode ?? 'simple'; // the stored one, not the view's
   if (next === old) return;
-  if (await patchPrefs({ mode: next })) offerUndo(`Mode is now ${MODE_LABEL[next]}.`, async () => { await patchPrefs({ mode: old }); }, `Back to ${MODE_LABEL[old]}.`);
+  if (await patchPrefs({ mode: next })) offerUndo(`Mode is now ${MODE_LABEL[next]}.`, () => savePrefs({ mode: old }), `Back to ${MODE_LABEL[old]}.`);
 }

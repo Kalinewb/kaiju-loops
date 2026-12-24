@@ -1,6 +1,6 @@
 // The fetch wrapper: one place that talks to /api, turns every failure into an ApiError with plain words, and tells
 // connection.ts whether the server was reached. Lifted from Kaiju Planner's api.ts, with its types stripped.
-import type { ApiProblem, Me, PrefsPatch, Words } from '../../../shared/api.ts';
+import type { ApiProblem, Me, Words } from '../../../shared/api.ts';
 import { words } from '../../../shared/words.ts';
 import { connection } from './connection.ts';
 
@@ -106,7 +106,6 @@ export const TOKENS_URL = '/api/tokens';
 
 export const api = {
   me: () => req<Me>('GET', '/me'),
-  patchPrefs: (p: PrefsPatch) => req<Me>('PATCH', '/me/prefs', p),
   login: (password: string) => req<{ ok: true }>('POST', '/auth/login', { password }),
   logout: async () => { await req('POST', '/auth/logout', {}); onLoggedOut(); },
   changePassword: (current: string, next: string) => req('POST', '/auth/change-password', { current, next }),
