@@ -1,5 +1,5 @@
 // One pill per project in the top bar: "Notch · running". The word comes from the loop's state, except that a running loop
-// whose reason says nothing moves says why instead (a sample project that stands still, or a computer that is away), and a
+// whose reason says nothing moves says why instead (a sample project that stands still, a computer that is away, or none chosen), and a
 // stopping loop whose computer is away says both: "stopping, computer away". A loop that is set up and was never started
 // is still stored as setting up, so it says "ready to start", as the Loops page does; one that cannot be started because
 // no computer is chosen says "no machine chosen", whatever its state. The dot is filled only for "running"
@@ -15,7 +15,7 @@ const WORD: Record<LoopState, string> = { running: 'running', stopping: 'stoppin
 const NOT_WORKING: Record<string, string> = { loop_sample_still: 'sample, standing still', loop_machine_away: 'computer away' };
 
 function wordOf({ state, reason }: LoopEntry): string {
-  if (reason?.code === 'loop_no_machine') return 'no machine chosen';
+  if (reason?.code === 'loop_no_machine' || reason?.code === 'loop_running_no_machine') return 'no machine chosen';
   if (state === 'stopping' && reason.code === 'loop_stopping_away') return 'stopping, computer away';
   if (state === 'setting_up' && reason.code === 'loop_stopped_ready') return 'ready to start';
   return (state === 'running' ? NOT_WORKING[reason.code] : undefined) ?? WORD[state] ?? state;

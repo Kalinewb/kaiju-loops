@@ -9,6 +9,8 @@
 // the computer is back; the stored reason is not changed.
 // A running loop of a sample project that stands still (server/engine/sample-projects.ts) answers that no team works on
 // it, with no gradual start, since its tasks never move; the stored reason is not changed either.
+// A running loop whose project has no computer chosen says that no work can start, with no gradual start; here too the
+// stored reason is not changed.
 // The loop these addresses show and change is the project's Build loop, the row whose id is the project's id (migration 10).
 // All of a project's loops are listed and changed in server/routes/project-loops.ts, which shares the start and stop
 // (moveLoop) and the reason (currentReason) below.
@@ -62,6 +64,7 @@ type Reasoned = Capacity & Pick<LoopRow, 'setup_state' | 'machine_id' | 'code' |
 
 /** What a loop says about itself. Shared with Now and Ask, so a task's card and the answer give the same reason for a loop that is not running. */
 export function reasonOf(r: Reasoned, state: LoopState) {
+  if (state === 'running' && r.machine_id === null) return words('loop_running_no_machine');
   const own = ownReason(r, state);
   const idle = state !== 'running' && state !== 'stopping';
   return idle && r.setup_state === 'ready' && r.machine_id === null && SAYS_STARTABLE.includes(own.code) ? words('loop_no_machine') : own;
@@ -108,7 +111,8 @@ function entry(r: LoopRow, ctx: Pick<EngineContext, 'db' | 'now'>): LoopEntry {
   const goal = r.goal ? GOALS.find((o) => o.value === r.goal)?.label : undefined;
   const max = capacity(r).max ?? 0;
   const { reason, atWork } = currentReason(ctx, r, r.id, state);
-  const decision = atWork ? loopRamp(ctx, { engineers_max: max, goal: r.goal ?? '', started_at: r.started_at ?? null }) : null;
+  // With no computer chosen nobody is brought in, so there is no gradual start to tell of.
+  const decision = atWork && r.machine_id !== null ? loopRamp(ctx, { engineers_max: max, goal: r.goal ?? '', started_at: r.started_at ?? null }) : null;
   const p = decision?.reason.params;
   const ramp = decision && decision.reason.code === 'ramp_growing' && decision.nextAt !== undefined && p
     ? words('ramp_growing', { allowed: p.allowed, max: p.max, step: p.step, next: timeOfDay(decision.nextAt) }) as Words & { code: 'ramp_growing' }

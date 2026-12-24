@@ -145,17 +145,29 @@ export function loopWhy(t: LoopFields & { stage?: string }): Words | null {
 /**
  * Why a held task that waits to be split cannot be split, whatever its recorded wait says. With no loop of its project
  * running it is the loop's own reason, as for a ready task, since nothing happens until a loop is started. With one running
- * it is its computer, when that stopped answering. Null otherwise. A split runs under any running loop of the project
+ * it is its computer, when none is chosen or the chosen one stopped answering. Null otherwise. A split runs under any running loop of the project
  * (project-loops.ts `projectLoop`), so a stopped Build loop beside a running maintenance loop holds nothing.
  * Worked out when read, never stored. The task's detail and the answer to Ask use this one rule.
  */
 export function splitWhy(db: DatabaseSync, t: LoopFields & { id: string; stage: string }, now: number): Words | null {
   if (t.stage !== 'held' || !splitNotBegun(db, t.id)) return null;
-  return t.others_run ? machineAway(t, now) : loopWhy(t);
+  if (!t.others_run) return loopWhy(t);
+  return t.machine_id === null ? say('loop_running_no_machine') : machineAway(t, now);
 }
 
 /** A shaping task with one of these recorded does not start when the computer is back, so it keeps its own words. */
 const NOT_WAITING_FOR_MACHINE = ['triage_stopped', 'triage_machine_stopped'];
+
+/**
+ * Why a ready or shaping task of a running loop waits when its project has no computer chosen, so that none will ever take
+ * it; null otherwise. As awayWhy, not for a task the owner keeps or one whose shaping has stopped. A task that waits to be
+ * split is splitWhy's.
+ */
+export function noMachineWhy(t: LoopFields & { stage: string; assignee_owner: number; cause_code: string | null }): Words | null {
+  if (t.machine_id !== null || t.loop_state !== 'running' || t.assignee_owner) return null;
+  const waits = t.stage === 'ready' || (t.stage === 'triage' && !NOT_WAITING_FOR_MACHINE.includes(t.cause_code ?? ''));
+  return waits ? say('loop_running_no_machine') : null;
+}
 
 /**
  * That the computer stopped answering ('asleep'; one that is 'offline' never said hello and changes nothing), with its name
@@ -214,7 +226,7 @@ const minutesSince = (at: number, now: number) => Math.max(0, Math.floor((now - 
 /** Why a task being shaped waits, the first that fits, as Ask orders it; `shaping` says the product manager has its job now. */
 function triageStatus(t: TaskRow, now: number, shaping: boolean): Words {
   if (t.assignee_owner) return say('assign_owner');
-  return awayWhy(t, now) ?? (shaping ? say('status_triage') : loopWhy(t) ?? causeOf(t) ?? say('waiting_pm'));
+  return awayWhy(t, now) ?? noMachineWhy(t) ?? (shaping ? say('status_triage') : loopWhy(t) ?? causeOf(t) ?? say('waiting_pm'));
 }
 
 /**
@@ -234,7 +246,7 @@ function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false, unsplit: 
   // A ready task of a loop that is not running is not waiting for its turn: the loop is why.
   const waitsForTurn = !causeOf(t) || t.cause_code === 'waiting_start';
   const loop = t.stage === 'ready' ? loopWhy(t) : null;
-  const wait = awayWhy(t, now) ?? loop ?? (t.stage === 'ready' && ahead >= 1 && waitsForTurn ? say('waiting_start', { ahead }) : waitOf(t)), lasted = say('status_lasted', { minutes });
+  const wait = awayWhy(t, now) ?? noMachineWhy(t) ?? loop ?? (t.stage === 'ready' && ahead >= 1 && waitsForTurn ? say('waiting_start', { ahead }) : waitOf(t)), lasted = say('status_lasted', { minutes });
   return { tech: `${wait.tech} · ${lasted.tech}`, plain: `${wait.plain} ${lasted.plain}` };
 }
 
@@ -351,8 +363,8 @@ const HELD_UP = ['waiting_limit', 'waiting_pace', 'waiting_reserve', 'waiting_re
  * product manager waiting to be taken. Neither is among the board's tasks.
  *
  * A task the product manager is shaping now, on a computer that answers, comes first: work goes on. Then why the others
- * stand still, when every one of them is held up by a computer that is away (what splitWhy and awayWhy say of it) or by a
- * recorded wait of HELD_UP: that of one whose computer answers, else of the one that has waited longest. A task whose
+ * stand still, when every one of them is held up by a computer that is away or not chosen (what splitWhy, awayWhy and
+ * noMachineWhy say of it) or by a recorded wait of HELD_UP: that of one whose computer answers, else of the one that has waited longest. A task whose
  * shaping has stopped (NOT_WAITING_FOR_MACHINE) is not among those; it is named only when there is no other. A held task
  * that does not wait to be split, such as one whose split has stopped and asked the owner, is not looked at (idleWhy).
  */
@@ -366,8 +378,8 @@ function shapingWhy(db: DatabaseSync, now: number, project: string | null): Word
   if (open.some((t) => leased.has(t.id) && t.machine_state !== 'asleep')) return say('idle_shaping');
   const stopped = (t: TaskRow) => t.stage === 'triage' && !leased.has(t.id) && NOT_WAITING_FOR_MACHINE.includes(t.cause_code ?? '');
   const reasons = open.filter((t) => !stopped(t)).map((t) => ({
-    answers: t.machine_state !== 'asleep',
-    why: (t.stage === 'triage' ? awayWhy(t, now) : splitWhy(db, t, now)) ?? (HELD_UP.includes(t.cause_code ?? '') ? causeOf(t) : null),
+    answers: t.machine_id !== null && t.machine_state !== 'asleep',
+    why: (t.stage === 'triage' ? awayWhy(t, now) ?? noMachineWhy(t) : splitWhy(db, t, now)) ?? (HELD_UP.includes(t.cause_code ?? '') ? causeOf(t) : null),
   }));
   // The sort keeps the order by time within each of the two.
   if (reasons.length) return longestAway(reasons.sort((a, b) => Number(b.answers) - Number(a.answers)).map((r) => r.why));
@@ -398,9 +410,11 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
     return say(checksRun(db, project) ? 'idle_only_checks' : 'idle_no_loop');
   }
   const ready = tasks.filter((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
-  // One whose computer answers says more about what happens next than one whose computer is away.
-  const next = ready.find((t) => t.machine_state !== 'asleep') ?? ready[0];
-  if (next) return awayWhy(next, now) ?? waitOf(next);
+  // One whose computer answers says more about what happens next than one whose computer is away, and either of those
+  // more than one whose project has no computer chosen.
+  const chosen = ready.filter((t) => t.machine_id !== null);
+  const next = chosen.find((t) => t.machine_state !== 'asleep') ?? chosen[0] ?? ready[0];
+  if (next) return awayWhy(next, now) ?? noMachineWhy(next) ?? waitOf(next);
   // Only new features are ready while the Build loop does not run: "nothing is ready" would not be true.
   const features = tasks.some((t) => t.stage === 'ready' && t.loop_state !== 'running' && t.others_run && !t.assignee_owner);
   const started = startedAway(tasks, now);
@@ -451,8 +465,8 @@ function figures(db: DatabaseSync, tasks: TaskRow[], now: number, project: strin
     // With engineers at work only in loops that are stopping, idleWhy says they are stopping.
     idle: atWork && workStates(db, project).includes('running') ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks, now, project),
     tests: waiting(tasks, now, 'tests', 'waiting_tests'),
-    // A ready task whose loop is not running, or whose computer is away, waits for that, which its card says; not for an engineer.
-    slot: waiting(tasks, now, 'ready', 'waiting_slot', (t) => loopWhy(t) === null && !awayWhy(t, now)),
+    // A ready task whose loop is not running, or whose computer is away or not chosen, waits for that, which its card says; not for an engineer.
+    slot: waiting(tasks, now, 'ready', 'waiting_slot', (t) => loopWhy(t) === null && !noMachineWhy(t) && !awayWhy(t, now)),
     mergedToday: tasks.filter((t) => t.stage === 'merged').length,
   };
 }
