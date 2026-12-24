@@ -343,9 +343,14 @@ function waiting(tasks: TaskRow[], now: number, stage: BoardStage, phase: string
  * reason of the one that has waited longest. Null when there is none, or when any of it does not wait for that.
  */
 function startedAway(tasks: TaskRow[], now: number): Words | null {
-  const since = (t: TaskRow) => t.phase_since ?? t.stage_since;
-  return longestAway(startedWork(tasks).sort((a, b) => since(a) - since(b)).map((t) => awayWhy(t, now)));
+  return longestAway(longestWaiting(startedWork(tasks)).map((t) => awayWhy(t, now)));
 }
+
+/** These tasks, the one that has waited longest first. */
+const longestWaiting = (tasks: TaskRow[]): TaskRow[] => {
+  const since = (t: TaskRow) => t.phase_since ?? t.stage_since;
+  return tasks.sort((a, b) => since(a) - since(b));
+};
 
 /** The started work of loops that run or are stopping, but for what the owner keeps. */
 const startedWork = (tasks: TaskRow[]): TaskRow[] =>
@@ -354,8 +359,21 @@ const startedWork = (tasks: TaskRow[]): TaskRow[] =>
 /** The first of these reasons when every one of them is there; else null. */
 const longestAway = (reasons: (Words | null)[]): Words | null => reasons.every(Boolean) ? reasons[0] ?? null : null;
 
-/** The recorded waits that say what holds the product manager's work. Any other one is an ordinary wait, or stopped work. */
+/**
+ * The recorded waits that say what holds work up: a usage limit, the pace, the reserve or a rest. Any other one is an
+ * ordinary wait, or stopped work. Started work can also rest with its finished change kept ('waiting_retry_kept').
+ */
 const HELD_UP = ['waiting_limit', 'waiting_pace', 'waiting_reserve', 'waiting_retry'];
+
+/**
+ * The reason to say when every one of these tasks is held up: that of one whose computer answers, else of the first in
+ * the order given. Null when there is none, or when any has no reason.
+ */
+const heldUpWhy = (held: { t: TaskRow; why: Words | null }[]): Words | null => {
+  const answers = ({ t }: { t: TaskRow }) => Number(t.machine_id !== null && t.machine_state !== 'asleep');
+  // The sort keeps the given order within each of the two.
+  return longestAway(held.sort((a, b) => answers(b) - answers(a)).map((h) => h.why));
+};
 
 /**
  * What says more than "nothing is ready" about the tasks that wait to be shaped or split, or null. These are the splits not
@@ -378,11 +396,10 @@ function shapingWhy(db: DatabaseSync, now: number, project: string | null): Word
   if (open.some((t) => leased.has(t.id) && t.machine_state !== 'asleep')) return say('idle_shaping');
   const stopped = (t: TaskRow) => t.stage === 'triage' && !leased.has(t.id) && NOT_WAITING_FOR_MACHINE.includes(t.cause_code ?? '');
   const reasons = open.filter((t) => !stopped(t)).map((t) => ({
-    answers: t.machine_id !== null && t.machine_state !== 'asleep',
+    t,
     why: (t.stage === 'triage' ? awayWhy(t, now) ?? noMachineWhy(t) : splitWhy(db, t, now)) ?? (HELD_UP.includes(t.cause_code ?? '') ? causeOf(t) : null),
   }));
-  // The sort keeps the order by time within each of the two.
-  if (reasons.length) return longestAway(reasons.sort((a, b) => Number(b.answers) - Number(a.answers)).map((r) => r.why));
+  if (reasons.length) return heldUpWhy(reasons);
   const first = open.find(stopped);
   return first ? say('idle_shaping_stopped', { other: first.id, otherTitle: first.title }) : null;
 }
@@ -400,8 +417,10 @@ const checksRun = (db: DatabaseSync, project: string | null): boolean =>
     AND (l.of_team=0 OR EXISTS (SELECT 1 FROM people p WHERE p.loop_id=l.id))`).get(project, project) !== undefined;
 
 /**
- * Why nobody is at work. `tasks` has the ready ones in the order they are taken. When nothing else explains why no task is
- * ready, and there is no started work, the tasks an open question holds are said: the next move is the owner's.
+ * Why nobody is at work. `tasks` has the ready ones in the order they are taken. When no task is ready and there is
+ * started work, what holds it up is said if all of it is held up: by a computer that is away (awayWhy) or by a recorded
+ * wait, in the words its card uses. When nothing else explains why no task is ready, and there is no started work, the
+ * tasks an open question holds are said: the next move is the owner's.
  */
 export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words {
   const states = workStates(db, project);
@@ -420,8 +439,13 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
   const started = startedAway(tasks, now);
   if (started) return started;
   if (features) return say('waiting_build_loop');
-  // Started work that does not wait for an away computer is not explained by what holds shaping, a split or an answer.
-  if (startedWork(tasks).length) return say('idle_nothing_ready');
+  // Started work is not explained by what holds shaping, a split or an answer. Any of it that moves, or waits for
+  // something else such as its turn for the tests, keeps the usual line.
+  const begun = longestWaiting(startedWork(tasks));
+  if (begun.length) {
+    const held = (t: TaskRow) => HELD_UP.includes(t.cause_code ?? '') || t.cause_code === 'waiting_retry_kept';
+    return heldUpWhy(begun.map((t) => ({ t, why: awayWhy(t, now) ?? (held(t) ? causeOf(t) : null) }))) ?? say('idle_nothing_ready');
+  }
   const unshaped = shapingWhy(db, now, project);
   if (unshaped) return unshaped;
   const held = tasksHeldByQuestion(db, project);
