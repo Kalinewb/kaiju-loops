@@ -339,23 +339,32 @@ const longestAway = (reasons: (Words | null)[]): Words | null => reasons.every(B
 const HELD_UP = ['waiting_limit', 'waiting_pace', 'waiting_reserve', 'waiting_retry'];
 
 /**
- * Why tasks that wait to be shaped or split stand still, when every one of them is held up by a computer that is away
- * (what splitWhy and awayWhy say of it) or by a recorded wait of HELD_UP: that of one whose computer answers, else of the
- * one that has waited longest. Null when there is none, or when any of them is not held up. These are the splits not begun
- * in projects where a loop runs, and the tasks in triage of a running loop, not kept by the owner, that the product manager
- * has no job for. Neither is among the board's tasks.
+ * What says more than "nothing is ready" about the tasks that wait to be shaped or split, or null. These are the splits not
+ * begun in projects where a loop runs, and the tasks in triage of a running loop, not kept by the owner, with no job for the
+ * product manager waiting to be taken. Neither is among the board's tasks.
+ *
+ * A task the product manager is shaping now, on a computer that answers, comes first: work goes on. Then why the others
+ * stand still, when every one of them is held up by a computer that is away (what splitWhy and awayWhy say of it) or by a
+ * recorded wait of HELD_UP: that of one whose computer answers, else of the one that has waited longest. A task whose
+ * shaping has stopped (NOT_WAITING_FOR_MACHINE) is not among those; it is named only when there is no other.
  */
 function shapingWhy(db: DatabaseSync, now: number, project: string | null): Words | null {
   const rows = db.prepare(`${TASK_COLUMNS} WHERE (t.stage='held' OR (t.stage='triage' AND t.assignee_owner=0
-      AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.task_id=t.id AND ${TRIAGE_JOBS} AND jobs.state IN ('queued','leased'))))
+      AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.task_id=t.id AND ${TRIAGE_JOBS} AND jobs.state='queued')))
       AND (? IS NULL OR t.project_id=?) ORDER BY t.stage_since, t.id`).all(project, project) as unknown as TaskRow[];
-  const candidates = rows.filter((t) => t.stage === 'triage' ? t.loop_state === 'running' : t.others_run && splitNotBegun(db, t.id));
-  const reasons = candidates.map((t) => ({
+  /** The tasks whose job the product manager has now. */
+  const leased = new Set((db.prepare(`SELECT task_id FROM jobs WHERE ${TRIAGE_JOBS} AND state='leased'`).all() as { task_id: string }[]).map((j) => j.task_id));
+  const open = rows.filter((t) => t.stage === 'triage' ? t.loop_state === 'running' : t.others_run && splitNotBegun(db, t.id));
+  if (open.some((t) => leased.has(t.id) && t.machine_state !== 'asleep')) return say('idle_shaping');
+  const stopped = (t: TaskRow) => t.stage === 'triage' && !leased.has(t.id) && NOT_WAITING_FOR_MACHINE.includes(t.cause_code ?? '');
+  const reasons = open.filter((t) => !stopped(t)).map((t) => ({
     answers: t.machine_state !== 'asleep',
     why: (t.stage === 'triage' ? awayWhy(t, now) : splitWhy(db, t, now)) ?? (HELD_UP.includes(t.cause_code ?? '') ? causeOf(t) : null),
   }));
   // The sort keeps the order by time within each of the two.
-  return longestAway(reasons.sort((a, b) => Number(b.answers) - Number(a.answers)).map((r) => r.why));
+  if (reasons.length) return longestAway(reasons.sort((a, b) => Number(b.answers) - Number(a.answers)).map((r) => r.why));
+  const first = open.find(stopped);
+  return first ? say('idle_shaping_stopped', { other: first.id, otherTitle: first.title }) : null;
 }
 
 /**

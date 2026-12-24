@@ -94,10 +94,10 @@ test('a pace wait, a kept share and a rest after a failure are given too', async
   }
 });
 
-test('one task with an ordinary wait or a stopped triage keeps the line', async (t) => {
+test('one task with an ordinary wait keeps the line', async (t) => {
   for (const [stage, cause] of [
     ['held', { code: 'split_waiting', params: { n: 3 } }], ['triage', { code: 'waiting_pm', params: {} }],
-    ['triage', { code: 'waiting_triage', params: {} }], ['triage', { code: 'triage_stopped', params: {} }], ['triage', null],
+    ['triage', { code: 'waiting_triage', params: {} }], ['triage', null],
   ] as ['held' | 'triage', Cause | null][]) {
     const w = await world(t);
     w.task('triage', LIMIT);
@@ -106,11 +106,11 @@ test('one task with an ordinary wait or a stopped triage keeps the line', async 
   }
 });
 
-test('a triage job under way, a task the owner keeps and a stopped loop give no reason', async (t) => {
+test('a triage job under way is named; a task the owner keeps and a stopped loop give no reason', async (t) => {
   const running = await world(t);
   const id = running.task('triage', LIMIT);
   running.s.db.prepare(`INSERT INTO jobs (id, kind, project_id, task_id, payload, state, created_at) VALUES ('j1','role','p1',?,'{"role_name":"pm"}','leased',?)`).run(id, T0);
-  assert.deepEqual(await idle(running), nothing);
+  assert.deepEqual(await idle(running), both(words('idle_shaping')));
 
   const kept = await world(t);
   const own = kept.task('triage', LIMIT);

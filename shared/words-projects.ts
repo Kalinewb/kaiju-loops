@@ -1,6 +1,6 @@
 // Wordings: projects, Insights, Now, Ask, Needs you.
 import type { Template } from './words-parts.ts';
-import { attempt, project, since, sensitive } from './words-parts.ts';
+import { attempt, project, since, sensitive, text } from './words-parts.ts';
 
 export const PROJECTS_WORDS_1 = {
   // ---------- why nobody is at work, or nothing waits (the figures on Now) ----------
@@ -15,6 +15,15 @@ export const PROJECTS_WORDS_1 = {
   idle_nothing_ready: {
     tech: () => 'no ready task in a running loop',
     plain: () => 'No task is ready to be built.',
+  },
+  idle_shaping: {
+    tech: () => 'no ready task in a running loop, triage: the product manager is at work',
+    plain: () => 'No task is ready to be built yet. The product manager is shaping the next one.',
+  },
+  // tech: other.  plain: otherTitle.
+  idle_shaping_stopped: {
+    tech: (p) => `no ready task in a running loop, triage stopped: ${text(p.other, 'a task')}`,
+    plain: (p) => `The product manager has stopped trying to shape ${p.otherTitle ? `"${text(p.otherTitle, '')}"` : 'a task'}. Open that task to see why and what to do.`,
   },
   waiting_nothing: {
     tech: () => 'nothing waiting',
