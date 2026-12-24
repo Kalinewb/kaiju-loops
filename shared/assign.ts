@@ -82,6 +82,13 @@ export const DEFAULT_RULES: AssignRule[] = [
 const SETTING: Record<Tier, string> = { small: 'a lighter setting', standard: 'the standard setting', strong: 'a stronger setting' };
 const SIZE: Record<Size, string> = { S: 'small', M: 'medium', L: 'large' };
 
+/** A match as a technical line, key by key, so one the form cannot express is written the same way. */
+export function matchTech(m: object): string {
+  const parts = Object.entries(m).map(([key, value]) =>
+    key === 'failedMin' ? `failed>=${value}` : `${key}:${Array.isArray(value) ? value.join(', ') : value}`);
+  return parts.join(', ') || 'everything';
+}
+
 /** The first of `words` found whole in the title or the body, ignoring case. */
 function findWord(task: AssignTask, words: string[]): string | undefined {
   return words.find((word) => {

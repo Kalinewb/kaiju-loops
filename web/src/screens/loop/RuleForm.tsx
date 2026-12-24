@@ -9,6 +9,7 @@
 // sentence under "Which area" for the sensitive areas), never with a second alert: the page's own section raises that one.
 // Only a press of save that cannot go through is answered with the form's alert.
 import { useState } from 'react';
+import { matchTech } from '../../../../shared/assign.ts';
 import { TIER_OPTIONS, tierWord } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
@@ -63,13 +64,6 @@ function whenOf(m: RuleFull['match']): When {
 }
 
 const timesWord = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} or more times`);
-
-/** A match as a technical line, key by key, so one the form cannot express is written the same way. */
-function matchTech(m: RuleFull['match']): string {
-  const parts = Object.entries(m).map(([key, value]) =>
-    key === 'failedMin' ? `failed>=${value}` : `${key}:${Array.isArray(value) ? value.join(', ') : value}`);
-  return parts.join(', ') || 'everything';
-}
 
 /** Stands where the form will be while the people are not read, so "Add a rule" and "Edit" always answer. */
 export function RuleFormUnread({ editing, people, onClose }: { editing: boolean; people: Unread; onClose: () => void }) {

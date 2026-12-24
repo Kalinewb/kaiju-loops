@@ -42,7 +42,7 @@ export const RULES_WORDS_2 = {
   install_bad: { tech: () => 'install command refused: it must be text on one line of at most 300 characters', plain: () => 'Write how the packages are installed on one line, with at most 300 characters. Nothing was changed.' },
   area_added: { tech: (p) => `area ${String(p.id ?? '')} added`, plain: () => 'Area added. It now gets extra care.' },
   area_same: { tech: (p) => `area ${String(p.id ?? '')} already has that name`, plain: () => 'There is already an area with this name.' },
-  area_removed: { tech: (p) => `area ${String(p.id ?? '')} removed`, plain: () => 'Area removed. It no longer gets extra care.' },
+  area_removed: { tech: (p) => `area ${String(p.id ?? '')} removed; rules that name it: ${count(p.count) ?? 0}`, plain: (p) => { const n = count(p.count) ?? 0; return `Area removed. It no longer gets extra care.${n === 1 ? ' 1 rule names it and matches nothing now.' : n > 1 ? ` ${n} rules name it and match nothing now.` : ''}`; } },
   area_changed: { tech: (p) => `area ${String(p.id ?? '')} changed; rules renamed with it: ${count(p.count) ?? 0}`, plain: (p) => { const n = count(p.count) ?? 0; return `Area changed.${n === 1 ? ' 1 rule that names it was changed too.' : n > 1 ? ` ${n} rules that name it were changed too.` : ''}`; } },
   area_unchanged: { tech: (p) => `area ${String(p.id ?? '')} already has that name and those globs`, plain: () => 'That is saved already, so nothing was changed.' },
   area_name_taken: { tech: () => 'area refused: another area of this project has this name (letter case ignored)', plain: () => 'There is already an area with this name. Choose another name. Nothing was changed.' },

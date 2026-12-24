@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
 import type { Words } from '../../shared/api.ts';
+import { matchTech } from '../../shared/assign.ts';
 import { validateChange } from '../../shared/setup-schema.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
@@ -77,17 +78,26 @@ function writeChange(db: DatabaseSync, id: string, to: AreaChange): void {
   for (const [rule, r] of Object.entries(to.rules)) put.run(r.match, r.label_plain, r.label_tech, rule);
 }
 
+/** The stored rules of the project that name the area; a match the engine cannot read names none. */
+function rulesNaming(db: DatabaseSync, project: string, area: string): (FollowingRule & { id: string })[] {
+  const rows = db.prepare(`SELECT id, ${RULE_PARTS} FROM assign_rules WHERE project_id=?`).all(project) as unknown as (FollowingRule & { id: string })[];
+  return rows.filter((r) => readMatch(r.match)?.area === area.trim().toLowerCase());
+}
+
 /** The rules of the project that name the area `from`, as they are and as they read once it is called `to`. */
 function followingRules(db: DatabaseSync, project: string, from: string, to: string) {
   const was: AreaChange['rules'] = {}, next: AreaChange['rules'] = {};
-  const rows = db.prepare(`SELECT id, ${RULE_PARTS} FROM assign_rules WHERE project_id=?`).all(project) as unknown as (FollowingRule & { id: string })[];
   // What the rule form writes in front of the arrow; a label of the owner's own stays as it is.
   const start = `Work in ${from} → `;
   const relabel = (label: string) => (label.startsWith(start) ? `Work in ${to} → ${label.slice(start.length)}` : label);
-  for (const { id, ...rule } of rows) {
-    // A match the engine cannot read is left alone.
-    if (readMatch(rule.match)?.area !== from.trim().toLowerCase()) continue;
-    const after = { match: JSON.stringify({ ...JSON.parse(rule.match), area: to }), label_plain: relabel(rule.label_plain), label_tech: relabel(rule.label_tech) };
+  for (const { id, ...rule } of rulesNaming(db, project, from)) {
+    const stored = JSON.parse(rule.match) as object;
+    const match = { ...stored, area: to };
+    // The form's technical line begins with the match itself, which may spell the area in another letter case.
+    const made = `${matchTech(stored)} → `;
+    const relabelTech = (label: string) => (label.slice(0, made.length).toLowerCase() === made.toLowerCase()
+      ? `${matchTech(match)} → ${label.slice(made.length)}` : relabel(label));
+    const after = { match: JSON.stringify(match), label_plain: relabel(rule.label_plain), label_tech: relabelTech(rule.label_tech) };
     if (after.match === rule.match && after.label_plain === rule.label_plain && after.label_tech === rule.label_tech) continue;
     was[id] = rule;
     next[id] = after;
@@ -171,9 +181,11 @@ export function areaRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
     return change(c, () => {
       const before = readArea(db, id);
       if (!before) throw refusal(404, 'refusal_area_gone');
+      // The rules stay as they are, so Undo makes them match again; the note says how many match nothing until then.
+      const count = rulesNaming(db, String(before.project_id), String(before.name)).length;
       db.prepare('DELETE FROM sensitive_areas WHERE id=?').run(id);
       const changeId = record(db, { ...by(c), table: 'sensitive_areas', rowId: id, before, after: null });
-      return { changeId, note: words('area_removed', { id }) };
+      return { changeId, note: words('area_removed', { id, count }) };
     });
   });
 }

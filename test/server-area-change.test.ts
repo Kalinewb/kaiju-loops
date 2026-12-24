@@ -122,7 +122,7 @@ test('after a rename the rules of the area still decide who gets its work', asyn
   assert.match(String(chosen.reason.params!.label), /^Work in Billing → Engineer 2\./);
   assert.deepEqual(s.rules(), [
     { id: 'r1', match: '{"area":"Billing","size":"S"}', label_plain: 'Work in Billing → Engineer 2', label_tech: 'Work in Billing → Engineer 2' },
-    { id: 'r2', match: '{"area":"Billing"}', label_plain: 'Money goes to Engineer 2', label_tech: 'area:Payments → Engineer 2' },
+    { id: 'r2', match: '{"area":"Billing"}', label_plain: 'Money goes to Engineer 2', label_tech: 'area:Billing → Engineer 2' },
     ...others,
   ]);
   assert.deepEqual((await s.areas('p2')).map((a) => a.name), ['Payments']);
