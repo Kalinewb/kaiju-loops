@@ -167,9 +167,10 @@ function machineAway(t: LoopFields, now: number): Words | null {
 /**
  * Why a task waits when its computer is away (machineAway), or null when it does not wait for that; a task that waits to be
  * split is splitWhy's. Worked out when read, never stored. A ready or shaping task needs a running loop. Started work also
- * goes on in a loop that is stopping: it waits for the computer when it waits for its tests or review, when its finished
- * change is kept while one step rests (the recorded time of that step may have passed), and when its merge is queued with
- * no cause recorded (`merge_queued`). A merge that was taken is under way.
+ * goes on in a loop that is stopping: it waits for the computer when it waits for its tests or review, when its queued
+ * review is held for a usage limit, the pace or the reserve (only a claim by that computer renews the reason, so the time
+ * it names may have passed), when its finished change is kept while one step rests (the recorded time of that step may
+ * have passed), and when its merge is queued with no cause recorded (`merge_queued`). A merge that was taken is under way.
  */
 export function awayWhy(t: LoopFields & { stage: string; assignee_owner: number; cause_code: string | null; merge_queued?: number }, now: number): Words | null {
   if (t.assignee_owner || t.cause_code === 'asleep') return null;
@@ -180,11 +181,15 @@ export function awayWhy(t: LoopFields & { stage: string; assignee_owner: number;
   return waits ? machineAway(t, now) : null;
 }
 
+/** The holds under which a review stays queued. Until the computer is back it cannot start, whenever the hold ends. */
+const HELD_REVIEW = ['waiting_limit', 'waiting_pace', 'waiting_reserve'];
+
 /** Is this started work waiting for something only its computer can do (awayWhy)? */
 function startedWaits(stage: string, cause: string | null, mergeQueued: boolean): boolean {
   if (stage !== 'tests' && stage !== 'review' && stage !== 'merging') return false;
   if (cause === 'waiting_retry_kept') return true;
   if (stage === 'merging') return cause === null && mergeQueued;
+  if (stage === 'review' && HELD_REVIEW.includes(cause ?? '')) return true;
   return cause === 'waiting_tests' || cause === 'waiting_review';
 }
 
