@@ -27,6 +27,7 @@ import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 import { reasonOf } from './loops.ts';
 import { projectId } from './plan.ts';
+import { tasksHeldByQuestion } from './questions.ts';
 import type { LoopRow } from './loops.ts';
 
 export const BAD_SINCE = words('now_bad_since').plain;
@@ -351,7 +352,8 @@ const HELD_UP = ['waiting_limit', 'waiting_pace', 'waiting_reserve', 'waiting_re
  * A task the product manager is shaping now, on a computer that answers, comes first: work goes on. Then why the others
  * stand still, when every one of them is held up by a computer that is away (what splitWhy and awayWhy say of it) or by a
  * recorded wait of HELD_UP: that of one whose computer answers, else of the one that has waited longest. A task whose
- * shaping has stopped (NOT_WAITING_FOR_MACHINE) is not among those; it is named only when there is no other.
+ * shaping has stopped (NOT_WAITING_FOR_MACHINE) is not among those; it is named only when there is no other. A held task
+ * that does not wait to be split, such as one whose split has stopped and asked the owner, is not looked at (idleWhy).
  */
 function shapingWhy(db: DatabaseSync, now: number, project: string | null): Words | null {
   const rows = db.prepare(`${TASK_COLUMNS} WHERE (t.stage='held' OR (t.stage='triage' AND t.assignee_owner=0
@@ -384,7 +386,10 @@ const checksRun = (db: DatabaseSync, project: string | null): boolean =>
   db.prepare(`SELECT 1 FROM loops l WHERE l.job='check' AND l.state='running' AND (? IS NULL OR l.project_id=?)
     AND (l.of_team=0 OR EXISTS (SELECT 1 FROM people p WHERE p.loop_id=l.id))`).get(project, project) !== undefined;
 
-/** Why nobody is at work. `tasks` has the ready ones in the order they are taken. */
+/**
+ * Why nobody is at work. `tasks` has the ready ones in the order they are taken. When nothing else explains why no task is
+ * ready, and there is no started work, the tasks an open question holds are said: the next move is the owner's.
+ */
 export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words {
   const states = workStates(db, project);
   if (!states.includes('running')) {
@@ -400,9 +405,12 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
   const started = startedAway(tasks, now);
   if (started) return started;
   if (features) return say('waiting_build_loop');
-  // Started work that does not wait for an away computer is not explained by what holds shaping or a split.
-  const unshaped = startedWork(tasks).length ? null : shapingWhy(db, now, project);
-  return unshaped ?? say('idle_nothing_ready');
+  // Started work that does not wait for an away computer is not explained by what holds shaping, a split or an answer.
+  if (startedWork(tasks).length) return say('idle_nothing_ready');
+  const unshaped = shapingWhy(db, now, project);
+  if (unshaped) return unshaped;
+  const held = tasksHeldByQuestion(db, project);
+  return held ? say('idle_needs_you', { n: held }) : say('idle_nothing_ready');
 }
 
 /**

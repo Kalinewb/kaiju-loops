@@ -1,6 +1,6 @@
 // Wordings: projects, Insights, Now, Ask, Needs you.
 import type { Template } from './words-parts.ts';
-import { attempt, project, since, sensitive, text } from './words-parts.ts';
+import { attempt, count, project, since, sensitive, text } from './words-parts.ts';
 
 export const PROJECTS_WORDS_1 = {
   // ---------- why nobody is at work, or nothing waits (the figures on Now) ----------
@@ -15,6 +15,15 @@ export const PROJECTS_WORDS_1 = {
   idle_nothing_ready: {
     tech: () => 'no ready task in a running loop',
     plain: () => 'No task is ready to be built.',
+  },
+  // tech and plain: n (how many tasks an open question holds).
+  idle_needs_you: {
+    tech: (p) => `no ready task in a running loop · held by an open question: ${count(p.n) ?? 'unknown'}`,
+    plain: (p) => {
+      const n = count(p.n);
+      const waits = n === undefined ? 'Something waits' : n === 1 ? '1 task waits' : `${n} tasks wait`;
+      return `No task is ready to be built. ${waits} for your answer under "Needs you".`;
+    },
   },
   idle_shaping: {
     tech: () => 'no ready task in a running loop, triage: the product manager is at work',

@@ -13,6 +13,7 @@ import type { OpenQuestion, QuestionChoice, QuestionKind } from '../../shared/qu
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { applyEvent, inTransaction, setPhase } from '../engine/apply.ts';
+import { hasWorkLoop } from '../engine/project-loops.ts';
 import { standsStill } from '../engine/sample-projects.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { words } from '../../shared/words.ts';
@@ -41,6 +42,16 @@ const SELECT = `SELECT q.*, p.key AS project_key, p.name AS project_name, t.titl
 const choicesOf = (q: QuestionRow) => JSON.parse(q.choices) as QuestionChoice[];
 /** The task is on hold, and one of this question's answers is what releases it. */
 const holdsTask = (q: QuestionRow) => q.task_stage === 'held' && choicesOf(q).some((c) => c.action === 'retry' || c.action === 'drop' || c.action === 'approve');
+
+/**
+ * How many different tasks are on hold until the owner answers an open question (holdsTask), in projects where a loop that
+ * takes tasks runs; with a project id, only that project's. Reads only.
+ */
+export function tasksHeldByQuestion(db: DatabaseSync, project: string | null): number {
+  const rows = db.prepare(`${SELECT} WHERE q.state='open' AND (? IS NULL OR t.project_id=?) AND ${hasWorkLoop('t.project_id')}`)
+    .all(project, project) as unknown as QuestionRow[];
+  return new Set(rows.filter(holdsTask).map((q) => q.task_id)).size;
+}
 
 function view(q: QuestionRow): OpenQuestion {
   return {
