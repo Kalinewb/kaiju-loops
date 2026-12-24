@@ -191,7 +191,7 @@ function play(db: DatabaseSync, project: Project, task: Made, machine: { id: str
       case 'testing': return { type: 'checks_started' };
       case 'passed': return { type: 'checks_done', result: { outcome: 'passed' } };
       case 'tests_fail': return { type: 'checks_done', result: { outcome: 'failed', failed: { cmd: 'npm test', exit: 1, output_tail: '' } } };
-      case 'rules_broken': return { type: 'checks_done', result: { outcome: 'blocked', blocks: [{ rule: 'test_lines_removed', path: 'test/price.test.ts', tech: 'existing test lines were removed' }] } };
+      case 'rules_broken': return { type: 'checks_done', result: { outcome: 'blocked', blocks: [{ rule: 'protected_path', path: 'AGENTS.md', tech: 'protected path changed (M): AGENTS.md' }] } };
       case 'reviewed': return { type: 'review_done', result: { outcome: 'ok', verdict: { pass: true, blocking: 0, findings: [], summary: 'The change does what the task asks.' } } };
       case 'review_blocked': return { type: 'review_done', result: { outcome: 'ok', verdict: { pass: false, blocking: 1, summary: 'The receipt is sent before the payment is confirmed.',
         findings: [{ severity: 'blocking', text: 'The receipt is sent before the payment is confirmed.' }] } } };

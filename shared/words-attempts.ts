@@ -27,10 +27,15 @@ export const ATTEMPTS_WORDS = {
     tech: (p) => `${attempt(p.n)} review blocked: ${text(p.blocking, 'some')} blocking finding(s)${p.summary ? `: ${text(p.summary, '')}` : ''}`,
     plain: (p) => `${attempt(p.n)} was stopped by the reviewer, who found problems that must be fixed first. It goes back with what they found.`,
   },
-  // tech: rule, path.  plain: n.
+  // tech: rule, path.  plain: n, rule.
   guard_blocked: {
     tech: (p) => `${attempt(p.n)} refused by the change rules: ${text(p.rule, 'a rule')}${p.path ? ` (${text(p.path, '')})` : ''}`,
-    plain: (p) => `${attempt(p.n)} broke one of the project's rules for changes, such as touching something it may not touch, so it was stopped. It goes back to be redone within the rules.`,
+    plain: (p) => {
+      const broke = `${attempt(p.n)} broke one of the project's rules for changes`;
+      if (p.rule === 'test_deleted' || p.rule === 'test_lines_removed') return `${broke}: it removed existing tests or parts of them, so it was stopped. It goes back to be redone with the tests kept.`;
+      if (p.rule === 'test_switched_off') return `${broke}: it switched tests off or let only some of them run, so it was stopped. It goes back to be redone with all tests running.`;
+      return `${broke}, such as touching something it may not touch, so it was stopped. It goes back to be redone within the rules.`;
+    },
   },
   // The merge sent the change back. `why` says which case it is when no files clashed: 'checks' (they failed on the combined
   // commit) or 'taken_out' (the change had been on the main line and was removed again). Without it, files clashed.

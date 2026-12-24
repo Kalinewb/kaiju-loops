@@ -46,7 +46,7 @@ const LEDGER = 'UPSTREAM-LEDGER.md';
 const HOME_DOTFILES = ['.bashrc', '.bash_profile', '.profile', '.gitconfig', '.mcp.json', '.npmrc', '.claude/*', '.cache/*', '.npm/*', '.local/*'];
 
 /** One way to switch a test off. `narrows`: it leaves only some tests running, so a new test file may not hold it either. */
-interface Switch { form: RegExp; narrows?: true }
+interface Switch { form: Pick<RegExp, 'test'>; narrows?: true }
 interface Language {
   files: RegExp;
   /** What starts a comment: `//` and `/* *\/`, or `#`. */
@@ -60,12 +60,73 @@ interface Language {
 
 /** A test call of JavaScript, with what may be chained to it, as in `test.describe` or `it.concurrent`. */
 const JS_CALL = String.raw`(?<![\w$])(?:test|it|describe|suite)(?:\s*\.\s*\w+)*?`;
-const jsOption = (names: string) => String.raw`['"]?(?:${names})['"]?\s*`;
-/** The option on the line of its test call, set or in short form, or on a line of its own among the call's options. */
-const jsOptions = (names: string): RegExp[] => [
-  new RegExp(String.raw`${JS_CALL}\s*\(.*[{,]\s*${jsOption(names)}(?::(?!\s*false\b)|(?=[,}]))`),
-  new RegExp(String.raw`^\s*\{?\s*${jsOption(names)}:(?!\s*false\b)`),
-];
+/** An argument or a part of one begins after these. After `=>`, `)` or a name, a `{` opens a body instead. */
+const BEFORE_VALUE = /^$|[(,?:|&.=]$/;
+/** A test call up to its arguments. `it.each` may take its rows as a template. */
+const JS_ARGUMENTS = new RegExp(String.raw`${JS_CALL}\s*(?:${'``'}\s*)?\(`, 'g');
+/** A line of an object's own: `{ …`, or `}, { … })` that closes a call after a test's body. */
+const OWN_OBJECT = /^\s*(?:\}\s*,\s*(?=\{.*\}\s*\)))?\{/;
+/** A line that goes on with an object's keys: `timeout: 5, …`. */
+const OWN_KEYS = /^\s*['"]?[\w$]*['"]?\s*:/;
+
+/** Where the bracket at `open` closes, or -1 when that is not on the line. */
+function closing(code: string, open: number): number {
+  for (let i = open, depth = 0; i < code.length; i++) {
+    if ('([{'.includes(code[i])) depth++;
+    else if (')]}'.includes(code[i]) && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/**
+ * Is one of the keys set (not to false), or in short form, in an object that is itself an argument? Reads from `from`:
+ * the arguments of a call, or with `inside` the keys of an object. Deeper calls, arrays, objects and bodies do not count.
+ */
+function keyInArguments(code: string, from: number, key: RegExp, inside: boolean): boolean {
+  // What is open: an argument object, brackets that only group an argument, or anything deeper.
+  const open: ('object' | 'group' | 'other')[] = inside ? ['object'] : [];
+  const keyAt = (at: number) => { key.lastIndex = at; return key.test(code); };
+  if (inside && keyAt(from)) return true;
+  for (let i = from; i < code.length; i++) {
+    const c = code[i];
+    if ('([{'.includes(c)) {
+      const argument = open.every((o) => o === 'group') && BEFORE_VALUE.test(code.slice(0, i).trimEnd());
+      // Brackets followed by a body or a type hold parameters, such as `({ skip }) => …`.
+      const end = argument && c === '(' ? closing(code, i) : -1;
+      const parameters = end >= 0 && /^\s*(?:=>|\{|:)/.test(code.slice(end + 1));
+      open.push(argument && c === '{' ? 'object' : argument && c === '(' && !parameters ? 'group' : 'other');
+    } else if (')]}'.includes(c)) {
+      if (!open.length) return false;
+      open.pop();
+      continue;
+    } else if (c !== ',') continue;
+    if (open.at(-1) === 'object' && keyAt(i + 1)) return true;
+  }
+  return false;
+}
+
+/** skip, only or todo as an option: in the arguments of a test call, or in an object on a line of its own. */
+function jsOptions(names: string): Switch['form'] {
+  const key = new RegExp(String.raw`\s*['"]?(?:${names})['"]?\s*(?::(?!\s*false\b)|(?=[,}]|$))`, 'y');
+  return {
+    test(code) {
+      for (const call of code.matchAll(JS_ARGUMENTS)) {
+        let open = call.index + call[0].length - 1;
+        // In `it.each(rows)('a', …)` the arguments of the last call are the test's.
+        for (let end = closing(code, open); end >= 0; end = closing(code, open)) {
+          const next = /^\s*\(/.exec(code.slice(end + 1));
+          if (!next) break;
+          open = end + next[0].length;
+        }
+        if (keyInArguments(code, open + 1, key, false)) return true;
+      }
+      const object = OWN_OBJECT.exec(code);
+      if (object) return keyInArguments(code, object[0].length, key, true);
+      // Without braces only a key that is set starts such a line: a lone `skip,` could be anything.
+      return OWN_KEYS.test(code) && keyInArguments(code, 0, key, true);
+    },
+  };
+}
 
 /** What switches a test off, by language. A file of another kind is not read. */
 const LANGUAGES: Language[] = [
@@ -80,8 +141,8 @@ const LANGUAGES: Language[] = [
       { form: /(?<![.\w$])t\.(?:skip|todo)\s*\(/ },
       { form: /(?<![.\w$]|function )x(?:test|it|describe|suite)\s*[.(]/ },
       { form: /(?<![.\w$]|function )f(?:test|it|describe|suite)\s*[.(]/, narrows: true },
-      ...jsOptions('skip|todo').map((form): Switch => ({ form })),
-      ...jsOptions('only').map((form): Switch => ({ form, narrows: true })),
+      { form: jsOptions('skip|todo') },
+      { form: jsOptions('only'), narrows: true },
     ],
   },
   { // Python
@@ -126,7 +187,7 @@ const QUOTED = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/;
 
 /** A pattern between slashes, where one can start: a `/` after a value divides. */
 const PATTERN = /^\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])+\//;
-const BEFORE_PATTERN = /(?:^|[(,=:[!&|?{};]|\breturn)\s*$/;
+const BEFORE_PATTERN = /(?:^|=>|[(,=:[!&|?{};]|\breturn)\s*$/;
 
 /**
  * The line with its comments and the insides of its strings taken out, as far as the one line tells. A string or comment
