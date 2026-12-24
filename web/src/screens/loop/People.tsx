@@ -64,13 +64,16 @@ export const valuesOf = (p: PersonRow): Record<string, unknown> => ({
   model_id: p.modelId, effort: p.effort, spend_share: p.spendShare,
 });
 
-export function People({ rows, choices, onChange }: {
+export function People({ rows, choices, onChange, heading }: {
+  /** Says whose list this is, when it stands inside a loop's row. Its headings are then one level below the row's name. */
+  heading?: string;
   rows: PersonRow[];
   choices?: Choices;
   /** Only what changed. Resolves to false when it was not saved, and the stored value comes back. */
   onChange: (id: string, change: SettingsChange) => unknown;
 }) {
-  const heading = useId();
+  const headingId = useId();
+  const [Title, Name] = heading === undefined ? ['h2', 'h3'] as const : ['h4', 'h5'] as const;
   const advanced = useMode() === 'advanced';
   const [open, setOpen] = useState<string | null>(null);
   // What the box was set to, until the stored value catches up (or the save was refused).
@@ -90,8 +93,8 @@ export function People({ rows, choices, onChange }: {
   }
 
   return (
-    <section aria-labelledby={heading} className="space-y-3">
-      <h2 id={heading} className="text-lg">Who is in this loop</h2>
+    <section aria-labelledby={headingId} className="space-y-3">
+      <Title id={headingId} className="text-lg font-semibold [overflow-wrap:anywhere]">{heading ?? 'Who is in this loop'}</Title>
       {rows.length === 0
         ? <p>{NOBODY}</p>
         : (
@@ -101,7 +104,7 @@ export function People({ rows, choices, onChange }: {
               const isOpen = open === p.id;
               return (
                 <li key={p.id} className="box space-y-2 p-3">
-                  <h3 className="font-medium [overflow-wrap:anywhere]">{p.name}{p.count > 1 && <span className="ml-2 text-mut">x{p.count}</span>}</h3>
+                  <Name className="font-medium [overflow-wrap:anywhere]">{p.name}{p.count > 1 && <span className="ml-2 text-mut">x{p.count}</span>}</Name>
                   <p className="[overflow-wrap:anywhere]">{p.jobLine}</p>
                   <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm text-mut">
                     <dt>Model</dt>

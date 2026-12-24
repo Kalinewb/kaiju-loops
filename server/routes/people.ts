@@ -204,6 +204,10 @@ const viewOf = (db: DatabaseSync, id: string): PersonView => view(db.prepare(`${
 const list = (db: DatabaseSync, project: string): PersonView[] =>
   (db.prepare(`${SELECT} WHERE ${OF_TEAM} ORDER BY sort, rowid`).all(project) as Record<string, any>[]).map(view);
 
+/** The people of one loop, as its row lists them. One with no loop belongs to the Build loop, whose id is the project's. */
+const listOfLoop = (db: DatabaseSync, project: string, loop: string): PersonView[] =>
+  (db.prepare(`${SELECT} WHERE project_id=?1 AND coalesce(loop_id, project_id)=?2 ORDER BY sort, rowid`).all(project, loop) as Record<string, any>[]).map(view);
+
 /** The checked change, or a 400 that says what the schema says. */
 function checked(db: DatabaseSync, project: string, body: Record<string, unknown>): SettingsChange {
   const result = validateChange('person', body, { choices: { providers: providersOf(db, project) } });
@@ -233,6 +237,13 @@ export function peopleRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'pu
   app.get('/api/projects/:project/people', (c) => {
     const project = projectOf(db, c.req.param('project'));
     return c.json({ people: list(db, project), choices: { providers: providersOf(db, project) } });
+  });
+
+  app.get('/api/project-loops/:id/people', (c) => {
+    const id = c.req.param('id');
+    const loop = db.prepare('SELECT project_id FROM loops WHERE id=?').get(id) as { project_id: string } | undefined;
+    if (!loop) throw refusal(404, 'loop_gone');
+    return c.json({ people: listOfLoop(db, loop.project_id, id), choices: { providers: providersOf(db, loop.project_id) } });
   });
 
   app.post('/api/projects/:project/people', async (c) => {

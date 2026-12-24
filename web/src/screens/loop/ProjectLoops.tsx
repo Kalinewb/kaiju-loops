@@ -1,14 +1,15 @@
 // "Loops" at the top of a project's page: one row per loop with what it does, when it wakes, its state and why, and one
 // button, Pause or Start (a stopping loop also has Stop now, and a running loop that looks only when asked has Ask now);
-// an added loop also has Change (ChangeLoop.tsx) and, while it is paused, Remove; then "Add a loop". Every change acts at
-// once and offers Undo, never a dialog. Only one form is open at a time. UX: what belongs to
-// one loop sits in one box (Law of Proximity); the add form asks one of its four questions at a time (Hick's Law).
+// an added loop also has Change (ChangeLoop.tsx), People (who is in it, the cards of People.tsx) and, while it is paused,
+// Remove; then "Add a loop". Every change acts at once and offers Undo, never a dialog. Only one form or list of people is
+// open at a time. UX: what belongs to one loop sits in one box (Law of Proximity); the add form asks one of its four
+// questions at a time (Hick's Law).
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { Words as Wording } from '../../../../shared/api.ts';
 import type { LoopJob } from '../../../../shared/loop-work.ts';
 import type { LoopWakes, ProjectLoopEntry, ProjectLoopsAnswer } from '../../../../shared/loops.ts';
 import { defaultsOf, validateChange } from '../../../../shared/setup-schema.ts';
-import type { SettingsChange } from '../../../../shared/setup-schema.ts';
+import type { Choices, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Chip } from '../../components/Chip.tsx';
 import type { Tone } from '../../components/Chip.tsx';
@@ -22,6 +23,9 @@ import { tellChange } from '../../lib/tell.ts';
 import { FieldList, useSettings } from '../../setup/fields.tsx';
 import { ChangeForm, MOMENTS, MomentCards, PeopleCards, Question, limitsFor, useOnce, wakesWords } from './ChangeLoop.tsx';
 import type { NewJob } from './ChangeLoop.tsx';
+import { changePerson } from './changePerson.ts';
+import { People } from './People.tsx';
+import type { PersonRow } from './People.tsx';
 
 const DOES: Record<LoopJob, string> = {
   build: 'Builds what is planned',
@@ -49,7 +53,24 @@ function stateChip(l: ProjectLoopEntry, ready: boolean | undefined): [Tone, stri
   return ['neutral', ready === false ? 'Not started' : 'Paused'];
 }
 
-function Row({ loop, ready, note, changing, onChange, onClose }: { loop: ProjectLoopEntry; ready: boolean | undefined; note?: Wording; changing: boolean; onChange: () => void; onClose: () => void }) {
+/** Who is in one added loop. It is drawn only while its list is open, so nothing is asked before. */
+function RowPeople({ loop }: { loop: ProjectLoopEntry }) {
+  const people = useResource<{ people: PersonRow[]; choices?: Choices }>(`/api/project-loops/${encodeURIComponent(loop.id)}/people`, ['loops']);
+  return (
+    <div className="space-y-3 border-t border-line pt-4">
+      {(people.error || !people.data) && (
+        <LoadState what="the people" error={people.error} problem={people.problem}>
+          {/* Its own words: the list of the Build loop's people offers "Try again". */}
+          <Button className="mt-3" onClick={people.reload}>Read the people again</Button>
+        </LoadState>
+      )}
+      {people.data && <People heading={`Who is in "${loop.name}"`} rows={people.data.people} choices={people.data.choices}
+        onChange={(id, what) => changePerson(people.data?.people.find((p) => p.id === id), id, what)} />}
+    </div>
+  );
+}
+
+function Row({ loop, ready, note, changing, onChange, onClose, showingPeople, onPeople }: { loop: ProjectLoopEntry; ready: boolean | undefined; note?: Wording; changing: boolean; onChange: () => void; onClose: () => void; showingPeople: boolean; onPeople: () => void }) {
   const { busy, run } = useOnce();
   const path = `/project-loops/${encodeURIComponent(loop.id)}`;
   const [tone, state] = stateChip(loop, ready);
@@ -135,9 +156,11 @@ function Row({ loop, ready, note, changing, onChange, onClose }: { loop: Project
         {!running && ready !== false && !noMachine && <Button ref={start} disabled={busy} aria-label={`Start: ${loop.name}`} onClick={() => void move('start')}>Start</Button>}
         {/* Named by hidden words, not by aria-label: the name still says which loop. */}
         {loop.id !== loop.project_id && <Button ref={change} className="relative" aria-expanded={changing} onClick={changing ? closeForm : onChange}>Change<span className="sr-only">: {loop.name}</span></Button>}
+        {loop.id !== loop.project_id && <Button className="relative" aria-expanded={showingPeople} onClick={onPeople}>People<span className="sr-only">: {loop.name}</span></Button>}
         {paused(loop) && loop.id !== loop.project_id && <Button variant="danger" disabled={busy} aria-label={`Remove: ${loop.name}`} onClick={() => void remove()}>Remove</Button>}
       </div>
       {changing && <ChangeForm loop={loop} onClose={closeForm} />}
+      {showingPeople && <RowPeople loop={loop} />}
     </li>
   );
 }
@@ -246,8 +269,9 @@ function AddForm({ project, loops, ready, onClose }: { project: string; loops: r
   );
 }
 
-/** What `open` holds while 'Add a loop' is open; otherwise it holds the id of the loop being changed. */
-const ADD = 'add';
+/** What is open: 'Add a loop', or for one loop its 'Change' form or the list of its people. */
+type Open = 'add' | { id: string; what: 'change' | 'people' } | null;
+const isOpen = (open: Open, id: string, what: 'change' | 'people') => typeof open === 'object' && open?.id === id && open.what === what;
 
 /**
  * `ready` says whether the project's setup is finished; undefined while that is not known. `onChooseMachine` is given
@@ -257,12 +281,12 @@ const ADD = 'add';
 export function ProjectLoops({ project, ready, startNote, onChooseMachine }: { project: string; ready: boolean | undefined; startNote?: Wording; onChooseMachine?: () => void }) {
   const heading = useId();
   const answer = useResource<ProjectLoopsAnswer>(`/api/projects/${encodeURIComponent(project)}/loops`, ['loops', 'machines']);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<Open>(null);
   const loops = answer.data?.loops;
   // A form that another one has replaced while it was saving closes nothing.
-  const close = (which: string) => setOpen((now) => (now === which ? null : now));
-  // The form goes with its row, and does not come back by itself when Undo brings the loop back.
-  const gone = open !== null && open !== ADD && !!loops && !loops.some((l) => l.id === open);
+  const close = (id: string) => setOpen((now) => (isOpen(now, id, 'change') ? null : now));
+  // The form or list goes with its row, and does not come back by itself when Undo brings the loop back.
+  const gone = typeof open === 'object' && open !== null && !!loops && !loops.some((l) => l.id === open.id);
   useEffect(() => { if (gone) setOpen(null); }, [gone]);
   return (
     <section aria-labelledby={heading} className="space-y-3">
@@ -278,10 +302,11 @@ export function ProjectLoops({ project, ready, startNote, onChooseMachine }: { p
       {loops && (
         <>
           {ready && pausedProject(loops) && <p>All loops are paused. New ideas are still turned into tasks, which uses a little.</p>}
-          <ul className="space-y-3">{loops.map((l) => <Row key={l.id} loop={l} ready={ready} note={l.id === l.project_id ? startNote : undefined} changing={open === l.id} onChange={() => setOpen(l.id)} onClose={() => close(l.id)} />)}</ul>
-          {open === ADD
-            ? <AddForm project={project} loops={loops} ready={ready} onClose={() => close(ADD)} />
-            : <Button onClick={() => setOpen(ADD)}>Add a loop</Button>}
+          <ul className="space-y-3">{loops.map((l) => <Row key={l.id} loop={l} ready={ready} note={l.id === l.project_id ? startNote : undefined} changing={isOpen(open, l.id, 'change')} onChange={() => setOpen({ id: l.id, what: 'change' })} onClose={() => close(l.id)}
+            showingPeople={isOpen(open, l.id, 'people')} onPeople={() => setOpen(isOpen(open, l.id, 'people') ? null : { id: l.id, what: 'people' })} />)}</ul>
+          {open === 'add'
+            ? <AddForm project={project} loops={loops} ready={ready} onClose={() => setOpen((now) => (now === 'add' ? null : now))} />
+            : <Button onClick={() => setOpen('add')}>Add a loop</Button>}
         </>
       )}
     </section>

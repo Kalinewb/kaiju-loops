@@ -19,6 +19,7 @@ import { Approvals } from './Approvals.tsx';
 import { Checks } from './Checks.tsx';
 import { Areas } from './Areas.tsx';
 import type { AreaEdit, AreaRow } from './Areas.tsx';
+import { changePerson } from './changePerson.ts';
 import { LoopSettings } from './LoopSettings.tsx';
 import { MyPresets } from './MyPresets.tsx';
 import { People } from './People.tsx';
@@ -59,24 +60,7 @@ export function LoopScreen() {
 
   const areas = useResource<{ areas: AreaRow[] }>(`/api/projects/${encodeURIComponent(project)}/areas`, TOPICS);
 
-  // A person's change: the server's words are shown when it refuses, and Undo is offered only when something was recorded.
-  const change = async (id: string, what: SettingsChange): Promise<boolean> => {
-    const person = people.data?.people.find((p) => p.id === id);
-    const name = person?.name ?? 'This person';
-    try {
-      const { reply, changeId } = await recorded<{ modelId?: string | null }>('PATCH', `/people/${encodeURIComponent(id)}`, what);
-      // Another AI provider can take the exact model with it (server/routes/people.ts): say so, since only Advanced mode shows it.
-      const cleared = 'provider_id' in what && !('model_id' in what) && !!person?.modelId && reply?.modelId === null;
-      const text = 'working' in what ? (what.working ? `${name} is working.` : `${name} is resting. Nothing is lost.`)
-        : cleared ? `Changed ${name}. The exact model was cleared, because it belongs to the other AI provider.` : `Changed ${name}.`;
-      if (changeId) offerUndo(text, () => undoChange(changeId));
-      else toast('Nothing was changed.');
-      return true;
-    } catch (x) {
-      tellRefusal(x);
-      return false;
-    }
-  };
+  const change = (id: string, what: SettingsChange) => changePerson(people.data?.people.find((p) => p.id === id), id, what);
 
   // Adding records one change, so Undo removes the person again; a refusal keeps the form and says why.
   const add = async (values: SettingsChange): Promise<boolean> => {
