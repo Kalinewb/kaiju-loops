@@ -34,6 +34,12 @@ export const ATTEMPTS_WORDS = {
     tech: (p) => `${attempt(p.n)} stopped by ${text(p.by, 'the owner')}`,
     plain: (p) => `${attempt(p.n)} was stopped by you. It does not count against the task.`,
   },
+  // The computer that built it was closing, as at every update of it. The owner did not stop anything.
+  // tech: n.  plain: n.
+  build_cut_off: {
+    tech: (p) => `${attempt(p.n)} cut off: the runner was closing: attempt not counted`,
+    plain: (p) => `${attempt(p.n)} was cut off, because the computer that worked on it was shutting down or being updated. It does not count against the task, which goes on when the computer is ready again.`,
+  },
   // `restored`: a safety copy was put back and ended the job; no computer stopped answering.
   // tech: machine, lease, restored.  plain: machineName, restored.
   lost: {

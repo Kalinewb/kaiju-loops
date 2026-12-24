@@ -211,8 +211,10 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
   // Before the engineer starts: it may not install packages itself.
   const notInstalled = p.install ? await installPackages({ ...env, building: true }, wt.dir, ref.main_branch, p.install) : null;
   if (notInstalled) {
-    await discard(env, ref, p);
-    return { outcome: 'env_failed', files_changed: [], detail: notInstalled };
+    // An install that was stopped with the job, as when this runner is closing, says nothing about this computer.
+    const outcome = env.signal.aborted ? 'aborted' as const : 'env_failed' as const;
+    await discard(env, ref, p, outcome === 'aborted' ? env.log : undefined);
+    return { outcome, files_changed: [], detail: notInstalled };
   }
   // From here on what is in the files is this attempt's own work, also when this runner is killed.
   markBuilding(env.home, ref, p.task.id, p.attempt.n);

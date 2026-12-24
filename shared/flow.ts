@@ -283,7 +283,8 @@ function buildFailure(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, r: Bui
   switch (r.outcome) {
     case 'limit': return limited(task, a, policy, r.limit);
     case 'env_failed': return ended(task, a, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail: r.detail }, counted: false });
-    case 'aborted': return ended(task, a, policy, { outcome: 'stopped', code: 'stopped', params: { by: 'the owner' }, counted: false });
+    // Only a closing runner gets here: the owner's Stop ends the attempt itself (`owner_stop`), and the late result of its job is ignored.
+    case 'aborted': return ended(task, a, policy, { outcome: 'stopped', code: 'build_cut_off', params: {}, counted: false });
     case 'no_change': return ended(task, a, policy, { outcome: 'checks_failed', code: 'build_failed', params: { why: 'no new commits' }, counted: true });
     default: return ended(task, a, policy, { outcome: 'checks_failed', code: 'build_failed', params: { why: `${r.outcome}${r.detail ? `: ${r.detail}` : ''}` }, counted: true });
   }
@@ -309,7 +310,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
   if (event.type === 'owner_stop') {
     if (!STOPPABLE.includes(task.stage)) return null;
     // The owner decided, so nobody is asked: no question, a held phase whose cause says who stopped it. The open attempt, if
-    // any, ends as stopped and is not counted (the same outcome as a build the owner aborted).
+    // any, ends as stopped and is not counted.
     const t: Transition = {
       stage: 'held', jobs: [], phase: { phase: 'held', cause: { code: 'held_stopped', params: {} } },
       events: [{ kind: 'moved', text: { code: 'task_stopped', params: { from: task.stage, ...(attempt ? { n: attempt.n } : {}) } }, data: { from: task.stage, to: 'held', by: 'owner', ...(attempt ? { attempt: attempt.n } : {}) } }],
