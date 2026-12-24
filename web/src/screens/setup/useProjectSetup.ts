@@ -22,6 +22,9 @@ export function useProjectSetup() {
   const made = useRef<Unfinished | null>(null);
   const making = useRef<Promise<unknown> | null>(null);
   const seen = useRef(false);
+  // The saves of `change` that are on their way, and the last failure of one: a new object for each failure.
+  const onWay = useRef(new Set<Promise<boolean>>());
+  const failed = useRef<{ reason: Words } | null>(null);
   // How often the owner has switched drafts while the page is open. After the first time the newest is not resumed by itself.
   const [form, setForm] = useState(0);
 
@@ -84,8 +87,7 @@ export function useProjectSetup() {
     return made.current?.id ?? draftId.current ?? make({});
   }
 
-  /** Saves one change. `why` is told the reason of a failure, and whether the server was reached at all. */
-  async function change(c: SettingsChange, why?: (reason: Words, reached: boolean) => void): Promise<boolean> {
+  async function send(c: SettingsChange, why?: (reason: Words, reached: boolean) => void): Promise<boolean> {
     if (making.current) await making.current.catch(() => {}); // a second answer waits for the project the first one makes
     try {
       const id = made.current?.id ?? draftId.current; // not yet re-rendered after the first POST
@@ -98,17 +100,33 @@ export function useProjectSetup() {
       }
       return true;
     } catch (x) {
-      why?.(bothWords(x), !(x instanceof ApiError && x.status === 0));
+      failed.current = { reason: bothWords(x) };
+      why?.(failed.current.reason, !(x instanceof ApiError && x.status === 0));
       return fail(x);
     }
   }
 
+  /** Saves one change. `why` is told the reason of a failure, and whether the server was reached at all. */
+  function change(c: SettingsChange, why?: (reason: Words, reached: boolean) => void): Promise<boolean> {
+    const saving = send(c, why);
+    onWay.current.add(saving);
+    void saving.finally(() => onWay.current.delete(saving));
+    return saving;
+  }
+
   /**
-   * Finishes the setup. The project's id when it is ready, with the server's note if it sent one; null when it could not be
-   * finished. `undone` is called when the Undo offered for this finish has worked.
+   * Finishes the setup, after the saves on their way. When one of them failed, nothing is finished and its reason is
+   * shown. The project's id when it is ready, with the server's note if it sent one; null when it could not be finished.
+   * `undone` is called when the Undo offered for this finish has worked.
    */
   async function finish(undone?: () => void): Promise<{ id: string; note?: Words } | null> {
     if (making.current) await making.current.catch(() => {});
+    const before = failed.current;
+    while (onWay.current.size) await Promise.all(onWay.current); // also one that begins during the wait
+    if (failed.current !== before) {
+      setError(failed.current!.reason); // a save that went through meanwhile has cleared it
+      return null;
+    }
     const id = made.current?.id ?? draftId.current;
     if (!id) {
       setError(words('project_nothing_to_finish'));

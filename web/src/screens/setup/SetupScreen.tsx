@@ -86,6 +86,8 @@ interface FinishProps {
   onPress: () => void;
   /** Called when the page stays open because a save failed. */
   onStayed: () => void;
+  /** Called when a press is over, whatever came of it. */
+  onEnd: () => void;
   onFinish: (name: unknown) => Promise<void>;
 }
 
@@ -93,7 +95,7 @@ interface FinishProps {
  * "Finish" of the one-page view. A press applies what is still being typed, sends what was not saved once more and waits
  * for every save on its way. The project is finished only when all of them went through.
  */
-function FinishRow({ settings, off, sayNeeds, onPress, onStayed, onFinish }: FinishProps) {
+function FinishRow({ settings, off, sayNeeds, onPress, onStayed, onEnd, onFinish }: FinishProps) {
   const needs = useId();
   const [press, setPress] = useState<'none' | 'waiting' | 'answered'>('none');
   const locked = useRef(false); // a ref: a second press can arrive before the next draw
@@ -112,6 +114,7 @@ function FinishRow({ settings, off, sayNeeds, onPress, onStayed, onFinish }: Fin
     // A value that fails its check, or text typed during the wait, is still only in its box: nothing is finished.
     else if (!shown().some(settings.typing)) await onFinish(settings.value(NAME_FIELD));
     locked.current = false;
+    onEnd();
   };
   useLayoutEffect(() => { if (press === 'answered') void goOn(); }, [press]);
 
@@ -220,6 +223,15 @@ export function SetupScreen() {
     });
     return refusal ?? saved;
   };
+  // A press on Finish of the one-page view is answered at its end, and the reason stands at the top of a long page: the
+  // keyboard goes there (UX: Doherty Threshold, a press is answered where the person looks). A new object for each press.
+  const [ended, setEnded] = useState<object | null>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!ended || view !== 'all') return;
+    alert.current?.focus();
+    alert.current?.scrollIntoView({ block: 'center' });
+  }, [ended]);
   const props = { kind: 'project' as const, values: s.values, choices: s.choices, onChange: save, store };
   const told = () => { s.clearError(); setStayed(null); };
   const failure = s.error ?? stayed;
@@ -240,7 +252,7 @@ export function SetupScreen() {
           <Button onClick={() => setFinished({ id: l.project_id, name: l.name, note: l.start_note })}>Go to the Start step</Button>
         </div>
       ))}
-      {failure && <p role="alert" className="text-bad">{failure.tech === failure.plain ? failure.plain : <Words t={failure} />}</p>}
+      {failure && <p ref={alert} role="alert" tabIndex={-1} className="text-bad">{failure.tech === failure.plain ? failure.plain : <Words t={failure} />}</p>}
       {s.noMachine && <NoMachine />}
       <UnfinishedProjects projects={s.unfinished} openId={s.draftId} busy={busy} onPick={pick} />
       <div key={s.form} ref={opened} tabIndex={-1} className="space-y-4">
@@ -256,7 +268,8 @@ export function SetupScreen() {
             : (
               <SettingsForm {...props} below={(settings) => (
                 <FinishRow settings={settings} off={!hasDraft || busy} sayNeeds={!hasDraft && !busy} onFinish={done}
-                  onPress={() => { why.current = null; setStayed(null); }} onStayed={() => setStayed(why.current)} />
+                  onPress={() => { why.current = null; setStayed(null); }} onStayed={() => setStayed(why.current)}
+                  onEnd={() => setEnded({})} />
               )} />
             )}
       </div>
