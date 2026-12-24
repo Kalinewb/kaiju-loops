@@ -153,6 +153,7 @@ const DEFAULT_READ = {
   release: 'No way of releasing was looked for.',
   activity: 'The practice provider does not judge activity.',
   checks: [{ cmd: 'true', expect: 'exit0' }], stage: 'development', sensitive_areas: [], install: '',
+  stage_why: 'The practice provider does not judge how far along it is.', preset: 'product-team',
 };
 
 const DEFAULT_SPLIT = {

@@ -16,6 +16,7 @@ const BAD: Record<SetupRefusalCode, unknown> = {
   read_stage: { ...good, stage: 'finished' },
   read_areas: { ...good, sensitive_areas: ['../outside'] },
   read_install: { ...good, install: 'npm ci\nrm x' },
+  read_team: { ...good, stage_why: 'It is young.', preset: 'nobody' },
 };
 
 for (const code of Object.keys(BAD) as SetupRefusalCode[]) {

@@ -11,6 +11,10 @@ export interface ProjectFound {
   checks: CheckSpec[]; stage: ProjectStage; sensitive_areas: string[];
   /** The one command that installs the project's packages; absent when none was found. */
   install?: string;
+  /** Why the stage fits, in one plain line; absent in a reading from before it was asked for. */
+  stage_why?: string;
+  /** The id of the built-in team suggested; comes with `stage_why`. */
+  preset?: string;
 }
 
 export interface ProjectRead {

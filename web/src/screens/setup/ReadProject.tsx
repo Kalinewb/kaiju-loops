@@ -8,7 +8,7 @@ import type { ProjectFound, ProjectRead } from '../../../../shared/project-read.
 import { areaHolds } from '../../../../shared/risk.ts';
 import type { CheckSpec } from '../../../../shared/runner-api.ts';
 import { SETUP } from '../../../../shared/setup-schema.ts';
-import type { SettingsChange } from '../../../../shared/setup-schema.ts';
+import type { Option, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Said, Words } from '../../components/Words.tsx';
 import { BAD_ANSWER, bothWords, recorded, req } from '../../lib/api.ts';
@@ -21,6 +21,7 @@ import { costWords, CoversAll, failedCostSaid } from './ChooseLook.tsx';
 
 type Both = ReturnType<typeof bothWords>;
 
+const GOAL_NAMES = new Map(SETUP.loop.fields.find((f) => f.key === 'goal')!.options!.map((o) => [o.value, o.label]));
 const STAGE_NAMES = new Map(SETUP.project.fields.find((f) => f.key === 'stage')!.options!.map((o) => [o.value, o.label]));
 const LINES = [['tools', 'Language and tools'], ['how_to_test', 'How to test it'], ['release', 'How it is released'], ['activity', 'How active it is']] as const;
 /** Off by aria alone while a press is on its way: a disabled button would drop the keyboard. */
@@ -55,6 +56,37 @@ function Suggestion({ text, label, inUse, onUse }: { text?: ReactNode; label: st
       {inUse
         ? <span ref={used} tabIndex={-1} className="inline-flex min-h-target items-center text-mut">In use</span>
         : <Button aria-disabled={busy || undefined} className={OFF} onClick={() => once(async () => { pressed.current = true; await onUse(); })}>{label}</Button>}
+    </div>
+  );
+}
+
+/**
+ * The suggested team and what the loop aims for. A team sets dozens of settings with one choice (UX: Tesler's Law,
+ * Hick's Law). The draft's loop holds both, so they are read from it; nothing is drawn when it does not offer the team.
+ */
+function Team({ draftId, preset }: { draftId: string; preset: string }) {
+  const path = `/loops/${encodeURIComponent(draftId)}/settings`;
+  const settings = useResource<{ values: { preset_id: string | null; goal: string }; choices: { presets: Option[] } }>(`/api${path}`, ['loops']);
+  const [refused, setRefused] = useState<Both | null>(null);
+  const team = settings.data?.choices?.presets.find((p) => p.value === preset);
+  if (!team) return null;
+  const { values } = settings.data!;
+  const use = async () => {
+    setRefused(null);
+    try {
+      const { reply, changeId } = await recorded<object | null>('PATCH', path, { preset_id: preset });
+      if (!reply) throw new Error(BAD_ANSWER);
+      if (changeId) offerUndo('The project now uses this team.', () => undoChange(changeId));
+      else toast('The project already uses this team.');
+      markStale('loops'); // "In use", at once
+    } catch (x) { setRefused(bothWords(x)); }
+  };
+  return (
+    <div className="space-y-1">
+      <Suggestion text={`Team: ${team.label}. ${team.help ?? ''}`} label="Use this team" inUse={values.preset_id === preset} onUse={use} />
+      {refused && <p role="alert" className="text-bad"><Said {...refused} /></p>}
+      <p>Goal: {GOAL_NAMES.get(values.goal) ?? values.goal}</p>
+      <p className="text-sm text-mut">You can change the team and the goal on the Loop page.</p>
     </div>
   );
 }
@@ -98,8 +130,9 @@ function Suggestions({ draftId, found, stage, onChange }: { draftId: string; fou
   return (
     <div className="space-y-3">
       <h3 className="font-medium">What I suggest</h3>
-      <Suggestion text={`Stage: ${STAGE_NAMES.get(found.stage) ?? found.stage}`} label="Use this stage" inUse={stage === found.stage}
+      <Suggestion text={`Stage: ${STAGE_NAMES.get(found.stage) ?? found.stage}${found.stage_why ? `. ${found.stage_why}` : ''}`} label="Use this stage" inUse={stage === found.stage}
         onUse={async () => { await onChange({ stage: found.stage }); }} />
+      {found.preset && <Team draftId={draftId} preset={found.preset} />}
       <Suggestion text={`How it is tested: ${count} ${count === 1 ? 'command' : 'commands'}`} label="Use these tests"
         inUse={!!checks.data?.full && sameChecks(checks.data.full, found.checks)} onUse={useTests} />
       {refused && <p role="alert" className="text-bad"><Said {...refused} /></p>}

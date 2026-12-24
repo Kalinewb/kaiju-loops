@@ -11,7 +11,7 @@ const refused = (raw: unknown) => { const r = readSetupSuggestions(raw); assert.
 
 test('the schema is strict and asks for every field', () => {
   assert.equal(READ_SCHEMA.additionalProperties, false);
-  assert.deepEqual(READ_SCHEMA.required, ['tools', 'how_to_test', 'release', 'activity', 'checks', 'stage', 'sensitive_areas', 'install']);
+  assert.deepEqual(READ_SCHEMA.required, ['tools', 'how_to_test', 'release', 'activity', 'checks', 'stage', 'sensitive_areas', 'install', 'stage_why', 'preset']);
   assert.deepEqual(Object.keys(READ_SCHEMA.properties), READ_SCHEMA.required);
   const item = (READ_SCHEMA.properties.checks as { items: { additionalProperties: boolean; required: string[] } }).items;
   assert.equal(item.additionalProperties, false);
