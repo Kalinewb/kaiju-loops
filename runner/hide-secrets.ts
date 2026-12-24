@@ -62,9 +62,16 @@ export const hiddenForms = (secrets: Iterable<string>): string[] =>
 /**
  * From this length a secret is taken for a real password, not an ordinary word. A shorter password is hidden only inside
  * the address it came in, a shorter value in a query or fragment that is named as a key is not hidden at all, and
- * redactDeep hides a shorter secret in values but not in the names of fields.
+ * longSecrets leaves it out.
  */
 const SHORT_PASSWORD = 8;
+
+/**
+ * The secrets that are hidden also where an ordinary word must stay as it is, such as in the names of fields and the paths
+ * of changed files: those of SHORT_PASSWORD or more characters. A shorter one, such as the placeholder word a local AI
+ * server takes as its key, can be a part of either.
+ */
+export const longSecrets = (secrets: Iterable<string>): string[] => [...secrets].filter((s) => s.length >= SHORT_PASSWORD);
 
 /**
  * A sign-in name, or a value in a query or fragment, with at least this many characters and a digit is a secret itself:
@@ -386,13 +393,12 @@ export function makeLogHider(secrets: Iterable<string>): LogHider {
  * such as what a tool gave back, can be keyed by a key or an address. No entry is lost when names become the same once
  * hidden: a name without a secret stays as it is, and a hidden one that is taken gets a number, as in '*** (2)'.
  *
- * In names only a secret of SHORT_PASSWORD or more characters is hidden. A shorter one, such as the placeholder word a
- * local AI server takes as its key, can be an ordinary word, and the runner's own fixed field names such as 'tokens_in'
- * and 'head_sha' must arrive as they are, or the report cannot be read. Values hide every secret, as redact does.
+ * In names only the longSecrets are hidden, since a shorter one can be an ordinary word. Values hide every secret, as
+ * redact does.
  */
 export function redactDeep<T>(value: T, secrets: Iterable<string>): T {
   const list = [...secrets];
-  const inNames = list.filter((s) => s.length >= SHORT_PASSWORD);
+  const inNames = longSecrets(list);
   const walk = (v: unknown): unknown => {
     if (typeof v === 'string') return redact(v, list);
     if (Array.isArray(v)) return v.map(walk);

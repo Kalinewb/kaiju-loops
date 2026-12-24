@@ -1,7 +1,8 @@
 // A local AI server takes any word as its key. The words, ids and commits in a job's report that are the runner's or the
 // server's own, such as the event kind 'model_run' or a commit id, must arrive as they are even when such a word stands
-// in them: the server refuses a report without them, and the work is lost. Every other text hides the key. Every value
-// here is made up. No model and no network.
+// in them: the server refuses a report without them, and the work is lost. Every other text hides the key, except that a
+// key shorter than 8 characters stays in the paths of the files a build changed: the server judges the change by them.
+// Every value here is made up. No model and no network.
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -168,19 +169,18 @@ test('an event of every kind keeps its fixed words, id and commit, and is accept
 });
 
 test("with the key 'blocking' a finding keeps its severity", () => {
-  // A key of 8 or more characters is hidden in names of fields too, so the count beside the findings is not looked at:
-  // the server counts the findings itself.
+  // Only the severities are looked at: the server counts the blocking findings itself.
   const [kind, result] = RESULTS.find(([k]) => k === 'review')!;
   const parsed = parseResult(kind, hideResult(kind, result, ['blocking']));
   assert.ok(parsed.ok);
   assert.deepEqual((parsed.value as ReviewResult).verdict?.findings.map((f) => f.severity), ['blocking', 'follow_up']);
 });
 
-test('the same keys are hidden in the details, outputs, findings, commands, paths and names of the same reports', () => {
+test('the same keys are hidden in the details, outputs, findings, commands and names of the same reports, and in changed paths when long', () => {
   for (const key of ['pass', 'model', 'follow_up', 'zq8-made']) {
     const said = `the key is ${key}`, gone = 'the key is ***';
-    const build = (t: string): JobResult => ({ outcome: 'needs_you', files_changed: [t], question: t, detail: t, limit: { window: t, tech: t } });
-    assert.deepEqual(hideResult('build', build(said), [key]), build(gone), key);
+    const build = (t: string, path = t): JobResult => ({ outcome: 'needs_you', files_changed: [path], question: t, detail: t, limit: { window: t, tech: t } });
+    assert.deepEqual(hideResult('build', build(said), [key]), build(gone, key.length < 8 ? said : gone), key);
     const checks = (t: string): JobResult => ({ outcome: 'failed', detail: t, failed: { cmd: t, exit: 1, output_tail: t }, blocks: [{ rule: 'uncommitted', path: t, tech: t }] });
     assert.deepEqual(hideResult('checks', checks(said), [key]), checks(gone), key);
     const review = (t: string): JobResult => ({ outcome: 'ok', verdict: { pass: false, blocking: 1, summary: t, findings: [{ severity: 'blocking', text: t, path: t }] } });
