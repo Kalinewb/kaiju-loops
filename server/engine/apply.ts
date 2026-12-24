@@ -71,6 +71,9 @@ export function heldForOk(db: DatabaseSync, taskId: string): boolean {
   return open.length === 1 && open[0].cause_code === 'held_for_ok';
 }
 
+/** The waits for the AI plan under which started work stands still until a time, as an SQL list. */
+export const PLAN_WAITS = "('waiting_limit','waiting_pace')";
+
 /**
  * Has this loop of the project a task that was started and has not ended yet? A loop that is stopping waits for its own. A
  * sample project that stands still (standsStill) has none to wait for, whatever its tasks say: no computer works on them, so
@@ -157,7 +160,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   const project = db.prepare('SELECT id, key, stage, machine_id, red_since, created_at FROM projects WHERE id=?').get(before.project_id) as { id: string; key: string; stage: ProjectStage; machine_id: string | null; red_since: number | null; created_at: number };
   // The try limit of the loop that built, or is building, the task's newest attempt: the one the event is about. A claim
   // needs no limit; its new attempt gets its loop only afterwards (server/engine/claim.ts).
-  const loop = db.prepare(`SELECT l.max_attempts FROM tasks t JOIN loops l ON l.id=${builtBySql('t')} WHERE t.id=?`).get(taskId) as { max_attempts: number } | undefined;
+  const loop = db.prepare(`SELECT l.max_attempts, l.state FROM tasks t JOIN loops l ON l.id=${builtBySql('t')} WHERE t.id=?`).get(taskId) as { max_attempts: number; state: string } | undefined;
   let attempt: AttemptRow | null = null;
   if (event.type === 'owner_start') {
     // The owner's Start looks up no attempt: a held task has none open, and the fresh one is made by the next claim.
@@ -274,6 +277,8 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   if (t.events.length || hintRead || (event.type === 'build_done' && event.result.resumed)) ob.add('events', project.key);
   if (t.question) ob.add('questions', project.key);
   if (!running && settleStoppingLoop(db, project.id)) ob.add('loops');
+  // A stopping loop says that its change now waits for the limit (server/routes/loops.ts), so open Loops screens are told.
+  if (loop?.state === 'stopping' && t.stage === 'review' && t.phase?.cause?.code === 'waiting_limit') ob.add('loops');
   return t;
 }
 

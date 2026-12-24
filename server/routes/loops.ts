@@ -11,6 +11,8 @@
 // it, with no gradual start, since its tasks never move; the stored reason is not changed either.
 // A running loop whose project has no computer chosen says that no work can start, with no gradual start; here too the
 // stored reason is not changed.
+// A stopping loop whose started tasks all wait for the AI plan's limit or pace says that and until when, after the two
+// cases above (startedHeld); the stored reason is not changed.
 // The loop these addresses show and change is the project's Build loop, the row whose id is the project's id (migration 10).
 // All of a project's loops are listed and changed in server/routes/project-loops.ts, which shares the start and stop
 // (moveLoop) and the reason (currentReason) below.
@@ -25,7 +27,8 @@ import { record, registerUndoable } from '../changes.ts';
 import type { ChangeInput, Row } from '../changes.ts';
 import { transaction } from '../db.ts';
 import { localTime, loopRamp } from '../engine/claim.ts';
-import { hasStartedTask, settleStoppingLoop } from '../engine/apply.ts';
+import { PLAN_WAITS, hasStartedTask, settleStoppingLoop } from '../engine/apply.ts';
+import { builtBySql } from '../engine/project-loops.ts';
 import { standsStill } from '../engine/sample-projects.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { startNote } from '../engine/start-job.ts';
@@ -86,18 +89,35 @@ function ownReason(r: Reasoned, state: LoopState) {
 }
 
 /**
+ * Whether every started task of these loops (those hasStartedTask looks at) waits for the AI plan's limit or pace: the
+ * recorded words of the one that has waited longest, else null. Null too when there is no started task.
+ */
+export function startedHeld(db: DatabaseSync, loops: { id: string; project_id: string }[]): { why: string; whyTech: string } | null {
+  const read = db.prepare(`SELECT ph.cause_tech AS whyTech, ph.cause_plain AS why, ph.started_at AS since FROM tasks t
+    LEFT JOIN phases ph ON ph.task_id=t.id AND ph.ended_at IS NULL AND ph.cause_code IN ${PLAN_WAITS}
+    WHERE t.project_id=? AND t.stage IN ('building','tests','review','merging') AND ${builtBySql('t')}=?`);
+  const rows = loops.filter((l) => !standsStill(db, l.project_id))
+    .flatMap((l) => read.all(l.project_id, l.id) as { why: string | null; whyTech: string | null; since: number | null }[]);
+  if (!rows.length || rows.some((r) => r.since === null)) return null;
+  const [first] = rows.sort((a, b) => a.since! - b.since!);
+  return { why: first.why!, whyTech: first.whyTech! };
+}
+
+/**
  * The reason a loop gives now: reasonOf, or what no stored reason can say (a sample project stands still, the computer is
- * away). `atWork` is true when the loop runs and neither of those holds, so its gradual start applies.
+ * away, a stopping loop's started tasks all wait for the AI plan). `atWork`
+ * is true when the loop runs and its project neither stands still nor has its computer away, so its gradual start applies.
  */
 export function currentReason(
   ctx: Pick<EngineContext, 'db' | 'now'>,
-  r: Reasoned & Pick<LoopRow, 'machine' | 'machine_state' | 'machine_seen_at'>,
+  r: Reasoned & Pick<LoopRow, 'id' | 'machine' | 'machine_state' | 'machine_seen_at'>,
   projectId: string,
   state: LoopState,
 ) {
   const still = state === 'running' && standsStill(ctx.db, projectId);
   const away = (state === 'running' || state === 'stopping') && !still && r.machine_state === 'asleep';
-  const reason = still ? words('loop_sample_still') : away
+  const held = state === 'stopping' && !away ? startedHeld(ctx.db, [{ id: r.id, project_id: projectId }]) : null;
+  const reason = still ? words('loop_sample_still') : held ? words('loop_stopping_held', held) : away
     ? words(state === 'stopping' ? 'loop_stopping_away' : 'loop_machine_away',
       { machineName: r.machine ?? undefined, since: r.machine_seen_at == null ? undefined : localTime(r.machine_seen_at, ctx.now()) })
     : reasonOf(r, state);

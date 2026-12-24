@@ -27,7 +27,7 @@ import { limitWait, taskStuckLimitsReader } from '../engine/stuck-limits.ts';
 import { TRIAGE_JOBS, gaveUp } from '../engine/triage.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
-import { reasonOf } from './loops.ts';
+import { reasonOf, startedHeld } from './loops.ts';
 import { projectId } from './plan.ts';
 import { tasksHeldByQuestion } from './questions.ts';
 import type { LoopRow } from './loops.ts';
@@ -461,7 +461,13 @@ function stoppingWhy(tasks: TaskRow[], now: number): Words {
 export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words {
   const states = workStates(db, project);
   if (!states.includes('running')) {
-    if (states.includes('stopping')) return stoppingWhy(tasks, now);
+    if (states.includes('stopping')) {
+      const away = startedAway(tasks, now);
+      if (away) return away;
+      const held = startedHeld(db, db.prepare(`SELECT id, project_id FROM loops WHERE job IN ${WORK_JOBS} AND state='stopping' AND (? IS NULL OR project_id=?)`)
+        .all(project, project) as { id: string; project_id: string }[]);
+      return held ? say('loop_stopping_held', held) : stoppingWhy(tasks, now);
+    }
     return say(checksRun(db, project) ? 'idle_only_checks' : 'idle_no_loop');
   }
   const ready = tasks.filter((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);

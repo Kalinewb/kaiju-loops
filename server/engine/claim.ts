@@ -30,7 +30,7 @@ import { timeOfDay } from '../../shared/time-of-day.ts';
 import { words } from '../../shared/words.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import type { ClaimRequest, ClaimedJob, JobPayload, ProviderConnection, ReviewPayload, Tier } from '../../shared/runner-api.ts';
-import { applyEvent, ensureWaiting, eventRow, getTask, inTransaction, setPhase } from './apply.ts';
+import { PLAN_WAITS, applyEvent, ensureWaiting, eventRow, getTask, inTransaction, setPhase } from './apply.ts';
 import type { TaskRow } from './apply.ts';
 import { chooseAssignee } from './assign.ts';
 import type { Assignee } from './assign.ts';
@@ -53,7 +53,7 @@ import { dueLookers, openCheckLooks, openLookJobs, startLookJob } from './look-j
 import type { Looker } from './look-job.ts';
 import { editsKey } from './machines.ts';
 import { startPlainJob } from './plain-job.ts';
-import { hasWorkLoop, loopsOf, projectLoopOf, runningProjects } from './project-loops.ts';
+import { builtBySql, hasWorkLoop, loopsOf, projectLoopOf, runningProjects } from './project-loops.ts';
 import type { EngineLoop } from './project-loops.ts';
 import { reviewRoleNow } from './payload.ts';
 import { nextSplitTask, openSplitJobs, splitHold, splitWaiting, splitWaitingTasks, startSplitJob } from './split.ts';
@@ -370,13 +370,18 @@ export function heldReviews(ctx: Pick<EngineContext, 'db' | 'now'>, machineId: s
   return held;
 }
 
+/** Does this started task of a stopping loop wait for the AI plan? Its loop's reason says so while it does (server/routes/loops.ts). */
+const heldWhileStopping = (db: DatabaseSync, taskId: string): boolean =>
+  db.prepare(`SELECT 1 FROM tasks t JOIN loops l ON l.id=${builtBySql('t')} JOIN phases ph ON ph.task_id=t.id AND ph.ended_at IS NULL
+    WHERE t.id=? AND l.state='stopping' AND ph.cause_code IN ${PLAN_WAITS}`).get(taskId) !== undefined;
+
 /**
  * Takes the next queued review whose provider is not held (by a usage limit or by the pace) and that does not rest after a
  * run that did not finish, in the order of leaseNext. The others stay queued, and their tasks say why they wait. The tasks
  * whose review is held are added to `held`: they take no engineer. Each is judged, and handed out, for the Reviewer as they
  * are now. With `free` false no engineer can start: nothing is taken, and the reviews still say why they wait.
  */
-function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[], held: Set<string>, free = true): JobRow | null {
+function takeReview(ctx: EngineContext, ob: Outbox, machineId: string, holds: ProviderHold[], held: Set<string>, free = true): JobRow | null {
   const { db } = ctx;
   const now = ctx.now();
   let taken: JobRow | null = null;
@@ -385,7 +390,13 @@ function takeReview(ctx: EngineContext, machineId: string, holds: ProviderHold[]
     const task = job.task_id ? getTask(db, job.task_id) : undefined;
     refreshReviewer(db, job, payload);
     const hold = queuedReviewHold(ctx, job, payload, holds);
-    const show = (spec: PhaseSpec) => { if (task?.stage === 'review') setPhase(db, task, spec, now, job.attempt_id); };
+    const show = (spec: PhaseSpec) => {
+      if (task?.stage !== 'review') return;
+      const held = heldWhileStopping(db, task.id);
+      setPhase(db, task, spec, now, job.attempt_id);
+      // Begun or ended, either changes what a stopping loop says, so open Loops screens are told.
+      if (heldWhileStopping(db, task.id) !== held) ob.add('loops');
+    };
     if (hold) { show(hold.phase); if (job.task_id) held.add(job.task_id); }
     else if (free && !taken) {
       leaseJob(db, job.id, now, ctx.leaseMs);
@@ -781,7 +792,7 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     if (!job && engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
-      job = takeStart(ctx, ob, machineId) ?? takeRead(ctx, ob, machineId) ?? takeLooks(ctx, ob, machineId) ?? takeMock(ctx, ob, machineId) ?? takePromises(ctx, ob, machineId) ?? takeReview(ctx, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held, true) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held)
+      job = takeStart(ctx, ob, machineId) ?? takeRead(ctx, ob, machineId) ?? takeLooks(ctx, ob, machineId) ?? takeMock(ctx, ob, machineId) ?? takePromises(ctx, ob, machineId) ?? takeReview(ctx, ob, machineId, holds, held) ?? takeLead(ctx, ob, machine, holds, held) ?? takeTriage(ctx, ob, machine, holds, held) ?? takeSplit(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held, true) ?? startAttempt(ctx, ob, machine, holds, held) ?? takeGoals(ctx, ob, machine, holds, held) ?? takeLook(ctx, machine, holds, held)
         ?? startPlainJob(ctx, machineId, (loopId, work) => !!(providerHold(holds, work) ?? paceHold(ctx, loopId, work)));
     }
     // No engineer can start: the stored slots are used up (the owner lowered them) or the runner itself reports none free. The
@@ -790,7 +801,7 @@ export function claimWork(ctx: EngineContext, machineId: string, req: ClaimReque
     if (!job && !engineerFree) {
       const holds = providerHolds(db, machineId, ctx.now());
       const held = new Set<string>();
-      takeReview(ctx, machineId, holds, held, false);
+      takeReview(ctx, ob, machineId, holds, held, false);
       takeSplit(ctx, ob, machine, holds, held, false);
       startAttempt(ctx, ob, machine, holds, held, req.free_engineer_slots > 0 ? engineerLeased : Math.max(engineerLeased, machine.engineer_slots));
     }

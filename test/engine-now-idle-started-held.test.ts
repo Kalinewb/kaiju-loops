@@ -110,14 +110,13 @@ test('beside started work that moves the line is as before; beside another wait 
   }
 });
 
-test('a ready task goes first, a stopping loop adds what holds its work, and a stopped one says what it said', async (t) => {
+test('a ready task goes first, a stopping loop says its work is held, and a stopped one says what it said', async (t) => {
   const w = await world(t);
   w.waits(LIMIT);
   w.task('ready');
   assert.deepEqual(await idle(w), both(words('waiting_start')));
   w.s.db.prepare("UPDATE loops SET state='stopping'").run();
-  const stopping = words('loop_stopping'), limit = words(LIMIT.code, LIMIT.params);
-  assert.deepEqual(await idle(w), { tech: `${stopping.tech} · ${limit.tech}`, plain: `${stopping.plain} ${limit.plain}` });
+  assert.deepEqual(await idle(w), both(words('loop_stopping_held', { why: said(LIMIT).plain, whyTech: said(LIMIT).tech })));
   w.s.db.prepare("UPDATE loops SET state='stopped'").run();
   assert.deepEqual(await idle(w), both(words('idle_no_loop')));
 });

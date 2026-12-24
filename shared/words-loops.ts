@@ -210,6 +210,15 @@ export const LOOPS_WORDS_2 = {
     tech: () => 'stopping · finishing started tasks',
     plain: () => 'Stopping: it finishes the tasks it has already started, and starts nothing new.',
   },
+  // A stopping loop whose started tasks all wait for the AI plan. Params: why and whyTech, the recorded words of the wait.
+  loop_stopping_held: {
+    tech: (p) => `stopping · started tasks held${p.whyTech ? `: ${text(p.whyTech, '')}` : ''}`,
+    // why is added only when it is a whole sentence, as every recorded plain wording is.
+    plain: (p) => {
+      const why = text(p.why, '');
+      return `Stopping, but what it has started has to wait first.${/[.!?]$/.test(why) ? ` ${why}` : ''}`;
+    },
+  },
   loop_setting_up: {
     tech: () => 'setting up · not started',
     plain: () => 'Being set up. Finish the setup, then start it.',
@@ -311,7 +320,7 @@ export const LOOPS_WORDS_4 = {
   },
 } satisfies Record<string, Template>;
 
-export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_setting_up', 'loop_stopped_ready', 'loop_no_machine', 'loop_running_no_machine', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_stopping_away', 'loop_sample_still', 'loop_waits_release', 'loop_check_nobody', 'loop_check_open', 'loop_check_limit', 'loop_check_pace', 'loop_check_full', 'loop_check_waiting', 'loop_check_missed', 'loop_check_on_ask', 'loop_check_asked', 'loop_check_looking', 'loop_check_ask_retry', 'loop_check_retry', 'loop_check_no_machine'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
+export const LOOP_REASON_CODES = ['loop_running', 'loop_stopping', 'loop_stopping_held', 'loop_setting_up', 'loop_stopped_ready', 'loop_no_machine', 'loop_running_no_machine', 'loop_stopped_owner', 'loop_stopped_limit', 'loop_stopped_machine', 'loop_finished', 'loop_machine_away', 'loop_stopping_away', 'loop_sample_still', 'loop_waits_release', 'loop_check_nobody', 'loop_check_open', 'loop_check_limit', 'loop_check_pace', 'loop_check_full', 'loop_check_waiting', 'loop_check_missed', 'loop_check_on_ask', 'loop_check_asked', 'loop_check_looking', 'loop_check_ask_retry', 'loop_check_retry', 'loop_check_no_machine'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
 /** The three reasons the loops routes refuse a start or an Undo. */
 export const LOOPS_REFUSAL_CODES = ['loops_not_set_up', 'loops_no_machine', 'loops_no_loop_row'] as const satisfies readonly (keyof typeof LOOPS_WORDS_1 | keyof typeof LOOPS_WORDS_2 | keyof typeof LOOPS_WORDS_3 | keyof typeof LOOPS_WORDS_4)[];
 /** The reasons the routes for a project's loops refuse (a refused limit or team carries the schema's own code, not one of these). */
