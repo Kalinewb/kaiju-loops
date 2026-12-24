@@ -212,9 +212,15 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
             <Button onClick={read.reload}>Load again</Button>
           </div>
         )}
-        {!!talk?.answered.length && (
-          <StartAnswers answered={talk.answered} busy={busy} thinking={thinking} focusOn={changed} buttonRef={changeButton}
-            onSend={(question, answer, taken) => send({ change: { question, answer } }, taken)} />
+        {/* The summary is in two parts with the answers between them. The list keeps its own place among these lines, so
+            what is half typed in it stays when the state changes. */}
+        {state === 'summary' && talk?.summary && (
+          <div className="space-y-2">
+            <h3 ref={summaryHeading} tabIndex={-1} className="font-medium">{talk.summary.name}</h3>
+            <p>{talk.summary.text}</p>
+            <p>First steps:</p>
+            <ol className="list-decimal pl-6">{talk.summary.first_steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
+          </div>
         )}
         {thinking && (
           <div className="flex flex-wrap items-center gap-3">
@@ -226,6 +232,10 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
           </div>
         )}
         {state === 'thinking' && <p>A computer is thinking about what you wrote. This takes at most {START_MAX_SECONDS / 60} minutes. You can leave this page and come back.</p>}
+        {!!talk?.answered.length && (
+          <StartAnswers answered={talk.answered} busy={busy} thinking={thinking} focusOn={changed} buttonRef={changeButton}
+            onSend={(question, answer, taken) => send({ change: { question, answer } }, taken)} />
+        )}
         {state === 'questions' && (
           <div className="space-y-3">
             {questions.map((q, i) => <ReplyField key={q} question={q} value={replyTo(q)} onChange={(to) => reply(q, to)} box={i === 0 ? first : undefined} />)}
@@ -234,13 +244,9 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
         )}
         {state === 'summary' && talk?.summary && (
           <div className="space-y-2">
-            <h3 ref={summaryHeading} tabIndex={-1} className="font-medium">{talk.summary.name}</h3>
-            <p>{talk.summary.text}</p>
-            <p>First steps:</p>
-            <ol className="list-decimal pl-6">{talk.summary.first_steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
             {!!talk.summary.assumptions?.length && (
               <>
-                <h4 className="font-medium">What we assumed</h4>
+                <h3 className="font-medium">What we assumed</h3>
                 <ul className="list-disc pl-6">{talk.summary.assumptions.map((line, i) => <li key={i}>{line}</li>)}</ul>
                 <p>If one is wrong, change your idea above and ask again.</p>
             </>
