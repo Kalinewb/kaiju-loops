@@ -26,6 +26,7 @@ import { localTime, loopRamp } from '../engine/claim.ts';
 import { hasStartedTask, settleStoppingLoop } from '../engine/apply.ts';
 import { standsStill } from '../engine/sample-projects.ts';
 import type { EngineContext } from '../engine/context.ts';
+import { startNote } from '../engine/start-job.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 
@@ -112,11 +113,13 @@ function entry(r: LoopRow, ctx: Pick<EngineContext, 'db' | 'now'>): LoopEntry {
   const ramp = decision && decision.reason.code === 'ramp_growing' && decision.nextAt !== undefined && p
     ? words('ramp_growing', { allowed: p.allowed, max: p.max, step: p.step, next: timeOfDay(decision.nextAt) }) as Words & { code: 'ramp_growing' }
     : undefined;
+  const note = r.setup_state === 'ready' && state === 'setting_up' ? startNote(ctx.db, r.id) : undefined;
   return {
     preset: r.preset ?? null, ...(goal ? { goal } : {}),
     project_id: r.id, name: r.name, stage: r.stage, setup_state: r.setup_state, state,
     engineers_max: r.engineers_max ?? 0, machine: r.machine, reason,
     ...(ramp ? { ramp } : {}),
+    ...(note ? { start_note: note } : {}),
   };
 }
 

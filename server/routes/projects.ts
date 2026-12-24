@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
-import { validateChange } from '../../shared/setup-schema.ts';
+import { DRAFT_NAME, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, SettingsChange } from '../../shared/setup-schema.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
@@ -18,7 +18,7 @@ import { PROMISES_JOBS } from '../engine/promises-job.ts';
 import { dropStaleRead, READ_JOBS } from '../engine/read-job.ts';
 import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
 import { readSampleMarker, sampleMachines } from '../engine/sample-projects.ts';
-import { START_JOBS, startTalk } from '../engine/start-job.ts';
+import { START_JOBS, startNote } from '../engine/start-job.ts';
 import { addLookAfterLoop, giveTeamIfNone, loopsAreUntouched, teamIsUntouched } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
@@ -36,9 +36,6 @@ export interface ProjectView {
   machines?: Option[];
 }
 export interface ProjectList { projects: ProjectView[]; choices: { machines: Option[] } }
-
-/** What a project without a name is called until the owner names it. */
-export const DRAFT_NAME = 'New project';
 
 const FIELDS = ['repo_url', 'main_branch', 'release_branch', 'name', 'machine_id', 'stage', 'owner_only_paths'] as const;
 const COLUMNS = [...FIELDS, 'key', 'setup_state'] as const;
@@ -289,14 +286,7 @@ export function projectRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'p
       // name the Build team's people.
       if (newTeam && p.setup_state !== 'ready') addLookAfterLoop(db, id);
       const after = readProject(db, id)!;
-      // A round still waiting for a computer is never handed out once the project is ready, so the owner is told.
-      const talk = startTalk(db, id);
-      // A round with answers follows questions, so the idea was asked. An earlier idea may have cost money too, also with a
-      // provider that reports no price.
-      const note = talk.state !== 'waiting' ? undefined
-        : talk.answered.length ? words('start_talk_answers_not_sent')
-          : words('start_talk_not_asked', { spent: talk.cost_usd > 0 || !!talk.cost_partial });
-      return { id, changeId: JSON.stringify(before) === JSON.stringify(after) ? null : log(c, id, before), note };
+      return { id, changeId: JSON.stringify(before) === JSON.stringify(after) ? null : log(c, id, before), note: startNote(db, id) };
     });
   });
 }

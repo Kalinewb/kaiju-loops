@@ -23,6 +23,8 @@ export interface LoopEntry {
   reason: Words & { code: string };
   /** Present only while a running loop is still adding engineers (shared/ramp.ts): why the count is what it is, and when it grows. */
   ramp?: Words & { code: 'ramp_growing' };
+  /** Present only for a project that is set up and never started, when the setup was finished before its idea or answers were asked. */
+  start_note?: Words & { code: string };
 }
 export interface LoopsAnswer { loops: LoopEntry[] }
 

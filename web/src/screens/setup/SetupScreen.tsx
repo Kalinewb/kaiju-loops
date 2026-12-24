@@ -9,7 +9,7 @@ import { LoadState } from '../../components/LoadState.tsx';
 import { NoMachine } from '../../components/NoMachine.tsx';
 import type { Words as Wording } from '../../../../shared/api.ts';
 import type { LoopsAnswer } from '../../../../shared/loops.ts';
-import { SETUP } from '../../../../shared/setup-schema.ts';
+import { DRAFT_NAME, SETUP } from '../../../../shared/setup-schema.ts';
 import type { SettingsChange } from '../../../../shared/setup-schema.ts';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
 import { Words } from '../../components/Words.tsx';
@@ -26,8 +26,6 @@ import { StartTalk } from './StartTalk.tsx';
 import { useProjectSetup } from './useProjectSetup.ts';
 import type { Unfinished } from './useProjectSetup.ts';
 
-/** What a project without a name is called by the server (DRAFT_NAME in server/routes/projects.ts). */
-const NO_NAME = 'New project';
 const IDEA_WORDS = 8;
 const NAME_FIELD = SETUP.project.fields.find((f) => f.key === 'name')!;
 const textOf = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -38,7 +36,7 @@ interface Step { id: string; name: string; note?: Wording; values?: Unfinished['
 /** A project's name, or else the first words of its idea, or else where its code is. */
 function ProjectName({ project }: { project: Unfinished }) {
   const name = textOf(project.values.name);
-  const named = name !== '' && name !== NO_NAME;
+  const named = name !== '' && name !== DRAFT_NAME;
   // The list of projects holds no idea, so it is read from the start talk, only for a project without a name.
   const talk = useResource<{ idea?: string }>(named ? null : `/api/projects/${encodeURIComponent(project.id)}/start-talk`, ['loops']);
   if (named) return <>{name}</>;
@@ -239,7 +237,7 @@ export function SetupScreen() {
       {unstarted.map((l) => (
         <div key={l.project_id} className="flex flex-wrap items-center gap-3">
           <p>{l.name} is set up, but its loop has not started yet.</p>
-          <Button onClick={() => setFinished({ id: l.project_id, name: l.name })}>Go to the Start step</Button>
+          <Button onClick={() => setFinished({ id: l.project_id, name: l.name, note: l.start_note })}>Go to the Start step</Button>
         </div>
       ))}
       {failure && <p role="alert" className="text-bad">{failure.tech === failure.plain ? failure.plain : <Words t={failure} />}</p>}

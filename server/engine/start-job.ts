@@ -226,3 +226,16 @@ export function startTalk(db: DatabaseSync, projectId: string): StartTalk {
   const wait = job.state === 'queued' ? { wait: queuedWait(db, job, START_WAITS) } : {};
   return { ...outcomeOf(job), ...wait, idea: talk.idea, answered: talk.answered, ...spent };
 }
+
+/**
+ * What the owner is told when the setup is finished while a round still waits for a computer, since it is never handed
+ * out once the project is ready; undefined when no round waits. Only reads.
+ */
+export function startNote(db: DatabaseSync, projectId: string) {
+  const talk = startTalk(db, projectId);
+  if (talk.state !== 'waiting') return undefined;
+  // A round with answers follows questions, so the idea was asked. An earlier idea may have cost money too, also with a
+  // provider that reports no price.
+  return talk.answered.length ? words('start_talk_answers_not_sent')
+    : words('start_talk_not_asked', { spent: talk.cost_usd > 0 || !!talk.cost_partial });
+}

@@ -8,6 +8,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import { DECIDE_FOR_ME } from '../../shared/start-talk.ts';
 import type { Answered, SentAnswer } from '../../shared/start-talk.ts';
+import { DRAFT_NAME } from '../../shared/setup-schema.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode } from '../../shared/words.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -18,7 +19,6 @@ import { MAX_ANSWER, MAX_IDEA, hasExactly, isObj } from '../engine/roles/start.t
 import { setupState, stillSettingUp } from '../engine/setup-state.ts';
 import { makeStartJob, START_JOBS, startTalk } from '../engine/start-job.ts';
 import { readGoal, writeGoal } from './plan.ts';
-import { DRAFT_NAME } from './projects.ts';
 import type { StartTalk, StartTalkInput } from '../engine/start-job.ts';
 import { jsonObject } from '../http/errors.ts';
 import type { Env } from '../http/guard.ts';

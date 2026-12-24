@@ -7,6 +7,9 @@
 
 import { DEFAULT_STUCK_LIMITS, STUCK_LIMIT_RANGE } from './stuck.ts';
 
+/** What a project without a name is called until the owner names it. */
+export const DRAFT_NAME = 'New project';
+
 export type SetupKind = 'project' | 'loop' | 'person' | 'preset';
 export const SETUP_KINDS: readonly SetupKind[] = ['project', 'loop', 'person', 'preset'];
 
