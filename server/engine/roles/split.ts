@@ -8,6 +8,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { filesOverlap } from '../../../shared/pick.ts';
 import { parseExpect } from '../../../shared/runner-api.ts';
 import type { CheckSpec } from '../../../shared/runner-api.ts';
+import { attemptFailure, shortFailure } from '../attempt-failure.ts';
+import type { FailedAttempt } from '../attempt-failure.ts';
 import { storedChecks, storedList } from '../stored-list.ts';
 import { words } from '../../../shared/words.ts';
 import type { WordParams } from '../../../shared/words.ts';
@@ -129,20 +131,20 @@ export function readSplit(raw: unknown): SplitRead {
 
 // ---------- the prompt ----------
 
-/** The most failure texts, and the most characters of each, that the product manager is shown. */
+/** The most failures, and the most characters of each, that the product manager is shown. */
 const SHOWN_FAILURES = 8;
-const FAILURE_CHARS = 500;
+const FAILURE_CHARS = 1500;
 
 /**
  * What the product manager is asked about a task whose tries are used up. null when there is no such task. Everything a person
- * or a model wrote goes in as JSON, so none of it can pass for part of the instructions. The failures are the words the
- * engine stored for the counted attempts, nothing else.
+ * or a model wrote goes in as JSON, so none of it can pass for part of the instructions, also the output of a failed command
+ * and the reviewer's findings. Only counted attempts are told (attempt-failure.ts).
  */
 export function buildSplitPrompt(db: DatabaseSync, taskId: string): string | null {
   const task = db.prepare('SELECT id, title, body, checks, files FROM tasks WHERE id=?').get(taskId) as { id: string; title: string; body: string; checks: string; files: string } | undefined;
   if (!task) return null;
-  const failures = (db.prepare("SELECT n, fail_tech FROM attempts WHERE task_id=? AND counted=1 AND fail_tech IS NOT NULL ORDER BY n").all(taskId) as { n: number; fail_tech: string }[])
-    .slice(-SHOWN_FAILURES).map((a) => ({ attempt: a.n, failure: a.fail_tech.slice(0, FAILURE_CHARS) }));
+  const failures = (db.prepare('SELECT id, n, outcome, fail_tech, review_verdict FROM attempts WHERE task_id=? AND counted=1 AND fail_tech IS NOT NULL ORDER BY n').all(taskId) as unknown as (FailedAttempt & { n: number })[])
+    .slice(-SHOWN_FAILURES).map((a) => ({ attempt: a.n, failure: shortFailure(attemptFailure(db, a).parts, FAILURE_CHARS) }));
   const about = {
     title: task.title, description: task.body,
     checks: storedChecks(task.checks), files: storedList(task.files), counted_failures: failures,

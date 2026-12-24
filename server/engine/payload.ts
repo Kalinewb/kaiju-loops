@@ -2,9 +2,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { assessChange } from '../../shared/risk.ts';
 import type { Area, Assessment, Risk } from '../../shared/risk.ts';
-import type { BuildPayload, CheckSpec, ChecksPayload, ChecksResult, Effort, InstallSpec, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
+import type { BuildPayload, CheckSpec, ChecksPayload, Effort, InstallSpec, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
 import { readProjectChecks, selectChecks } from '../../shared/check-layers.ts';
 import { refusal } from '../http/refusal.ts';
+import { attemptFailure } from './attempt-failure.ts';
 import { personInstructions } from './instructions.ts';
 import { resumes } from './resume.ts';
 import { storedChecks, storedList } from './stored-list.ts';
@@ -126,35 +127,8 @@ export function lastFailure(db: DatabaseSync, taskId: string): string | null {
   const endedAt = a ? (db.prepare('SELECT ended_at FROM attempts WHERE id=?').get(a.id) as { ended_at: number }).ended_at : null;
   if (rv?.failure && (endedAt === null || rv.at > endedAt)) return rv.failure;
   if (!a) return null;
-  const parts = [a.fail_tech];
-  // A change the merge sent back had passed its checks: what failed since is in the merge job's result.
-  const job = db.prepare('SELECT result FROM jobs WHERE attempt_id=? AND kind=? AND result IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1')
-    .get(a.id, a.outcome === 'conflict' ? 'merge' : 'checks') as { result: string } | undefined;
-  let result: Partial<ChecksResult> | undefined;
-  try { const parsed = job ? JSON.parse(job.result) as unknown : undefined; if (parsed && typeof parsed === 'object') result = parsed as Partial<ChecksResult>; } catch { /* an unreadable result counts as none */ }
-  const tail = result?.failed?.output_tail;
-  if (typeof tail === 'string' && tail) parts.push(`Output of the failing command (end):\n${tail.slice(-2000)}`);
-  const blocks = (Array.isArray(result?.blocks) ? result.blocks as unknown[] : []).filter((b): b is { tech: string } => !!b && typeof b === 'object' && typeof (b as { tech?: unknown }).tech === 'string');
-  if (blocks.length) {
-    parts.push('The change broke these rules, so no check was run. Put back every line that is listed as lost, and undo the rest:');
-    // Every block is named. When they do not all fit, the later ones go without their lost lines.
-    let room = BLOCKED_FAILURE_CHARS / 2;
-    for (const { tech } of blocks) {
-      const text = tech.length <= room ? tech : tech.split('\n')[0];
-      room -= text.length;
-      parts.push(`- ${text}`);
-    }
-    if (typeof result?.detail === 'string' && result.detail) parts.push(result.detail);
-  }
-  if (a.review_verdict) {
-    let found: { severity: string; text: string }[] = [];
-    try {
-      const v = JSON.parse(a.review_verdict) as { findings?: { severity: string; text: string }[] } | null;
-      if (Array.isArray(v?.findings)) found = v.findings;
-    } catch { /* an unreadable verdict counts as none */ }
-    for (const f of found.filter((x) => x && x.severity === 'blocking')) parts.push(`Reviewer: ${f.text}`);
-  }
-  return withinLimit(parts, blocks.length ? BLOCKED_FAILURE_CHARS : FAILURE_CHARS);
+  const { parts, rules } = attemptFailure(db, a);
+  return withinLimit(parts, rules ? BLOCKED_FAILURE_CHARS : FAILURE_CHARS);
 }
 
 /**

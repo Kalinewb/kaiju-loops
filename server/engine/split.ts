@@ -21,6 +21,8 @@ import { words } from '../../shared/words.ts';
 import type { WordParams } from '../../shared/words.ts';
 import { record } from '../changes.ts';
 import { eventRow, getTask, setPhase, writeQuestion } from './apply.ts';
+import { attemptFailure, shortFailure } from './attempt-failure.ts';
+import type { FailedAttempt } from './attempt-failure.ts';
 import type { TaskRow } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { limitedJobHold, providerHold, providerOfWork, retryHold } from './hold.ts';
@@ -41,6 +43,8 @@ import { PM_MAX_SECONDS, PM_MAX_USD, pmPerson } from './triage.ts';
 const WAITS = "'split_waiting','waiting_limit','waiting_pace','waiting_reserve','waiting_retry'";
 /** The most characters of a part's title that the history line shows. */
 const SHOWN_TITLE = 60;
+/** The most characters of the last failure that the question's technical wording holds. */
+const LAST_FAILURE_CHARS = 500;
 
 type Done = { result: RoleJobResult } | { error: string };
 
@@ -209,10 +213,10 @@ function waitAfter(db: DatabaseSync, task: TaskRow, job: JobRow, result: RoleJob
   return providerHold([limit], providerOfWork(db, pm.id, pm.role.provider_kind))?.phase ?? splitWaiting(task.attempts_count);
 }
 
-/** The failure of the task's latest counted attempt, in the engine's own technical words. */
+/** The failure of the task's latest counted attempt (attempt-failure.ts), short and on one line, for the technical wording. */
 function lastFailure(db: DatabaseSync, taskId: string): string | undefined {
-  const a = db.prepare('SELECT fail_tech FROM attempts WHERE task_id=? AND counted=1 AND fail_tech IS NOT NULL ORDER BY n DESC LIMIT 1').get(taskId) as { fail_tech: string } | undefined;
-  return a?.fail_tech.slice(0, 500);
+  const a = db.prepare('SELECT id, outcome, fail_tech, review_verdict FROM attempts WHERE task_id=? AND counted=1 AND fail_tech IS NOT NULL ORDER BY n DESC LIMIT 1').get(taskId) as FailedAttempt | undefined;
+  return a && shortFailure(attemptFailure(db, a).parts, LAST_FAILURE_CHARS).replace(/\s+/g, ' ').trim();
 }
 
 /** The task cannot be split: the owner is asked what the cap asks, and `body` says why the split did not happen. */
