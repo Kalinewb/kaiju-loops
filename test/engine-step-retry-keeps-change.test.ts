@@ -333,6 +333,7 @@ test('a lost lease in the tests, the review and the merge waits for the computer
     w.assertKept(step, head);
     assert.equal(w.wait().phase, 'asleep', step);
     assert.equal(await w.run(), false, 'it rests before the next run');
+    await w.beat();
     await w.assertKeptWait(step);
     w.pass(5 * MIN);
     assert.equal(await w.run(), true, `the ${step} again`);

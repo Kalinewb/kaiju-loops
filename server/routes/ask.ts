@@ -13,7 +13,7 @@ import { refusal } from '../http/refusal.ts';
 import { words } from '../../shared/words.ts';
 import type { Env } from '../http/guard.ts';
 import { projectId } from './plan.ts';
-import { LOOP_FIELDS, atWorkOf, awayWhy, boardTasks, idleWhy, loopWhy, recorded, say, splitWhy, startOfDay } from './now.ts';
+import { LOOP_FIELDS, MERGE_QUEUED, atWorkOf, awayWhy, boardTasks, idleWhy, loopWhy, recorded, say, splitWhy, startOfDay } from './now.ts';
 import type { LoopFields } from './now.ts';
 
 /** The plain text of `ask_bad_question`. */
@@ -21,7 +21,7 @@ export const BAD_QUESTION = words('ask_bad_question').plain;
 
 interface Row extends LoopFields {
   id: string; title: string; stage: string; stage_since: number; assignee_owner: number; project_id: string; project_name: string;
-  phase_since: number | null; cause_code: string | null; cause_tech: string | null; cause_plain: string | null;
+  merge_queued: number; phase_since: number | null; cause_code: string | null; cause_tech: string | null; cause_plain: string | null;
 }
 
 /** For these the recorded texts differ only in the place in the queue, so they are grouped by code and worded without figures. */
@@ -29,7 +29,7 @@ const QUEUE_CODES = ['waiting_start', 'waiting_tests', 'waiting_review'] as cons
 
 /** Every task that may be waiting, with its open phase and its loop. Which ones really wait is decided in `waits`. */
 function candidates(db: DatabaseSync, project: string | null): Row[] {
-  return db.prepare(`SELECT t.id, t.title, t.stage, t.stage_since, t.assignee_owner, t.project_id, p.name AS project_name, ${LOOP_FIELDS},
+  return db.prepare(`SELECT t.id, t.title, t.stage, t.stage_since, t.assignee_owner, t.project_id, p.name AS project_name, ${LOOP_FIELDS}, ${MERGE_QUEUED},
       ph.started_at AS phase_since, ph.cause_code, ph.cause_tech, ph.cause_plain
     FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN loops l ON l.id=${taskLoopSql('t')} LEFT JOIN machines m ON m.id=p.machine_id
       LEFT JOIN phases ph ON ph.id=(SELECT id FROM phases WHERE task_id=t.id AND ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)

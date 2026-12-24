@@ -42,6 +42,9 @@ export const LOOP_FIELDS = `p.setup_state, l.state AS loop_state, l.engineers_ma
   ${hasWorkLoop('p.id')} AS others_run,
   m.name AS machine_name, m.state AS machine_state, m.last_seen_at AS machine_seen_at`;
 
+/** The column that says whether task `t` has a merge that nobody has taken yet (for awayWhy). */
+export const MERGE_QUEUED = `EXISTS (SELECT 1 FROM jobs WHERE jobs.task_id=t.id AND jobs.kind='merge' AND jobs.state='queued') AS merge_queued`;
+
 export interface LoopFields {
   setup_state: LoopRow['setup_state']; loop_state: string | null; engineers_max: number | null;
   /** 1 when some loop of the project takes work, whichever loop this row's task is shown with. */
@@ -56,6 +59,7 @@ export interface TaskRow extends LoopFields {
   project_id: string; project_name: string;
   phase: string | null; phase_since: number | null; cause_code: string | null; cause_tech: string | null; cause_plain: string | null;
   person_name: string | null; person_template: string | null; person_tier: string | null;
+  merge_queued: number;
   attempt_n: number | null; fail_code: string | null; fail_tech: string | null; fail_plain: string | null;
 }
 
@@ -75,7 +79,7 @@ export function startOfDay(sent: string | undefined): number {
 }
 
 const TASK_COLUMNS = `SELECT t.id, t.title, t.kind, t.stage, t.stage_since, t.priority, t.severity, t.queue_pin, t.assignee_owner, t.merged_at, t.merged_sha,
-      g.rank AS goal_rank, t.project_id, p.name AS project_name, ${LOOP_FIELDS},
+      g.rank AS goal_rank, t.project_id, p.name AS project_name, ${LOOP_FIELDS}, ${MERGE_QUEUED},
       ph.phase, ph.started_at AS phase_since, ph.cause_code, ph.cause_tech, ph.cause_plain,
       pe.name AS person_name, pe.template AS person_template, pe.model_tier AS person_tier,
       (SELECT max(n) FROM attempts WHERE task_id=t.id) AS attempt_n, a.fail_code, a.fail_tech, a.fail_plain
@@ -162,16 +166,26 @@ function machineAway(t: LoopFields, now: number): Words | null {
 
 /**
  * Why a task waits when its computer is away (machineAway), or null when it does not wait for that; a task that waits to be
- * split is splitWhy's. Worked out when read, never stored. A ready or shaping task needs a
- * running loop; started work that waits for its tests or review also goes on in a loop that is stopping.
+ * split is splitWhy's. Worked out when read, never stored. A ready or shaping task needs a running loop. Started work also
+ * goes on in a loop that is stopping: it waits for the computer when it waits for its tests or review, when its finished
+ * change is kept while one step rests (the recorded time of that step may have passed), and when its merge is queued with
+ * no cause recorded (`merge_queued`). A merge that was taken is under way.
  */
-export function awayWhy(t: LoopFields & { stage: string; assignee_owner: number; cause_code: string | null }, now: number): Words | null {
+export function awayWhy(t: LoopFields & { stage: string; assignee_owner: number; cause_code: string | null; merge_queued?: number }, now: number): Words | null {
   if (t.assignee_owner || t.cause_code === 'asleep') return null;
   const running = t.loop_state === 'running';
   const waits = t.stage === 'ready' ? running
     : t.stage === 'triage' ? running && !NOT_WAITING_FOR_MACHINE.includes(t.cause_code ?? '')
-    : (t.stage === 'tests' || t.stage === 'review') && (t.cause_code === 'waiting_tests' || t.cause_code === 'waiting_review') && (running || t.loop_state === 'stopping');
+    : (running || t.loop_state === 'stopping') && startedWaits(t.stage, t.cause_code, !!t.merge_queued);
   return waits ? machineAway(t, now) : null;
+}
+
+/** Is this started work waiting for something only its computer can do (awayWhy)? */
+function startedWaits(stage: string, cause: string | null, mergeQueued: boolean): boolean {
+  if (stage !== 'tests' && stage !== 'review' && stage !== 'merging') return false;
+  if (cause === 'waiting_retry_kept') return true;
+  if (stage === 'merging') return cause === null && mergeQueued;
+  return cause === 'waiting_tests' || cause === 'waiting_review';
 }
 
 const causeOf = (t: TaskRow) => recorded(t.cause_code, t.cause_tech, t.cause_plain);
@@ -208,7 +222,7 @@ function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false, unsplit: 
   if (t.stage === 'merged') return say('status_merged', { sha: t.merged_sha ?? undefined });
   if (t.stage === 'ready' && t.assignee_owner) return say('assign_owner');
   const minutes = minutesSince(t.phase_since ?? t.stage_since, now);
-  if (t.stage !== 'ready' && !causeOf(t)) return say(`status_${t.stage}`, { n: t.attempt_n ?? undefined, minutes });
+  if (t.stage !== 'ready' && !causeOf(t) && !awayWhy(t, now)) return say(`status_${t.stage}`, { n: t.attempt_n ?? undefined, minutes });
   // Only a plain wait for its turn gets a place in the queue; any other recorded cause says what it says.
   // A ready task of a loop that is not running is not waiting for its turn: the loop is why.
   const waitsForTurn = !causeOf(t) || t.cause_code === 'waiting_start';
@@ -218,7 +232,7 @@ function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false, unsplit: 
 }
 
 /**
- * The card's line, from what its words say: started work with no cause to wait is moving; anything else failed when the
+ * The card's line, from what its words say: started work with no cause to wait, its computer's absence included, is moving; anything else failed when the
  * card shows a problem (nobody is at work on it since), and waits when it does not. A merged card has none.
  */
 function lineOf(t: TaskRow, now: number, problem: Words | null): BoardCard['line'] {
