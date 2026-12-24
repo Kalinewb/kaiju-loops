@@ -129,8 +129,8 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
   }
 }
 
-/** `attempt`: the task and number of the attempt the job works on, when it works on one. */
-interface Active { kind: ClaimedJob<JobPayload>['payload']['kind']; attempt?: string; abort: AbortController; done: Promise<void> }
+/** `attempt` and `project`: the task and number of the attempt the job works on, when it works on one, and its project's folder name. */
+interface Active { kind: ClaimedJob<JobPayload>['payload']['kind']; attempt?: string; project?: string; abort: AbortController; done: Promise<void> }
 
 /** The server's data folder as hello or a claim gave it, or nothing when that is not an absolute path to a folder below the top one. */
 const serverDataFolder = (sent: unknown): string | undefined => (typeof sent === 'string' && isAbsolute(sent) && resolve(sent) !== resolve('/') ? sent : undefined);
@@ -316,16 +316,23 @@ export class Runner {
   private start(job: ClaimedJob<JobPayload>): Active {
     const abort = new AbortController();
     const p = job.payload;
-    const attempt = p.kind === 'build' || p.kind === 'checks' || p.kind === 'review' || p.kind === 'merge' ? attemptName(p.task.id, p.attempt.n) : undefined;
-    const active: Active = { kind: p.kind, attempt, abort, done: Promise.resolve() };
+    const change = p.kind === 'build' || p.kind === 'checks' || p.kind === 'review' || p.kind === 'merge' ? p : undefined;
+    const attempt = change && attemptName(change.task.id, change.attempt.n);
+    const project = change && safeName(change.project.key);
+    const active: Active = { kind: p.kind, attempt, project, abort, done: Promise.resolve() };
+    // One attempt has one worktree. A job may still be on it (the server hands a step out again when this computer has
+    // slept): it is stopped, and the new job does not start its work before that one has ended.
+    const earlier = change ? [...this.active.values()].filter((a) => a.attempt === attempt && a.project === project) : [];
+    for (const a of earlier) a.abort.abort();
     this.active.set(job.id, active);
     // Claimed before stop() and answered after it: the job is ours now, so it runs already stopped and is reported.
     if (this.stopped) abort.abort();
-    active.done = this.execute(job, abort).finally(() => { this.active.delete(job.id); });
+    active.done = this.execute(job, abort, earlier.map((a) => a.done)).finally(() => { this.active.delete(job.id); });
     return active;
   }
 
-  private async execute(job: ClaimedJob<JobPayload>, abort: AbortController): Promise<void> {
+  /** Runs one claimed job and reports it. `earlier`: the stopped jobs on the same attempt, which must end first. */
+  private async execute(job: ClaimedJob<JobPayload>, abort: AbortController, earlier: Promise<void>[]): Promise<void> {
     // The key came with this job only. It goes to the provider through the environment and out of every text that is sent
     // back, and so do the secrets of this machine's own settings, for every kind of job: git and checks can print one too.
     const key = job.connection?.api_key;
@@ -359,6 +366,12 @@ export class Runner {
       }, signal: abort.signal, now: this.now,
       sandbox: this.config.sandbox, secretFiles: [this.config.tokenFile], serverData: this.serverData,
     };
+    if (earlier.length) {
+      env.log('An earlier run of the same change is still going on this computer. It is being stopped first.\n');
+      flushing = flushing.then(flushLog); // sent now, so the log says why the job waits
+      // To their very end, with their clearing away and their reports. A job stopped meanwhile runs on, already stopped.
+      await Promise.allSettled(earlier);
+    }
     let body: FinishRequest;
     // True when this runner is closing and stopped the job itself, not when the server said to stop one job.
     const closing = () => this.stopped && abort.signal.aborted;
