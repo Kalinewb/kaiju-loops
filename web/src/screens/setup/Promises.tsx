@@ -23,8 +23,14 @@ import { costLine, CoversAll, failedCostSaid } from './ChooseLook.tsx';
 /** What the routes under /api/projects/:id/promises/lines answer (server/routes/project-promises.ts). */
 interface Changed { changeId: string | null; note: { tech: string; plain: string } }
 type Kind = PromiseLine['kind'];
-/** A refused press: `at` is 'write' (also for going back), 'add:<kind>' or 'line:<id>'. */
-interface Refused { at: string; why: ReturnType<typeof bothWords> }
+/** How to tell that a change of a line was done after all, and what is then tidied away. */
+interface Arrival {
+  seen: (lines: PromiseLine[]) => boolean;
+  /** `onRefusal`: the keyboard was on the refusal, which is now gone. */
+  tidy: (onRefusal: boolean) => void;
+}
+/** A refused press: `at` is 'write' (also for going back), 'add:<kind>' or 'line:<id>'. `arrival` only when no answer came. */
+interface Refused { at: string; why: ReturnType<typeof bothWords>; arrival?: Arrival }
 
 const LISTS = [
   { kind: 'promise', title: 'Your app will', add: 'Add to what your app will do', none: null },
@@ -47,6 +53,8 @@ export function Promises({ draftId }: { draftId: string }) {
   const advanced = useMode() === 'advanced';
   const [busy, once] = useOnce(); // one request at a time: the buttons that send one are off while it is on its way
   const [refused, setRefused] = useState<Refused | null>(null);
+  // The refusal whose list has been read again since.
+  const [readSince, setReadSince] = useState<Refused | null>(null);
   // What the last request for the list was answered with, shown until it has been read again.
   const [sent, setSent] = useState<{ list: PromiseState; over: PromiseState | undefined } | null>(null);
   // The lines being changed and what their fields hold, and what the fields under the lists hold.
@@ -87,6 +95,15 @@ export function Promises({ draftId }: { draftId: string }) {
     setRefused((now) => (now?.at === 'write' ? null : now));
   }, [state]);
 
+  // A change without an answer that the next read shows was done is no longer said to be in doubt.
+  useEffect(() => {
+    const arrival = readSince?.arrival;
+    if (!arrival || readSince !== refused || list?.state !== 'done' || !arrival.seen(list.lines)) return;
+    const onRefusal = document.activeElement === alertLine.current;
+    setRefused(null);
+    arrival.tidy(onRefusal);
+  }, [readSince]);
+
   const write = () => once(async () => {
     setRefused(null);
     keep(() => heading.current);
@@ -115,7 +132,7 @@ export function Promises({ draftId }: { draftId: string }) {
   });
 
   /** Sends one change of a line, says what changed with Undo, then does `done`. */
-  const change = (at: string, method: 'POST' | 'PATCH' | 'DELETE', path: string, body: object | undefined, done: () => void) => once(async () => {
+  const change = (at: string, method: 'POST' | 'PATCH' | 'DELETE', path: string, body: object | undefined, done: () => void, arrival: Arrival) => once(async () => {
     setRefused(null);
     try {
       const reply = await req<Changed>(method, `${project}/promises/lines${path}`, body, 'action_no_answer');
@@ -126,8 +143,12 @@ export function Promises({ draftId }: { draftId: string }) {
       done();
       markStale('loops'); // the list, at once
     } catch (x) {
-      setRefused({ at, why: bothWords(x) });
-      if (!rereadIfUnanswered(x)) read.reload();
+      const no: Refused = { at, why: bothWords(x) };
+      // Asked for before the list is read again, which starts at once.
+      read.onNextGoodRead(() => setReadSince(no));
+      if (rereadIfUnanswered(x)) no.arrival = arrival;
+      else read.reload();
+      setRefused(no);
     }
   });
 
@@ -141,7 +162,15 @@ export function Promises({ draftId }: { draftId: string }) {
     const text = edits[id] ?? '';
     if (!text.trim()) { places.current.get(`field:${id}`)?.focus(); return; }
     // The field stays open if it was typed in or closed while the answer was on its way.
-    void change(`line:${id}`, 'PATCH', `/${encodeURIComponent(id)}`, { text }, () => { if (drafts.current[id] === text) closeEdit(id); });
+    void change(`line:${id}`, 'PATCH', `/${encodeURIComponent(id)}`, { text }, () => { if (drafts.current[id] === text) closeEdit(id); }, {
+      seen: (now) => now.some((l) => l.id === id && l.text === text.trim()),
+      tidy: (onRefusal) => {
+        const close = drafts.current[id] === text;
+        const inside = places.current.get(`field:${id}`)?.closest('li')?.contains(document.activeElement);
+        if (close) edit(id, undefined);
+        if (onRefusal || (close && inside)) setGoTo({ to: [close ? `change:${id}` : `field:${id}`] });
+      },
+    });
   };
   const remove = (line: PromiseLine) => {
     const same = list!.lines.filter((l) => l.kind === line.kind);
@@ -149,12 +178,27 @@ export function Promises({ draftId }: { draftId: string }) {
     void change(`line:${line.id}`, 'DELETE', `/${encodeURIComponent(line.id)}`, undefined, () => {
       // The next line may have been opened or closed while the answer was on its way, so both are offered.
       setGoTo({ to: [...(next ? [`field:${next.id}`, `remove:${next.id}`] : []), `list:${line.kind}`] });
+    }, {
+      seen: (now) => !now.some((l) => l.id === line.id),
+      tidy: (onRefusal) => {
+        edit(line.id, undefined);
+        if (onRefusal) heading.current?.focus();
+      },
     });
   };
   const add = (kind: Kind) => {
     const text = adds[kind];
     if (!text.trim()) { places.current.get(`add:${kind}`)?.focus(); return; }
-    void change(`add:${kind}`, 'POST', '', { kind, text }, () => setAdds((now) => (now[kind] === text ? { ...now, [kind]: '' } : now)));
+    const there = (now: PromiseLine[]) => now.some((l) => l.kind === kind && l.text === text.trim());
+    const before = there(list!.lines);
+    const empty = () => setAdds((now) => (now[kind] === text ? { ...now, [kind]: '' } : now));
+    void change(`add:${kind}`, 'POST', '', { kind, text }, empty, {
+      seen: (now) => !before && there(now),
+      tidy: (onRefusal) => {
+        empty();
+        if (onRefusal) setGoTo({ to: [`add:${kind}`] });
+      },
+    });
   };
 
   if (!chosen) return null;

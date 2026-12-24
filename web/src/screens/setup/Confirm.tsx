@@ -34,7 +34,8 @@ export function Confirm({ draftId }: { draftId: string }) {
   const [busy, once] = useOnce(); // one request at a time: the button is off while it is on its way
   const savingId = useId();
   // Why the last press was refused. A new object each time, so the same words take the keyboard again.
-  const [refused, setRefused] = useState<{ why: ReturnType<typeof bothWords> } | null>(null);
+  // `unanswered`: no answer came, so it may still have been done.
+  const [refused, setRefused] = useState<{ why: ReturnType<typeof bothWords>; unanswered: boolean } | null>(null);
   const data = chosen ? read.data : undefined;
   const state = data?.state;
 
@@ -59,6 +60,14 @@ export function Confirm({ draftId }: { draftId: string }) {
     pressed.current = null;
   });
 
+  // A press without an answer that did arrive is no longer said to be in doubt.
+  useEffect(() => {
+    if (!refused?.unanswered || state !== 'confirmed') return;
+    const at = document.activeElement;
+    if (!at || at === document.body || at === alertLine.current) confirmedLine.current?.focus();
+    setRefused(null);
+  }, [refused, state]);
+
   const confirm = () => once(async () => {
     setRefused(null);
     pressed.current = null;
@@ -72,8 +81,9 @@ export function Confirm({ draftId }: { draftId: string }) {
       pressed.current = from;
       markStale('plan'); // the state, at once
     } catch (x) {
-      setRefused({ why: bothWords(x) });
-      if (!rereadIfUnanswered(x)) read.reload();
+      const unanswered = rereadIfUnanswered(x);
+      setRefused({ why: bothWords(x), unanswered });
+      if (!unanswered) read.reload();
     }
   });
 
