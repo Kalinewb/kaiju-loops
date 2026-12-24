@@ -12,7 +12,7 @@ import type { AdapterRegistry } from './adapters/index.ts';
 import { connectionEnvFor, defaultAdapters, machineSecrets } from './adapters/index.ts';
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { codeMark } from './code-mark.ts';
-import { hideForConsole, hideOnConsole, printError } from './console.ts';
+import { hideForConsole, hideInAddresses, hideOnConsole, printError } from './console.ts';
 import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs, removeLeftoverCheckouts, safeName } from './git.ts';
 import { cutOff, removeLeftoverRuns, removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
@@ -172,6 +172,20 @@ const attemptName = (taskId: string, n: number) => `${taskId}-a${n}`;
 /** Why a report was not sent or kept: the error's code, or its message. Never the report itself. */
 const reasonOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? (e as Error).message;
 
+/**
+ * One piece of a job's log with the sign-ins in its addresses hidden, before the hider of known keys sees it. An address
+ * that arrives split over two pieces is not covered. A piece can end with the start of a known key, and the rest of that
+ * key comes with the next one. Where hiding the addresses would change that start, it is left for the hider of keys: once
+ * changed, the hider would not know the key again and would let the rest of it through.
+ */
+function hideInPiece(piece: string, keys: readonly string[]): string {
+  const hidden = hideInAddresses(piece);
+  const longest = keys.reduce((n, key) => Math.max(n, key.length), 0);
+  let at = Math.max(0, piece.length - longest + 1);
+  while (at < piece.length && !keys.some((key) => key.length > piece.length - at && key.startsWith(piece.slice(at)))) at++;
+  return hidden.endsWith(piece.slice(at)) ? hidden : hideInAddresses(piece.slice(0, at)) + piece.slice(at);
+}
+
 /** What the log says where the server refused a piece for good. */
 const LOG_REFUSED_NOTE = words('log_part_refused').plain;
 
@@ -254,8 +268,8 @@ export class Runner {
     const providers: ProviderReport[] = [];
     for (const a of this.adapters.all()) {
       const c = await a.check({}).catch((e: Error) => ({ ok: false, tech: e.message, plain: words('provider_check_failed').plain }));
-      // The text of a failed check can be a tool's own output, with a sign-in in an address that no list knows.
-      providers.push({ kind: a.kind, ...c, tech: c.ok ? c.tech : hideForConsole(c.tech), edits: a.capabilities.edits });
+      // The text of a check, passed or not, can be a tool's own output, with a sign-in in an address that no list knows.
+      providers.push({ kind: a.kind, ...c, tech: hideForConsole(c.tech), edits: a.capabilities.edits });
     }
     const req: HelloRequest = {
       version: SENT_VERSION, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), providers,
@@ -498,7 +512,7 @@ export class Runner {
       home: this.home, adapters: this.adapters, defaultAdapter: this.config.adapter, secrets: kind ? connectionEnvFor(kind, job.connection) : {},
       hide: [...secrets],
       emit: (e) => { events.push(e); }, log: (t) => {
-        buffer += hider.push(t);
+        buffer += hider.push(hideInPiece(t, [...secrets]));
         if (buffer.length >= MAX_LOG_CHUNK) flushing = flushing.then(flushLog);
       }, signal: abort.signal, now: this.now,
       sandbox: this.config.sandbox, secretFiles: [this.config.tokenFile], serverData: this.serverData,
@@ -521,8 +535,8 @@ export class Runner {
       body = { result: hideResult(job.payload.kind, closing() ? cutOff(job.payload.kind, result) : result, secrets, schema) };
     } catch (e) {
       // The runner itself failed (not the change): the server counts it as an environment failure.
-      // Its text can be git's own output, with a sign-in in an address that `secrets` does not know. The addresses go
-      // first: hidden after `secrets`, a password that is '***' by then would take the ':' and '@' around it along.
+      // Its text can be git's own output, with a sign-in in an address that `secrets` does not know. hideForConsole hides
+      // those on the whole text, and `secrets` then adds this job's own keys.
       const error = redact(hideForConsole((e as Error).message), secrets);
       env.log(`runner error: ${error}\n`);
       // A closing runner's own failure must not use up a try either, for the steps that can say so.

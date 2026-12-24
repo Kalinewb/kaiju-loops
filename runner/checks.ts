@@ -10,8 +10,8 @@
 // these files (the full suite always runs), and `rerun` runs a failed command again up to twice before it counts.
 // A check runs code that nobody has reviewed yet, so every command starts in the sandbox the caller gives
 // (runner/run-sandbox.ts) with a short environment. The runner's own git commands here stay outside it.
-// The output is cut to its end in several places, so keys are hidden before that (`hide`). What a command really printed
-// is used for one thing only: to judge whether it passed.
+// The output is cut to its end in several places, so keys (`hide`) and the sign-ins in addresses are hidden before that.
+// What a command really printed is used for one thing only: to judge whether it passed.
 import type { ChildProcess } from 'node:child_process';
 import type { CheckRunReport, CheckSpec, ChecksResult, NotRunCause } from '../shared/runner-api.ts';
 import type { Spawner } from './adapters/types.ts';
@@ -145,7 +145,9 @@ export async function runChecks(checks: CheckSpec[], o: RunChecksOptions): Promi
       if (tries > 0) o.log?.(`failed; run again (${tries} of ${RERUNS})\n`);
       child = undefined;
       r = await exec('sh', ['-c', spec.cmd], { cwd: o.cwd, env: checkEnv(), spawn, timeoutMs: o.timeoutS * 1000, signal: o.signal, hide: o.hide });
-      const shown = r.hidden ?? r;
+      const printed = r.hidden ?? r;
+      // Each stream whole, before any cut and before the sandbox reads it: after a cut an address may not be recognised.
+      const shown = { stdout: hideInAddresses(printed.stdout), stderr: hideInAddresses(printed.stderr) };
       output = together(shown);
       o.log?.(tail(output, 20000) + (output.endsWith('\n') || !output ? '' : '\n'));
       // A fast command can finish before the stop reaches it, so the stop itself is looked at too.
