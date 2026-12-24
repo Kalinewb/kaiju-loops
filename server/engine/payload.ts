@@ -226,13 +226,18 @@ function withInstructions(db: DatabaseSync, personId: string | null): { instruct
 const LESSONS_MAX = 10;
 const LESSON_CHARS = 300;
 
-/** The lessons a build or review is sent: the owner's active ones for a project (and those of no project), newest first, at most 10, each text cut to 300 characters. */
+/**
+ * The lessons a build or review is sent, from the owner's active ones for a project (and those of no project): first every
+ * rule made from their feedback, however many, then at most 10 of the others. Both newest first, each text cut to 300 characters.
+ */
 export function lessonsSent(db: DatabaseSync, projectId: string): { id: string; text: string }[] {
-  const rows = db.prepare("SELECT id, text FROM lessons WHERE active=1 AND (project_id=? OR project_id IS NULL) AND trim(text) <> '' ORDER BY rowid DESC LIMIT ?").all(projectId, LESSONS_MAX) as { id: string; text: string }[];
-  return rows.map((r) => ({ id: r.id, text: r.text.slice(0, LESSON_CHARS) }));
+  const rows = db.prepare(`SELECT id, text, id IN (SELECT outcome_ref FROM feedback WHERE outcome='rule' AND outcome_ref IS NOT NULL) AS is_rule
+      FROM lessons WHERE active=1 AND (project_id=? OR project_id IS NULL) AND trim(text) <> '' ORDER BY rowid DESC`).all(projectId) as { id: string; text: string; is_rule: number }[];
+  const sent = [...rows.filter((r) => r.is_rule), ...rows.filter((r) => !r.is_rule).slice(0, LESSONS_MAX)];
+  return sent.map((r) => ({ id: r.id, text: r.text.slice(0, LESSON_CHARS) }));
 }
 
-/** The owner's active lessons for a project (and those of no project), newest first: at most 10, each cut to 300 characters. */
+/** The texts of the lessons a build or review of this project is sent, in the order of `lessonsSent`. */
 export function lessonsFor(db: DatabaseSync, projectId: string): string[] {
   return lessonsSent(db, projectId).map((l) => l.text);
 }
