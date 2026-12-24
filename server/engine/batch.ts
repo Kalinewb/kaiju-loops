@@ -6,14 +6,14 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Words } from '../../shared/api.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
-import { parseExpect } from '../../shared/runner-api.ts';
-import type { CheckSpec, ProjectStage } from '../../shared/runner-api.ts';
+import type { ProjectStage } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode } from '../../shared/words.ts';
 import { record } from '../changes.ts';
 import { bisectStanding } from './bisect-job.ts';
 import { transaction } from '../db.ts';
 import { getTask, setPhase } from './apply.ts';
+import { failedChecks } from './failed-checks.ts';
 import { systemEvent } from './system-event.ts';
 import { hasWorkLoop, projectLoopSql } from './project-loops.ts';
 
@@ -210,7 +210,7 @@ function createRepair(db: DatabaseSync, project: ProjectRow, batch: BatchRow, fa
   // next run, which includes the repair, decides. One defect, one task.
   if (mergedRepair(db, project.id, batch)) return { skipped: 'merged_during_run' };
   const batchId = batch.id;
-  const checks: CheckSpec[] = [...new Map(failures.map((f) => [f.cmd, { cmd: f.cmd, expect: f.expect && parseExpect(f.expect) ? f.expect : 'exit0' }])).values()];
+  const checks = failedChecks(failures);
   const { seq } = db.prepare('SELECT coalesce(max(seq), 0) + 1 AS seq FROM tasks WHERE project_id=?').get(project.id) as { seq: number };
   const id = `${project.key}-${seq}`;
   const why = words('priority_repair');

@@ -2,13 +2,13 @@
 // lost connection left it unknown whether the change was taken out, the job that only looks for that. What the runner
 // does with either is in runner/bisect.ts; this file only decides when one is made and what it carries.
 import type { DatabaseSync } from 'node:sqlite';
-import { parseExpect } from '../../shared/runner-api.ts';
 import type { BisectPayload, CheckSpec, ProjectInfo } from '../../shared/runner-api.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
 import { words } from '../../shared/words.ts';
 import type { Words } from '../../shared/api.ts';
 import { bisectMoves } from './bisect-moves.ts';
 import type { EngineContext, Outbox } from './context.ts';
+import { failedChecks } from './failed-checks.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { readCheckConfig, withInstall } from './payload.ts';
@@ -108,7 +108,7 @@ function searchChecks(batch: RedBatch, checkConfig: string): CheckSpec[] {
   let failures: { cmd: string; expect?: string }[] = [];
   try { const parsed = JSON.parse(batch.failures) as unknown; if (Array.isArray(parsed)) failures = parsed as typeof failures; } catch { /* no usable list */ }
   const named = failures.filter((f) => f && typeof f.cmd === 'string' && f.cmd.trim());
-  const checks: CheckSpec[] = [...new Map(named.map((f) => [f.cmd, { cmd: f.cmd, expect: f.expect && parseExpect(f.expect) ? f.expect : 'exit0' }])).values()];
+  const checks = failedChecks(named);
   if (checks.length > 0) return checks;
   return [...new Map(readCheckConfig(checkConfig).full.map((f) => [f.cmd, { cmd: f.cmd, expect: 'exit0' }])).values()];
 }
