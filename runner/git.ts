@@ -160,6 +160,37 @@ export async function removeCheckout(repo: string, dir: string, log: (text: stri
 /** The marker a merge sets in the clone while it works on an attempt (see mergeAttempt); it must not outlive the attempt. */
 export const mergeMarkRef = (taskId: string, n: number) => `refs/merging/${branchFor(taskId, n)}`;
 
+/** A commit a merge was about to push, and the commit of the main line it was put on. */
+export interface Pushed { sha: string; onto: string }
+
+// A merge notes each commit in the clone before it pushes it, so that the job which starts it again after the runner was
+// lost knows its own commit: refs/pushed/<branch>/<built>/<commit>/<onto>. The built commit is part of the name, so that
+// a note which could not be removed never counts for another build under the same branch name.
+const pushedRefs = (taskId: string, n: number) => `refs/pushed/${branchFor(taskId, n)}/`;
+const refsUnder = async (repo: string, prefix: string) => (await git(repo, ['for-each-ref', '--format=%(refname)', prefix])).out.split('\n').filter(Boolean);
+
+/** Notes that `made`, which holds the change built as `built`, is about to be pushed. The caller holds the repository's turn. */
+export async function notePushed(repo: string, taskId: string, n: number, built: string, made: Pushed): Promise<void> {
+  await git(repo, ['update-ref', `${pushedRefs(taskId, n)}${built}/${made.sha}/${made.onto}`, made.sha]);
+}
+
+/** The commits noted for this build. A note does not say that the push arrived. */
+export async function pushedCommits(repo: string, taskId: string, n: number, built: string): Promise<Pushed[]> {
+  return (await refsUnder(repo, `${pushedRefs(taskId, n)}${built}/`)).map((ref) => {
+    const [sha, onto] = ref.split('/').slice(-2);
+    return { sha, onto };
+  });
+}
+
+/** Removes the attempt's notes: every one is tried, then the first failure is thrown. The caller holds the repository's turn. */
+export async function forgetPushed(repo: string, taskId: string, n: number): Promise<void> {
+  let failed: Error | undefined;
+  for (const ref of await refsUnder(repo, pushedRefs(taskId, n))) {
+    await git(repo, ['update-ref', '-d', ref]).catch((e: Error) => { failed ??= e; });
+  }
+  if (failed) throw failed;
+}
+
 const hasClone = (dir: string) => existsSync(join(dir, '.git')) || existsSync(join(dir, 'HEAD'));
 
 /**
@@ -674,10 +705,11 @@ export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: n
 
 /**
  * An attempt is over without a merge: its commits are kept under refs/attempts/<task>/<time> (when it made any), then
- * its merge marker, worktree and branch are removed. With `unfinished` (its log), an attempt that was still being built
- * has what is not committed committed first, so that it is kept too; when that does not work, the log says so and the
- * rest goes on. Work is removed only once git has said whether there is something to keep: when it cannot answer (a clone
- * or a branch file it cannot read), this throws a GitError and the worktree, the branch and the merge marker all stay.
+ * its merge marker, notes of pushed commits, worktree and branch are removed. A note that cannot be removed is only
+ * logged. With `unfinished` (its log), an attempt that was still being built has what is not committed committed first,
+ * so that it is kept too; when that does not work, the log says so and the rest goes on. Work is removed only once git
+ * has said whether there is something to keep: when it cannot answer (a clone or a branch file it cannot read), this
+ * throws a GitError and the worktree, the branch and the merge marker all stay.
  * The attempt's name under refs/unfinished gets the commit only when that holds something the main line does not have:
  * an attempt with no work of its own, also one the main line has moved past, leaves a passed-on name (passOnKept) as it is.
  */
@@ -704,6 +736,9 @@ export function discardAttempt(home: RunnerHome, p: ProjectRef, taskId: string, 
     }
     // A marker that outlives its attempt would let a later, different commit of the same name skip the changed-files check.
     await git(repo, ['update-ref', '-d', mergeMarkRef(taskId, n)], { allowFail: true });
+    await forgetPushed(repo, taskId, n).catch((e: Error) => {
+      (unfinished ?? ((text: string) => printError(text.trim())))(`a note of a pushed commit could not be removed: ${oneLine(e.message)}\n`);
+    });
     await removeWorktree(repo, dir, branch);
     markBuilt(home, p, taskId, n);
     return kept;

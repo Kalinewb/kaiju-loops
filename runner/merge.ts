@@ -12,18 +12,22 @@
 // is kept and can be merged again. What the main line already holds comes first: a change that is on it is answered as
 // merged, and a push that has started is not cut off and is answered as what it did. A push can arrive and still end with
 // an error, so every commit this job tried to push is looked for on the main line after each later fetch, and after the
-// last push before the answer says it failed. The answer names that commit, whatever landed on top of it. A later job
-// has no such record. git skips a commit whose change the main line already has, also when a later commit took it back
-// out, so a rebase that leaves nothing does not show that the change is there (stillThere). When it was taken out,
-// nothing is pushed, as it may have been taken out for breaking the tests. When it is there, the answer names the newest
-// commit on the main line that makes the same change as one of the attempt's commits, and the newest commit of all when
-// none does.
+// last push before the answer says it failed. The answer names that commit, whatever landed on top of it. Each commit is
+// also noted in the clone just before its push (notePushed), so that a job which starts the merge again, after the runner
+// was lost, looks for it too. One of those that was taken back out since is a conflict; when git sees that a later commit
+// put the change back, the answer names that commit (standing). The note only has to hold while the clone does:
+// without it the answer comes from comparing changes, as follows. git skips a commit whose change the main line already
+// has, also when a later commit took it back out, so a rebase that leaves nothing does not show that the change is there
+// (stillThere). When it was taken out, nothing is pushed, as it may have been taken out for breaking the tests. When it
+// is there, the answer names the newest commit on the main line that makes the same change as one of the attempt's
+// commits, and the newest commit of all when none does.
 import { posix } from 'node:path';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { runChecks } from './checks.ts';
 import type { CheckSandbox } from './checks.ts';
 import { installPackages } from './install.ts';
-import { RunnerHome, branchFor, cleanWorktree, changedFiles, ensureClone, mergeMarkRef, ensureWorktree, git, gitList, removeAttempt, removeKilledLocks, shownPath } from './git.ts';
+import { RunnerHome, branchFor, cleanWorktree, changedFiles, ensureClone, mergeMarkRef, ensureWorktree, forgetPushed, git, gitList, notePushed, pushedCommits, removeAttempt, removeKilledLocks, shownPath } from './git.ts';
+import type { Pushed } from './git.ts';
 import { redact, serial } from './process.ts';
 import { checkSandbox } from './run-sandbox.ts';
 
@@ -60,25 +64,34 @@ function nearby(mainFiles: string[], ownFiles: string[]): string[] {
 }
 
 /**
- * The newest commit of the main line, after it and the attempt parted, that makes the same change as one of the
- * attempt's commits (git marks it '='). Null when none does, or when git cannot say: the change is on the main line
- * either way, so a failure here must not change the answer.
+ * The commits of the main line, after it and the attempt parted, that make the same change as one of the attempt's
+ * commits (git marks them '='), the newest first. Empty when none does, or when git cannot say: the change is on the main
+ * line either way, so a failure here must not change the answer.
  */
-async function sameChange(repo: string, head: string, tip: string): Promise<string | null> {
+async function sameChanges(repo: string, head: string, tip: string): Promise<string[]> {
   const list = await gitList(repo, ['log', '-z', '--topo-order', '--no-show-signature', '--cherry-mark', '--right-only', '--no-merges', '--format=%m%H', `${head}...${tip}`]).catch(() => []);
-  return list.find((entry) => entry.startsWith('='))?.slice(1) ?? null;
+  return list.filter((entry) => entry.startsWith('=')).map((entry) => entry.slice(1));
 }
 
 /**
  * Does `tip`, on the main line, still have the change of `head`? merge-tree works out, without touching a file, what
  * merging `head` into `tip` would give: the tip's own tree when all of the change is there, another one when some of it is
- * missing. The limit: a conflict means that later work changed the same lines, and whether the change was taken out under
+ * missing. A commit that was pushed is in the tip's own history, so the two would always agree: give asOneCommit() of it
+ * instead. The limit: a conflict means that later work changed the same lines, and whether the change was taken out under
  * that work cannot be told. It counts as still there, and so does any other failure of the command.
  */
 async function stillThere(repo: string, tip: string, head: string): Promise<boolean> {
   const merged = await git(repo, ['merge-tree', '--write-tree', '--no-messages', tip, head], { allowFail: true });
   return merged.code !== 0 || merged.out === (await git(repo, ['rev-parse', `${tip}^{tree}`])).out;
 }
+
+/**
+ * All that `made` added to the main line, as one new commit that no branch holds. Its parent is the commit `made` was put
+ * on, so that is also where it parts from any later main line. merge-tree can be told where two commits part, but only
+ * by git 2.40 and newer, and an older one that refuses the option would look like a conflict.
+ */
+const asOneCommit = async (repo: string, made: Pushed) =>
+  (await git(repo, ['commit-tree', `${made.sha}^{tree}`, '-p', made.onto, '-m', 'The change that was pushed'])).out;
 
 /** Puts the attempt's worktree back to exactly `sha`: checks may leave files behind, and a rebase needs a clean tree. */
 async function restore(dir: string, sha: string) {
@@ -134,6 +147,7 @@ export async function mergeAttempt(
   const drop = [
     () => removeAttempt(home, p.project, p.task.id, p.attempt.n),
     () => serial(repo, () => git(repo, ['update-ref', '-d', mark])),
+    () => serial(repo, () => forgetPushed(repo, p.task.id, p.attempt.n)),
   ];
   // For what is done once the change is on the main line: nothing that fails then may change the answer, so this never
   // throws. Every step is tried, and one line in all says why the first one that failed did.
@@ -150,9 +164,12 @@ export async function mergeAttempt(
     return { outcome: 'error', detail: STOPPED };
   };
 
-  /** The answer when the change, which was on the main line, is not in `tip` any more; null when it is there. */
-  const takenOut = async (tip: string, base: string): Promise<MergeResult | null> => {
-    if (await stillThere(repo, tip, p.head_sha)) return null;
+  /**
+   * The answer when the change, which was on the main line, is not in `tip` any more; null when it is there. It looks for
+   * `change`, the pushed commit as asOneCommit() gives it, when that is known, and for the built commit otherwise.
+   */
+  const takenOut = async (tip: string, base: string, change = p.head_sha): Promise<MergeResult | null> => {
+    if (await stillThere(repo, tip, change)) return null;
     // Not a conflict after a stop: that answer throws the attempt away.
     if (signal?.aborted) return stopped();
     const files = (await changedFiles(repo, base, p.head_sha)).slice(0, 5000);
@@ -163,15 +180,37 @@ export async function mergeAttempt(
     return { outcome: 'conflict', files, base: `origin/${main}`, detail };
   };
 
-  /** Every commit this job tried to push: any of them may have arrived although its answer was lost. */
-  const sent: string[] = [];
+  /**
+   * Every commit that was tried to be pushed: any of them may have arrived although its answer was lost. Those of an
+   * earlier job have `onto`: time has passed since, so such a change may have been taken out again.
+   */
+  const sent: { sha: string; onto?: string }[] = [];
+  const has = async (commit: string, inside: string) => (await git(repo, ['merge-base', '--is-ancestor', commit, inside], { allowFail: true })).code === 0;
+  /**
+   * The commit that stands for `sha`, which was pushed and whose `change` (asOneCommit) `tip` has: the newest later one
+   * that makes the change once more where it had been taken out, and `sha` itself otherwise. git reads the same edit in
+   * another place as the same change, so a later commit counts only when the change was missing just before it.
+   */
+  const standing = async (tip: string, sha: string, change: string) => {
+    for (const later of await sameChanges(repo, p.head_sha, tip)) {
+      if ((await has(sha, later)) && !(await stillThere(repo, `${later}^`, change))) return later;
+    }
+    return sha;
+  };
   /** The answer when one of those is in the history of `tip`, tidied and logged; null when none is. */
   const arrived = async (tip: string): Promise<MergeResult | null> => {
-    for (const sha of sent) {
-      if ((await git(repo, ['merge-base', '--is-ancestor', sha, tip], { allowFail: true })).code !== 0) continue;
+    for (const { sha, onto } of sent) {
+      if (!(await has(sha, tip))) continue;
+      let merged = sha;
+      if (onto) {
+        const change = await asOneCommit(repo, { sha, onto });
+        const gone = await takenOut(tip, (await git(repo, ['merge-base', p.head_sha, onto])).out, change);
+        if (gone) return gone;
+        merged = await standing(tip, sha, change);
+      }
       await tidy(drop);
-      log(`${sha.slice(0, 12)} is on ${main}, although the push reported a failure\n`);
-      return { outcome: 'merged', sha };
+      log(`${merged.slice(0, 12)} is on ${main}, ${onto ? 'pushed by a merge that was cut off' : 'although the push reported a failure'}\n`);
+      return { outcome: 'merged', sha: merged };
     }
     return null;
   };
@@ -183,20 +222,22 @@ export async function mergeAttempt(
       // Only this attempt's own job uses the worktree now, so a lock that is there was left by a git command that was
       // killed (a runner stopped during an earlier merge), and it would stop the git commands to come.
       await removeKilledLocks(wt.dir, branchFor(p.task.id, p.attempt.n));
+      sent.push(...await serial(repo, () => pushedCommits(repo, p.task.id, p.attempt.n, p.head_sha)));
       for (let tries = 0; tries < PUSH_TRIES; tries++) {
         const tip = await serial(repo, async () => {
           await git(repo, ['fetch', 'origin', `+refs/heads/${main}:${remoteMain}`]);
           return (await git(repo, ['rev-parse', remoteMain])).out;
         });
+        // A commit that was pushed before. Before the files are touched: later work on the same lines would make the rebase
+        // of what arrived clash. And before the built commit is looked for: one pushed as it was may be taken out by now.
+        const earlier = await arrived(tip);
+        if (earlier) return earlier;
         // Already there (a merge that was interrupted after its push): nothing to do, and the answer is the same.
         if ((await git(repo, ['merge-base', '--is-ancestor', p.head_sha, tip], { allowFail: true })).code === 0) {
           log(`already on ${main}\n`);
           await tidy(drop);
           return { outcome: 'merged', sha: p.head_sha };
         }
-        // Before the files are touched: later work on the same lines would make the rebase of what arrived clash.
-        const earlier = await arrived(tip);
-        if (earlier) return earlier;
         // Anything added to the files after the build has been through neither the change rules, the tests nor the review.
         if (tries === 0 && (await git(repo, ['rev-parse', '--verify', '--quiet', mark], { allowFail: true })).out !== p.head_sha) {
           const head = (await git(wt.dir, ['rev-parse', 'HEAD'])).out;
@@ -235,7 +276,7 @@ export async function mergeAttempt(
           const gone = await takenOut(tip, base);
           if (gone) return gone;
           log(`already on ${main}\n`);
-          const own = await sameChange(repo, p.head_sha, tip);
+          const [own] = await sameChanges(repo, p.head_sha, tip);
           await tidy(drop);
           return { outcome: 'merged', sha: own ?? tip };
         }
@@ -264,9 +305,14 @@ export async function mergeAttempt(
         // A successful push also rewrites the clone's refs/remotes/origin/<main>, which another job's fetch in the
         // clone rewrites too: the push takes the repository's turn, so the two never collide on that ref's lock.
         // The last look at the stop is inside that turn, so that one which came while waiting for it still counts.
-        const pushed = await serial(repo, async () => (signal?.aborted ? null : git(wt.dir, ['push', 'origin', `${sha}:refs/heads/${main}`], { allowFail: true })));
+        const pushed = await serial(repo, async () => {
+          await notePushed(repo, p.task.id, p.attempt.n, p.head_sha, { sha, onto: tip }).catch((e: Error) => {
+            log(`The commit about to be pushed could not be noted on this computer, so a merge that starts again may not recognise it: ${e.message.replace(/\s*[\r\n]+\s*/g, ' ')}\n`);
+          });
+          return signal?.aborted ? null : git(wt.dir, ['push', 'origin', `${sha}:refs/heads/${main}`], { allowFail: true });
+        });
         if (pushed === null) return stopped();
-        sent.push(sha);
+        sent.push({ sha });
         if (pushed.code === 0) {
           await tidy([() => serial(repo, () => git(repo, ['update-ref', remoteMain, sha])), ...drop]);
           log(`pushed ${sha.slice(0, 12)} to ${main}\n`);
