@@ -118,7 +118,7 @@ test('a saved number of test runs reaches a running computer, and a lower one st
   await runner.beat();
   const asked = w.claims.length;
   assert.equal(await runner.claimOne(), null);
-  assert.equal(w.claims.length, asked, 'it has no room, so it does not even ask');
+  assert.deepEqual(w.claims.slice(asked), [{ free_engineer_slots: 0, free_test_slots: 0 }], 'it has no room, and asks once: only a merge could be handed out');
   assert.equal(first.abort.signal.aborted, false); assert.equal(second.abort.signal.aborted, false);
   w.pass(1); w.pass(2);
   await Promise.all([first.done, second.done]);

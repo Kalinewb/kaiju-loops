@@ -296,13 +296,18 @@ export class Runner {
     return { free_engineer_slots: Math.max(0, this.slots.engineers - used(['build', 'review', 'role'])), free_test_slots: Math.max(0, this.slots.tests - used(['checks', 'batch', 'bisect', 'deploy'])) };
   }
 
-  /** Asks for one job and starts it. Returns the job's promise, or null when there was nothing, no room, or the runner is stopping. */
+  /**
+   * Asks for one job and starts it. Returns the started job, or null when nothing was handed out, when the runner is
+   * stopping, or when every place is taken and a merge already runs here.
+   */
   async claimOne(): Promise<Active | null> {
     if (!this.connected) await this.connect();
     if (this.stopped) return null; // stop() came while this was saying hello
     const room = this.free();
-    // With nothing running and both numbers saved as 0 it still asks: the server then records why each task waits.
-    if (room.free_engineer_slots + room.free_test_slots === 0 && this.active.size) return null;
+    // A merge needs no place, and the server hands out a queued one first. So with no place free it still asks: the
+    // answer is a merge or nothing, and the server records why each task waits. Not while a merge already runs here:
+    // a full computer merges one change at a time.
+    if (room.free_engineer_slots + room.free_test_slots === 0 && [...this.active.values()].some((a) => a.kind === 'merge')) return null;
     const { job, data_folder } = await this.client.claim(room);
     if (!job) return null;
     this.keepServerData(data_folder); // before the job starts
@@ -417,7 +422,7 @@ export class Runner {
     }
   }
 
-  /** The loop: claim work while there is room, wait when there is none, and go quiet (spooling) while the server is away. */
+  /** The loop: ask for work, wait when none is handed out, and go quiet (spooling) while the server is away. */
   begin(): void {
     if (this.loopDone) return;
     this.stopped = false;
