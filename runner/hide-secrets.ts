@@ -60,8 +60,9 @@ export const hiddenForms = (secrets: Iterable<string>): string[] =>
   [...new Set([...secrets].flatMap((s) => [s, JSON.stringify(s).slice(1, -1)]))].sort((a, b) => b.length - a.length);
 
 /**
- * A password shorter than this is hidden only inside the address it came in, and a value in a query or fragment that is
- * named as a key and is shorter than this is not hidden at all.
+ * From this length a secret is taken for a real password, not an ordinary word. A shorter password is hidden only inside
+ * the address it came in, a shorter value in a query or fragment that is named as a key is not hidden at all, and
+ * redactDeep hides a shorter secret in values but not in the names of fields.
  */
 const SHORT_PASSWORD = 8;
 
@@ -384,9 +385,14 @@ export function makeLogHider(secrets: Iterable<string>): LogHider {
  * A copy of any JSON value with every secret replaced in every string in it, the names of fields included: outside data,
  * such as what a tool gave back, can be keyed by a key or an address. No entry is lost when names become the same once
  * hidden: a name without a secret stays as it is, and a hidden one that is taken gets a number, as in '*** (2)'.
+ *
+ * In names only a secret of SHORT_PASSWORD or more characters is hidden. A shorter one, such as the placeholder word a
+ * local AI server takes as its key, can be an ordinary word, and the runner's own fixed field names such as 'tokens_in'
+ * and 'head_sha' must arrive as they are, or the report cannot be read. Values hide every secret, as redact does.
  */
 export function redactDeep<T>(value: T, secrets: Iterable<string>): T {
   const list = [...secrets];
+  const inNames = list.filter((s) => s.length >= SHORT_PASSWORD);
   const walk = (v: unknown): unknown => {
     if (typeof v === 'string') return redact(v, list);
     if (Array.isArray(v)) return v.map(walk);
@@ -394,7 +400,7 @@ export function redactDeep<T>(value: T, secrets: Iterable<string>): T {
     return v;
   };
   const fields = (v: object): object => {
-    const entries = Object.entries(v).map(([name, x]) => ({ name, hidden: redact(name, list), x }));
+    const entries = Object.entries(v).map(([name, x]) => ({ name, hidden: redact(name, inNames), x }));
     // The names that stay are taken first, so that a hidden one never takes the place of one that follows it.
     const taken = new Set(entries.filter((e) => e.hidden === e.name).map((e) => e.name));
     // The number to try next for each hidden name, so that many of the same do not count from 2 each time.
