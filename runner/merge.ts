@@ -5,8 +5,8 @@
 // ordinary tests do: under the project's time limit, and a command that failed is run again up to twice.
 // Merges to a project's main line happen only on the project's one machine, one at a time per repository (serial()),
 // which is why no lock across machines is needed. Nothing is forced. A conflict is answered when files clash, when the
-// checks fail on the combined commit, and when the change was on the main line and has been taken back out since: any
-// other failure of git, in a rebase or a push, is an error that carries git's own reason.
+// checks fail on the combined commit, and when the change, or a part of it, was on the main line and has been taken back
+// out since: any other failure of git, in a rebase or a push, is an error that carries git's own reason.
 // A stop (the job's signal: the runner is closing, or the server dropped the job) ends a test run or an install that is
 // under way, starts no new one and pushes nothing from then on. The answer is an error, never a conflict, so the attempt
 // is kept and can be merged again. What the main line already holds comes first: a change that is on it is answered as
@@ -17,10 +17,11 @@
 // was lost, looks for it too. One of those that was taken back out since is a conflict; when git sees that a later commit
 // put the change back, the answer names that commit (standing). The note only has to hold while the clone does:
 // without it the answer comes from comparing changes, as follows. git skips a commit whose change the main line already
-// has, also when a later commit took it back out, so a rebase that leaves nothing does not show that the change is there
-// (stillThere). When it was taken out, nothing is pushed, as it may have been taken out for breaking the tests. When it
-// is there, the answer names the newest commit on the main line that makes the same change as one of the attempt's
-// commits, and the newest commit of all when none does.
+// has, also when a later commit took it back out, so neither a rebase that leaves nothing nor one that skipped one of the
+// attempt's commits shows that all of the change is there: both are looked at (stillThere). When any of it was taken
+// out, nothing is pushed, as it may have been taken out for breaking the tests. When nothing is left to add and it is all
+// there, the answer names the newest commit on the main line that makes the same change as one of the attempt's commits,
+// and the newest commit of all when none does.
 import { posix } from 'node:path';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { runChecks } from './checks.ts';
@@ -67,21 +68,28 @@ function nearby(mainFiles: string[], ownFiles: string[]): string[] {
 }
 
 /**
- * The commits of the main line, after it and the attempt parted, that make the same change as one of the attempt's
- * commits (git marks them '='), the newest first. Empty when none does, or when git cannot say: the change is on the main
- * line either way, so a failure here must not change the answer.
+ * The commits of `theirs`, after it and `ours` parted, that make the same change as one of the commits of `ours` (git
+ * marks them '='), the newest first. A rebase of `ours` onto `theirs` skips those commits of `ours`, and there are none
+ * of them exactly when there are none of these.
  */
-async function sameChanges(repo: string, head: string, tip: string): Promise<string[]> {
-  const list = await gitList(repo, ['log', '-z', '--topo-order', '--no-show-signature', '--cherry-mark', '--right-only', '--no-merges', '--format=%m%H', `${head}...${tip}`]).catch(() => []);
+async function markedSame(repo: string, ours: string, theirs: string): Promise<string[]> {
+  const list = await gitList(repo, ['log', '-z', '--topo-order', '--no-show-signature', '--cherry-mark', '--right-only', '--no-merges', '--format=%m%H', `${ours}...${theirs}`]);
   return list.filter((entry) => entry.startsWith('=')).map((entry) => entry.slice(1));
 }
 
 /**
- * Does `tip`, on the main line, still have the change of `head`? merge-tree works out, without touching a file, what
- * merging `head` into `tip` would give: the tip's own tree when all of the change is there, another one when some of it is
- * missing. A commit that was pushed is in the tip's own history, so the two would always agree: give asOneCommit() of it
- * instead. The limit: a conflict means that later work changed the same lines, and whether the change was taken out under
- * that work cannot be told. It counts as still there, and so does any other failure of the command.
+ * The commits of the main line that make the same change as one of the attempt's commits. Empty when none does, or when
+ * git cannot say: the change is on the main line either way, so a failure here must not change the answer.
+ */
+const sameChanges = (repo: string, head: string, tip: string) => markedSame(repo, head, tip).catch((): string[] => []);
+
+/**
+ * Does `tip`, on the main line or rebased onto it, have all of the change of `head`? merge-tree works out, without
+ * touching a file, what merging `head` into `tip` would give: the tip's own tree when all of the change is there, another
+ * one when some of it is missing. A commit that was pushed is in the tip's own history, so the two would always agree:
+ * give asOneCommit() of it instead. The limit: a conflict means that later work changed the same lines, and whether the
+ * change was taken out under that work cannot be told. It counts as still there, and so does any other failure of the
+ * command.
  */
 async function stillThere(repo: string, tip: string, head: string): Promise<boolean> {
   const merged = await git(repo, ['merge-tree', '--write-tree', '--no-messages', tip, head], { allowFail: true });
@@ -168,17 +176,19 @@ export async function mergeAttempt(
   };
 
   /**
-   * The answer when the change, which was on the main line, is not in `tip` any more; null when it is there. It looks for
-   * `change`, the pushed commit as asOneCommit() gives it, when that is known, and for the built commit otherwise.
+   * The answer when the change, or a part of it, was on the main line and is not in `commit` any more; null when all of it
+   * is there. `commit` is the main line's tip, or what the rebase made on it. It looks for `change`, the pushed commit as
+   * asOneCommit() gives it, when that is known, and for the built commit otherwise. `what` starts the detail.
    */
-  const takenOut = async (tip: string, base: string, change = p.head_sha): Promise<MergeResult | null> => {
-    if (await stillThere(repo, tip, change)) return null;
+  const takenOut = async (commit: string, base: string, change = p.head_sha, what = 'This change'): Promise<MergeResult | null> => {
+    if (await stillThere(repo, commit, change)) return null;
+    // The rebase left the branch at another commit. A discard keeps what the branch holds, which must be the attempt's
+    // commits, also after a stop: the server may discard the attempt then.
+    await restore(wt.dir, p.head_sha);
     // Not a conflict after a stop: that answer throws the attempt away.
     if (signal?.aborted) return stopped();
     const files = (await changedFiles(repo, base, p.head_sha)).slice(0, 5000);
-    // The rebase left the branch at the tip. A discard keeps what the branch holds, which must be the attempt's commits.
-    await restore(wt.dir, p.head_sha);
-    const detail = `This change was already on ${main} and has been taken back out since, so it was not merged.`;
+    const detail = `${what} was already on ${main} and has been taken back out since, so it was not merged.`;
     log(`${detail}\n`);
     return { outcome: 'conflict', files, base: `origin/${main}`, detail, why: 'taken_out' };
   };
@@ -282,6 +292,12 @@ export async function mergeAttempt(
           const [own] = await sameChanges(repo, p.head_sha, tip);
           await tidy(drop);
           return { outcome: 'merged', sha: own ?? tip };
+        }
+        // A commit that git skipped may have been taken out since. The others were rebased without it, so pushing them
+        // would add only a part of the change.
+        if (base !== tip && (await markedSame(repo, tip, p.head_sha)).length > 0) {
+          const gone = await takenOut(sha, base, p.head_sha, 'Part of this change');
+          if (gone) return gone;
         }
         // Looked at only now, in every try: only the rebase shows that a change is on the main line in a rebased commit.
         if (signal?.aborted) return stopped();
