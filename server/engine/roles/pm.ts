@@ -1,7 +1,8 @@
 // The product manager's triage (docs/ARCHITECTURE.md sections 4 and 5, docs/design/screens.md "How a task is handled"):
 // the shape of the structured answer, the prompt for a task in triage, and what an answer may change. The answer is
 // model output: it is checked in full before anything is written, only the fields in the schema are read, and a task
-// without checks never becomes ready. server/engine/triage.ts makes and finishes the job; server/engine/claim.ts hands it out.
+// without checks never becomes ready. server/engine/triage.ts makes and finishes the job;
+// server/engine/claim.ts hands it out.
 // A task made from the owner's bad feedback may become a rule instead: a lesson the team is told, and no task.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
