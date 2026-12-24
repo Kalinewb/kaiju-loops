@@ -5,6 +5,7 @@ import { parseExpect } from '../../shared/runner-api.ts';
 import type { BisectPayload, CheckSpec, ProjectInfo } from '../../shared/runner-api.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
 import { words } from '../../shared/words.ts';
+import type { Words } from '../../shared/api.ts';
 import { bisectMoves } from './bisect-moves.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
@@ -46,16 +47,68 @@ function newestRed(db: DatabaseSync, projectId: string): RedBatch | undefined {
     .get(projectId) as RedBatch | undefined;
 }
 
-/** The newest line the story has about what follows this search: 'bisect_again' (a time is promised), 'bisect_waits' (it is taken back) or none. */
-function lineAfter(db: DatabaseSync, projectId: string, jobId: string): string | undefined {
-  const row = db.prepare("SELECT text_code FROM events WHERE project_id=? AND task_id IS NULL AND text_code IN ('bisect_again','bisect_waits') AND json_extract(data, '$.after_job') = ? ORDER BY rowid DESC LIMIT 1")
-    .get(projectId, jobId) as { text_code: string } | undefined;
-  return row?.text_code;
+const activeJob = (j: PastJob) => j.state === 'queued' || j.state === 'leased';
+
+const answered = (j: PastJob) => j.state === 'done' && !couldNotRun(j);
+
+/** Every bisect job of one red commit. */
+function searchesOf(db: DatabaseSync, projectId: string, red: string): PastJob[] {
+  return db.prepare("SELECT id, state, result, ended_at FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ?").all(projectId, red) as unknown as PastJob[];
+}
+
+/** The commands a search runs: what the red run named as failing, else the project's whole-suite commands. May be none. */
+function searchChecks(batch: RedBatch, checkConfig: string): CheckSpec[] {
+  let failures: { cmd: string; expect?: string }[] = [];
+  try { const parsed = JSON.parse(batch.failures) as unknown; if (Array.isArray(parsed)) failures = parsed as typeof failures; } catch { /* no usable list */ }
+  const named = failures.filter((f) => f && typeof f.cmd === 'string' && f.cmd.trim());
+  const checks: CheckSpec[] = [...new Map(named.map((f) => [f.cmd, { cmd: f.cmd, expect: f.expect && parseExpect(f.expect) ? f.expect : 'exit0' }])).values()];
+  if (checks.length > 0) return checks;
+  return [...new Map(readCheckConfig(checkConfig).full.map((f) => [f.cmd, { cmd: f.cmd, expect: 'exit0' }])).values()];
+}
+
+/** How the search for the newest red commit stands. 'on': one is running or coming. */
+export type SearchStanding = 'on' | 'stopped' | 'given_up' | 'no_command' | 'ended';
+
+/**
+ * How the search for the newest red commit of a Maintained project stands. It only reads. What starting the loop would
+ * not change is named before 'stopped', and a search that is still running is 'on' though the loop is stopped.
+ */
+export function bisectStanding(db: DatabaseSync, projectId: string): SearchStanding {
+  const project = db.prepare(`SELECT p.check_config, ${hasWorkLoop('p.id')} AS looped FROM projects p WHERE p.id=?`).get(projectId) as { check_config: string; looped: number } | undefined;
+  const batch = newestRed(db, projectId);
+  if (!project || !batch) return 'on';
+  const jobs = searchesOf(db, projectId, batch.sha);
+  if (jobs.some(answered)) return 'ended';
+  if (jobs.some(activeJob)) return 'on';
+  if (jobs.length >= MAX_BISECT_JOBS) return 'given_up';
+  if (searchChecks(batch, project.check_config).length === 0) return 'no_command';
+  return project.looped ? 'on' : 'stopped';
+}
+
+/** The newest job of one red commit: what the story says follows it is about this one. */
+function newestSearch(db: DatabaseSync, projectId: string, red: string): PastJob | undefined {
+  return db.prepare("SELECT id, state, result, ended_at FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ? ORDER BY rowid DESC LIMIT 1")
+    .get(projectId, red) as PastJob | undefined;
+}
+
+/**
+ * The story's lines about what follows this search, newest first: 'bisect_again' (a time is promised) and
+ * 'bisect_waits' (it waits, and the technical text says why).
+ */
+function linesAfter(db: DatabaseSync, projectId: string, jobId: string): { text_code: string; text_tech: string }[] {
+  return db.prepare("SELECT text_code, text_tech FROM events WHERE project_id=? AND task_id IS NULL AND text_code IN ('bisect_again','bisect_waits') AND json_extract(data, '$.after_job') = ? ORDER BY rowid DESC")
+    .all(projectId, jobId) as { text_code: string; text_tech: string }[];
+}
+
+/** Writes why the search after this job waits. The key is not 'job_id': finishBisect reads that as the end of the job. */
+function sayWaits(ctx: EngineContext, ob: Outbox, project: { id: string; key: string }, jobId: string, text: Words & { code: string }): void {
+  systemEvent(ctx.db, { at: ctx.now(), projectId: project.id, taskId: null, kind: 'red', text, data: { after_job: jobId } });
+  ob.add('events', project.key);
 }
 
 /**
  * takeBisect passes over a red project whose loop is stopped or whose stage is not Maintained. Where its story still
- * promises a time for the next search, say once that the search waits, and why.
+ * promises a time for the next search, say that the search waits, and why, and again each time the reason changes.
  */
 function takeBackPromises(ctx: EngineContext, ob: Outbox, machine: { id: string }): void {
   const { db } = ctx;
@@ -64,13 +117,27 @@ function takeBackPromises(ctx: EngineContext, ob: Outbox, machine: { id: string 
   for (const p of projects) {
     const batch = newestRed(db, p.id);
     if (!batch) continue;
-    const newest = db.prepare("SELECT id FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ? ORDER BY rowid DESC LIMIT 1").get(p.id, batch.sha) as { id: string } | undefined;
-    if (!newest || lineAfter(db, p.id, newest.id) !== 'bisect_again') continue;
+    const newest = newestSearch(db, p.id, batch.sha);
+    if (!newest) continue;
+    const [last] = linesAfter(db, p.id, newest.id);
     // The stage is named first: starting the loop would not be enough while the project is not Maintained.
-    const why = p.stage === 'maintained' ? 'stopped' : 'stage';
-    systemEvent(db, { at: ctx.now(), projectId: p.id, taskId: null, kind: 'red', text: words('bisect_waits', { why }), data: { after_job: newest.id } });
-    ob.add('events', p.key);
+    const text = words('bisect_waits', { why: p.stage === 'maintained' ? 'stopped' : 'stage' });
+    if (last && (last.text_code === 'bisect_again' || last.text_tech !== text.tech)) sayWaits(ctx, ob, p, newest.id, text);
   }
+}
+
+/** When the promised time passes while the full test run is still going, say once for that promise what is waited for. */
+function sayTesting(ctx: EngineContext, ob: Outbox, project: { id: string; key: string }): void {
+  const { db } = ctx;
+  const batch = newestRed(db, project.id);
+  if (!batch) return;
+  const newest = newestSearch(db, project.id, batch.sha);
+  if (!newest || newest.ended_at === null || ctx.now() < newest.ended_at + BISECT_REST_MS) return;
+  const lines = linesAfter(db, project.id, newest.id);
+  const promise = lines.findIndex((l) => l.text_code === 'bisect_again');
+  const text = words('bisect_waits', { why: 'testing' });
+  if (promise < 0 || lines.slice(0, promise).some((l) => l.text_tech === text.tech)) return;
+  if (bisectStanding(db, project.id) === 'on') sayWaits(ctx, ob, project, newest.id, text);
 }
 
 /**
@@ -80,7 +147,7 @@ function takeBackPromises(ctx: EngineContext, ob: Outbox, machine: { id: string 
  * followed by the next one at once, a done job with no answer (not run, or a last step 'could_not_run', 'error' or
  * 'revert_unknown') only 30 minutes after it ended, and the project's story says once when that is. A job that follows an
  * earlier one of the same red commit is said too, and a promised time is taken back while the loop is stopped or the
- * stage is not Maintained.
+ * stage is not Maintained. A promised time that passes during a whole-suite run is said too.
  */
 export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string }): JobRow | null {
   const { db } = ctx;
@@ -89,11 +156,11 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
   const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.check_config FROM projects p
     WHERE p.machine_id=? AND ${hasWorkLoop('p.id')} AND p.stage='maintained' AND p.red_since IS NOT NULL ORDER BY p.key`).all(machine.id) as unknown as (ProjectInfo & { check_config: string })[];
   for (const p of projects) {
-    if (db.prepare('SELECT 1 FROM batches WHERE project_id=? AND ended_at IS NULL').get(p.id)) continue;
+    if (db.prepare('SELECT 1 FROM batches WHERE project_id=? AND ended_at IS NULL').get(p.id)) { sayTesting(ctx, ob, p); continue; }
     const batch = newestRed(db, p.id);
     if (!batch) continue;
-    const jobs = db.prepare("SELECT id, state, result, ended_at FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ?").all(p.id, batch.sha) as unknown as PastJob[];
-    if (jobs.some((j) => j.state === 'queued' || j.state === 'leased' || (j.state === 'done' && !couldNotRun(j)))) continue;
+    const jobs = searchesOf(db, p.id, batch.sha);
+    if (jobs.some((j) => activeJob(j) || answered(j))) continue;
     if (jobs.length >= MAX_BISECT_JOBS) {
       // No job of this red commit gave an answer and no more are made: say so once (takeBisect runs on every claim).
       if (systemEventOnce(db, { at: now, projectId: p.id, kind: 'red', text: words('bisect_given_up'), data: {}, oncePerRed: batch.sha })) ob.add('events', p.key);
@@ -103,20 +170,15 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
     if (resting) {
       // Say that another search is coming, once for each search without an answer, and again when the story has since said
       // that it waits. The key is not 'job_id': finishBisect reads an event with that key as the end of the job.
-      if (lineAfter(db, p.id, resting.id) !== 'bisect_again') {
+      if (linesAfter(db, p.id, resting.id)[0]?.text_code !== 'bisect_again') {
         systemEvent(db, { at: now, projectId: p.id, taskId: null, kind: 'red', text: words('bisect_again', { next: timeOfDay(resting.ended_at! + BISECT_REST_MS) }), data: { after_job: resting.id } });
         ob.add('events', p.key);
       }
       continue;
     }
     const moves = batch.from_sha === null ? null : bisectMoves(db, p.id, batch.from_sha, batch.sha);
-    let failures: { cmd: string; expect?: string }[] = [];
-    try { const parsed = JSON.parse(batch.failures) as unknown; if (Array.isArray(parsed)) failures = parsed as typeof failures; } catch { /* no usable list */ }
     const config = readCheckConfig(p.check_config);
-    const named = failures.filter((f) => f && typeof f.cmd === 'string' && f.cmd.trim());
-    let checks: CheckSpec[] = [...new Map(named.map((f) => [f.cmd, { cmd: f.cmd, expect: f.expect && parseExpect(f.expect) ? f.expect : 'exit0' }])).values()];
-    // The red run named no command to run: fall back to the project's whole-suite commands; with none, no job can run, so make none.
-    if (checks.length === 0) checks = [...new Map(config.full.map((f) => [f.cmd, { cmd: f.cmd, expect: 'exit0' }])).values()];
+    const checks = searchChecks(batch, p.check_config);
     if (checks.length === 0) {
       // Nobody can look for the culprit: say so once for this red commit (takeBisect runs on every claim).
       if (systemEventOnce(db, { at: now, projectId: p.id, kind: 'red', text: words('bisect_no_command'), data: {}, oncePerRed: batch.sha })) ob.add('events', p.key);

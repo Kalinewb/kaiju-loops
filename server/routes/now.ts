@@ -16,6 +16,7 @@ import type { StuckLimits } from '../../shared/stuck.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
 import { redMainWords, suiteStandingStill } from '../engine/batch.ts';
+import { bisectStanding } from '../engine/bisect-job.ts';
 import { localTime } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { WORK_JOBS, hasWorkLoop, taskLoopSql } from '../engine/project-loops.ts';
@@ -292,7 +293,7 @@ function redLines(db: DatabaseSync, now: number, project: string | null = null):
     return {
       projectName: p.name,
       status: live ? { tech: live.tech, plain: live.plain } : recorded(p.red_code, p.red_tech, p.red_plain) ?? say(`red_main_${p.stage}`, { project: p.name }),
-      why: say('red_main_why', { minutes: minutesSince(p.red_since, now), stage: p.stage, other: p.repair_id ?? undefined, otherTitle: p.repair_title ?? undefined }),
+      why: say('red_main_why', { minutes: minutesSince(p.red_since, now), stage: p.stage, other: p.repair_id ?? undefined, otherTitle: p.repair_title ?? undefined, search: p.stage === 'maintained' ? bisectStanding(db, p.id) : undefined }),
     };
   });
 }

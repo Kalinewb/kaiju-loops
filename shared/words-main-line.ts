@@ -2,11 +2,23 @@
 import type { Template } from './words-parts.ts';
 import { text, count, plural, lastedTech, forPlain, project, since } from './words-parts.ts';
 
+/**
+ * What the red line of a Maintained project says about the search for the change that broke it, by the `search` value
+ * (bisectStanding in server/engine/bisect-job.ts). Without one, or with 'on', it is looked for.
+ */
+const SEARCH_OVER: Record<string, { tech: string; plain: string }> = {
+  stopped: { tech: 'no bisect while no loop that takes tasks is running', plain: 'The change that broke it is not looked for while the loop is stopped.' },
+  given_up: { tech: 'bisect given up after 3 searches without an answer', plain: 'VibMngr could not find the change that broke it and has stopped looking.' },
+  no_command: { tech: 'no bisect: no test command is known', plain: 'VibMngr cannot look for the change that broke it, because it knows no test command to run.' },
+  ended: { tech: 'bisect ended with an answer', plain: 'The search for the change that broke it has ended. The project\'s history says what it found.' },
+};
+const searchOver = (search: unknown) => SEARCH_OVER[String(search)];
+
 export const MAIN_LINE_WORDS_1 = {
   // ---------- the red main line (projects.red) ----------
   // tech: since, failing, checks, repair.  plain: project, since, failing, repair. repair is 'merged' when a repair
   // merged that the run which found the failure did not test, and 'none' when no repair is open or waiting for that
-  // test; without it one is being built.
+  // test; without it one is being built. search (red_main_maintained and red_main_why): see SEARCH_OVER.
   red_main_prototype: {
     tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · stage prototype: work continues`,
     plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. Work goes on, because this project is only a prototype.`,
@@ -16,15 +28,15 @@ export const MAIN_LINE_WORDS_1 = {
     plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}.${count(p.failing) === undefined ? '' : ` ${plural(count(p.failing)!, 'check fails', 'checks fail')}.`} Only Critical tasks run until it works again; ${p.repair === 'merged' ? 'a repair has just been merged and the next test run checks it' : p.repair === 'none' ? 'no repair is being built yet' : 'a repair is being built'}.`,
   },
   red_main_maintained: {
-    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · new tasks wait except Critical and repair tasks · changes already being built may merge · the culprit is reverted if it can be found`,
-    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. New tasks wait, except Critical ones and repairs. Changes already being built can still be merged. The change that broke it is looked for, and taken out when it can be found.`,
+    tech: (p) => `main line red${since(p.since)}${count(p.failing) === undefined ? '' : ` · ${count(p.failing)} check(s) fail`}${p.checks ? `: ${text(p.checks, '')}` : ''} · new tasks wait except Critical and repair tasks · changes already being built may merge · ${searchOver(p.search)?.tech ?? 'the culprit is reverted if it can be found'}`,
+    plain: (p) => `${project(p.project)}: the tests fail on its main line${since(p.since)}. New tasks wait, except Critical ones and repairs. Changes already being built can still be merged. ${searchOver(p.search)?.plain ?? 'The change that broke it is looked for, and taken out when it can be found.'}`,
   },
 
   // Behind "Why?" on the red line. tech: minutes, other.  plain: minutes, otherTitle, stage. A maintained project gets
   // no repair task from the test run, so with none it says what happens instead.
   red_main_why: {
-    tech: (p) => `red for ${lastedTech(p.minutes) || 'an unknown time'} · ${p.other ? `repair ${text(p.other, '')}` : 'no open repair task'}`,
-    plain: (p) => `The tests on the main line have been failing${forPlain(p)}. ${p.otherTitle ? `The task "${text(p.otherTitle, '')}" is there to repair it.` : p.stage === 'maintained' ? 'The change that broke it is looked for, and taken out when it can be found.' : 'There is no task to repair it yet.'}`,
+    tech: (p) => `red for ${lastedTech(p.minutes) || 'an unknown time'} · ${p.other ? `repair ${text(p.other, '')}` : `no open repair task${searchOver(p.search) ? ` · ${searchOver(p.search)!.tech}` : ''}`}`,
+    plain: (p) => `The tests on the main line have been failing${forPlain(p)}. ${p.otherTitle ? `The task "${text(p.otherTitle, '')}" is there to repair it.` : p.stage === 'maintained' ? searchOver(p.search)?.plain ?? 'The change that broke it is looked for, and taken out when it can be found.' : 'There is no task to repair it yet.'}`,
   },
 } satisfies Record<string, Template>;
 
@@ -105,11 +117,12 @@ export const MAIN_LINE_WORDS_3 = {
     tech: (p) => `red main line: a further bisect job has started${p.n ? `, number ${p.n} of 3` : ''}`,
     plain: () => 'VibMngr is looking again for the change that broke the main line.',
   },
-  // tech, plain: why ('stopped': no loop takes tasks; 'stage': the project is not Maintained).
+  // tech, plain: why ('stopped': no loop takes tasks; 'stage': the project is not Maintained; 'testing': a full test run is going).
   bisect_waits: {
-    tech: (p) => `red main line: no bisect job is made ${p.why === 'stopped' ? 'while no loop that takes tasks is running' : p.why === 'stage' ? 'while the project\'s stage is not maintained' : 'for now'}`,
+    tech: (p) => `red main line: no bisect job is made ${p.why === 'stopped' ? 'while no loop that takes tasks is running' : p.why === 'stage' ? 'while the project\'s stage is not maintained' : p.why === 'testing' ? 'while a full test run is going' : 'for now'}`,
     plain: (p) => p.why === 'stopped' ? 'The main line is still red. VibMngr does not look for the change that broke it while the loop is stopped. It goes on when you start the loop.'
       : p.why === 'stage' ? 'The main line is still red. VibMngr looks for the change that broke it only while the project is in the stage Maintained, so it is not looking now.'
+      : p.why === 'testing' ? 'The main line is still red. VibMngr looks for the change that broke it after the full test run that is going now.'
       : 'The main line is still red. The search for the change that broke it waits.',
   },
   bisect_no_command: { tech: () => 'red main line: the red run names no failing command and the project has no whole-suite commands, so no bisect job is made', plain: () => 'The main line is red, but VibMngr does not know which tests to run to find the change that broke it, so it is not looking. Add the whole-suite checks in the project\'s settings.' },

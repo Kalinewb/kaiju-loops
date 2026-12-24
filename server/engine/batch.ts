@@ -11,6 +11,7 @@ import type { CheckSpec, ProjectStage } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode } from '../../shared/words.ts';
 import { record } from '../changes.ts';
+import { bisectStanding } from './bisect-job.ts';
 import { transaction } from '../db.ts';
 import { getTask, setPhase } from './apply.ts';
 import { systemEvent } from './system-event.ts';
@@ -174,7 +175,8 @@ export function redMainWords(db: DatabaseSync, projectId: string): (Words & { co
   if (!run) return null;
   const failures = JSON.parse(run.failures) as BatchFailure[];
   const repair = project.stage !== 'development' || openRepair(db, projectId) ? undefined : mergedRepair(db, projectId, run) ? 'merged' : 'none';
-  return words(`red_main_${project.stage}`, { project: project.name, since: timeOfDay(project.red_since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; '), repair });
+  const search = project.stage === 'maintained' ? bisectStanding(db, projectId) : undefined;
+  return words(`red_main_${project.stage}`, { project: project.name, since: timeOfDay(project.red_since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; '), repair, search });
 }
 
 const openRepair = (db: DatabaseSync, projectId: string) =>
