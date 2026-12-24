@@ -180,6 +180,11 @@ export function areaHolds(globs: readonly string[], path: string): boolean {
   });
 }
 
+/** The found paths that no one of the areas holds (areaHolds), in their order. Several areas may cover them together. */
+export function unheldPaths(areas: readonly { globs: readonly string[] }[], paths: readonly string[]): string[] {
+  return paths.filter((path) => !areas.some((area) => areaHolds(area.globs, path)));
+}
+
 /** A planned list longer than this, or whose entries add up to more characters, is not compared entry by entry. */
 export const MAX_PLANNED_FILES = 5000;
 export const MAX_PLANNED_CHARS = 1_000_000;

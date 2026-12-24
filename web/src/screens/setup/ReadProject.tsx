@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { READ_MAX_SECONDS } from '../../../../shared/project-read.ts';
 import type { ProjectFound, ProjectRead } from '../../../../shared/project-read.ts';
-import { areaHolds } from '../../../../shared/risk.ts';
+import { unheldPaths } from '../../../../shared/risk.ts';
 import type { CheckSpec } from '../../../../shared/runner-api.ts';
 import { SETUP } from '../../../../shared/setup-schema.ts';
 import type { Option, SettingsChange } from '../../../../shared/setup-schema.ts';
@@ -164,7 +164,7 @@ function Suggestions({ draftId, found, stage, onChange }: { draftId: string; fou
             <p><Words plain={`These need extra care: ${paths.length} ${paths.length === 1 ? 'file or folder' : 'files or folders'}`} tech={`These need extra care: ${paths.join(', ')}`} /></p>
           )}
           <Suggestion label="Use these areas" onUse={useAreas}
-            inUse={!!areas.data?.areas?.some((a) => paths.every((p) => areaHolds(a.globs, p)))} />
+            inUse={!!areas.data?.areas && unheldPaths(areas.data.areas, paths).length === 0} />
           {areasRefused && <p role="alert" className="text-bad"><Said {...areasRefused} /></p>}
           <p className="text-sm text-mut">You can change them under "Sensitive areas" on the Loop page.</p>
         </div>

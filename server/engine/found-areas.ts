@@ -1,11 +1,11 @@
 // The sensitive files a reading found become a sensitive area in one press (server/routes/project-read.ts). The usual
 // areas come with them when the project has none yet, since finishing the setup gives those only to a project without
 // any (areas-default.ts). Everything added is one line in the undo log. A later press, after another reading, adds the
-// files the button's own area does not hold yet, as one line of an ordinary change to that area (routes/areas.ts).
+// found files no area holds yet to the button's own area, as one line of an ordinary change to that area (routes/areas.ts).
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Words } from '../../shared/api.ts';
-import { areaHolds } from '../../shared/risk.ts';
+import { unheldPaths } from '../../shared/risk.ts';
 import { words } from '../../shared/words.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
@@ -23,9 +23,9 @@ const readArea = (db: DatabaseSync, id: string): Row | null => {
   return row ? { ...row } : null;
 };
 
-/** Adds the paths the button's own area does not hold yet. Undo gives it its earlier paths. */
+/** Adds the paths to the button's own area. Undo gives it its earlier paths. */
 function extend(db: DatabaseSync, id: string, globs: readonly string[], paths: readonly string[], by: { actor: string; via: string }): FoundAreasUsed {
-  const next = [...globs, ...paths.filter((p) => !areaHolds(globs, p))];
+  const next = [...globs, ...paths];
   if (next.length > MAX_PATHS) return { changeId: null, note: words('found_areas_full') };
   const before = readArea(db, id);
   db.prepare('UPDATE sensitive_areas SET globs=? WHERE id=?').run(JSON.stringify(next), id);
@@ -33,21 +33,25 @@ function extend(db: DatabaseSync, id: string, globs: readonly string[], paths: r
   return { changeId, note: words('found_areas_more') };
 }
 
-/** Adds an area that holds the found paths, or adds them to the one an earlier press made. Call it in the caller's transaction. */
+/**
+ * Adds an area that holds the found paths no area holds yet, or adds them to the one an earlier press made. Call it in
+ * the caller's transaction.
+ */
 export function useFoundAreas(db: DatabaseSync, projectId: string, paths: readonly string[], by: { actor: string; via: string }): FoundAreasUsed {
   const have = db.prepare('SELECT id, name, globs FROM sensitive_areas WHERE project_id=?').all(projectId) as unknown as { id: string; name: string; globs: string }[];
-  const holds = have.some((a) => { const globs = JSON.parse(a.globs) as string[]; return paths.every((p) => areaHolds(globs, p)); });
-  if (holds) return { changeId: null, note: words('found_areas_there') };
+  // As the areas are before this press: the usual ones a first press adds below are not counted.
+  const left = unheldPaths(have.map((a) => ({ globs: JSON.parse(a.globs) as string[] })), paths);
+  if (left.length === 0) return { changeId: null, note: words('found_areas_there') };
   const named = have.find((a) => a.name.toLowerCase() === FOUND_AREA_NAME);
   if (named) {
     if (!madeByFoundAreas(db, named.id)) return { changeId: null, note: words('area_same', { id: named.id }) };
-    return extend(db, named.id, JSON.parse(named.globs) as string[], paths, by);
+    return extend(db, named.id, JSON.parse(named.globs) as string[], left, by);
   }
 
   giveAreasIfNone(db, projectId);
   const { n } = db.prepare('SELECT coalesce(max(sort), 0) + 1 AS n FROM sensitive_areas WHERE project_id=?').get(projectId) as { n: number };
   db.prepare('INSERT INTO sensitive_areas (id, project_id, name, globs, sort) VALUES (?,?,?,?,?)')
-    .run(randomUUID(), projectId, FOUND_AREA_NAME, JSON.stringify(paths), n);
+    .run(randomUUID(), projectId, FOUND_AREA_NAME, JSON.stringify(left), n);
 
   const before = new Set(have.map((a) => a.id));
   const ids = (db.prepare('SELECT id FROM sensitive_areas WHERE project_id=? ORDER BY sort, rowid').all(projectId) as { id: string }[])
