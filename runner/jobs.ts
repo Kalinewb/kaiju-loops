@@ -56,12 +56,14 @@ export interface JobEnv {
 
 const project = (p: JobPayload): ProjectRef => ({ id: p.project.id, key: p.project.key, repo_url: p.project.repo_url, main_branch: p.project.main_branch });
 
+/** A text with the sign-ins in its addresses hidden first, then the job's keys. */
+const hidden = (text: string, hide: readonly string[] | undefined) => redact(hideInAddresses(text), hide ?? []);
+
 /**
- * The first `limit` characters of a text from a model or a caught error, with the sign-ins in its addresses and the job's
- * keys hidden. Hidden first, cut afterwards: a cut through a key or an address leaves a part of it that is no longer
- * recognised.
+ * The first `limit` characters of a text from a model or a caught error, hidden as above. Hidden first, cut afterwards:
+ * a cut through a key or an address leaves a part of it that is no longer recognised.
  */
-const hiddenCut = (text: string, hide: readonly string[] | undefined, limit: number) => redact(hideInAddresses(text), hide ?? []).slice(0, limit);
+const hiddenCut = (text: string, hide: readonly string[] | undefined, limit: number) => hidden(text, hide).slice(0, limit);
 
 /** What the engineer is told to produce when the run may answer as data: a one-line summary, or a question for the owner. */
 export const BUILD_SCHEMA = {
@@ -186,7 +188,8 @@ async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter
   } finally { removeThrowaway(scratch, env.log); }
 }
 
-const limitOf = (res: RoleResult) => (res.limit ? { window: res.limit.window, ...(res.limit.resetsAt !== undefined ? { resets_at: res.limit.resetsAt } : {}), tech: res.limit.tech } : undefined);
+/** The usage limit a run ended at. Its text quotes the AI tool, so it is hidden as other texts are, but not cut. */
+const limitOf = (res: RoleResult, hide: readonly string[] | undefined) => (res.limit ? { window: res.limit.window, ...(res.limit.resetsAt !== undefined ? { resets_at: res.limit.resetsAt } : {}), tech: hidden(res.limit.tech, hide) } : undefined);
 
 /** How a run can end when it was cut off before the engineer was done: its unfinished work is worth keeping. */
 const CUT_OFF: readonly BuildResult['outcome'][] = ['limit', 'timeout', 'budget', 'aborted'];
@@ -254,7 +257,10 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
   }
 
   let result: BuildResult;
-  if (res.state === 'limit') result = { outcome: 'limit', files_changed: [], limit: limitOf(res), detail: res.limit?.tech };
+  if (res.state === 'limit') {
+    const limit = limitOf(res, env.hide);
+    result = { outcome: 'limit', files_changed: [], limit, detail: limit?.tech };
+  }
   else if (res.state !== 'ok') result = { outcome: res.state, files_changed: [], detail: hiddenCut(res.text, env.hide, 1000) || undefined };
   else {
     const asked = (res.structured as { needs_you?: unknown } | undefined)?.needs_you;
@@ -274,8 +280,8 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
 /** Holds the attempt against the change rules. Returns the result that ends the job, or null when the change is clean. */
 async function refuseByRules(env: JobEnv, p: ChecksPayload, dir: string, head: string): Promise<ChecksResult | null> {
   let blocks;
-  // The reasons quote lines of the change, each cut short, so a line's keys are hidden before its cut.
-  try { blocks = checkGuard(await readGuardInput(dir, head, p, env.signal), (line) => redact(line, env.hide ?? [])); } catch (e) {
+  // The reasons quote lines of the change, each cut short, so what a line holds is hidden before its cut.
+  try { blocks = checkGuard(await readGuardInput(dir, head, p, env.signal), (line) => hidden(line, env.hide)); } catch (e) {
     return { outcome: 'could_not_run', detail: hiddenCut(`The change could not be held against the project's rules for changes, so the tests were not run: ${(e as Error).message}`, env.hide, 1000) };
   }
   if (!blocks.length) return null;
@@ -571,7 +577,10 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
   });
 
   let result: ReviewResult;
-  if (res.state === 'limit') result = { outcome: 'limit', limit: limitOf(res), detail: res.limit?.tech };
+  if (res.state === 'limit') {
+    const limit = limitOf(res, env.hide);
+    result = { outcome: 'limit', limit, detail: limit?.tech };
+  }
   else if (res.state === 'env_failed') result = { outcome: 'env_failed', detail: hiddenCut(res.text, env.hide, 1000) || undefined };
   else if (res.state !== 'ok') result = { outcome: 'error', detail: `The review ended in "${res.state}". ${hiddenCut(res.text, env.hide, 500)}`.trim() };
   else {
@@ -677,7 +686,10 @@ export function removeLeftoverRuns(home: RunnerHome): void {
 
 /** What a role job reports for how its run ended. `who` names the role in the sentences. */
 function roleResult(res: RoleResult, who: string, hide?: readonly string[]): RoleJobResult {
-  if (res.state === 'limit') return { outcome: 'limit', limit: limitOf(res), detail: res.limit?.tech };
+  if (res.state === 'limit') {
+    const limit = limitOf(res, hide);
+    return { outcome: 'limit', limit, detail: limit?.tech };
+  }
   if (res.state === 'env_failed') return { outcome: 'env_failed', detail: hiddenCut(res.text, hide, 1000) || undefined };
   // Stopped (the owner, or this runner closing): nothing was answered, and it is not the answer's fault.
   if (res.state === 'aborted') return { outcome: 'env_failed', detail: `The run was stopped before the ${who} answered.` };
