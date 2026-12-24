@@ -27,6 +27,7 @@ import { mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from
 import { basename, dirname, join, resolve } from 'node:path';
 import { removeThrowaway } from '../git.ts';
 import { addressSecrets, hiddenForms, makeLogHider, proxySecrets, redact, shortEnv } from '../process.ts';
+import { SandboxError } from '../sandbox.ts';
 import type { Placed } from '../sandbox.ts';
 import type { Access, LimitSeen, ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Spawner, Usage } from './types.ts';
 
@@ -499,6 +500,8 @@ export function createClaudeCodeAdapter(options: ClaudeCodeOptions = {}): Provid
         },
       });
     } catch (e) {
+      // The sandbox refused, so nothing ran: a result here would be recorded as a run, and would blame Claude Code.
+      if (e instanceof SandboxError) throw e;
       return finish('env_failed', `Claude Code could not be started: ${(e as Error).message}`);
     } finally {
       // A folder that will not go must not take the place of the answer. The next start of the runner clears it.
