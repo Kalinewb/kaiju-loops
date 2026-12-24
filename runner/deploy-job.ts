@@ -2,11 +2,10 @@
 // validates the commit, makes sure the clone is there, gives the step the suite's verdict the server already has (the
 // suite is not run again here) and maps the answer to what the server is sent. A commit that is not valid, a repository
 // that cannot be reached or a job that was stopped is "not run": nothing was released and nothing is blamed.
-import { deployStep } from './deploy.ts';
+import { deployStep, hideAll } from './deploy.ts';
 import type { DeployConfig, DeployState, Run } from './deploy.ts';
 import { ensureClone } from './git.ts';
 import type { ProjectRef } from './git.ts';
-import { redact } from './hide-secrets.ts';
 import type { JobEnv } from './jobs.ts';
 import { exec, serial } from './process.ts';
 import type { DeployJobResult, DeployPayload } from '../shared/runner-api.ts';
@@ -39,8 +38,8 @@ export async function runDeployJob(env: JobEnv, p: DeployPayload): Promise<Deplo
     if (step.log) env.log(step.log.endsWith('\n') ? step.log : `${step.log}\n`);
     return { outcome: 'done', state: step.state, outcomes: step.outcomes.map((o) => ({ code: o.code, tech: o.tech, plain: o.plain })) };
   } catch (e) {
-    // Hidden before notRun cuts it: a cut through a key leaves a part that is no longer recognised.
-    const message = redact((e as Error)?.message ?? String(e), env.hide ?? []);
+    // Hidden before notRun cuts it: a cut through a key or an address leaves a part that is no longer recognised.
+    const message = hideAll((e as Error)?.message ?? String(e), env.hide ?? []);
     env.log(`${message}\n`);
     return notRun(message);
   }

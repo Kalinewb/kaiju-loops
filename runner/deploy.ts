@@ -11,9 +11,10 @@
 // project. The suite's verdict is only what runSuite returns. The script this replaces read it back from a file that
 // every other full run rewrote, and held green releases as failed.
 // Nothing is ever force-pushed. The outcome texts live here until they move to shared/words.ts (KL-024).
-// `hide` is applied to every text before it is cut: a cut through a key leaves a part that is no longer recognised. What
-// the step decides from is always the real output.
+// `hide`, and the hiding of passwords and keys in addresses, are applied to every text before it is cut: a cut through a
+// key or an address leaves a part that is no longer recognised. What the step decides from is always the real output.
 import type { Words } from '../shared/api.ts';
+import { hideInAddresses } from './console.ts';
 import { redact } from './hide-secrets.ts';
 import { exec, gitEnv } from './process.ts';
 import type { ExecOptions, ExecResult } from './process.ts';
@@ -96,9 +97,17 @@ const COMMAND_TIMEOUT_MS = 5 * 60_000;
 const MAX_SCRIPT_BYTES = 8 * 1024 * 1024;
 const SNAPSHOT_NAME = /(?<![\w-])loopdeploy_[0-9a-f]{7}_\d{12}(?![\w-])/g;
 
-/** Fit for a record: no keys, one line, not too long, and no passwords or tokens that an address carried. */
-const clean = (s: string, hide: readonly string[]) => hideLogins(redact(s, hide)).replace(/\s+/g, ' ').trim().slice(0, 300);
-const hideLogins = (s: string) => s.replace(/\/\/[^/\s'"]+@/g, '//***@').replace(/(https?:\/\/[^\s'"?#]+)[?#][^\s'"]*/g, '$1');
+/**
+ * No keys, and no passwords or tokens that an address carried. An ordinary sign-in reads '//***@host', so it is replaced
+ * before hideInAddresses, which finds what that misses, such as a password with a '/' or a key in the path. The query goes
+ * last: without it, a password with a '?' would lose the '@' it is recognised by.
+ */
+export function hideAll(text: string, hide: readonly string[]): string {
+  const signIns = text.replace(/\/\/[^/\s'"]+@/g, '//***@');
+  return redact(hideInAddresses(signIns), hide).replace(/(https?:\/\/[^\s'"?#]+)[?#][^\s'"]*/g, '$1');
+}
+/** Fit for a record: hidden as above, one line and not too long. */
+const clean = (s: string, hide: readonly string[]) => hideAll(s, hide).replace(/\s+/g, ' ').trim().slice(0, 300);
 /** A program's output as it may be written down: with `hide`, exec has hidden the keys before it kept only the end. */
 const shown = (r: ExecResult) => r.hidden ?? r;
 const why = (r: ExecResult, hide: readonly string[]) =>
@@ -170,7 +179,7 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
   let state: DeployState = { ...EMPTY, ...i.state };
   let log: string | undefined;
   // The plain wordings are fixed sentences. The technical ones also name settings, such as the branches.
-  const say = (code: DeployCode, tech: string, plain: string) => { outcomes.push({ code, tech: redact(tech, hide), plain }); };
+  const say = (code: DeployCode, tech: string, plain: string) => { outcomes.push({ code, tech: hideAll(tech, hide), plain }); };
   const done = (): DeployStep => (log === undefined ? { state, outcomes } : { state, outcomes, log });
 
   const bad = problem(config, sha, hide);
@@ -278,7 +287,7 @@ export async function deployStep(i: DeployInput): Promise<DeployStep> {
 
   const update = await ssh(['pct', 'exec', ctid, '--', 'bash', '-s', '--', sha], { input: source, timeoutMs: UPDATE_TIMEOUT_MS, maxBytes: 4 * 1024 * 1024 });
   const printed = shown(update);
-  log = hideLogins(redact([printed.stdout, printed.stderr, update.error ?? '', update.timedOut ? 'stopped after 20 minutes' : ''].filter(Boolean).join('\n'), hide));
+  log = hideAll([printed.stdout, printed.stderr, update.error ?? '', update.timedOut ? 'stopped after 20 minutes' : ''].filter(Boolean).join('\n'), hide);
   const last = lastResult(update.stdout) ?? lastResult(update.stderr);
   const detail = `${last?.message ? `: ${clean(last.message, hide)}` : ''} (snapshot ${snapshot})`;
   state.snapshot = snapshot;

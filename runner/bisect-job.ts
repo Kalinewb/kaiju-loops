@@ -9,7 +9,9 @@ import { join } from 'node:path';
 import { bisectAndRevert, lookForRevert } from './bisect.ts';
 import type { BisectResult } from './bisect.ts';
 import { runChecks } from './checks.ts';
+import { hideInAddresses } from './console.ts';
 import { ensureClone, safeName } from './git.ts';
+import { redact } from './hide-secrets.ts';
 import { installPackages } from './install.ts';
 import type { ProjectRef } from './git.ts';
 import type { JobEnv } from './jobs.ts';
@@ -40,7 +42,7 @@ async function lookOnly(env: JobEnv, p: BisectPayload, task: string): Promise<Bi
   if (env.signal.aborted) return notRun(STOPPED_EARLY);
   if (!SHA.test(p.red)) return notRun('A commit named for this search is not a valid commit, so nothing was looked at.');
   const ref = projectRef(p);
-  const r = await lookForRevert({ clone: () => ensureClone(env.home, ref), mainBranch: ref.main_branch, red: p.red, task, log: env.log, signal: env.signal });
+  const r = await lookForRevert({ clone: () => ensureClone(env.home, ref), mainBranch: ref.main_branch, red: p.red, task, log: env.log, hide: env.hide, signal: env.signal });
   return r ? done(r) : notRun(STOPPED_EARLY);
 }
 
@@ -59,7 +61,7 @@ export async function runBisectJob(env: JobEnv, p: BisectPayload): Promise<Bisec
     workDir = join(env.home.root, 'worktrees', safeName(ref.key));
     mkdirSync(workDir, { recursive: true });
   } catch (e) {
-    env.log(`${(e as Error).message}\n`);
+    env.log(redact(hideInAddresses(`${(e as Error).message}\n`), env.hide ?? []));
     return notRun('The project\'s repository could not be reached, so nothing was looked at.');
   }
   const sandbox = checkSandbox(env, p.install);
@@ -76,6 +78,7 @@ export async function runBisectJob(env: JobEnv, p: BisectPayload): Promise<Bisec
     },
     workDir,
     log: env.log,
+    hide: env.hide,
     signal: env.signal,
   });
   // After a push that could not be checked nobody knows whether anything changed: that answer is sent as it is.

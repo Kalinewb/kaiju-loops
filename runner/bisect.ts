@@ -15,6 +15,8 @@
 //   - A stop pushes nothing more, but after a push was tried the main line is looked at once: what arrived is reported,
 //     and a main line that cannot be looked at ends the job as not known.
 //   - A later job may only look for that revert (lookForRevert): it runs no suite and pushes nothing.
+// The technical texts quote git and the suite: the passwords and keys in addresses, then the texts to hide, are hidden in
+// them before they are cut or logged.
 // The suite is the caller's (it runs repository code, so the caller decides how); this file only picks the commit it
 // runs on. Reopening the task and telling people is the caller's too.
 import { mkdtempSync } from 'node:fs';
@@ -22,7 +24,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChecksResult } from '../shared/runner-api.ts';
 import { words } from '../shared/words.ts';
+import { hideInAddresses } from './console.ts';
 import { cleanWorktree, git, gitList, openFolders, removeOpening, shownPath } from './git.ts';
+import { redact } from './hide-secrets.ts';
 import { serial } from './process.ts';
 
 /** One move of the main line. A move that no task made (a release, an earlier revert) has no task id. */
@@ -48,6 +52,8 @@ export interface BisectInput {
   /** Where the temporary copy of the project is made. */
   workDir?: string;
   log?: (text: string) => void;
+  /** Texts to hide, such as keys, in the steps and in what is logged. */
+  hide?: readonly string[];
   /** A stop: once aborted no suite run starts and nothing is pushed. */
   signal?: AbortSignal;
 }
@@ -79,6 +85,7 @@ const outcome = (code: BisectCode, detail: string): BisectOutcome => {
   const w = words(code, { detail });
   return { code, tech: w.tech.slice(0, 1000), plain: w.plain };
 };
+const hidden = (text: string, hide: readonly string[] | undefined) => redact(hideInAddresses(text), hide ?? []);
 const STOPPED = 'the job was stopped and nothing was taken out';
 const tasksOf = (steps: Step[]) => steps.flatMap((s) => s.tasks);
 
@@ -135,7 +142,8 @@ async function judge(dir: string, sha: string, input: BisectInput): Promise<Verd
 export async function bisectAndRevert(input: BisectInput): Promise<BisectResult> {
   const { repo, mainBranch, green, red } = input;
   const result: BisectResult = { culprit: null, revertSha: null, suspects: [], outcomes: [] };
-  const end = (code: BisectCode, tech: string) => {
+  const end = (code: BisectCode, detail: string) => {
+    const tech = hidden(detail, input.hide);
     input.log?.(`${tech}\n`);
     result.outcomes.push(outcome(code, tech));
     return result;
@@ -196,7 +204,7 @@ export async function bisectAndRevert(input: BisectInput): Promise<BisectResult>
       await serial(repo, async () => {
         removeOpening(gone);
         await git(repo, ['worktree', 'prune']);
-      }).catch((e: Error) => input.log?.(`could not remove ${gone}: ${e.message}\n`));
+      }).catch((e: Error) => input.log?.(hidden(`could not remove ${gone}: ${e.message}\n`, input.hide)));
     }
   }
 }
@@ -231,6 +239,8 @@ export interface LookInput {
   /** The task whose change was found to have broken it. */
   task: string;
   log?: (text: string) => void;
+  /** As in BisectInput. */
+  hide?: readonly string[];
   signal?: AbortSignal;
 }
 
@@ -242,7 +252,8 @@ export interface LookInput {
 export async function lookForRevert(input: LookInput): Promise<BisectResult | null> {
   const { mainBranch, red, task } = input;
   const result: BisectResult = { culprit: task, revertSha: null, suspects: [], outcomes: [] };
-  const end = (code: BisectCode, tech: string) => {
+  const end = (code: BisectCode, detail: string) => {
+    const tech = hidden(detail, input.hide);
     input.log?.(`${tech}\n`);
     result.outcomes.push(outcome(code, tech));
     return result;
