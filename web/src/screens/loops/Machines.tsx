@@ -1,7 +1,7 @@
 // Loops, "Where the loops run.": the machines, what each runs, and "Add a machine", which makes the one line to paste on
 // the new computer. The line is shown on the page (no dialog) with Copy. Adding a machine is one command (loop.ceo);
 // the page shows only what the person needs and accepts what a browser can do (Jakob's Law, Postel's Law).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import { SLOT_MAX, SLOT_REFUSAL_CODE, isSlotCount } from '../../../../shared/machines.ts';
 import type { JoinCodeAnswer, MachineEntry, MachinesAnswer } from '../../../../shared/machines.ts';
@@ -16,7 +16,10 @@ import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { field } from './field.ts';
 
-export function Machines() {
+/** What another part of the page can ask of this section: bring 'Add a machine' into sight and give it the keyboard. */
+export interface AddMachinePlace { show: () => void }
+
+export function Machines({ placeRef }: { placeRef?: Ref<AddMachinePlace> }) {
   const machines = useResource<MachinesAnswer>('/api/machines', ['machines', 'loops']);
   const [busy, setBusy] = useState(false);
   const [join, setJoin] = useState<JoinCodeAnswer | null>(null);
@@ -39,6 +42,18 @@ export function Machines() {
     return () => clearTimeout(timer);
   }, [join]);
 
+  // While a code is being made the button is switched off and cannot hold the keyboard, so the section's heading takes
+  // it. No scroll behaviour is asked for: the app scrolls at once everywhere.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(placeRef, () => ({
+    show() {
+      const place = busy ? headingRef.current : addRef.current;
+      place?.scrollIntoView({ block: 'center' });
+      place?.focus({ preventScroll: true });
+    },
+  }), [busy]);
+
   async function add() {
     setBusy(true); setRefusal(null);
     try { setJoin(await req<JoinCodeAnswer>('POST', '/machines/join-code', {})); setCodes((n) => n + 1); }
@@ -47,7 +62,7 @@ export function Machines() {
   }
   return (
     <section aria-labelledby="machines-heading" className="box space-y-3 p-5">
-      <h2 id="machines-heading" className="text-lg">Where the loops run.</h2>
+      <h2 ref={headingRef} id="machines-heading" tabIndex={-1} className="text-lg">Where the loops run.</h2>
       {machines.state === 'loading' || machines.state === 'error' ? <LoadState error={machines.error} problem={machines.problem} onRetry={machines.reload} /> : list.length === 0 ? (
         <p className="text-mut">No machine has joined yet.</p>
       ) : (
@@ -57,7 +72,7 @@ export function Machines() {
           ))}
         </ul>
       )}
-      <div><Button disabled={busy} onClick={() => void add()}>Add a machine</Button></div>
+      <div><Button ref={addRef} disabled={busy} onClick={() => void add()}>Add a machine</Button></div>
       <Refusal words={refusal} />
       {join && (
         <div className="space-y-2">

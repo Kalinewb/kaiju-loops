@@ -1,7 +1,7 @@
 // Loops: one card per project with its loop's state and why, and the one button that moves it on. Start and Stop act at
 // once and offer Undo (no confirmation). A project with no machine says so and offers the choice, saved like any setting.
 // "No machine has joined yet" is said only once the list of machines has been read; before that the card says why not.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { LoopEntry, LoopsAnswer, ProjectLoopEntry, ProjectLoopsAnswer } from '../../../../shared/loops.ts';
 import type { Option } from '../../../../shared/setup-schema.ts';
 import { Button, LinkButton } from '../../components/Button.tsx';
@@ -15,6 +15,7 @@ import { useResource, type Snapshot } from '../../lib/resource.ts';
 import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { Page } from '../Page.tsx';
 import { Machines } from './Machines.tsx';
+import type { AddMachinePlace } from './Machines.tsx';
 import { Providers } from './Providers.tsx';
 
 const STAGE: Record<LoopEntry['stage'], string> = { prototype: 'Prototype', development: 'In development', maintained: 'Maintained' };
@@ -53,13 +54,21 @@ function Unread({ role, line, about, problem, reading, retry }: { role: 'alert' 
 /**
  * "Runs on" for a project with no machine, or what stands in its place: still looking, could not be read, none joined.
  * The read is one for all cards, so only the card with `announce` announces it: the search as a status, a failure as an alert.
+ * Where none has joined, the card offers the way to 'Add a machine' further down (Law of Proximity, Fitts's Law).
  */
-function MachineChoice({ loop, about, announce, machines: { list, problem, reading, retry }, busy, setBusy }: { loop: LoopEntry; about: string; announce: boolean; machines: Machinery; busy: boolean; setBusy: (b: boolean) => void }) {
+function MachineChoice({ loop, about, announce, machines: { list, problem, reading, retry }, toAddMachine, busy, setBusy }: { loop: LoopEntry; about: string; announce: boolean; machines: Machinery; toAddMachine: () => void; busy: boolean; setBusy: (b: boolean) => void }) {
   if (!list) {
     if (!problem) return <p role={announce ? 'status' : undefined} className="text-mut">Looking for your machines…</p>;
     return <Unread role={announce ? 'alert' : 'status'} line="The machines could not be read." about={about} problem={problem} reading={reading} retry={retry} />;
   }
-  if (!list.length) return <p className="text-mut">No machine has joined yet. Add one, then choose it here.</p>;
+  if (!list.length) {
+    return (
+      <div className="space-y-2">
+        <p className="text-mut">No machine has joined yet. Add one, then choose it here.</p>
+        <Button aria-describedby={about} onClick={toAddMachine}>Go to "Add a machine"</Button>
+      </div>
+    );
+  }
   const id = `${about}-machine`;
   return (
     <div className="space-y-1">
@@ -112,7 +121,7 @@ function MoreLoops({ project, about }: { project: string; about: string }) {
   return <p className="text-mut">{`${more.length} more ${more.length === 1 ? 'loop' : 'loops'}: ${counts}`}</p>;
 }
 
-function LoopCard({ loop, first, announce, machines }: { loop: LoopEntry; first: boolean; announce: boolean; machines: Machinery }) {
+function LoopCard({ loop, first, announce, machines, toAddMachine }: { loop: LoopEntry; first: boolean; announce: boolean; machines: Machinery; toAddMachine: () => void }) {
   const [busy, setBusy] = useState(false);
   const base = `/loops/${encodeURIComponent(loop.project_id)}`;
   const heading = `loop-${loop.project_id}`;
@@ -130,7 +139,7 @@ function LoopCard({ loop, first, announce, machines }: { loop: LoopEntry; first:
         {!loop.machine && (
           <div className="space-y-2">
             <p>No machine is chosen for this project yet.</p>
-            <MachineChoice loop={loop} about={heading} announce={announce} machines={machines} busy={busy} setBusy={setBusy} />
+            <MachineChoice loop={loop} about={heading} announce={announce} machines={machines} toAddMachine={toAddMachine} busy={busy} setBusy={setBusy} />
           </div>
         )}
         <div className="flex flex-wrap gap-2">
@@ -147,6 +156,8 @@ function LoopCard({ loop, first, announce, machines }: { loop: LoopEntry; first:
 export function LoopsScreen() {
   const loops = useResource<LoopsAnswer>('/api/loops', ['loops', 'machines']);
   const projects = useResource<{ choices: { machines: Option[] } }>('/api/projects', ['loops', 'machines']);
+  const addMachine = useRef<AddMachinePlace>(null);
+  const toAddMachine = () => addMachine.current?.show();
   const list = loops.data?.loops ?? [];
   const machines: Machinery = { list: projects.data ? projects.data.choices?.machines ?? [] : undefined, problem: projects.problem, reading: projects.refreshing, retry: projects.reload };
   const firstStart = list.findIndex(canStart);
@@ -170,10 +181,10 @@ export function LoopsScreen() {
     <Page title="Loops">
       <SampleNote />
       <ul className="space-y-4">
-        {list.map((l, i) => <LoopCard key={l.project_id} loop={l} first={i === firstStart} announce={i === firstWithoutMachine} machines={machines} />)}
+        {list.map((l, i) => <LoopCard key={l.project_id} loop={l} first={i === firstStart} announce={i === firstWithoutMachine} machines={machines} toAddMachine={toAddMachine} />)}
       </ul>
       <Providers />
-      <Machines />
+      <Machines placeRef={addMachine} />
       <LinkButton variant={firstStart < 0 ? 'filled' : 'plain'} to="/setup">Add a project</LinkButton>
     </Page>
   );
