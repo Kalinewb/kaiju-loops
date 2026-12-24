@@ -15,7 +15,7 @@ const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { clearToasts } = await import('../web/src/lib/toast.ts');
 
 const SECRET = 'vmt_THIS_IS_THE_NEW_TOKEN_0123456789';
-const MADE = new Date(2026, 8, 13, 9, 0).getTime(), USED = new Date(2026, 8, 15, 9, 0).getTime();
+const MADE = new Date(new Date().getFullYear(), 8, 13, 9, 0).getTime(), USED = new Date(new Date().getFullYear(), 8, 15, 9, 0).getTime();
 const LIST = [
   { id: 't1', name: 'Nightly script', scope: 'read', created_at: MADE, last_used: USED },
   { id: 't2', name: 'Helper', scope: 'operate', created_at: MADE, last_used: null },

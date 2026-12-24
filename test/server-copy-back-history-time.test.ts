@@ -15,8 +15,8 @@ import { all } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
 
 /** Local times, so that the expected words are the same in every time zone. */
-const COPY_MADE = new Date(2026, 8, 14, 23, 40, 30);
-const KEPT_MADE = new Date(2026, 9, 3, 7, 5, 30);
+const COPY_MADE = new Date(new Date().getFullYear(), 8, 14, 23, 40, 30);
+const KEPT_MADE = new Date(new Date().getFullYear(), 9, 3, 7, 5, 30);
 
 async function start(t: TestContext) {
   const s = setup();

@@ -4,7 +4,7 @@
 // message, in storage, in the address or in the console.
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { dayMonth } from '../../../../shared/day-month.ts';
+import { dayMonthYear } from '../../../../shared/day-month.ts';
 import { TOKEN_LEVELS, tokenLevelTitle } from '../../../../shared/token-levels.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
@@ -39,6 +39,7 @@ function Unfolded({ onRemoved }: { onRemoved: () => void }) {
   const [made, setMade] = useState<{ id: string; token: string } | null>(null);
   const [refused, setRefused] = useState<ReturnType<typeof bothWords> | null>(null);
   const [removing, once] = useOnce();
+  const now = Date.now();
   // Nothing says when a token was used, so a list kept from an earlier look is read again.
   useEffect(() => { if (data) reload(); }, []);
 
@@ -62,7 +63,7 @@ function Unfolded({ onRemoved }: { onRemoved: () => void }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="break-words font-medium">{t.name}</p>
-                <p className="figures text-mut">{levelName(t.scope)} · Made {dayMonth(t.created_at)} · {t.last_used === null ? 'Never used' : `Last used ${dayMonth(t.last_used)}`}</p>
+                <p className="figures text-mut">{levelName(t.scope)} · Made {dayMonthYear(t.created_at, now)} · {t.last_used === null ? 'Never used' : `Last used ${dayMonthYear(t.last_used, now)}`}</p>
               </div>
               <Button aria-label={`Remove ${t.name}`} disabled={removing} onClick={() => void remove(t.id)}>Remove</Button>
             </div>

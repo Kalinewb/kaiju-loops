@@ -79,7 +79,7 @@ export const ACCESS_WORDS_2 = {
   // The reason a loop carries afterwards.
   loop_stopped_copy: { tech: () => 'stopped: a safety copy was put back', plain: () => 'Stopped, because a safety copy was put back. Look at the tasks, then start it.' },
   // The line in a project's history afterwards. tech: copy, kept (file names, no folder), made (when the copy was made,
-  // as '14 Sep 23:40'; may be left out).  plain: made.
+  // as '14 Sep 23:40', with the year after the month when it is another one; may be left out).  plain: made.
   history_copy_back: {
     tech: (p) => `safety copy ${text(p.copy, '(name unknown)')}${text(p.made, '') ? ` from ${text(p.made, '')}` : ''} put back; the data from just before was kept as ${text(p.kept, '(name unknown)')}`,
     plain: (p) => `${text(p.made, '') ? `The safety copy from ${text(p.made, '')} was put back, so what changed after that` : 'A safety copy was put back, so what changed after it was made'} is not here any more. The data from just before was kept as a safety copy, under Account.`,

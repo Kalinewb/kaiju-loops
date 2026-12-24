@@ -7,7 +7,7 @@ import { constants, copyFileSync, lstatSync, readdirSync, rmSync, statSync } fro
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { StreamMessage, Words } from '../shared/api.ts';
-import { dayMonth } from '../shared/day-month.ts';
+import { dayMonthYear } from '../shared/day-month.ts';
 import { timeOfDay } from '../shared/time-of-day.ts';
 import { words } from '../shared/words.ts';
 import { safetyCopy } from './backup.ts';
@@ -140,7 +140,7 @@ function stopWork(db: DatabaseSync): number {
   return Number(stopped.changes);
 }
 
-/** What the history line names: the two copies' file names, and when the one put back was made ('14 Sep 23:40'). */
+/** What the history line names: the two copies' file names, and when the one put back was made ('14 Sep 23:40', with the year after the month when it is another one). */
 type RestoreNames = { copy: string; kept: string; made: string };
 
 /**
@@ -212,7 +212,7 @@ export function putCopyBack(ctx: EngineContext, file: string): CopyBack {
     // Before anything is copied or replaced. Rounded, and from the file, as the time on the copy's row under Account is.
     const at = statSync(file, { throwIfNoEntry: false })?.mtimeMs;
     if (at === undefined) throw refusal(404, 'copy_back_gone');
-    const made = `${dayMonth(Math.round(at))} ${timeOfDay(Math.round(at))}`;
+    const made = `${dayMonthYear(Math.round(at), ctx.now())} ${timeOfDay(Math.round(at))}`;
     try { copyFileSync(file, restoring, constants.COPYFILE_EXCL); } catch (e) {
       const { code } = e as NodeJS.ErrnoException;
       // A file already there is not ours to remove; a half-written one is.
