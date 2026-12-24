@@ -362,7 +362,8 @@ export class Runner {
     try {
       if (job.payload.kind === 'build' && job.payload.resume) await this.keepLeftovers(job.payload, env.log);
       const result: JobResult = await runJob(env, job.payload);
-      body = { result: hideResult(job.payload.kind, closing() ? cutOff(job.payload.kind, result) : result, secrets) };
+      const schema = job.payload.kind === 'role' ? job.payload.schema : undefined;
+      body = { result: hideResult(job.payload.kind, closing() ? cutOff(job.payload.kind, result) : result, secrets, schema) };
     } catch (e) {
       // The runner itself failed (not the change): the server counts it as an environment failure.
       const error = redact((e as Error).message, secrets);

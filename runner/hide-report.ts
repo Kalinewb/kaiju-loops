@@ -4,9 +4,11 @@
 // refuses a report without them. None of these can carry a key, so they are put back whatever the key's length.
 //
 // The names of fields are the runner's own and stay as they are, whatever the key. Names that come from outside are hidden
-// as redactDeep hides them: those in a role's answer, in a deploy's state, and of fields a reviewer's model added to a
-// finding. In the paths of the files a build changed only the longSecrets are hidden: the server judges the change by
-// these paths, so a short key such as 'auth' must not change them. Nothing is written into the given objects.
+// as redactDeep hides them: those in a deploy's state, of fields a reviewer's model added to a finding, and in a role's
+// answer. A role's answer keeps only what the job's schema fixes: the names it declares, and at each place that offers
+// words to choose from, a value that is one of them. In the paths of the files a build changed only the longSecrets are
+// hidden: the server judges the change by these paths, so a short key such as 'auth' must not change them. Nothing is
+// written into the given objects.
 
 import { longSecrets, redact, redactDeep } from './hide-secrets.ts';
 import type { BuildResult, JobPayload, JobResult, RunnerEvent } from '../shared/runner-api.ts';
@@ -33,6 +35,25 @@ function hideOutside(copy: unknown, from: unknown, name: string, secrets: readon
   if (isObject(copy) && isObject(from) && name in from) copy[name] = redactDeep(from[name], secrets);
 }
 
+/**
+ * A role's answer with every secret hidden, but for what its schema fixes at this very place. Where the answer has another
+ * shape than the schema, or there is no schema, nothing is fixed and it is hidden as redactDeep hides it.
+ */
+function hideAnswer(value: unknown, schema: unknown, secrets: readonly string[]): unknown {
+  if (typeof value === 'string') {
+    const words = field(schema, 'enum');
+    return Array.isArray(words) && words.includes(value) ? value : redact(value, secrets);
+  }
+  if (Array.isArray(value)) return value.map((entry) => hideAnswer(entry, field(schema, 'items'), secrets));
+  if (!isObject(value)) return value;
+  const properties = field(schema, 'properties');
+  const entries = Object.entries(value);
+  const declared = (name: string): boolean => isObject(properties) && Object.hasOwn(properties, name);
+  const others = Object.fromEntries(entries.filter(([name]) => !declared(name)));
+  const own = entries.filter(([name]) => declared(name)).map(([name, x]) => [name, hideAnswer(x, field(properties, name), secrets)]);
+  return { ...redactDeep(others, secrets), ...Object.fromEntries(own) };
+}
+
 const FINDING_FIELDS = ['severity', 'text', 'path'];
 
 /** A finding is passed on as the reviewer's model wrote it: a field it added is data from outside, its name included. */
@@ -54,11 +75,11 @@ function putBackEach(copy: unknown, from: unknown, name: string, fits: Fits = al
   if (Array.isArray(copy) && Array.isArray(from)) copy.forEach((entry, i) => putBack(entry, from[i], name, fits));
 }
 
-/** The hidden copy of the result of a job of this kind. */
-export function hideResult(kind: JobPayload['kind'], result: JobResult, secrets: Iterable<string>): JobResult {
+/** The hidden copy of the result of a job of this kind. `schema` is the one a role's answer was asked for in. */
+export function hideResult(kind: JobPayload['kind'], result: JobResult, secrets: Iterable<string>, schema?: object): JobResult {
   const list = [...secrets];
   const copy = hideValues(result, list) as JobResult;
-  if (kind === 'role') hideOutside(copy, result, 'answer', list);
+  if (kind === 'role' && isObject(copy) && 'answer' in copy) copy.answer = hideAnswer(field(result, 'answer'), schema, list);
   if (kind === 'deploy') hideOutside(copy, result, 'state', list);
   const files = field(result, 'files_changed');
   if (kind === 'build' && Array.isArray(files)) {
