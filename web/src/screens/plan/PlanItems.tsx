@@ -2,15 +2,18 @@
 // asked for it, because only the owner can drop one. A row is reworded in place, moved within its group or dropped, and
 // a dropped one is folded away until wanted. A part with everything done is folded under "Finished", so it stays in sight
 // (Zeigarnik); a done row can only be dropped. Where an AI suggested dropping one, "Keep" says no to that. The owner adds a
-// line with "Add to the plan" (AddPlanItem.tsx). Every change is made at once and offers Undo (UX: Flow, no confirmation
+// line with "Add to the plan" (AddPlanItem.tsx). "Change" also moves an item to another part, with the same select as
+// adding (PartField.tsx; not for what is not included), and a dropped row says which part it was in. Every change is made at once and offers Undo (UX: Flow, no confirmation
 // dialogs). E-ink has pages.
 // The keyboard: after "Drop" and "Open again" it goes to the section's heading, after "Save", "Cancel" or "Keep" to that row's
 // "Change" (to the heading on a row that is done and has none), and after a move it follows the item (to its other move button at the end of its group, to the heading when
-// it is on another E-ink page). A refused change keeps what was typed and gives the keyboard back to the pressed button.
+// it is on another E-ink page). After "Save" moved an item to another part it goes to the row's "Change" in its new place,
+// or to the heading when that is on another E-ink page. A refused change keeps what was typed and gives the keyboard back to the pressed button.
 // After a saved or refused change, a keyboard the owner has put somewhere else in the meantime stays there.
 // While a change runs no other row can be opened and the typed text is locked, so its answer cannot lose anything typed.
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { PLAN_ITEM_TEXT_MAX } from '../../../../shared/plan.ts';
 import type { Changed, PlanItem, PlanItems as Answer } from '../../../../shared/plan.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
@@ -24,6 +27,8 @@ import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { AddPlanItem } from './AddPlanItem.tsx';
+import { PartField, offers, partsOf, sliceOf } from './PartField.tsx';
+import type { Part } from './PartField.tsx';
 
 const TOPICS = ['plan'] as const;
 const PAGE = 5;
@@ -38,31 +43,37 @@ const request = (method: 'POST' | 'PATCH', path: string, body: unknown) => req<C
 
 interface Group { name: string; items: PlanItem[] }
 
+/** Where an item belongs, as its group and a dropped row name it. */
+function placeName(item: PlanItem): string {
+  if (item.kind === 'not_included') return 'Not included';
+  return item.slice === null ? 'The whole app' : `Part ${item.slice}`;
+}
+
 /** The parts in order (the server sends them so), then the promises about the whole app, then what is left out. An empty
  * group is not drawn. */
 function groups(items: PlanItem[]): Group[] {
-  const parts = [...new Set(items.flatMap((i) => (i.slice === null ? [] : [i.slice])))];
-  return [
-    ...parts.map((n) => ({ name: `Part ${n}`, items: items.filter((i) => i.slice === n) })),
-    { name: 'The whole app', items: items.filter((i) => i.slice === null && i.kind === 'promise') },
-    { name: 'Not included', items: items.filter((i) => i.kind === 'not_included') },
-  ].filter((g) => g.items.length > 0);
+  const parts = items.filter((i) => i.slice !== null);
+  const rest = [items.find((i) => i.slice === null && i.kind === 'promise'), items.find((i) => i.kind === 'not_included')];
+  const names = new Set([...parts, ...rest.flatMap((i) => (i ? [i] : []))].map(placeName));
+  return [...names].map((name) => ({ name, items: items.filter((i) => placeName(i) === name) }));
 }
 
 /** A pressed button whose keyboard still has to be placed. */
 interface Pressed {
-  key: 'up' | 'down' | 'drop' | 'keep' | 'open' | 'save';
+  key: 'up' | 'down' | 'drop' | 'keep' | 'open' | 'save' | 'part';
   /** The item, and its place in its group when pressed. */
   id: string; from: number;
   node: Element;
   /** Whether the server made the change. Not set while it is running. */
   made?: boolean;
+  /** For 'part': the part the item was moved to. */
+  slice?: number | null;
 }
 
 export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
   const simple = useMode() === 'simple';
   const [busy, once] = useOnce();
-  const [edit, setEdit] = useState<{ id: string; text: string; blank?: boolean } | null>(null);
+  const [edit, setEdit] = useState<{ id: string; text: string; part?: Part; blank?: boolean } | null>(null);
   const [folded, setFolded] = useState(true);
   const heading = useRef<HTMLHeadingElement>(null);
   const pressed = useRef<Pressed | null>(null);
@@ -78,6 +89,9 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
   const items = read.data?.items ?? [];
   const dropped = read.data?.dropped ?? [];
   const all = groups(items);
+  const { numbers, next } = partsOf([...items, ...dropped]);
+  /** The part the open form shows: the one picked, else the one the item is in. */
+  const partIn = (item: PlanItem): Part => (edit?.part !== undefined && offers(edit.part, item.kind, numbers) ? edit.part : item.slice ?? 'whole');
   const shown = all.filter((g) => g.items.some((i) => i.state === 'open'));
   const finished = all.filter((g) => !shown.includes(g));
   const [finishedFolded, setFinishedFolded] = useState(true);
@@ -111,11 +125,14 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     const at = group.findIndex((i) => i.id === p.id);
     const move = p.key === 'up' || p.key === 'down';
     if (p.made && move && at === p.from) return;
+    // The row is still in its old place.
+    const listed = items.find((i) => i.id === p.id);
+    if (p.key === 'part' && listed && listed.slice !== p.slice) return;
     pressed.current = null;
     const here = document.activeElement;
     if (here && here !== document.body && here !== p.node) return;
     if (!p.made) { buttons.current.get(`${p.key}:${p.id}`)?.focus(); return; }
-    if (p.key === 'keep') { (buttons.current.get(`change:${p.id}`) ?? heading.current)?.focus(); return; }
+    if (p.key === 'keep' || p.key === 'part') { (buttons.current.get(`change:${p.id}`) ?? heading.current)?.focus(); return; }
     if (!move) { heading.current?.focus(); return; }
     let key = p.key;
     if (key === 'up' && at === 0) key = 'down';
@@ -138,16 +155,25 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     if (!edit) return;
     const text = edit.text.trim();
     if (!text) { setEdit({ ...edit, blank: true }); return; }
-    if (text === item.text) { close(item.id); return; }
+    const body: { text?: string; slice?: number | null } = {};
+    if (text !== item.text) body.text = text;
+    const slice = item.kind === 'not_included' ? item.slice : sliceOf(partIn(item), next);
+    if (slice !== item.slice) body.slice = slice;
+    if (Object.keys(body).length === 0) { close(item.id); return; }
     const form = e.currentTarget as HTMLFormElement;
     // Taken now: "Save" is switched off while the change is saved, which drops the keyboard.
     const node = buttons.current.get(`save:${item.id}`);
     void once(async () => {
-      if (await send(() => request('PATCH', address(item.id), { text }))) {
+      if (await send(() => request('PATCH', address(item.id), body))) {
         // The keyboard follows only when the owner has not taken it elsewhere while the change was saved.
         const here = document.activeElement;
-        if (!here || here === document.body || here === buttons.current.get(`change:${item.id}`) || form.contains(here)) close(item.id);
-        else setEdit(null);
+        const follows = !here || here === document.body || here === buttons.current.get(`change:${item.id}`) || form.contains(here);
+        if (!follows) { setEdit(null); return; }
+        if (body.slice === undefined || !node) { close(item.id); return; }
+        // The row moves once the list is read again, and the keyboard goes with it then.
+        setEdit(null);
+        pressed.current = { key: 'part', id: item.id, from: 0, node: here ?? node, made: true, slice: body.slice };
+        setEnded((n) => n + 1);
         return;
       }
       if (node) pressed.current = { key: 'save', id: item.id, from: 0, node, made: false };
@@ -159,6 +185,7 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     <div className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
       <p className="font-medium">{item.text}</p>
       <p className="text-sm text-mut">{ASKED[item.askedBy]}</p>
+      {item.state === 'dropped' && <p className="text-sm text-mut">{placeName(item)}</p>}
       {item.state === 'done' && <p className="text-sm text-mut">Done</p>}
       {item.state !== 'dropped' && item.dropSuggested !== null && (
         <div className="flex flex-wrap items-center gap-3">
@@ -192,9 +219,14 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
               <form className="flex basis-full flex-wrap items-end gap-3" onSubmit={(e) => save(e, item)}>
                 <div className="min-w-0 flex-1 basis-60">
                   <Field label="What it should say" error={edit.blank ? 'Write what it should say.' : null}>
-                    {(c) => <input {...c} type="text" readOnly={busy} value={edit.text} onChange={(e) => setEdit({ id: item.id, text: e.target.value })} />}
+                    {(c) => <input {...c} type="text" maxLength={PLAN_ITEM_TEXT_MAX} readOnly={busy} value={edit.text} onChange={(e) => setEdit({ id: item.id, text: e.target.value, part: edit.part })} />}
                   </Field>
                 </div>
+                {item.kind !== 'not_included' && (
+                  <div className="basis-full">
+                    <PartField kind={item.kind} numbers={numbers} next={next} value={partIn(item)} disabled={busy} onChange={(part) => setEdit({ ...edit, part })} />
+                  </div>
+                )}
                 <Button ref={keep(`save:${item.id}`)} type="submit" disabled={busy}>Save</Button>
                 <Button type="button" disabled={busy} onClick={() => close(item.id)}>Cancel</Button>
               </form>

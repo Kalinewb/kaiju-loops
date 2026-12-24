@@ -8,14 +8,14 @@ import { PLAN_ITEM_TEXT_MAX } from '../../../../shared/plan.ts';
 import type { PlanItem, PlanItemKind } from '../../../../shared/plan.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
+import { PartField, offers, partsOf, sliceOf } from './PartField.tsx';
+import type { Part } from './PartField.tsx';
 
 const KINDS: readonly (readonly [PlanItemKind, string])[] = [
   ['part', 'Something the app has'],
   ['promise', 'A promise it must keep'],
   ['not_included', 'Something not included'],
 ];
-/** 'whole': the whole app. 'new': the part after the highest. */
-type Part = number | 'whole' | 'new';
 export interface Added { kind: PlanItemKind; text: string; slice: number | null }
 
 interface Props {
@@ -45,12 +45,10 @@ export function AddPlanItem({ items, busy, once, add }: Props) {
     setPlace(null);
   }, [place, busy]);
 
-  const numbers = [...new Set(items.flatMap((i) => (i.slice === null ? [] : [i.slice])))].sort((a, b) => a - b);
-  const next = (numbers.at(-1) ?? 0) + 1;
+  const { numbers, next } = partsOf(items);
   const unfinished = items.flatMap((i) => (i.state === 'open' && i.slice !== null ? [i.slice] : []));
   const first: Part = kind === 'promise' ? 'whole' : unfinished.length ? Math.max(...unfinished) : 'new';
-  const offered = picked === 'new' || (picked === 'whole' && kind === 'promise') || (typeof picked === 'number' && numbers.includes(picked));
-  const part: Part = offered ? picked! : first;
+  const part: Part = picked !== null && offers(picked, kind, numbers) ? picked : first;
 
   const close = () => { setOpen(false); setKind('part'); setText(''); setPicked(null); };
 
@@ -61,7 +59,7 @@ export function AddPlanItem({ items, busy, once, add }: Props) {
     const form = e.currentTarget as HTMLFormElement;
     // Taken now: "Add" is switched off while it is sent, which drops the keyboard.
     const node = submit.current;
-    const slice = kind === 'not_included' || part === 'whole' ? null : part === 'new' ? next : part;
+    const slice = kind === 'not_included' ? null : sliceOf(part, next);
     void once(async () => {
       const made = await add({ kind, text: said, slice });
       const here = document.activeElement;
@@ -87,17 +85,7 @@ export function AddPlanItem({ items, busy, once, add }: Props) {
       <Field label="What should it say?">
         {(c) => <input {...c} type="text" maxLength={PLAN_ITEM_TEXT_MAX} readOnly={busy} value={text} onChange={(e) => setText(e.target.value)} />}
       </Field>
-      {kind !== 'not_included' && (
-        <Field label="Which part?">
-          {(c) => (
-            <select {...c} disabled={busy} value={String(part)} onChange={(e) => setPicked(e.target.value === 'whole' || e.target.value === 'new' ? e.target.value : Number(e.target.value))}>
-              {kind === 'promise' && <option value="whole">The whole app</option>}
-              {numbers.map((n) => <option key={n} value={String(n)}>Part {n}</option>)}
-              <option value="new">A new part ({next})</option>
-            </select>
-          )}
-        </Field>
-      )}
+      {kind !== 'not_included' && <PartField kind={kind} numbers={numbers} next={next} value={part} disabled={busy} onChange={setPicked} />}
       <div className="flex flex-wrap gap-3">
         <Button ref={submit} type="submit" disabled={busy || !text.trim()}>Add</Button>
         <Button disabled={busy} onClick={() => { close(); setPlace('opener'); }}>Cancel</Button>
