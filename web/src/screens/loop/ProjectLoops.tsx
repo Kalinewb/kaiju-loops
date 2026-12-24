@@ -95,19 +95,19 @@ function Row({ loop, ready, changing, onChange, onClose }: { loop: ProjectLoopEn
   };
 
   const move = (to: 'start' | 'stop') => run(async () => {
-    const { reply, changeId } = await recorded<ProjectLoopEntry | undefined>('POST', `${path}/${to}`, {})
+    const { reply, changeId } = await recorded<ProjectLoopEntry | undefined>('POST', `${path}/${to}`, {}, 'action_no_answer')
       .catch((x: unknown) => { wasOnStopNow.current = false; throw x; });
     const usual = to === 'start' ? `${loop.name} is running.`
       : reply?.state === 'stopping' ? `${loop.name} is pausing. It finishes what it has started.` : `${loop.name} is paused.`;
     tellChange(changeId, loopSaid(loop.name, reply, usual));
   });
   const ask = () => run(async () => {
-    const { changeId } = await recorded('POST', `${path}/ask`, {})
+    const { changeId } = await recorded('POST', `${path}/ask`, {}, 'action_no_answer')
       .catch((x: unknown) => { wasOnAsk.current = false; throw x; });
     tellChange(changeId, `${loop.name} was asked to look around.`);
   });
   const remove = () => run(async () => {
-    const { changeId } = await recorded('DELETE', path);
+    const { changeId } = await recorded('DELETE', path, undefined, 'action_no_answer');
     tellChange(changeId, `Removed ${loop.name}.`);
   });
   return (
@@ -202,7 +202,7 @@ function AddForm({ project, loops, ready, onClose }: { project: string; loops: r
       const { changeId } = await recorded('POST', `/projects/${encodeURIComponent(project)}/loops`, {
         name, job, ...(job === 'check' ? { wakes } : {}), ...checked.change,
         people: people.map((template) => ({ template, count: template === 'engineer' ? Math.max(1, engineers) : 1 })),
-      });
+      }, 'action_no_answer');
       const next = ready === false ? 'Finish the setup, then start it.'
         : loops.some((l) => l.reason.code === 'loop_no_machine') ? 'Choose a machine, then start it.' : 'Press Start when you want it to run.';
       tellChange(changeId, `Added ${name}. It is paused. ${next}`);

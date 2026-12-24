@@ -9,7 +9,7 @@ import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { SampleNote } from '../../components/SampleNote.tsx';
 import { Said, Words } from '../../components/Words.tsx';
-import { recorded } from '../../lib/api.ts';
+import { recorded, rereadIfUnanswered } from '../../lib/api.ts';
 import { loopSaid } from '../../lib/loop-said.ts';
 import { useResource, type Snapshot } from '../../lib/resource.ts';
 import { tellChange, tellRefusal } from '../../lib/tell.ts';
@@ -25,9 +25,9 @@ const canStart = (l: LoopEntry) => l.setup_state === 'ready' && !!l.machine && (
 async function change(method: string, path: string, body: unknown, saying: string | ((reply: LoopEntry | undefined) => string), setBusy: (b: boolean) => void) {
   setBusy(true);
   try {
-    const { reply, changeId } = await recorded<LoopEntry | undefined>(method, path, body);
+    const { reply, changeId } = await recorded<LoopEntry | undefined>(method, path, body, 'action_no_answer');
     tellChange(changeId, typeof saying === 'function' ? saying(reply) : saying);
-  } catch (x) { tellRefusal(x); }
+  } catch (x) { tellRefusal(x); rereadIfUnanswered(x); }
   finally { setBusy(false); }
 }
 

@@ -11,7 +11,7 @@ import type { SettingsChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { SelectCard } from '../../components/SelectCard.tsx';
-import { recorded } from '../../lib/api.ts';
+import { recorded, rereadIfUnanswered } from '../../lib/api.ts';
 import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { FieldList, useSettings } from '../../setup/fields.tsx';
 
@@ -67,7 +67,7 @@ export function useOnce() {
     if (going.current) return;
     going.current = true;
     setBusy(true);
-    try { await send(); } catch (x) { tellRefusal(x); }
+    try { await send(); } catch (x) { tellRefusal(x); rereadIfUnanswered(x); }
     finally { going.current = false; setBusy(false); }
   };
   return { busy, run };
@@ -165,7 +165,7 @@ export function ChangeForm({ loop, onClose }: { loop: ProjectLoopEntry; onClose:
     const engineersChanged = 'engineers_max' in change;
     if (reticked || engineersChanged) change.people = team(ids, Number(change.engineers_max ?? engineers_max), engineersChanged);
     await run(async () => {
-      const { changeId } = await recorded('PATCH', `/project-loops/${encodeURIComponent(loop.id)}`, change);
+      const { changeId } = await recorded('PATCH', `/project-loops/${encodeURIComponent(loop.id)}`, change, 'action_no_answer');
       tellChange(changeId, `${name} was changed.`);
       onClose();
     });

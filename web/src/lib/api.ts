@@ -41,11 +41,19 @@ export const setLoggedOutHandler = (f: () => void) => { onLoggedOut = f; };
 /** Every successful change bumps this, so every list on screen reads again and nothing goes stale. */
 export const mutations = { n: 0, subs: new Set<() => void>() };
 let bumpTimer: ReturnType<typeof setTimeout> | undefined;
-const bump = () => { mutations.n++; clearTimeout(bumpTimer); bumpTimer = setTimeout(() => { bumpTimer = undefined; mutations.subs.forEach((f) => f()); }, 60); };
+const tell = () => { clearTimeout(bumpTimer); bumpTimer = undefined; mutations.subs.forEach((f) => f()); };
+const bump = () => { mutations.n++; clearTimeout(bumpTimer); bumpTimer = setTimeout(tell, 60); };
 /** True from a change until the lists on screen have been told to read again. Screen tests wait for it. */
 export const rereadDue = () => bumpTimer !== undefined;
-/** After logging in again: every list on screen reads again, as what failed while logged out can be read now. */
-export const readAgain = () => bump();
+/** Every list on screen reads again, at once: after logging in again, as what failed while logged out can be read now,
+ *  and after a press that got no answer. There is nothing to wait for and group, unlike after a change. */
+export const readAgain = () => { mutations.n++; tell(); };
+/** Whether a request ended with 'action_no_answer'. It may have been done, so every list on screen then reads again. */
+export function rereadIfUnanswered(x: unknown): boolean {
+  const unanswered = x instanceof ApiError && (x.body as { code?: unknown } | undefined)?.code === 'action_no_answer';
+  if (unanswered) readAgain();
+  return unanswered;
+}
 
 /** The reply and its whole text. With a limit (`says` names its sentence), one that is not all there in time is given
  *  up on: the request is aborted, and whatever it brings later is ignored, also where the abort is. */
