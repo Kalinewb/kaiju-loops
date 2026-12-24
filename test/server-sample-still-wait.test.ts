@@ -146,7 +146,7 @@ test('two such tasks of one project are one group in Ask, and reading changes no
   await stopAndStart(w, second);
   const phases = () => all(w.s.db, 'SELECT * FROM phases ORDER BY rowid');
   const recorded = phases();
-  const still = (await w.groups()).filter((g) => g.text.plain === STILL.plain);
+  const still = (await w.groups()).filter((g) => g.text.plain === 'No team works on this sample project, so these tasks stay where they are.');
   assert.equal(still.length, 1);
   assert.deepEqual(still[0].tasks.map((x) => x.id).sort(), [first, second].sort());
   await w.now();

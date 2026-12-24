@@ -178,10 +178,10 @@ export function noMachineWhy(t: LoopFields & { stage: string; assignee_owner: nu
  */
 export function sampleStillWhy(db: DatabaseSync, t: LoopFields & {
   project_id: string; stage: string; stage_since: number; assignee_owner: number; phase_since: number | null; cause_code: string | null;
-}): Words | null {
+}, params: WordParams = {}): Words | null {
   if (t.stage !== 'ready' || t.assignee_owner || t.loop_state !== 'running') return null;
   if ((t.cause_code ?? 'waiting_start') !== 'waiting_start' || (t.phase_since ?? t.stage_since) < t.project_made_at) return null;
-  return standsStill(db, t.project_id) ? say('waiting_sample') : null;
+  return standsStill(db, t.project_id) ? say('waiting_sample', params) : null;
 }
 
 /**
@@ -466,10 +466,16 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
   }
   const ready = tasks.filter((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
   // One whose computer answers says more about what happens next than one whose computer is away, and either of those
-  // more than one whose project has no computer chosen.
-  const chosen = ready.filter((t) => t.machine_id !== null);
-  const next = chosen.find((t) => t.machine_state !== 'asleep') ?? chosen[0] ?? ready[0];
-  if (next) return awayWhy(next, now) ?? noMachineWhy(next) ?? sampleStillWhy(db, next) ?? waitOf(next);
+  // more than one whose project has no computer chosen. A task of a sample project that stands still says nothing about
+  // real work, so it is spoken of only when every ready task stands still, and then with its project's name.
+  const moving = ready.filter((t) => !sampleStillWhy(db, t));
+  const pool = moving.length ? moving : ready;
+  const chosen = pool.filter((t) => t.machine_id !== null);
+  const next = chosen.find((t) => t.machine_state !== 'asleep') ?? chosen[0] ?? pool[0];
+  if (next) {
+    const still = () => sampleStillWhy(db, next, { project: next.project_name, n: ready.filter((t) => t.project_id === next.project_id).length });
+    return awayWhy(next, now) ?? noMachineWhy(next) ?? still() ?? waitOf(next);
+  }
   // Only new features are ready while the Build loop does not run: "nothing is ready" would not be true.
   const features = tasks.some((t) => t.stage === 'ready' && t.loop_state !== 'running' && t.others_run && !t.assignee_owner);
   const started = startedAway(tasks, now);

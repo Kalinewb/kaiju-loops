@@ -15,9 +15,10 @@ export const WAITS_WORDS_1 = {
   },
   // A ready task of a sample project that stands still: no turn ever comes. Worked out when read (server/routes/now.ts
   // sampleStillWhy), never stored, so it is not one of WAIT_CODES.
+  // tech: project.  plain: project (its name, for a line that stands on no task), n (how many tasks the sentence is about).
   waiting_sample: {
-    tech: () => 'waiting · sample project on a sample machine that takes no work',
-    plain: () => 'No team works on this sample project, so this task stays where it is.',
+    tech: (p) => `waiting · sample project ${text(p.project, '') ? `"${text(p.project, '')}" ` : ''}on a sample machine that takes no work`,
+    plain: (p) => `No team works on ${text(p.project, '') ? `the sample project "${text(p.project, '')}"` : 'this sample project'}, so ${(count(p.n) ?? 1) > 1 ? 'these tasks stay where they are' : 'this task stays where it is'}.`,
   },
   // Something on the machine failed, and the task rests before the next try. tech: until.  plain: until.
   waiting_retry: {

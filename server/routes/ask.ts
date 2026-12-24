@@ -46,7 +46,7 @@ const causeOf = (t: Row) => recorded(t.cause_code, t.cause_tech, t.cause_plain);
 const waits = (t: Row, now: number) => t.stage === 'ready' || t.stage === 'held' || causeOf(t) !== null || awayWhy(t, now) !== null || noMachineWhy(t) !== null;
 
 /** The group a waiting task belongs to, and what the group says. First match wins. */
-function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: Words; projectName: string | null } {
+function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: Words; several?: (n: number) => Words; projectName: string | null } {
   // 1. The owner keeps it: one group over all projects.
   if (t.assignee_owner) return { key: 'owner', text: say('assign_owner'), projectName: null };
   // 2. It waits for a computer that is away: one group per project. A task that waits to be split is one of these while a
@@ -60,7 +60,7 @@ function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: 
   if (loop) return { key: `${t.project_id}|loop|${loop.plain}`, text: loop, projectName: t.project_name };
   // 4. A ready task of a sample project that no team works on: one group per project.
   const still = sampleStillWhy(db, t);
-  if (still) return { key: `${t.project_id}|sample`, text: still, projectName: t.project_name };
+  if (still) return { key: `${t.project_id}|sample`, text: still, several: (n: number) => say('waiting_sample', { n }), projectName: t.project_name };
   // 5. What was recorded. A ready task with no open phase waits for its turn, a held one with no cause is held.
   const cause = causeOf(t);
   const code = t.cause_code ?? (t.stage === 'held' ? 'held' : t.stage === 'ready' ? 'waiting_start' : '');
@@ -71,16 +71,18 @@ function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: 
 
 /** The waiting tasks in groups: largest first, then the longest waiting. Each group lists its longest waits first. */
 function waitingGroups(db: DatabaseSync, now: number, project: string | null): AskGroup[] {
-  const by = new Map<string, { text: Words; projectName: string | null; tasks: AskTask[] }>();
+  const by = new Map<string, { text: Words; several?: (n: number) => Words; projectName: string | null; tasks: AskTask[] }>();
   for (const t of candidates(db, project).filter((t) => waits(t, now))) {
     const r = reasonFor(db, t, now);
-    const g = by.get(r.key) ?? { text: r.text, projectName: r.projectName, tasks: [] };
+    const g = by.get(r.key) ?? { text: r.text, several: r.several, projectName: r.projectName, tasks: [] };
     g.tasks.push({ id: t.id, title: t.title, projectName: t.project_name, at: t.phase_since ?? t.stage_since });
     by.set(r.key, g);
   }
   const groups = [...by.values()].map((g) => {
     const tasks = g.tasks.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
-    return { text: g.text, projectName: g.projectName, count: tasks.length, taskCount: tasks.length, tasks: tasks.slice(0, ASK_TASKS_MAX) } satisfies AskGroup;
+    // A sentence about one task is said for the whole group when the group has more.
+    const text = tasks.length > 1 && g.several ? g.several(tasks.length) : g.text;
+    return { text, projectName: g.projectName, count: tasks.length, taskCount: tasks.length, tasks: tasks.slice(0, ASK_TASKS_MAX) } satisfies AskGroup;
   });
   return groups.sort((a, b) => b.count - a.count || a.tasks[0].at - b.tasks[0].at || (a.projectName ?? '').localeCompare(b.projectName ?? '') || a.text.plain.localeCompare(b.text.plain));
 }
