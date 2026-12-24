@@ -76,7 +76,8 @@ test('what the owner changed or added is kept: a renamed Reviewer and a Translat
   await p.change({ preset_id: 'maintenance-team' });
   const now = await p.person('reviewer');
   assert.deepEqual([now.id, now.name, now.instructions, now.working], [reviewer.id, 'Robin', 'Be strict about tests.', true]);
-  assert.deepEqual(await p.person('translator'), added.json);
+  // The translator only reads, so the team's list also names the checking loop they look around in.
+  assert.deepEqual(await p.person('translator'), { ...added.json, checkLoop: 'Checks every 10 merges' });
 });
 
 test('when nobody with a job works the first works again, and two people with one job keep their counts', async (t) => {

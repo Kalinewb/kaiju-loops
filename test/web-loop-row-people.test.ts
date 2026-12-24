@@ -46,7 +46,7 @@ async function stale(m: M, topic?: 'loops') {
 const row = (m: M, name: string) => find(m.box, (n) => n.nodeName === 'LI' && (n.all() as Node_[]).some((x) => x.nodeName === 'H3' && x.textContent === name))!;
 const open = async (m: M, name: string) => { await press(button(m, `People: ${name}`)); await m.settle(); };
 const reads = (m: M) => m.net.sent.filter((s) => s.path.startsWith('/api/project-loops/') && s.method === 'GET').map((s) => s.path);
-const working = (m: M, name: string) => find(m.box, (n) => n.nodeName === 'INPUT' && n.attributes['aria-label'] === `Working: ${name}`)!;
+const working = (m: M, name: string) => find(m.box, (n) => n.nodeName === 'INPUT' && n.attributes['aria-label'] === `Working: ${name} in "Look after"`)!;
 const toggle = (n: Node_, checked: boolean) => act(async () => { props(n).onChange({ target: { checked }, currentTarget: { checked } }); });
 const changed = (body: object, id: string) => () => new Response(JSON.stringify(body), { status: 200, headers: { 'x-change-id': id } });
 
@@ -122,7 +122,7 @@ test('"Working" sends one change to that person, offers Undo, and Undo brings th
 
 const nameBox = (m: M, value: string) => find(row(m, 'Look after'), (n) => n.nodeName === 'INPUT' && props(n).value === value)!;
 async function rename(m: M, to: string) {
-  await press(button(m, 'Change: Maintainer'));
+  await press(button(m, 'Change: Maintainer in "Look after"'));
   const input = nameBox(m, 'Maintainer');
   await type(input, to);
   await act(async () => { props(input).onBlur({ target: { value: to }, currentTarget: { value: to } }); });
@@ -152,7 +152,7 @@ test('a refused change keeps the open form and what was typed', async (t) => {
   await rename(m, 'Gardener');
   assert.ok(m.view().includes(refused));
   assert.ok(nameBox(m, 'Gardener'), 'what was typed is still there');
-  assert.ok(button(m, 'Close: Maintainer'), 'the form is still open');
+  assert.ok(button(m, 'Close: Maintainer in "Look after"'), 'the form is still open');
   assert.equal(byText(m.box, 'button', 'Undo'), undefined);
   assert.ok(row(m, 'Look after').textContent.includes('Maintainer does things.'));
 });

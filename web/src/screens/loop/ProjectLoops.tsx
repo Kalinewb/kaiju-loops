@@ -64,7 +64,7 @@ function RowPeople({ loop }: { loop: ProjectLoopEntry }) {
           <Button className="mt-3" onClick={people.reload}>Read the people again</Button>
         </LoadState>
       )}
-      {people.data && <People heading={`Who is in "${loop.name}"`} rows={people.data.people} choices={people.data.choices}
+      {people.data && <People heading={`Who is in "${loop.name}"`} loopName={loop.name} rows={people.data.people} choices={people.data.choices}
         onChange={(id, what) => changePerson(people.data?.people.find((p) => p.id === id), id, what)} />}
     </div>
   );

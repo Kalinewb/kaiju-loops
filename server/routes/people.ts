@@ -23,6 +23,8 @@ export interface PersonView {
   may: string; runs: string; runsArg: number | null;
   providerId: string | null; modelTier: string; modelId: string | null; effort: string; spendShare: number;
   count: number; working: boolean; sort: number;
+  /** In the team's list only: the name of the team's checking loop this person looks around in. Absent for everybody else. */
+  checkLoop?: string;
 }
 
 
@@ -201,8 +203,14 @@ const view = (r: Record<string, any>): PersonView => ({
 const SELECT = 'SELECT id, sort, template, name, job_line, instructions, may, runs, runs_arg, provider_id, model_tier, model_id, effort, spend_share, count, working FROM people';
 const viewOf = (db: DatabaseSync, id: string): PersonView => view(db.prepare(`${SELECT} WHERE id=?`).get(id) as Record<string, any>);
 /** The project's team, the Build loop's people and those of its own checking loops. Another loop's people are listed with that loop. */
-const list = (db: DatabaseSync, project: string): PersonView[] =>
-  (db.prepare(`${SELECT} WHERE ${OF_TEAM} ORDER BY sort, rowid`).all(project) as Record<string, any>[]).map(view);
+function list(db: DatabaseSync, project: string): PersonView[] {
+  const checks = new Map((db.prepare(`SELECT p.id, l.name FROM people p JOIN loops l ON l.id=p.loop_id
+    WHERE p.project_id=? AND l.of_team=1 AND l.job='check'`).all(project) as { id: string; name: string }[]).map((r) => [r.id, r.name]));
+  return (db.prepare(`${SELECT} WHERE ${OF_TEAM} ORDER BY sort, rowid`).all(project) as Record<string, any>[]).map((r) => {
+    const loop = checks.get(r.id);
+    return loop === undefined ? view(r) : { ...view(r), checkLoop: loop };
+  });
+}
 
 /** The people of one loop, as its row lists them. One with no loop belongs to the Build loop, whose id is the project's. */
 const listOfLoop = (db: DatabaseSync, project: string, loop: string): PersonView[] =>

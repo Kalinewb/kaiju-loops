@@ -24,6 +24,8 @@ export interface PersonRow {
   may: string; runs: string; runsArg: number | null;
   providerId: string | null; modelTier: string; modelId: string | null; effort: string; spendShare: number;
   count: number; working: boolean; sort: number;
+  /** The team's checking loop this person looks around in, given in the team's list only. */
+  checkLoop?: string;
 }
 
 export const NOBODY = 'Nobody is in this loop yet.';
@@ -64,9 +66,11 @@ export const valuesOf = (p: PersonRow): Record<string, unknown> => ({
   model_id: p.modelId, effort: p.effort, spend_share: p.spendShare,
 });
 
-export function People({ rows, choices, onChange, heading }: {
+export function People({ rows, choices, onChange, heading, loopName }: {
   /** Says whose list this is, when it stands inside a loop's row. Its headings are then one level below the row's name. */
   heading?: string;
+  /** That loop's name. The same person can stand in the team's list too, so the names of the controls here hold it. */
+  loopName?: string;
   rows: PersonRow[];
   choices?: Choices;
   /** Only what changed. Resolves to false when it was not saved, and the stored value comes back. */
@@ -102,10 +106,12 @@ export function People({ rows, choices, onChange, heading }: {
             {rows.map((p) => {
               const working = sent[p.id] ?? p.working;
               const isOpen = open === p.id;
+              const who = loopName === undefined ? p.name : `${p.name} in "${loopName}"`;
               return (
                 <li key={p.id} className="box space-y-2 p-3">
                   <Name className="font-medium [overflow-wrap:anywhere]">{p.name}{p.count > 1 && <span className="ml-2 text-mut">x{p.count}</span>}</Name>
                   <p className="[overflow-wrap:anywhere]">{p.jobLine}</p>
+                  {p.checkLoop !== undefined && <p className="text-sm [overflow-wrap:anywhere]">{`Looks around in "${p.checkLoop}".`}</p>}
                   <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm text-mut">
                     <dt>Model</dt>
                     <dd>{modelLine(p.providerId, p.modelTier, choices)}{advanced && p.modelId && <span className="mono ml-2">{p.modelId}</span>}</dd>
@@ -114,11 +120,11 @@ export function People({ rows, choices, onChange, heading }: {
                   </dl>
                   {!working && <p><span className="box px-2 py-1 text-sm font-medium">Resting</span></p>}
                   <label className="flex min-h-target cursor-pointer items-center gap-2 font-medium">
-                    <input type="checkbox" aria-label={`Working: ${p.name}`} checked={working} onChange={(e) => { void setWorking(p.id, e.target.checked); }} />
+                    <input type="checkbox" aria-label={`Working: ${who}`} checked={working} onChange={(e) => { void setWorking(p.id, e.target.checked); }} />
                     Working
                   </label>
                   {!working && <p className="text-sm text-mut">{RESTING_NOTE}</p>}
-                  <Button aria-expanded={isOpen} aria-label={`${isOpen ? 'Close' : 'Change'}: ${p.name}`} onClick={() => setOpen(isOpen ? null : p.id)}>{isOpen ? 'Close' : 'Change'}</Button>
+                  <Button aria-expanded={isOpen} aria-label={`${isOpen ? 'Close' : 'Change'}: ${who}`} onClick={() => setOpen(isOpen ? null : p.id)}>{isOpen ? 'Close' : 'Change'}</Button>
                   {isOpen && <SettingsForm kind="person" key={p.id} values={valuesOf({ ...p, working })} choices={choices} onChange={(change) => onChange(p.id, change)} />}
                 </li>
               );
