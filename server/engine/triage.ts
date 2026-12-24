@@ -11,6 +11,9 @@
 //    made for the task until it is changed either.
 // A paused project's ideas are still shaped (shapesWhilePaused), at most PAUSED_SHAPINGS_MAX runs in PAUSED_WINDOW_MS:
 // such a job says `while_paused` in its stored payload, so that they can be counted.
+// A task in triage that the owner keeps (assignee_owner=1) is left alone: it gets no job, and a job that was running when
+// the owner took it changes neither the task nor its idea, however it ends. The task only gets its ordinary wait back.
+// Handed back to the lead, it is given to the product manager again.
 import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { PhaseSpec } from '../../shared/flow.ts';
@@ -126,10 +129,10 @@ export function triageHold(db: DatabaseSync, task: { id: string; project_id: str
   return hold;
 }
 
-/** The project's tasks in triage, the oldest first; with `ideasOnly`, those made from an idea the owner sent or shaped. */
+/** The project's tasks in triage that the owner does not keep, the oldest first; with `ideasOnly`, those made from an idea the owner sent or shaped. */
 function inTriage(db: DatabaseSync, projectId: string, ideasOnly: boolean): TaskRow[] {
   const fromIdea = ideasOnly ? " AND source='idea' AND EXISTS (SELECT 1 FROM ideas i WHERE i.id = tasks.source_ref)" : '';
-  return db.prepare(`SELECT * FROM tasks WHERE project_id=? AND stage='triage'${fromIdea} ORDER BY created_at, seq, id`).all(projectId) as TaskRow[];
+  return db.prepare(`SELECT * FROM tasks WHERE project_id=? AND stage='triage' AND assignee_owner=0${fromIdea} ORDER BY created_at, seq, id`).all(projectId) as TaskRow[];
 }
 
 /** Has the product manager stopped asking about this task until it is changed? */
@@ -209,6 +212,11 @@ export function finishTriage(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
   if (!task || task.stage !== 'triage') return;
   const now = ctx.now();
   const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(task.project_id) as { key: string };
+  // The owner took the task while the product manager worked: the answer is not used. startTriageJob had ended the wait.
+  if (task.assignee_owner === 1) {
+    if (setPhase(db, task, WAITING_PM, now)) ob.add('tasks', key);
+    return;
+  }
   const result = 'result' in done ? done.result : undefined;
 
   if (!result || result.outcome === 'limit' || result.outcome === 'env_failed') {

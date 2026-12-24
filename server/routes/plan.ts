@@ -127,9 +127,13 @@ export function loopWaitNote(db: DatabaseSync, code: 'idea_saved_waiting' | 'ide
   return say(saved ? 'idea_saved_paused' : 'idea_shape_paused');
 }
 
-/** The line under a shaping idea: what loopWaitNote says, else the wait recorded for its task. */
+/** The line under a shaping idea: that the owner keeps its task, when they do; else what loopWaitNote says, else the wait recorded for its task. */
 function shapingStatus(db: DatabaseSync, ideaId: string, taskIds: string[], now: number): Words {
   const task = db.prepare("SELECT id, project_id FROM tasks WHERE source='idea' AND source_ref=? AND stage='triage' ORDER BY seq LIMIT 1").get(ideaId) as { id: string; project_id: string } | undefined;
+  if (task && triageTask(db, task.id).assignee_owner) {
+    const w = words('assign_owner');
+    return { tech: w.tech, plain: w.plain };
+  }
   const waits = task ? loopWaitNote(db, 'idea_shape_waiting', task.project_id, { id: ideaId, taskId: task.id }, now) : null;
   if (waits) return { tech: waits.tech, plain: waits.plain };
   const tech = `shaping · triage: ${taskIds.join(', ') || 'no task yet'}`;
