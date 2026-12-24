@@ -452,11 +452,23 @@ function stoppingWhy(tasks: TaskRow[], now: number): Words {
 }
 
 /**
+ * Why the first ready task that no running loop takes waits, in the words of its card: of those the owner does not keep, in
+ * the order they are taken. Null when there is none. One of a project that is still being set up, with no loop of its own
+ * that takes work, waits for the setup and not for a loop, so it is not spoken of.
+ */
+const waitsForLoop = (tasks: TaskRow[]): Words | null => {
+  const first = tasks.find((t) => t.stage === 'ready' && !t.assignee_owner && t.loop_state !== 'running' && (t.others_run || t.setup_state === 'ready'));
+  return first ? loopWhy(first) : null;
+};
+
+/**
  * Why nobody is at work. `tasks` has the ready ones in the order they are taken. When no task is ready and there is
  * started work, what holds it up is said if all of it is held up: by a computer that is away (awayWhy) or by a recorded
  * wait, in the words its card uses (startedWhy, also after the words of a loop that is stopping).
  * When nothing else explains why no task is ready, and there is no started work, the tasks an open question holds are
  * said: the next move is the owner's.
+ * A ready task that no running loop takes, while some other loop runs (also one that only looks around), gives its own
+ * reason (waitsForLoop): "nothing is ready" is said only when that is true.
  */
 export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words {
   const states = workStates(db, project);
@@ -468,7 +480,8 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
         .all(project, project) as { id: string; project_id: string }[]);
       return held ? say('loop_stopping_held', held) : stoppingWhy(tasks, now);
     }
-    return say(checksRun(db, project) ? 'idle_only_checks' : 'idle_no_loop');
+    if (!checksRun(db, project)) return say('idle_no_loop');
+    return waitsForLoop(tasks) ?? say('idle_only_checks');
   }
   const ready = tasks.filter((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
   // One whose computer answers says more about what happens next than one whose computer is away, and either of those
@@ -482,11 +495,8 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
     const still = () => sampleStillWhy(db, next, { project: next.project_name, n: ready.filter((t) => t.project_id === next.project_id).length });
     return awayWhy(next, now) ?? noMachineWhy(next) ?? still() ?? waitOf(next);
   }
-  // Only new features are ready while the Build loop does not run: "nothing is ready" would not be true.
-  const features = tasks.some((t) => t.stage === 'ready' && t.loop_state !== 'running' && t.others_run && !t.assignee_owner);
-  const started = startedAway(tasks, now);
-  if (started) return started;
-  if (features) return say('waiting_build_loop');
+  const stands = startedAway(tasks, now) ?? waitsForLoop(tasks);
+  if (stands) return stands;
   // Started work is not explained by what holds shaping, a split or an answer. Any of it that moves keeps the usual line.
   if (startedWork(tasks).length) return startedWhy(tasks, now) ?? say('idle_nothing_ready');
   const unshaped = shapingWhy(db, now, project);
