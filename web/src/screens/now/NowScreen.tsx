@@ -104,19 +104,23 @@ function Questions({ toNeedsYou }: { toNeedsYou: RefObject<boolean> }) {
 }
 
 /**
- * The panel of the card pressed. It reads the task from the server, so what it shows is what the engine recorded. Only
- * the actions the server can do are given to it; the others are not drawn. Every change offers Undo.
+ * The panel of the card pressed. It opens at once under the title of what was pressed, then reads the task from the
+ * server, so what it shows is what the engine recorded. Only the actions the server can do are given to it; the others
+ * are not drawn. Every change offers Undo.
  */
-function CardDetail({ id, onClose }: { id: string; onClose: () => void }) {
-  const { data, error, problem, reload } = useResource<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, DETAIL_TOPICS);
+function CardDetail({ id, title, onClose }: { id: string; title: string; onClose: () => void }) {
+  const { data, error, problem, refreshing, reload } = useResource<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, DETAIL_TOPICS);
   const once = useSend();
   // Each press of "Open the log" counts, so the view mounts again and reads the newest text.
   const [logOpen, setLogOpen] = useState(0);
+  // A failure left from an earlier press (its panel was closed before the answer) is not this read's: wait for the new one.
+  const earlier = useRef(!data && error !== null);
   useEffect(() => {
+    if (refreshing) { earlier.current = false; return; }
     // Nothing to show and no way to get it: say why and go back to the board.
-    if (error && !data) { toast(problem ?? error, { tone: 'bad' }); onClose(); }
-  }, [error, problem, data, onClose]);
-  if (!data) return null;
+    if (error && !data && !earlier.current) { toast(problem ?? error, { tone: 'bad' }); onClose(); }
+  }, [error, problem, data, refreshing, onClose]);
+  if (!data) return <Detail title={title} onClose={onClose} />;
 
   const top = () => once('top', async () => {
     try {
@@ -190,9 +194,14 @@ export function NowScreen() {
   // A project chosen again before the heading took the keyboard ends that wish.
   const toNeedsYou = useRef(false);
   useEffect(() => { if (scope !== ALL_PROJECTS) toNeedsYou.current = false; }, [scope]);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<{ id: string; title: string } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const show = useCallback((id: string) => { opener.current = document.activeElement as HTMLElement | null; setOpen(id); }, []);
+  // The title comes from the list that was pressed, so the panel can name the task before it has been read.
+  const show = (id: string) => {
+    const pressed = data?.cards.find((c) => c.id === id) ?? data?.unshaped?.find((t) => t.id === id);
+    opener.current = document.activeElement as HTMLElement | null;
+    setOpen({ id, title: pressed?.title ?? '' });
+  };
   // Close and Escape give the keyboard back to the card that was pressed.
   const close = useCallback(() => {
     setOpen(null);
@@ -229,7 +238,7 @@ export function NowScreen() {
           <TeamMoves moves={data.moves} since={since} />
         </>
       ))}
-      {open && <CardDetail key={open} id={open} onClose={close} />}
+      {open && <CardDetail key={open.id} id={open.id} title={open.title} onClose={close} />}
     </Page>
   );
 }

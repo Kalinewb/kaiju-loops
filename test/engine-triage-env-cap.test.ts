@@ -91,8 +91,8 @@ test('the third failure of the machine stops it: no more jobs however long the c
   assert.match(open[0].cause_tech, /No provider is set/);
   assert.match(open[0].cause_plain, /3 times in a row/);
   assert.match(open[0].cause_plain, /stopped trying/);
-  assert.match(open[0].cause_plain, /by hand/);
-  assert.match(open[0].cause_plain, /change it/);
+  assert.match(open[0].cause_plain, /"Assigned to"/);
+  assert.match(open[0].cause_plain, /"Give a hint"/);
   assert.equal(open[0].cause_plain_by, 'template');
   assert.equal(w.task().stage, 'triage');
 

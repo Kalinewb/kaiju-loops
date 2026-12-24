@@ -12,6 +12,7 @@ import type { Stage } from '../../../../shared/flow.ts';
 import { words } from '../../../../shared/words.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
+import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { SidePanel } from '../../components/SidePanel.tsx';
 import { Words } from '../../components/Words.tsx';
@@ -141,11 +142,13 @@ function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, log, onFe
   );
 }
 
-export function Detail({ task, onClose, ...actions }: { task: TaskDetail } & DetailActions) {
+/** Until the task has been read there is only its `title`, as the pressed list had it, and nothing to do but close. */
+export function Detail({ task, title, onClose, ...actions }: ({ task: TaskDetail; title?: string } | { task?: undefined; title: string }) & DetailActions) {
   return (
-    <SidePanel title={task.title} onClose={onClose}>
+    // One panel before and after the read, so the keyboard is moved into it only once and goes back to what was pressed.
+    <SidePanel title={task?.title ?? title!} onClose={onClose}>
       {/* Keyed, so a half-written hint or an opened detail never carries over to another task. */}
-      <Body key={task.id} task={task} {...actions} />
+      {task ? <Body key={task.id} task={task} {...actions} /> : <LoadState error={null} what="this task" />}
     </SidePanel>
   );
 }

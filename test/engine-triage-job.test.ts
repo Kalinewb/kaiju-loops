@@ -242,7 +242,7 @@ test('a refused answer writes nothing to the task but an open wait with its caus
   assert.equal(open[0].phase, 'waiting_start');
   assert.equal(open[0].cause_code, 'triage_stopped');
   assert.ok(open[0].cause_tech.length > 0 && open[0].cause_plain.length > 0);
-  assert.match(open[0].cause_plain, /stopped asking/); assert.match(open[0].cause_plain, /Change the task/);
+  assert.match(open[0].cause_plain, /stopped asking/); assert.match(open[0].cause_plain, /Press "Give a hint"/);
   assert.equal(w.claim(), null, 'no more jobs');
   w.c.tick(24 * 60 * MINUTE);
   assert.equal(w.claim(), null, 'time does not change that');

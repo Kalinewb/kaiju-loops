@@ -36,12 +36,12 @@ export const WAITS_WORDS_1 = {
   // The answers were refused too often in a row: no more are asked for until the task is changed. tech: n, why.  plain: n, reason.
   triage_stopped: {
     tech: (p) => `triage stopped after ${count(p.n) ?? 'several'} refused answers in a row, until the task is changed${p.why ? `; last: ${text(p.why, '')}` : ''}`,
-    plain: (p) => `${text(p.reason, 'The answer from the product manager could not be used, so nothing was changed.')} That has now happened ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it has stopped asking. Change the task, for example by describing it more clearly, and it will ask again.`,
+    plain: (p) => `${text(p.reason, 'The answer from the product manager could not be used, so nothing was changed.')} That has now happened ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it has stopped asking. Press "Give a hint" on the task and say more clearly what you want, and it will ask again. Or choose "Me" under "Assigned to" to keep the task yourself.`,
   },
   // The product manager could not run on the machine too often in a row: no more tries until the task is changed. tech: n, last.  plain: n.
   triage_machine_stopped: {
     tech: (p) => `triage stopped after ${count(p.n) ?? 'several'} environment failures in a row, until the task is changed${p.last ? `; last: ${text(p.last, '')}` : ''}`,
-    plain: (p) => `The product manager could not run on the computer ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it has stopped trying instead of trying for ever. You can sort this task by hand, or change it and the product manager will try again.`,
+    plain: (p) => `The product manager could not run on the computer ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it has stopped trying instead of trying for ever. Once the computer works again, press "Give a hint" on the task and the product manager will try again. Or choose "Me" under "Assigned to" to keep the task yourself.`,
   },
 } satisfies Record<string, Template>;
 
