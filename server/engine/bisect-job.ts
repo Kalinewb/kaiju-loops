@@ -177,7 +177,10 @@ function takeBackPromises(ctx: EngineContext, ob: Outbox, machine: { id: string 
   }
 }
 
-/** When the promised time passes while the full test run is still going, say once for that promise what is waited for. */
+/**
+ * When the promised time passes while the full test run is still going, say what is waited for, unless the newest line
+ * about what follows this search says it already: once after the promise, and again after each line that said otherwise.
+ */
 function sayTesting(ctx: EngineContext, ob: Outbox, project: { id: string; key: string }): void {
   const { db } = ctx;
   const batch = newestRed(db, project.id);
@@ -185,9 +188,8 @@ function sayTesting(ctx: EngineContext, ob: Outbox, project: { id: string; key: 
   const newest = newestSearch(db, project.id, batch.sha);
   if (!newest || newest.ended_at === null || ctx.now() < newest.ended_at + BISECT_REST_MS) return;
   const lines = linesAfter(db, project.id, newest.id);
-  const promise = lines.findIndex((l) => l.text_code === 'bisect_again');
   const text = words('bisect_waits', { why: 'testing' });
-  if (promise < 0 || lines.slice(0, promise).some((l) => l.text_tech === text.tech)) return;
+  if (!lines.some((l) => l.text_code === 'bisect_again') || lines[0]!.text_tech === text.tech) return;
   if (bisectStanding(db, project.id) === 'on') sayWaits(ctx, ob, project, newest.id, text);
 }
 
@@ -201,7 +203,8 @@ function sayTesting(ctx: EngineContext, ob: Outbox, project: { id: string; key: 
  * followed by the next one at once, a done job with no answer (not run, or a last step 'could_not_run', 'error' or
  * 'revert_unknown') only 30 minutes after it ended, and the project's story says once when that is. A job that follows an
  * earlier one of the same red commit is said too, and a promised time is taken back while the loop is stopped or the
- * stage is not Maintained. A promised time that passes during a whole-suite run is said too.
+ * stage is not Maintained. A promised time that passes during a whole-suite run is said too, and again when the story
+ * has since said something else.
  */
 export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string }): JobRow | null {
   const { db } = ctx;

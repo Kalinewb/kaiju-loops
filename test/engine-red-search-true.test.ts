@@ -181,6 +181,8 @@ test('a promised time that passes during a full test run is said once, and not b
   assert.equal(w.take(), null);
   assert.equal(w.waits().at(-1)!.text_plain, words('bisect_waits', { why: 'stopped' }).plain);
   w.run(START);
+  assert.equal(w.take(), null);
+  assert.equal(w.waits().at(-1)!.text_plain, words('bisect_waits', { why: 'testing' }).plain);
   w.quiet();
   w.run("UPDATE batches SET ended_at=started_at WHERE ended_at IS NULL");
   w.next();

@@ -15,7 +15,7 @@ import { bisectStanding } from './bisect-job.ts';
 import { transaction } from '../db.ts';
 import { getTask, setPhase } from './apply.ts';
 import { systemEvent } from './system-event.ts';
-import { projectLoopSql } from './project-loops.ts';
+import { hasWorkLoop, projectLoopSql } from './project-loops.ts';
 
 /** The loop's BATCH_MERGES and BATCH_AGE, for a project with no loop row (the table's own defaults). */
 const DEFAULT_MERGES = 5;
@@ -165,7 +165,8 @@ export function startBatch(db: DatabaseSync, projectId: string, sha: string, now
  * The red line of a project as things stand now, or null when it is not red or has no red run on record. The failing
  * commands come from its newest red run. In development it also says where the repair is: being built while one is
  * open; merged when one merged that the run did not test; otherwise there is none. What applyBatchResult stores is
- * this, at the moment of the run; a repair that merges or is dropped later changes what it says.
+ * this, at the moment of the run; a repair that merges or is dropped later changes what it says. In development and for a
+ * prototype it also says when no loop that takes tasks is running; an open repair that nobody is building then waits.
  */
 export function redMainWords(db: DatabaseSync, projectId: string): (Words & { code: string }) | null {
   const project = projectRow(db, projectId);
@@ -174,13 +175,25 @@ export function redMainWords(db: DatabaseSync, projectId: string): (Words & { co
     { sha: string; started_at: number; failures: string } | undefined;
   if (!run) return null;
   const failures = JSON.parse(run.failures) as BatchFailure[];
-  const repair = project.stage !== 'development' || openRepair(db, projectId) ? undefined : mergedRepair(db, projectId, run) ? 'merged' : 'none';
+  const idle = project.stage !== 'maintained' && !workLoopIn(db, projectId, "'running'");
+  const repair = project.stage !== 'development' ? undefined
+    : openRepair(db, projectId) ? (idle && !repairBeingBuilt(db, projectId) ? 'waits' : undefined)
+    : mergedRepair(db, projectId, run) ? 'merged' : 'none';
   const search = project.stage === 'maintained' ? bisectStanding(db, projectId) : undefined;
-  return words(`red_main_${project.stage}`, { project: project.name, since: timeOfDay(project.red_since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; '), repair, search });
+  return words(`red_main_${project.stage}`, { project: project.name, since: timeOfDay(project.red_since), failing: failures.length, checks: failures.map((f) => f.cmd).join('; '), repair, search, idle });
 }
 
 const openRepair = (db: DatabaseSync, projectId: string) =>
   db.prepare("SELECT 1 FROM tasks WHERE project_id=? AND kind='repair' AND stage NOT IN ('merged','dropped')").get(projectId) !== undefined;
+
+const workLoopIn = (db: DatabaseSync, projectId: string, states: string) =>
+  db.prepare(`SELECT 1 FROM projects p WHERE p.id=? AND ${hasWorkLoop('p.id', states)}`).get(projectId) !== undefined;
+
+/** A job of an open repair is leased, or the repair has started and a loop that is stopping still finishes it. */
+const repairBeingBuilt = (db: DatabaseSync, projectId: string) =>
+  db.prepare(`SELECT 1 FROM tasks t WHERE t.project_id=? AND t.kind='repair' AND t.stage NOT IN ('merged','dropped')
+    AND (EXISTS (SELECT 1 FROM jobs j WHERE j.task_id=t.id AND j.state='leased') OR (t.stage<>'ready' AND ${hasWorkLoop('t.project_id', "'stopping'")}))`)
+    .get(projectId) !== undefined;
 
 /** A repair merged while this run was going, or after it: it is not in the commit the run tested. */
 const mergedRepair = (db: DatabaseSync, projectId: string, run: { sha: string; started_at: number }) =>
