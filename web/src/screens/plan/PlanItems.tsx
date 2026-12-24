@@ -200,7 +200,7 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
   const drawn = (group: Group) => (
     <div key={group.name} className="space-y-2">
       <h3 className="font-medium">{group.name}</h3>
-      <Paged items={group.items.map((item, i) => ({ item, i }))} pageSize={PAGE} label={group.name}>
+      <Paged items={group.items.map((item, i) => ({ item, i }))} pageSize={PAGE} label={group.name} keyOf={({ item }) => item.id}>
         {({ item, i }) => (
           <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
             {words(item)}
@@ -264,7 +264,7 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
         <div className="space-y-2">
           <Button variant="quiet" aria-expanded={!folded} onClick={() => setFolded(!folded)}>Dropped ({dropped.length})</Button>
           {!folded && (
-            <Paged items={dropped} pageSize={PAGE} label="Dropped">
+            <Paged items={dropped} pageSize={PAGE} label="Dropped" keyOf={(item) => item.id}>
               {(item) => (
                 <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
                   {words(item)}
