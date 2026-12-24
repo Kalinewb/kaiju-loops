@@ -3,13 +3,14 @@
 // taken back. Only the question agent runs. The summary changes nothing until "Use this summary" is pressed, which fills in
 // the project and offers Undo (UX: Tesler's Law, nothing known is typed twice). Under a summary,
 // "Choose a look" (ChooseLook.tsx) offers example screens, and once one is chosen "Try the mock" (TryMock.tsx) follows. Nothing
-// is read until a draft exists, and a talk left half-way is picked up again (UX: Zeigarnik effect). A wait says what it is (Doherty).
+// is read until a draft exists, and a talk left half-way is picked up again (UX: Zeigarnik effect). A wait says what it is (Doherty),
+// and a message that gets no answer ends with the reason, after which the talk is read again.
 import { useEffect, useId, useRef, useState } from 'react';
 import { START_MAX_SECONDS } from '../../../../shared/start-talk.ts';
 import type { Answered, SentAnswer } from '../../../../shared/start-talk.ts';
 import { Button } from '../../components/Button.tsx';
 import { Words } from '../../components/Words.tsx';
-import { bothWords, req } from '../../lib/api.ts';
+import { bothWords, req, rereadIfUnanswered } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { markStale, useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
@@ -68,14 +69,17 @@ function UseSummary({ draftId, advanced, onRefused }: { draftId: string; advance
   const use = () => once(async () => {
     onRefused(null);
     try {
-      const done = await req<Used>('POST', `/projects/${encodeURIComponent(draftId)}/start-talk/use`);
+      const done = await req<Used>('POST', `/projects/${encodeURIComponent(draftId)}/start-talk/use`, undefined, 'action_no_answer');
       const text = advanced ? done.note.tech : done.note.plain;
       const { changeId } = done;
       if (changeId) offerUndo(text, () => undoChange(changeId));
       else toast(text);
       giveBack.current = true;
       markStale('loops'); // the name and stage below, at once
-    } catch (x) { onRefused(bothWords(x)); }
+    } catch (x) {
+      onRefused(bothWords(x));
+      rereadIfUnanswered(x);
+    }
   });
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -92,8 +96,9 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   const [busy, once] = useOnce();
   const [typed, setTyped] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, Reply>>({});
-  // The line under the idea. `stop`: it refused "Take it back", so it is only true until the reply arrives.
-  const [refused, setRefused] = useState<{ why: Both; stop?: boolean } | null>(null);
+  // The line under the idea. `stop`: it refused "Take it back", so it is only true until the reply arrives. `unanswered`: a
+  // message got no answer, so it is no longer in doubt once a wait that the next read showed has ended.
+  const [refused, setRefused] = useState<{ why: Both; stop?: boolean; unanswered?: boolean } | null>(null);
   // Why "Use this summary" was refused. A new object each time, so the same words take the keyboard again.
   const [notUsed, setNotUsed] = useState<{ why: Both } | null>(null);
   const notUsedLine = useRef<HTMLParagraphElement>(null);
@@ -124,6 +129,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
     if (state === 'questions') first.current?.focus();
     else if (state === 'summary') summaryHeading.current?.focus();
     waited.current = false;
+    setRefused((line) => (line?.unanswered ? null : line));
   }, [state, asked]);
 
   const ideaBox = useRef<HTMLTextAreaElement>(null);
@@ -141,12 +147,20 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
     setRefused(null);
   }, [refused, state]);
 
+  /** What was sent goes back where it was typed. Anything typed since then stays. */
+  const putBack = (waiting: Talk, asAnswers: boolean) => {
+    if (asAnswers) {
+      const was = Object.fromEntries(waiting.answered.map((a): [string, Reply] => [a.question, a.decide ? { text: '', decide: true } : { text: a.answer, decide: false }]));
+      setAnswers((now) => ({ ...was, ...now }));
+    } else if (!waiting.answered.length) setTyped((now) => now || waiting.idea);
+  };
+
   const takeBack = (waiting: Talk) => once(async () => {
     setRefused(null);
     setBack(null);
     try {
       const id = draftId!;
-      const reply = await req<Talk>('POST', `/projects/${encodeURIComponent(id)}/start-talk`, { stop: true });
+      const reply = await req<Talk>('POST', `/projects/${encodeURIComponent(id)}/start-talk`, { stop: true }, 'action_no_answer');
       // What was waited for will not come, so its arrival must not move the keyboard.
       waited.current = false;
       setSent({ id, talk: reply, over: latest.current });
@@ -158,17 +172,15 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
         setBack({ to: 'change' });
         return;
       }
-      // What was sent goes back where it was typed. Anything typed since then stays.
       const answered = waiting.answered.length > reply.answered.length && reply.state === 'questions';
-      if (answered) {
-        const was = Object.fromEntries(waiting.answered.map((a): [string, Reply] => [a.question, a.decide ? { text: '', decide: true } : { text: a.answer, decide: false }]));
-        setAnswers((now) => ({ ...was, ...now }));
-      } else if (!waiting.answered.length) setTyped((now) => now || waiting.idea);
+      putBack(waiting, answered);
       setBack({ to: answered ? 'question' : 'idea' });
     } catch (x) {
       setRefused({ why: bothWords(x), stop: true });
       setBack({ to: 'refusal' });
-      read.reload();
+      if (!rereadIfUnanswered(x)) read.reload();
+      // It may have been taken back, and then the boxes show again, so they must not be empty.
+      else putBack(waiting, waiting.answered.length > 0);
     }
   });
 
@@ -178,13 +190,13 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
     setNotUsed(null);
     try {
       const id = await ensureDraft();
-      const reply = await req<Talk>('POST', `/projects/${encodeURIComponent(id)}/start-talk`, message);
+      const reply = await req<Talk>('POST', `/projects/${encodeURIComponent(id)}/start-talk`, message, 'action_no_answer');
       waited.current = true;
       setSent({ id, talk: reply, over: latest.current });
       if ('answers' in message) setAnswers({});
       taken?.();
     } catch (x) {
-      setRefused({ why: bothWords(x) });
+      setRefused({ why: bothWords(x), unanswered: rereadIfUnanswered(x) });
     }
   });
 
