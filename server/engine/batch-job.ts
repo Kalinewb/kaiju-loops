@@ -3,7 +3,7 @@
 import type { BatchPayload, ProjectInfo } from '../../shared/runner-api.ts';
 import type { BatchResult } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
-import { LOST_RUNS_IN_ROW, applyBatchResult, isBatchDue, lostRunsInRow, newestEndedRun, pendingRevert, startBatch } from './batch.ts';
+import { LOST_RUNS_IN_ROW, applyBatchResult, isBatchDue, lostRunsInRow, newestEndedRun, pendingRevert, startBatch, suiteStandingStill } from './batch.ts';
 import type { BatchOutcome } from './batch.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
@@ -65,8 +65,8 @@ export function takeBatch(ctx: EngineContext, _ob: Outbox, machine: { id: string
 
 /**
  * A batch job ended: the runner's result, or an error (the runner failed, so the run is not counted and is due again
- * after a rest). Tells the screens about what a red or green result changed. A run that could not run is written in the
- * project's history, once for each row of such runs.
+ * after a rest). Tells the screens about what a red or green result changed, and that a stand-still of the run is over.
+ * A run that could not run is written in the project's history, once for each row of such runs.
  */
 export function finishBatch(ctx: EngineContext, ob: Outbox, job: JobRow, done: { error: string } | { result: BatchResult }): void {
   const batchId = (JSON.parse(job.payload) as { batch_id?: string }).batch_id;
@@ -77,11 +77,15 @@ export function finishBatch(ctx: EngineContext, ob: Outbox, job: JobRow, done: {
     if (r.outcome === 'green') outcome = { result: 'green' };
     else if (r.outcome === 'red') outcome = { result: 'red', failures: r.failures ?? [] };
   }
+  // Asked before the result is recorded, which ends it.
+  const stood = suiteStandingStill(ctx.db, job.project_id) !== null;
   const applied = applyBatchResult(ctx.db, batchId, outcome, ctx.now());
   const changed = applied.outcome === 'red' || applied.outcome === 'green' && applied.turnedGreen;
   // The run before this one, when it also could not run, has said it already.
   const notRun = applied.outcome === 'not_run' && !newestEndedRun(ctx.db, job.project_id, batchId)?.couldNotRun;
-  if (!changed && !notRun) return;
+  // Now's line about it has to go, also when the main line was not red.
+  const worksAgain = stood && (applied.outcome === 'green' || applied.outcome === 'red');
+  if (!changed && !notRun && !worksAgain) return;
   const { key, name } = ctx.db.prepare('SELECT key, name FROM projects WHERE id=?').get(job.project_id) as { key: string; name: string };
   if (notRun) {
     const detail = ('error' in done ? done.error : done.result.detail)?.slice(0, 4000);

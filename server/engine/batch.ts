@@ -104,6 +104,19 @@ export function lostRunsInRow(db: DatabaseSync, projectId: string): number {
 }
 
 /**
+ * Does the project's full test run stand still, and since when? It does when the newest ended run could not run, or
+ * LOST_RUNS_IN_ROW or more of the newest were lost. `since` is the end of the first run after the last one with a
+ * result. A run that is still going changes nothing. Null when it does not stand still.
+ */
+export function suiteStandingStill(db: DatabaseSync, projectId: string): { since: number } | null {
+  if (!newestEndedRun(db, projectId)?.couldNotRun && lostRunsInRow(db, projectId) < LOST_RUNS_IN_ROW) return null;
+  const first = db.prepare(`SELECT b.ended_at FROM batches b WHERE b.project_id=?1 AND b.ended_at IS NOT NULL AND b.result IS NULL
+      AND NOT EXISTS (SELECT 1 FROM batches r WHERE r.project_id=?1 AND r.result IS NOT NULL AND (r.ended_at, r.started_at, r.rowid) > (b.ended_at, b.started_at, b.rowid))
+    ORDER BY b.ended_at, b.started_at, b.rowid LIMIT 1`).get(projectId) as { ended_at: number };
+  return { since: first.ended_at };
+}
+
+/**
  * Is it time to run the whole suite on this project's main line? Never while a run is going. Not for NOT_RUN_REST_MS
  * after a run that could not run, or after the LOST_RUNS_IN_ROW-th or a later lost run in a row, whatever merged since
  * and even while the main line is red. Fewer lost runs do not rest.

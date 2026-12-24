@@ -19,4 +19,6 @@ export interface NowAnswer {
   moves: TeamMove[];
   /** Tasks the owner stopped, the one stopped first first. Left out when none is stopped. */
   stopped?: StoppedTask[];
+  /** Projects whose full test run on the main line stands still, in the shape of `red`. Left out when there is none. */
+  untested?: RedMain[];
 }

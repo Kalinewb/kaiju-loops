@@ -56,6 +56,12 @@ export const MAIN_LINE_WORDS_2 = {
     tech: () => 'full test run on the main line lost 3 times in a row: the machine stopped answering during each of them',
     plain: (p) => `${project(p.project)}: the computer stopped answering during the full test run on the main line, 3 times in a row. It is tried again every 30 minutes.`,
   },
+  // Now's line while the full test run stands still (suiteStandingStill in server/engine/batch.ts). since (already
+  // formatted).  plain: project, since.
+  suite_standing_still: {
+    tech: (p) => `main line not tested${since(p.since)}: the full test run could not be run`,
+    plain: (p) => `${project(p.project)}: the full test run on the main line has not worked${since(p.since)}, so nobody knows whether everything still works together.`,
+  },
   repair_task: {
     tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',
     plain: () => 'The tests fail on the main line. Find what broke them and make them pass again.',

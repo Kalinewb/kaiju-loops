@@ -15,7 +15,7 @@ import { detectStuck } from '../../shared/stuck.ts';
 import type { StuckLimits } from '../../shared/stuck.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
-import { redMainWords } from '../engine/batch.ts';
+import { redMainWords, suiteStandingStill } from '../engine/batch.ts';
 import { localTime } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { WORK_JOBS, hasWorkLoop, taskLoopSql } from '../engine/project-loops.ts';
@@ -277,6 +277,27 @@ function redLines(db: DatabaseSync, now: number, project: string | null = null):
   });
 }
 
+/**
+ * The projects with a running loop that takes tasks whose full test run stands still (suiteStandingStill). Why is what
+ * the history recorded since it began; a run of lost ones may have recorded nothing yet.
+ */
+function untestedLines(db: DatabaseSync, now: number, project: string | null): RedMain[] {
+  const rows = db.prepare(`SELECT p.id, p.name FROM projects p WHERE (? IS NULL OR p.id=?) AND ${hasWorkLoop('p.id')} ORDER BY p.key`)
+    .all(project, project) as unknown as { id: string; name: string }[];
+  const reason = db.prepare(`SELECT text_code, text_tech, text_plain FROM events
+    WHERE project_id=? AND text_code IN ('batch_not_run','batch_lost_often') AND at >= ? ORDER BY at DESC, rowid DESC LIMIT 1`);
+  return rows.flatMap((p) => {
+    const still = suiteStandingStill(db, p.id);
+    if (!still) return [];
+    const e = reason.get(p.id, still.since) as { text_code: string; text_tech: string | null; text_plain: string | null } | undefined;
+    return [{
+      projectName: p.name,
+      status: say('suite_standing_still', { project: p.name, since: localTime(still.since, now) }),
+      why: (e && recorded(e.text_code, e.text_tech, e.text_plain)) ?? say('batch_not_run', { project: p.name }),
+    }];
+  });
+}
+
 /** How many tasks are in this wait, with the cause of the one that has waited longest, one whose computer answers first. */
 function waiting(tasks: TaskRow[], now: number, stage: BoardStage, phase: string, only: (t: TaskRow) => boolean = () => true): Waiting {
   const all = tasks.filter((t) => t.stage === stage && t.phase === phase && !t.assignee_owner && only(t)).sort((a, b) => a.phase_since! - b.phase_since!);
@@ -459,6 +480,8 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
     };
     const stopped = stoppedTasks(db, project);
     if (stopped.length) answer.stopped = stopped;
+    const untested = untestedLines(db, now, project);
+    if (untested.length) answer.untested = untested;
     return c.json(answer);
   });
 }

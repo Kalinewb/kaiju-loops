@@ -29,6 +29,7 @@ import { SampleBar } from './SampleBar.tsx';
 import { TodayLine } from './TodayLine.tsx';
 import { Stopped } from './Stopped.tsx';
 import { Figures, RedLine, TeamMoves } from './Status.tsx';
+import { UntestedLine } from './UntestedLine.tsx';
 
 const TOPICS = ['tasks', 'events', 'loops', 'machines', 'questions'] as const;
 const QUESTION_TOPICS = ['questions', 'tasks'] as const;
@@ -169,10 +170,12 @@ export function NowScreen() {
           <CopyNotice />
           <TodayLine cards={data.cards} since={since} />
           {!narrow && <RedLine red={data.red} />}
+          {!narrow && <UntestedLine untested={data.untested} />}
           <div className="grid items-start gap-4 wide:grid-cols-[18.75rem_minmax(0,1fr)]">
             <div className="min-w-0 space-y-4">
               <Questions />
               {narrow && <RedLine red={data.red} />}
+              {narrow && <UntestedLine untested={data.untested} />}
               <Stopped tasks={data.stopped} reload={reload} />
               <Ask since={since} />
             </div>
