@@ -145,6 +145,8 @@ test('a started server still takes the finished report of a job whose lease ran 
   assert.ok(ranOut > 0 && ranOut < Date.now(), 'an ordinary lease that has run out');
 
   const s = await start(data);
+  // The listening line is printed just before the sweeper starts, so its write may still be on the way.
+  await until('the lease given more time', () => getJob(db, job.id)!.lease_until! > Date.now(), s.told);
   assert.equal(getJob(db, job.id)!.state, 'leased');
   assert.ok(getJob(db, job.id)!.lease_until! > Date.now());
 
