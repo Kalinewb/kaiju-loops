@@ -1,7 +1,7 @@
 // The data side of "Add a project": finds the draft to resume (or makes one only when something is first entered),
 // lets the owner take up another one or start from nothing, saves each change, and finishes.
 // The server's routes: GET/POST /api/projects, PATCH /api/projects/:id, POST /api/projects/:id/finish.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import type { SettingsChange } from '../../../../shared/setup-schema.ts';
 import { words } from '../../../../shared/words.ts';
@@ -21,6 +21,9 @@ async function ask<T>(method: string, path: string, body: unknown) {
   catch (x) { rereadIfUnanswered(x); throw x; }
 }
 
+/** Whether a change ended without an answer, so that it may or may not have been done. */
+const unanswered = (x: unknown) => x instanceof ApiError && (x.body as { code?: unknown } | undefined)?.code === 'action_no_answer';
+
 export function useProjectSetup() {
   const list = useResource<Answer>('/api/projects', ['loops', 'machines']);
   const [error, setError] = useState<Words | null>(null);
@@ -35,8 +38,16 @@ export function useProjectSetup() {
   const failedOutside = useRef<{ reason: Words } | null>(null);
   // How often the owner has switched drafts while the page is open. After the first time the newest is not resumed by itself.
   const [form, setForm] = useState(0);
+  // After a first change that got no answer: the projects there were before it. One that is not among them may be its.
+  const lost = useRef<Set<string> | null>(null);
+  // The projects this page made. The list may not hold the newest of them yet.
+  const ours = useRef<string[]>([]);
+  // The project whose Finish got no answer, until it is known what came of it.
+  const unsure = useRef<string | null>(null);
 
   const projects = list.data?.projects ?? [];
+  const all = useRef(projects); // for what runs after a wait, which may be of an earlier draw
+  all.current = projects;
   const settingUp = projects.filter((p) => p.setup_state === 'setting_up'); // the list is newest first
   const resumed = form === 0 ? settingUp[0] : undefined;
   const listed = made.current ? projects.find((p) => p.id === made.current!.id) : undefined;
@@ -51,10 +62,18 @@ export function useProjectSetup() {
   // A draft that was only just made is not in the list yet, and is the newest.
   const unfinished: Unfinished[] = draft && !listed && !resumed ? [draft, ...settingUp] : settingUp;
 
+  // A finish without an answer that was done after all: the form is emptied, and no other project is opened by itself.
+  useEffect(() => {
+    if (!unsure.current || !projects.some((p) => p.id === unsure.current && p.setup_state === 'ready')) return;
+    unsure.current = null; made.current = null; seen.current = false; draftId.current = null;
+    setForm((n) => n + 1);
+  });
+
   /** Goes on with one unfinished project, or with null starts from nothing. The one left behind is kept. */
   async function switchTo(to: Unfinished | null): Promise<void> {
     if (making.current) await making.current.catch(() => {}); // the project being made belongs to the form being left
     const same = to !== null && to.id === draftId.current;
+    lost.current = null; unsure.current = null; // the owner has said which project is meant
     made.current = to && { id: to.id, values: to.values }; // picked, so a newer one does not take its place
     seen.current = false;
     if (same) return; // open already: what is typed stays
@@ -74,33 +93,54 @@ export function useProjectSetup() {
     markStale('loops');
   };
 
-  /** Makes the draft. Call only when there is none; later callers wait for `making`. */
-  async function make(c: SettingsChange): Promise<string> {
-    const p = ask<{ id?: string; values?: Record<string, unknown> } | null>('POST', '/projects', c).then(({ reply, changeId }) => {
-      if (!reply?.id) throw new Error(BAD_ANSWER);
-      return { id: reply.id, values: reply.values ?? {}, changeId };
-    });
+  /**
+   * Finds or makes the draft. Call only when there is none; later callers wait for `making`. After a first change that
+   * got no answer, the list is asked first: a project that is new in it is the draft, and `sent` is false, as `c` is
+   * still to be saved to it. When the list cannot be read, nothing is sent.
+   */
+  async function make(c: SettingsChange): Promise<{ id: string; sent: boolean }> {
+    const p = (async () => {
+      if (lost.current) {
+        const { reply } = await ask<Answer | null>('GET', '/projects', undefined);
+        if (!reply?.projects) throw new Error(BAD_ANSWER);
+        const found = reply.projects.find((x) => x.setup_state === 'setting_up' && !lost.current!.has(x.id)); // newest first
+        if (found) return { id: found.id, values: found.values, changeId: undefined, sent: false };
+      }
+      const before = new Set([...all.current.map((x) => x.id), ...ours.current]);
+      try {
+        const { reply, changeId } = await ask<{ id?: string; values?: Record<string, unknown> } | null>('POST', '/projects', c);
+        if (!reply?.id) throw new Error(BAD_ANSWER);
+        return { id: reply.id, values: reply.values ?? {}, changeId, sent: true };
+      } catch (x) {
+        if (unanswered(x)) lost.current ??= before; // the first one stands: its project may appear late
+        throw x;
+      }
+    })();
     making.current = p;
     try {
-      const { id, values, changeId } = await p;
+      const { id, values, changeId, sent } = await p;
       made.current = { id, values };
-      saved(changeId, 'Started a new project.');
-      return id;
+      lost.current = null;
+      ours.current.push(id);
+      if (sent) saved(changeId, 'Started a new project.');
+      return { id, sent };
     } finally { making.current = null; }
   }
 
   /** The draft's id, making an empty draft when there is none. A failure is thrown, for the caller to show beside its own button. */
   async function ensureDraft(): Promise<string> {
-    if (making.current) await making.current.catch(() => {});
-    return made.current?.id ?? draftId.current ?? make({});
+    while (making.current) await making.current.catch(() => {});
+    return made.current?.id ?? draftId.current ?? (await make({})).id;
   }
 
   async function send(c: SettingsChange, why?: (reason: Words, reached: boolean) => void): Promise<boolean> {
-    if (making.current) await making.current.catch(() => {}); // a second answer waits for the project the first one makes
+    // A second answer waits for the project the first one makes. When that fails, only one of those waiting tries next.
+    while (making.current) await making.current.catch(() => {});
     try {
-      const id = made.current?.id ?? draftId.current; // not yet re-rendered after the first POST
-      if (!id) await make(c);
-      else {
+      let id = made.current?.id ?? draftId.current; // not yet re-rendered after the first POST
+      let sent = false;
+      if (!id) ({ id, sent } = await make(c));
+      if (!sent) {
         const { reply, changeId } = await ask<{ values?: Record<string, unknown> } | null>('PATCH', `/projects/${encodeURIComponent(id)}`, c);
         if (!reply) throw new Error(BAD_ANSWER);
         if (made.current?.id === id) made.current = { id, values: reply.values ?? made.current.values };
@@ -149,13 +189,20 @@ export function useProjectSetup() {
       setError(words('project_nothing_to_finish'));
       return null;
     }
+    // The page stays with this project, also when the list shows it as set up before the answer is here.
+    made.current ??= { id, values: all.current.find((p) => p.id === id)?.values ?? {} };
+    unsure.current = null;
     try {
       const { reply, changeId } = await ask<{ note?: Words } | null>('POST', `/projects/${encodeURIComponent(id)}/finish`, {});
       if (!reply) throw new Error(BAD_ANSWER);
       made.current = null; seen.current = false;
       saved(changeId, 'The project is set up and its loop can start.', undone);
       return { id, note: reply.note };
-    } catch (x) { fail(x); return null; }
+    } catch (x) {
+      if (unanswered(x)) unsure.current = id;
+      fail(x);
+      return null;
+    }
   }
 
   return {
