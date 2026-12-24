@@ -41,6 +41,13 @@ const inputs = (s: Node_) => all(s).filter((x) => x.nodeName === 'INPUT');
 const alerts = (s: Node_) => all(s).filter((x) => x.attributes.role === 'alert');
 const type = async (n: Node_, value: string) => { await act(async () => { props(n).onChange({ target: { value } }); }); await flush(); };
 const focused = (m: Mounted) => (m.box.ownerDocument as any).activeElement as Node_;
+/** As in a browser: what has the keyboard loses it to the page body when it leaves the page. The harness keeps it. */
+function loseKeyboardWithNode(t: TestContext, m: Mounted) {
+  const doc = m.box.ownerDocument as any;
+  let at: Node_ | null = doc.activeElement;
+  Object.defineProperty(doc, 'activeElement', { configurable: true, get: () => (at?.isConnected ? at : doc.body), set: (n) => { at = n; } });
+  t.after(() => Object.defineProperty(doc, 'activeElement', { configurable: true, writable: true, enumerable: true, value: null }));
+}
 
 /** The setup page. Every change is held, and the clock stands still once `freeze` is called. */
 async function page(t: TestContext) {
@@ -52,6 +59,7 @@ async function page(t: TestContext) {
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)) : null; }
   const m: Mounted = await mount(t, () => createElement(Later));
+  loseKeyboardWithNode(t, m);
   m.net.on('GET /api/projects', () => ({ projects: [{ id: 'p2', name: 'Recipes', setup_state: 'setting_up', values: { name: 'Recipes' } }], choices: { machines: [] } }));
   m.net.on(`GET ${BASE}/start-talk`, () => TALK);
   m.net.on(`GET ${BASE}/looks`, () => LOOKS);
@@ -69,12 +77,19 @@ async function page(t: TestContext) {
   /** No answer within the limit: the press gives up and the lists are read again. */
   const giveUp = async () => { await tick(SEND_LIMIT_MS); await tick(100); };
   const answer = async (value: unknown) => { await act(async () => { held.at(-1)!(value); }); await flush(); await tick(100); };
+  /** Holds the next reads of the promises back; the returned call lets them through. */
+  const holdRead = () => {
+    let open = () => {};
+    const gate = new Promise<void>((r) => { open = r; });
+    m.net.on(`GET ${BASE}/promises`, async () => { await gate; return server.promises; });
+    return async () => { await act(async () => open()); await flush(); };
+  };
   const reread = async () => { await act(async () => markStale()); await flush(); };
   const confirm = () => section(m, 'confirm-plan');
   const promises = () => section(m, 'check-promises');
   /** The field under "Your app will". */
   const addField = () => inputs(promises()).find((n) => all(promises()).some((l) => l.nodeName === 'LABEL' && l.textContent === 'Add to what your app will do' && l.attributes.for === n.attributes.id))!;
-  return { m, server, freeze, tap, giveUp, answer, reread, confirm, promises, addField };
+  return { m, server, freeze, tap, giveUp, answer, holdRead, reread, confirm, promises, addField };
 }
 type Page = Awaited<ReturnType<typeof page>>;
 
@@ -218,4 +233,171 @@ test('Save without an answer: an edit typed further stays open', async (t) => {
   assert.ok(!p.m.view().includes(PLAIN));
   assert.equal(props(openEdit(p)!).value, 'You can add three recipes.');
   assert.ok(focused(p.m) === openEdit(p));
+});
+
+// The keyboard, when the person did something else while the request was on its way.
+const [, SAVE, REMOVE] = CHANGES as [Change, Change, Change];
+const SAVED = 'You can add two recipes.';
+const focus = async (n: Node_) => { await act(async () => { (n as any).focus(); }); await flush(); };
+const key = async (n: Node_, name: string) => { await act(async () => { props(n).onKeyDown({ key: name, preventDefault() {} }); }); await flush(); };
+const otherField = (p: Page) => inputs(p.promises()).at(-1)!;
+
+for (const [how, close] of [
+  ['Cancel', (p: Page) => p.tap(button(p.promises(), 'Cancel'))],
+  ['Escape', (p: Page) => key(openEdit(p)!, 'Escape')],
+] as const) {
+  test(`Save without an answer that was done, closed with ${how} while it was sent: the keyboard goes to the line's own control`, async (t) => {
+    const p = await page(t);
+    p.freeze();
+    await SAVE.press(p);
+    await close(p);
+    assert.equal(openEdit(p), undefined);
+    p.server.promises = promisesOf(SAVE.after);
+    await p.giveUp();
+    assert.ok(!p.m.view().includes(PLAIN));
+    SAVE.done(p);
+  });
+}
+
+test('Save without an answer that was done, closed and opened again while it was sent: the edit stays open and has the keyboard', async (t) => {
+  const p = await page(t);
+  p.freeze();
+  await SAVE.press(p);
+  await p.tap(button(p.promises(), 'Cancel'));
+  await p.tap(button(p.promises(), `Change: ${OLD.text}`));
+  await type(openEdit(p)!, 'You can add four recipes.');
+  p.server.promises = promisesOf(SAVE.after);
+  await p.giveUp();
+  assert.ok(!p.m.view().includes(PLAIN));
+  assert.equal(props(openEdit(p)!).value, 'You can add four recipes.');
+  assert.ok(focused(p.m) === openEdit(p));
+});
+
+test('Save without an answer that was done, the keyboard back on Save before the read: it goes to the line\'s own control', async (t) => {
+  const p = await page(t);
+  p.freeze();
+  await SAVE.press(p);
+  p.server.promises = promisesOf(SAVE.after);
+  const letRead = p.holdRead();
+  await p.giveUp();
+  assert.ok(focused(p.m) === alerts(p.promises())[0]);
+  await focus(button(p.promises(), 'Save'));
+  await letRead();
+  assert.ok(!p.m.view().includes(PLAIN));
+  assert.ok(focused(p.m) === button(p.promises(), `Change: ${SAVED}`));
+});
+
+for (const c of CHANGES) {
+  test(`${c.name} without an answer that was done, the keyboard moved while it was sent: it does not end on the page body`, async (t) => {
+    const p = await page(t);
+    p.freeze();
+    await c.press(p);
+    await focus(otherField(p));
+    p.server.promises = promisesOf(c.after);
+    await p.giveUp();
+    assert.ok(!p.m.view().includes(PLAIN));
+    c.done(p);
+  });
+
+  test(`${c.name} without an answer that was done, the keyboard moved on before the read: it stays where it was put`, async (t) => {
+    const p = await page(t);
+    p.freeze();
+    await c.press(p);
+    p.server.promises = promisesOf(c.after);
+    const letRead = p.holdRead();
+    await p.giveUp();
+    assert.ok(p.promises().textContent.includes(PLAIN));
+    await focus(otherField(p));
+    await letRead();
+    assert.ok(!p.m.view().includes(PLAIN));
+    assert.ok(focused(p.m) === otherField(p));
+  });
+
+  test(`${c.name}: the list shows it was done while it is still being sent, then no answer: the keyboard is not lost`, async (t) => {
+    const p = await page(t);
+    p.freeze();
+    await c.press(p);
+    p.server.promises = promisesOf(c.after);
+    await p.reread();
+    await p.giveUp();
+    assert.ok(!p.m.view().includes(PLAIN));
+    c.done(p);
+  });
+}
+
+for (const [how, move] of [
+  ['opened for a change', async () => {}],
+  ['opened and closed again', (p: Page) => p.tap(button(p.promises(), 'Cancel'))],
+] as const) {
+  test(`Remove without an answer that was done, the line ${how} while it was sent: the keyboard goes to the heading`, async (t) => {
+    const p = await page(t);
+    p.freeze();
+    await REMOVE.press(p);
+    await p.tap(button(p.promises(), `Change: ${OLD.text}`));
+    await move(p);
+    p.server.promises = promisesOf(REMOVE.after);
+    await p.giveUp();
+    assert.ok(!p.m.view().includes(PLAIN));
+    REMOVE.done(p);
+  });
+
+  test(`Remove without an answer that was done, the line ${how} before the read: the keyboard goes to the heading`, async (t) => {
+    const p = await page(t);
+    p.freeze();
+    await REMOVE.press(p);
+    p.server.promises = promisesOf(REMOVE.after);
+    const letRead = p.holdRead();
+    await p.giveUp();
+    await p.tap(button(p.promises(), `Change: ${OLD.text}`));
+    await move(p);
+    await letRead();
+    assert.ok(!p.m.view().includes(PLAIN));
+    REMOVE.done(p);
+  });
+}
+
+test('confirm without an answer, the keyboard moved while it was sent: the confirmed line has it', async (t) => {
+  const p = await page(t);
+  p.freeze();
+  await p.tap(button(p.confirm(), 'Confirm the plan'));
+  await focus(p.addField());
+  p.server.confirm = confirmOf('confirmed');
+  await p.giveUp();
+  assert.ok(!p.m.view().includes(PLAIN));
+  assert.equal(focused(p.m).textContent, 'Confirmed. It is in your plan now.');
+});
+
+test('confirm without an answer, the keyboard back on its button before a read shows it confirmed: the confirmed line has it', async (t) => {
+  const p = await page(t);
+  p.freeze();
+  await p.tap(button(p.confirm(), 'Confirm the plan'));
+  await p.giveUp();
+  await focus(button(p.confirm(), 'Confirm the plan'));
+  p.server.confirm = confirmOf('confirmed');
+  await p.reread();
+  assert.ok(!p.m.view().includes(PLAIN));
+  assert.equal(focused(p.m).textContent, 'Confirmed. It is in your plan now.');
+});
+
+test('confirm without an answer, the keyboard moved on before a read shows it confirmed: it stays where it was put', async (t) => {
+  const p = await page(t);
+  p.freeze();
+  await p.tap(button(p.confirm(), 'Confirm the plan'));
+  await p.giveUp();
+  await focus(p.addField());
+  p.server.confirm = confirmOf('confirmed');
+  await p.reread();
+  assert.ok(!p.m.view().includes(PLAIN));
+  assert.ok(focused(p.m) === p.addField());
+});
+
+test('confirm: the page shows it confirmed while it is still being sent, then no answer: the confirmed line has the keyboard', async (t) => {
+  const p = await page(t);
+  p.freeze();
+  await p.tap(button(p.confirm(), 'Confirm the plan'));
+  p.server.confirm = confirmOf('confirmed');
+  await p.reread();
+  await p.giveUp();
+  assert.ok(!p.m.view().includes(PLAIN));
+  assert.equal(focused(p.m).textContent, 'Confirmed. It is in your plan now.');
 });

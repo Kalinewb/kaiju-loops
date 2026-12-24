@@ -98,8 +98,14 @@ export function Promises({ draftId }: { draftId: string }) {
   // A change without an answer that the next read shows was done is no longer said to be in doubt.
   useEffect(() => {
     const arrival = readSince?.arrival;
-    if (!arrival || readSince !== refused || list?.state !== 'done' || !arrival.seen(list.lines)) return;
-    const onRefusal = document.activeElement === alertLine.current;
+    if (!arrival || list?.state !== 'done' || !arrival.seen(list.lines)) return;
+    const at = document.activeElement;
+    if (readSince !== refused) {
+      // Cancel took the refusal away and gave the keyboard to its line, which a Remove that did arrive took off the page.
+      if (!at || at === document.body) heading.current?.focus();
+      return;
+    }
+    const onRefusal = at === alertLine.current;
     setRefused(null);
     arrival.tidy(onRefusal);
   }, [readSince]);
@@ -168,7 +174,8 @@ export function Promises({ draftId }: { draftId: string }) {
         const close = drafts.current[id] === text;
         const inside = places.current.get(`field:${id}`)?.closest('li')?.contains(document.activeElement);
         if (close) edit(id, undefined);
-        if (onRefusal || (close && inside)) setGoTo({ to: [close ? `change:${id}` : `field:${id}`] });
+        // The field only while the edit is open: it may have been closed while the answer was on its way.
+        if (onRefusal || (close && inside)) setGoTo({ to: [`field:${id}`, `change:${id}`] });
       },
     });
   };
