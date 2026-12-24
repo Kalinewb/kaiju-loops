@@ -1,5 +1,6 @@
-// Hands the bisect of a red Maintained main line to a machine: the job that finds the task that broke it. What the runner
-// does with it is in runner/bisect.ts; this file only decides when one is made and what it carries.
+// Hands the bisect of a red Maintained main line to a machine: the job that finds the task that broke it, and, when a
+// lost connection left it unknown whether the change was taken out, the job that only looks for that. What the runner
+// does with either is in runner/bisect.ts; this file only decides when one is made and what it carries.
 import type { DatabaseSync } from 'node:sqlite';
 import { parseExpect } from '../../shared/runner-api.ts';
 import type { BisectPayload, CheckSpec, ProjectInfo } from '../../shared/runner-api.ts';
@@ -22,7 +23,17 @@ const BISECT_REST_MS = 30 * 60 * 1000;
 
 interface RedBatch { sha: string; from_sha: string | null; failures: string }
 
-interface PastJob { id: string; state: string; result: string | null; ended_at: number | null }
+export interface PastJob { id: string; state: string; result: string | null; ended_at: number | null }
+
+/** How a done job ended: 'not_run', or the code of its last step. Undefined when it is not done or its result says neither. */
+export function endingOf(job: PastJob): unknown {
+  if (job.state !== 'done' || job.result === null) return undefined;
+  try {
+    const r = JSON.parse(job.result) as { outcome?: unknown; outcomes?: unknown } | null;
+    if (r?.outcome === 'not_run') return 'not_run';
+    return Array.isArray(r?.outcomes) ? (r.outcomes.at(-1) as { code?: unknown } | null | undefined)?.code : undefined;
+  } catch { return undefined; }
+}
 
 /**
  * Whether a finished job's search never got an answer: it was not run, it ended on tests or an install that could not
@@ -32,13 +43,35 @@ interface PastJob { id: string; state: string; result: string | null; ended_at: 
  * counts as answered.
  */
 function couldNotRun(job: PastJob): boolean {
-  if (job.state !== 'done' || job.result === null) return false;
-  try {
-    const r = JSON.parse(job.result) as { outcome?: unknown; outcomes?: unknown } | null;
-    if (r?.outcome === 'not_run') return true;
-    const last = Array.isArray(r?.outcomes) ? r.outcomes.at(-1) as { code?: unknown } | null | undefined : undefined;
-    return last?.code === 'could_not_run' || last?.code === 'error' || last?.code === 'revert_unknown';
-  } catch { return false; }
+  const ending = endingOf(job);
+  return ending === 'not_run' || ending === 'could_not_run' || ending === 'error' || ending === 'revert_unknown';
+}
+
+/**
+ * The earlier red runs whose search is left open, the oldest first: not the red commit the project is red on now
+ * (`redNow`), its newest done job ended 'revert_unknown', and the task it named still counts as merged, with the change
+ * that was in that run, with no revert on record. One whose 3 jobs are used up is no longer open.
+ */
+function leftOpen(db: DatabaseSync, projectId: string, redNow: string | undefined): { sha: string; task: string; jobs: PastJob[] }[] {
+  const runs = db.prepare(`SELECT b.sha, t.id AS task FROM batches b JOIN tasks t ON t.id = b.culprit_task_id AND t.project_id = b.project_id
+    WHERE b.project_id=? AND b.ended_at IS NOT NULL AND b.result='red' AND b.revert_sha IS NULL AND t.stage='merged' AND t.merged_at <= b.started_at
+    ORDER BY b.ended_at, b.started_at, b.rowid`).all(projectId) as { sha: string; task: string }[];
+  // A commit run more than once is one search.
+  return [...new Map(runs.map((r) => [r.sha, r])).values()]
+    .filter((r) => r.sha !== redNow)
+    .map((r) => ({ ...r, jobs: searchesOf(db, projectId, r.sha) }))
+    .filter((r) => {
+      const last = r.jobs.find((j) => j.state === 'done');
+      return last !== undefined && endingOf(last) === 'revert_unknown' && (r.jobs.some(activeJob) || r.jobs.length < MAX_BISECT_JOBS);
+    });
+}
+
+/** Makes a bisect job for this machine, leases it and returns it. */
+function handOut(ctx: EngineContext, machineId: string, payload: BisectPayload, now: number): JobRow {
+  const { db } = ctx;
+  const id = createJob(db, { kind: 'bisect', projectId: payload.project.id, machineId, payload }, now);
+  leaseJob(db, id, now, ctx.leaseMs);
+  return getJob(db, id)!;
 }
 
 /** The project's newest finished red run. */
@@ -51,10 +84,15 @@ const activeJob = (j: PastJob) => j.state === 'queued' || j.state === 'leased';
 
 const answered = (j: PastJob) => j.state === 'done' && !couldNotRun(j);
 
-/** Every bisect job of one red commit. */
+/** Every bisect job of one red commit, the one that ended last first; those still going come after all that ended. */
 function searchesOf(db: DatabaseSync, projectId: string, red: string): PastJob[] {
-  return db.prepare("SELECT id, state, result, ended_at FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ?").all(projectId, red) as unknown as PastJob[];
+  return db.prepare("SELECT id, state, result, ended_at FROM jobs WHERE kind='bisect' AND project_id=? AND json_extract(payload, '$.red') = ? ORDER BY ended_at DESC, rowid DESC")
+    .all(projectId, red) as unknown as PastJob[];
 }
+
+/** The job whose search gave no answer and whose rest is still on, the one that ended last. */
+const restingJob = (jobs: PastJob[], now: number) =>
+  jobs.find((j) => couldNotRun(j) && j.ended_at !== null && now < j.ended_at + BISECT_REST_MS);
 
 /** The commands a search runs: what the red run named as failing, else the project's whole-suite commands. May be none. */
 function searchChecks(batch: RedBatch, checkConfig: string): CheckSpec[] {
@@ -141,8 +179,11 @@ function sayTesting(ctx: EngineContext, ob: Outbox, project: { id: string; key: 
 }
 
 /**
- * For each Maintained project on this machine whose loop is running and whose main line is red, with no whole-suite run
- * going: makes the bisect job of its latest red run for this machine, leases it and returns it. One red commit has at most
+ * For each Maintained project on this machine whose loop is running, with no whole-suite run going. First, an earlier red
+ * run whose search is left open (leftOpen) gets a job that only looks for the revert, within the limits below; while one is
+ * open, a newer red commit's search waits, since a revert that did arrive is a move of the main line not yet on record.
+ * No line about a red main line is written for such a job. Otherwise, when the main line is red,
+ * makes the bisect job of its latest red run for this machine, leases it and returns it. One red commit has at most
  * one job queued or leased, and at most 3 jobs in all. A done job that answered ends the search. A lost or failed job is
  * followed by the next one at once, a done job with no answer (not run, or a last step 'could_not_run', 'error' or
  * 'revert_unknown') only 30 minutes after it ended, and the project's story says once when that is. A job that follows an
@@ -153,11 +194,22 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
   const { db } = ctx;
   const now = ctx.now();
   takeBackPromises(ctx, ob, machine);
-  const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.check_config FROM projects p
-    WHERE p.machine_id=? AND ${hasWorkLoop('p.id')} AND p.stage='maintained' AND p.red_since IS NOT NULL ORDER BY p.key`).all(machine.id) as unknown as (ProjectInfo & { check_config: string })[];
+  const projects = db.prepare(`SELECT p.id, p.key, p.name, p.repo_url, p.main_branch, p.check_config, p.red_since FROM projects p
+    WHERE p.machine_id=? AND ${hasWorkLoop('p.id')} AND p.stage='maintained' ORDER BY p.key`).all(machine.id) as unknown as (ProjectInfo & { check_config: string; red_since: number | null })[];
   for (const p of projects) {
-    if (db.prepare('SELECT 1 FROM batches WHERE project_id=? AND ended_at IS NULL').get(p.id)) { sayTesting(ctx, ob, p); continue; }
-    const batch = newestRed(db, p.id);
+    if (db.prepare('SELECT 1 FROM batches WHERE project_id=? AND ended_at IS NULL').get(p.id)) {
+      if (p.red_since !== null) sayTesting(ctx, ob, p);
+      continue;
+    }
+    const batch = p.red_since === null ? undefined : newestRed(db, p.id);
+    const project = { id: p.id, key: p.key, name: p.name, repo_url: p.repo_url, main_branch: p.main_branch };
+    const open = leftOpen(db, p.id, batch?.sha);
+    if (open.length > 0) {
+      const next = open.find((o) => !o.jobs.some(activeJob) && !restingJob(o.jobs, now));
+      if (!next) continue;
+      // No tests, no install: a runner too old to know `only_look` changes nothing with this.
+      return handOut(ctx, machine.id, { kind: 'bisect', project, green: null, red: next.sha, merged: [], checks: [], timeout_s: readCheckConfig(p.check_config).timeout_s, only_look: next.task }, now);
+    }
     if (!batch) continue;
     const jobs = searchesOf(db, p.id, batch.sha);
     if (jobs.some((j) => activeJob(j) || answered(j))) continue;
@@ -166,7 +218,7 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
       if (systemEventOnce(db, { at: now, projectId: p.id, kind: 'red', text: words('bisect_given_up'), data: {}, oncePerRed: batch.sha })) ob.add('events', p.key);
       continue;
     }
-    const resting = jobs.filter((j) => couldNotRun(j) && j.ended_at !== null && now < j.ended_at + BISECT_REST_MS).sort((a, b) => b.ended_at! - a.ended_at!)[0];
+    const resting = restingJob(jobs, now);
     if (resting) {
       // Say that another search is coming, once for each search without an answer, and again when the story has since said
       // that it waits. The key is not 'job_id': finishBisect reads an event with that key as the end of the job.
@@ -184,19 +236,17 @@ export function takeBisect(ctx: EngineContext, ob: Outbox, machine: { id: string
       if (systemEventOnce(db, { at: now, projectId: p.id, kind: 'red', text: words('bisect_no_command'), data: {}, oncePerRed: batch.sha })) ob.add('events', p.key);
       continue;
     }
-    const payload: BisectPayload = {
-      kind: 'bisect', project: { id: p.id, key: p.key, name: p.name, repo_url: p.repo_url, main_branch: p.main_branch },
+    const job = handOut(ctx, machine.id, {
+      kind: 'bisect', project,
       green: batch.from_sha, red: batch.sha, merged: (moves ?? []).map((m) => ({ task_id: m.taskId, from: m.from, sha: m.sha })),
       checks, timeout_s: config.timeout_s, ...withInstall(p.check_config),
-    };
-    const id = createJob(db, { kind: 'bisect', projectId: p.id, machineId: machine.id, payload }, now);
-    leaseJob(db, id, now, ctx.leaseMs);
+    }, now);
     if (jobs.length > 0) {
       // 'for_job', not 'job_id': see above.
-      systemEvent(db, { at: now, projectId: p.id, taskId: null, kind: 'red', text: words('bisect_looking', { n: jobs.length + 1 }), data: { for_job: id } });
+      systemEvent(db, { at: now, projectId: p.id, taskId: null, kind: 'red', text: words('bisect_looking', { n: jobs.length + 1 }), data: { for_job: job.id } });
       ob.add('events', p.key);
     }
-    return getJob(db, id)!;
+    return job;
   }
   return null;
 }

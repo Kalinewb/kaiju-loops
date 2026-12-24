@@ -13,6 +13,7 @@
 //     reverted does not count, unless that commit was itself reverted.
 //   - After a push was tried, a main line that cannot be looked at ends the job as not known: the change may be out.
 //   - A stop pushes nothing more, but after a push was tried the main line is looked at once: what arrived is reported.
+//   - A later job may only look for that revert (lookForRevert): it runs no suite and pushes nothing.
 // The suite is the caller's (it runs repository code, so the caller decides how); this file only picks the commit it
 // runs on. Reopening the task and telling people is the caller's too.
 import { mkdtempSync } from 'node:fs';
@@ -71,6 +72,8 @@ export interface BisectResult {
 
 const PUSH_TRIES = 3;
 const short = (sha: string) => sha.slice(0, 7);
+/** The subject of the commit that takes a task's change out; revertOnMain finds that commit by it. */
+const revertSubject = (task: string, mainBranch: string) => `Revert ${task}: it broke the tests on ${mainBranch}`;
 const outcome = (code: BisectCode, detail: string): BisectOutcome => {
   const w = words(code, { detail });
   return { code, tech: w.tech.slice(0, 1000), plain: w.plain };
@@ -218,6 +221,53 @@ async function revertOnMain(repo: string, red: string, tip: string, subject: str
   return null;
 }
 
+export interface LookInput {
+  /** Makes sure of the project's clone and gives its folder; that it cannot is an answer too. */
+  clone: () => Promise<string>;
+  mainBranch: string;
+  /** The commit whose suite failed. */
+  red: string;
+  /** The task whose change was found to have broken it. */
+  task: string;
+  log?: (text: string) => void;
+  signal?: AbortSignal;
+}
+
+/**
+ * Looks whether the revert of a task, pushed by an earlier job that could not see whether it arrived, is on the main line.
+ * It runs no suite and pushes nothing. 'push_failed' says it is not there, so the change still is; 'revert_unknown' that the
+ * main line could not be looked at. Null after a stop that came before anything was seen.
+ */
+export async function lookForRevert(input: LookInput): Promise<BisectResult | null> {
+  const { mainBranch, red, task } = input;
+  const result: BisectResult = { culprit: task, revertSha: null, suspects: [], outcomes: [] };
+  const end = (code: BisectCode, tech: string) => {
+    input.log?.(`${tech}\n`);
+    result.outcomes.push(outcome(code, tech));
+    return result;
+  };
+  const found = () => end('culprit_found', `${task} was found to have broken the suite at ${short(red)}: looking for its revert on ${mainBranch}`);
+  try {
+    const repo = await input.clone();
+    if (input.signal?.aborted) return null;
+    return await serial(repo, async () => {
+      const remoteMain = `refs/remotes/origin/${mainBranch}`;
+      await git(repo, ['fetch', 'origin', `+refs/heads/${mainBranch}:${remoteMain}`]);
+      const tip = (await git(repo, ['rev-parse', remoteMain])).out;
+      if (!(await contains(repo, tip, red))) return end('main_rewritten', `${mainBranch} (${short(tip)}) no longer contains ${short(red)}`);
+      const ours = await revertOnMain(repo, red, tip, revertSubject(task, mainBranch), task);
+      found();
+      if (!ours) return end('push_failed', `the revert of ${task} is not on ${mainBranch} (${short(tip)}): its change is still there`);
+      result.revertSha = ours;
+      return end('reverted', `reverted ${task} on ${mainBranch} in ${short(ours)}: the push had arrived`);
+    });
+  } catch (e) {
+    if (input.signal?.aborted) return null;
+    found();
+    return end('revert_unknown', `the revert of ${task} may or may not be on ${mainBranch}, which could not be looked at: ${(e as Error).message}`);
+  }
+}
+
 /** Takes the step's change out of the main line as it is now. The caller holds the repository's turn. */
 async function revert(dir: string, step: Step, task: string, input: BisectInput, result: BisectResult, end: (code: BisectCode, tech: string) => BisectResult): Promise<BisectResult> {
   const { repo, mainBranch, red } = input;
@@ -263,7 +313,7 @@ async function revert(dir: string, step: Step, task: string, input: BisectInput,
   if (early) return early;
   // The step's whole change as one commit, so a task of several commits (or with a merge inside) comes out in one.
   const whole = (await git(repo, ['commit-tree', `${step.sha}^{tree}`, '-p', step.from, '-m', `the change of ${task}`])).out;
-  const subject = `Revert ${task}: it broke the tests on ${mainBranch}`;
+  const subject = revertSubject(task, mainBranch);
   const broke = result.failed ? `\`${result.failed.cmd}\` fails with it.\n` : '';
   const message = `${subject}\n\n${broke}Found by bisecting the merges since ${short(input.green!)}.\n\nTask: ${task}`;
   let refused = '';

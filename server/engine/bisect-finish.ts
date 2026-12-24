@@ -1,12 +1,16 @@
 // What a finished bisect job leaves behind (KL-019 / KL-018). The runner looked for the task that broke the main line
 // and, when it was sure, took its change back out. Here that becomes records: the red run learns its culprit and its
 // revert, the project's story gets one line saying how it ended, and a reverted task goes back to ready and its event keeps what failed,
-// so its next attempt can do better. Every ending, good or bad, says so in words. Written in the style of finishBatch:
-// direct writes inside finishWork's transaction.
+// so its next attempt can do better. A job that only looked for an earlier revert (`only_look`) ends the same way; what
+// failed then comes from the earlier job of that red commit. Every ending, good or bad, says so in words. Written in the
+// style of finishBatch: direct writes inside finishWork's transaction.
+import type { DatabaseSync } from 'node:sqlite';
 import type { BisectJobResult } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
 import { record } from '../changes.ts';
 import { eventRow, getTask, setPhase } from './apply.ts';
+import { endingOf } from './bisect-job.ts';
+import type { PastJob } from './bisect-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import type { JobRow } from './jobs.ts';
 import { systemEvent } from './system-event.ts';
@@ -38,10 +42,38 @@ export function failureHint(failed: { cmd: string; output_tail: string }): strin
 }
 
 /**
+ * What failed on the red commit, from the job before this one that named the same culprit and says it. A job that only
+ * looks for a revert runs no test, so it has nothing of its own to say.
+ */
+function earlierFailed(db: DatabaseSync, job: JobRow, red: string, culprit: string): Ended['failed'] {
+  const rows = db.prepare("SELECT result FROM jobs WHERE kind='bisect' AND project_id=? AND state='done' AND id<>? AND json_extract(payload, '$.red') = ? ORDER BY ended_at DESC, rowid DESC")
+    .all(job.project_id, job.id, red) as { result: string | null }[];
+  for (const row of rows) {
+    try {
+      const r = JSON.parse(row.result ?? 'null') as { culprit?: unknown; failed?: { cmd?: unknown; output_tail?: unknown } } | null;
+      if (r?.culprit === culprit && typeof r.failed?.cmd === 'string' && typeof r.failed.output_tail === 'string') return { cmd: r.failed.cmd, output_tail: r.failed.output_tail };
+    } catch { /* a result that cannot be read says nothing */ }
+  }
+  return undefined;
+}
+
+/**
+ * When the revert a look found was pushed: the end of the newest earlier search of that red commit that ended
+ * 'revert_unknown'. The main line's moves are ordered by it (bisect-moves.ts), since tasks may have merged between that
+ * push and the look.
+ */
+function pushedAt(db: DatabaseSync, projectId: string, red: string): number | undefined {
+  const rows = db.prepare(`SELECT id, state, result, ended_at FROM jobs WHERE kind='bisect' AND project_id=? AND state='done' AND json_extract(payload, '$.red') = ?
+    AND json_extract(payload, '$.only_look') IS NULL ORDER BY ended_at DESC, rowid DESC`).all(projectId, red) as unknown as PastJob[];
+  return rows.find((j) => endingOf(j) === 'revert_unknown')?.ended_at ?? undefined;
+}
+
+/**
  * A bisect job ended: the runner's result, or an error (the runner itself failed). Writes one project event saying how it
  * ended, notes the culprit and its revert on the red run, and, only when the culprit's change was really taken back out
- * of the main line, puts that merged task back to ready. Every other ending changes no task. Texts always come from
- * shared/words.ts; the runner's own text is only the technical detail.
+ * of the main line, puts that merged task back to ready. Every other ending changes no task, and so does a look that finds
+ * the revert of a task merged again since that red run. Texts always come from shared/words.ts; the runner's own text is
+ * only the technical detail.
  */
 export function finishBisect(ctx: EngineContext, ob: Outbox, job: JobRow, done: { error: string } | { result: BisectJobResult }): void {
   const { db } = ctx;
@@ -52,7 +84,7 @@ export function finishBisect(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
   const text = words(end.code, { detail: end.detail });
   const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(job.project_id) as { key: string };
 
-  const red = (JSON.parse(job.payload) as { red?: string }).red;
+  const { red, only_look: onlyLook } = JSON.parse(job.payload) as { red?: string; only_look?: string };
   const batch = red === undefined ? undefined : db.prepare("SELECT * FROM batches WHERE project_id=? AND ended_at IS NOT NULL AND result='red' AND sha=? ORDER BY ended_at DESC, started_at DESC, rowid DESC LIMIT 1")
     .get(job.project_id, red) as ({ id: string; culprit_task_id: string | null; revert_sha: string | null } & Record<string, unknown>) | undefined;
   // The culprit must be a task of this project: the run's column is a reference, and another project's task is not ours to touch.
@@ -67,8 +99,14 @@ export function finishBisect(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
     }
   }
 
+  // A look comes later than the search did: a task merged again in between holds a new change, which is not ours to reopen.
+  const mergedAgain = onlyLook !== undefined && batch !== undefined && Number(known?.merged_at) > Number(batch.started_at);
+  // The events keep their own time, which is when this was found out.
+  const placedAt = onlyLook !== undefined && red !== undefined ? pushedAt(db, job.project_id, red) : undefined;
+  const placed = placedAt === undefined ? {} : { placed_at: placedAt };
   let taskChanged = false;
-  if (end.code === 'reverted' && known && known.stage === 'merged' && end.revertSha) {
+  if (end.code === 'reverted' && known && known.stage === 'merged' && end.revertSha && !mergedAgain) {
+    const failed = end.failed ?? (onlyLook !== undefined && red !== undefined ? earlierFailed(db, job, red, known.id) : undefined);
     // The owner's hint stays the owner's. What the machine learned goes on the 'reverted' event, and shows as what happened.
     db.prepare("UPDATE tasks SET stage='ready', stage_since=?, merged_at=NULL, merged_sha=NULL, updated_at=? WHERE id=?").run(now, now, known.id);
     setPhase(db, known, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, now);
@@ -76,15 +114,15 @@ export function finishBisect(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
       at: now, projectId: known.project_id, taskId: known.id, actorKind: 'system', actorId: null, kind: 'reverted',
       text: { code: 'reverted', params: {} }, data: { job_id: job.id, batch_id: batch?.id ?? null, revert_sha: end.revertSha, merged_sha: known.merged_sha ?? null,
         // Kept so a later bisect can still place the original move in the main line's list of moves (see bisect-moves.ts).
-        merged_at: known.merged_at ?? null,
-        ...(end.failed ? { failure: failureHint(end.failed) } : {}) },
+        merged_at: known.merged_at ?? null, ...placed,
+        ...(failed ? { failure: failureHint(failed) } : {}) },
     });
     record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: known.id, before: known as Record<string, unknown>, after: getTask(db, known.id) as Record<string, unknown> });
     taskChanged = true;
   }
 
   systemEvent(db, { at: now, projectId: job.project_id, taskId: null, kind: end.code === 'reverted' ? 'reverted' : 'red', text,
-    data: { job_id: job.id, batch_id: batch?.id ?? null, culprit: end.culprit, revert_sha: end.revertSha, suspects: end.suspects } });
+    data: { job_id: job.id, batch_id: batch?.id ?? null, culprit: end.culprit, revert_sha: end.revertSha, suspects: end.suspects, ...(end.code === 'reverted' ? placed : {}) } });
   if (taskChanged) ob.add('tasks', key);
   ob.add('events', key);
 }

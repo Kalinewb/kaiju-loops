@@ -3,8 +3,9 @@
 // the tasks table, so they do not appear here; the runner's chain check names them itself.
 //
 // A revert clears the culprit's merged_at and merged_sha, so the project's 'reverted' task events keep both moves: the
-// task's original merge (data.merged_sha, placed by data.merged_at) and the revert commit (data.revert_sha, placed by the
-// event's own time, with no task). Without them a later bisect, whose range spans a revert or whose green commit is the
+// task's original merge (data.merged_sha, placed by data.merged_at) and the revert commit (data.revert_sha, placed by
+// data.placed_at, else by the event's own time, with no task; placed_at is there when the revert was found later than it
+// was pushed). Without them a later bisect, whose range spans a revert or whose green commit is the
 // revert commit, would find no chain.
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -48,7 +49,8 @@ export function bisectMoves(db: DatabaseSync, projectId: string, greenSha: strin
     // An event written before merged_at was kept cannot place the original move: it adds only its revert commit.
     if (e.task_id !== null && mergedSha !== null && mergedAt !== null) steps.push({ at: mergedAt, sha: mergedSha, id: e.task_id });
     const revertSha = text(d.revert_sha);
-    if (revertSha !== null && !reverts.has(revertSha)) { reverts.add(revertSha); steps.push({ at: e.at, sha: revertSha, id: null }); }
+    const revertedAt = typeof d.placed_at === 'number' ? d.placed_at : e.at;
+    if (revertSha !== null && !reverts.has(revertSha)) { reverts.add(revertSha); steps.push({ at: revertedAt, sha: revertSha, id: null }); }
   }
   // Array.prototype.sort is stable: moves at the same time keep the order they were added in.
   steps.sort((a, b) => a.at - b.at);

@@ -333,6 +333,11 @@ export interface BisectPayload {
   install?: InstallSpec;
   /** The longest one command may run. */
   timeout_s: number;
+  /**
+   * The id of a task whose change may have been taken back out already (its search ended 'revert_unknown'): the job only
+   * looks for that revert on the main line. It runs no command and pushes nothing; `green` is null and `merged` empty.
+   */
+  only_look?: string;
 }
 /**
  * Ship a green main line (KL-025): one release step on the project's machine. It has no task, attempt or role and needs no
