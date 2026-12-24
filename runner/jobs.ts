@@ -713,8 +713,16 @@ function roleResult(res: RoleResult, who: string, hide?: readonly string[]): Rol
   if (res.state === 'aborted') return { outcome: 'env_failed', detail: `The run was stopped before the ${who} answered.` };
   if (res.state !== 'ok') return { outcome: 'error', detail: `The ${who}'s run ended in "${res.state}". ${hiddenCut(res.text, hide, 500)}`.trim() };
   if (res.structured === undefined) return { outcome: 'error', detail: `The ${who} did not answer with the data that was asked for.` };
-  return { outcome: 'ok', answer: res.structured };
+  return { outcome: 'ok', answer: answerWithoutSignIns(res.structured) };
 }
+
+/**
+ * A copy of a role's answer in which every text, at any depth, has the sign-ins in its addresses hidden: the server stores
+ * the answer and the screens show it. The names of fields and every value that is not text stay as they are. The answer is
+ * data that goes to the server as JSON, so a copy made by way of JSON is the same answer.
+ */
+const answerWithoutSignIns = (answer: unknown): unknown =>
+  JSON.parse(JSON.stringify(answer), (_name, value: unknown) => (typeof value === 'string' ? hideInAddresses(value) : value));
 
 /** The most file text, in characters, added to the prompt of an AI that cannot open files, and the most of it one file may take. */
 export const LOOK_TEXT_MAX = 120_000;
@@ -876,7 +884,7 @@ async function runRead(env: JobEnv, p: ReadPayload, adapter: ProviderAdapter, wo
  * data. It works with a provider that cannot edit: the prompt holds what it needs. The product manager (triage, a split,
  * planning from the goals), the lead, a look-around and the project reader read a checkout of the main line; the question agent, the
  * screen designer (example screens and the mock), the promise writer and the plain-words writer have no repository and run in an empty folder.
- * The answer is returned as it came; the server checks it.
+ * The answer is returned as it came, but for the sign-ins in addresses, which are hidden; the server checks it.
  */
 export async function runRoleJob(env: JobEnv, p: RolePayload | LeadPayload | GoalsPayload | LookPayload | StartPayload | LooksPayload | MockPayload | PromisesPayload | ReadPayload | PlainPayload): Promise<RoleJobResult> {
   // The promises are written on the small tier.
