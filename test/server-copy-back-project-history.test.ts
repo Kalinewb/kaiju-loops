@@ -3,18 +3,20 @@
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { safetyCopy } from '../server/backup.ts';
 import { putCopyBack } from '../server/copy-back.ts';
 import { engineContext } from '../server/engine/context.ts';
 import { fillSampleData } from '../server/engine/sample.ts';
+import { dayMonth } from '../shared/day-month.ts';
+import { timeOfDay } from '../shared/time-of-day.ts';
 import { words } from '../shared/words.ts';
 import { all, joinMachine, seedProject } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
 
-const PLAIN = 'A safety copy was put back, so what changed after it was made is not here any more. The data from just before was kept as a safety copy, under Account.';
+const plainFrom = (made: string) => `The safety copy from ${made} was put back, so what changed after that is not here any more. The data from just before was kept as a safety copy, under Account.`;
 
 /** Two real projects and the sample data, and a safety copy of them. */
 async function start(t: TestContext) {
@@ -26,7 +28,10 @@ async function start(t: TestContext) {
   s.db.exec("INSERT INTO projects (id, key, name, created_at) VALUES ('p2','S','Second',1)");
   fillSampleData(s.db, Date.now());
   const ctx = engineContext({ db: s.db, dataDir: s.dir, publish: () => {} });
-  return { ...s, ctx, file: safetyCopy(s.db, s.dir) };
+  const file = safetyCopy(s.db, s.dir);
+  const at = Math.round(statSync(file).mtimeMs);
+  const made = `${dayMonth(at)} ${timeOfDay(at)}`;
+  return { ...s, ctx, file, made, plain: plainFrom(made) };
 }
 type World = Awaited<ReturnType<typeof start>>;
 
@@ -42,9 +47,9 @@ test('each real project gets one line with both wordings and no task, and no sam
 
   const { kept } = putCopyBack(s.ctx, s.file);
 
-  const { tech, plain } = words('history_copy_back', { copy: basename(s.file), kept });
-  assert.equal(plain, PLAIN);
-  const line = { task_id: null, actor_kind: 'system', kind: 'loop', text_tech: tech, text_plain: PLAIN };
+  const { tech, plain } = words('history_copy_back', { copy: basename(s.file), kept, made: s.made });
+  assert.equal(plain, s.plain);
+  const line = { task_id: null, actor_kind: 'system', kind: 'loop', text_tech: tech, text_plain: s.plain };
   assert.deepEqual(lines(s), [{ project_id: 'p1', ...line }, { project_id: 'p2', ...line }]);
 });
 
@@ -53,9 +58,9 @@ test('Now shows the line, for all projects with the project named, and for one p
   putCopyBack(s.ctx, s.file);
 
   const everywhere = (await moves(s)).map((m) => m.plain);
-  assert.ok(everywhere.includes(`Notch: ${PLAIN}`), everywhere.join('\n'));
-  assert.ok(everywhere.includes(`Second: ${PLAIN}`), everywhere.join('\n'));
-  assert.deepEqual((await moves(s, 'p2')).map((m) => m.plain).filter((p) => p.includes(PLAIN)), [PLAIN]);
+  assert.ok(everywhere.includes(`Notch: ${s.plain}`), everywhere.join('\n'));
+  assert.ok(everywhere.includes(`Second: ${s.plain}`), everywhere.join('\n'));
+  assert.deepEqual((await moves(s, 'p2')).map((m) => m.plain).filter((p) => p.includes(s.plain)), [s.plain]);
 });
 
 test('a restore that is refused or fails writes no line', async (t) => {

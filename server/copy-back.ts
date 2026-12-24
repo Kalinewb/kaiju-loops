@@ -3,10 +3,12 @@
 // nothing of the copy's unfinished work runs again: its loops are stopped and its jobs ended, so that an old state is
 // never merged or released by itself. The server need not restart: the rows are copied from the attached file.
 import { randomUUID } from 'node:crypto';
-import { constants, copyFileSync, lstatSync, readdirSync, rmSync } from 'node:fs';
+import { constants, copyFileSync, lstatSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { StreamMessage, Words } from '../shared/api.ts';
+import { dayMonth } from '../shared/day-month.ts';
+import { timeOfDay } from '../shared/time-of-day.ts';
 import { words } from '../shared/words.ts';
 import { safetyCopy } from './backup.ts';
 import { NewerDataError, openDb, transaction, userVersion } from './db.ts';
@@ -138,11 +140,14 @@ function stopWork(db: DatabaseSync): number {
   return Number(stopped.changes);
 }
 
+/** What the history line names: the two copies' file names, and when the one put back was made ('14 Sep 23:40'). */
+type RestoreNames = { copy: string; kept: string; made: string };
+
 /**
  * Says in the history of each real project that a copy was put back: the history is the copy's now, so nothing else there
  * would explain why newer tasks are gone. Call inside the transaction that replaced the rows.
  */
-function recordRestore(db: DatabaseSync, at: number, names: { copy: string; kept: string }): void {
+function recordRestore(db: DatabaseSync, at: number, names: RestoreNames): void {
   const sample = JSON.stringify(readSampleMarker(db)?.projects ?? []);
   const projects = db.prepare('SELECT id FROM projects WHERE id NOT IN (SELECT value FROM json_each(?))').all(sample) as { id: string }[];
   const text = words('history_copy_back', names);
@@ -165,7 +170,7 @@ function dropDeadSampleKey({ db, dataDir }: EngineContext): void {
 }
 
 /** Attaches the prepared file and takes its rows, all or nothing. Returns how many loops were stopped. */
-function takeRows(db: DatabaseSync, path: string, at: number, names: { copy: string; kept: string }): number {
+function takeRows(db: DatabaseSync, path: string, at: number, names: RestoreNames): number {
   // Has no effect inside a transaction, so before it: rows are replaced table by table, and checked at the end.
   db.exec('PRAGMA foreign_keys = OFF');
   let attached = false;
@@ -204,6 +209,10 @@ export function putCopyBack(ctx: EngineContext, file: string): CopyBack {
   let kept: string;
   let stopped: number;
   try {
+    // Before anything is copied or replaced. Rounded, and from the file, as the time on the copy's row under Account is.
+    const at = statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+    if (at === undefined) throw refusal(404, 'copy_back_gone');
+    const made = `${dayMonth(Math.round(at))} ${timeOfDay(Math.round(at))}`;
     try { copyFileSync(file, restoring, constants.COPYFILE_EXCL); } catch (e) {
       const { code } = e as NodeJS.ErrnoException;
       // A file already there is not ours to remove; a half-written one is.
@@ -219,7 +228,7 @@ export function putCopyBack(ctx: EngineContext, file: string): CopyBack {
     }
     const live = stopLiveSample(db);
     try {
-      stopped = takeRows(db, restoring, ctx.now(), { copy: basename(file), kept });
+      stopped = takeRows(db, restoring, ctx.now(), { copy: basename(file), kept, made });
       dropDeadSampleKey(ctx);
     } finally {
       live.resume();
