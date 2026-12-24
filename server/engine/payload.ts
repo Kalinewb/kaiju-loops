@@ -62,6 +62,8 @@ export const DEFAULT_TEST_GLOBS = ['test/*', 'tests/*', '*/test/*', '*/tests/*',
 /** How much of the last failure the next engineer is told, and how much when broken change rules are part of it. */
 const FAILURE_CHARS = 4000;
 const BLOCKED_FAILURE_CHARS = 20_000;
+/** The technical text at the front is shortened no further than this to make room for what follows it. */
+const FAILURE_HEAD_MIN_CHARS = 500;
 
 interface TaskRow {
   id: string; project_id: string; title: string; body: string; hint: string | null; checks: string; files: string; allow_test_edits: number; allow_paths: string; owner_allow_paths: string;
@@ -152,7 +154,21 @@ export function lastFailure(db: DatabaseSync, taskId: string): string | null {
     } catch { /* an unreadable verdict counts as none */ }
     for (const f of found.filter((x) => x && x.severity === 'blocking')) parts.push(`Reviewer: ${f.text}`);
   }
-  return parts.join('\n').slice(0, blocks.length ? BLOCKED_FAILURE_CHARS : FAILURE_CHARS);
+  return withinLimit(parts, blocks.length ? BLOCKED_FAILURE_CHARS : FAILURE_CHARS);
+}
+
+/**
+ * Joins the parts of a failure, never longer than `limit`. The first part quotes the failing command, which can be long:
+ * it is shortened first, so that what went wrong, in the parts after it, is kept. What still does not fit is cut from the end.
+ */
+function withinLimit(parts: string[], limit: number): string {
+  const [head, ...rest] = parts;
+  const full = parts.join('\n');
+  if (full.length <= limit || !rest.length) return full.slice(0, limit);
+  const after = rest.join('\n');
+  const room = Math.max(FAILURE_HEAD_MIN_CHARS, limit - after.length - 1);
+  const front = head.length > room ? `${head.slice(0, room - 1)}…` : head;
+  return `${front}\n${after}`.slice(0, limit);
 }
 
 /**
