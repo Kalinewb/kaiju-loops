@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/Button.tsx';
 import { Refusal } from '../../components/Refusal.tsx';
-import { bothWords, recorded } from '../../lib/api.ts';
+import { bothWords, recorded, rereadIfUnanswered } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { field } from './field.ts';
@@ -35,12 +35,12 @@ export function ConnectProvider({ reload }: { reload: () => void }) {
     if (!body.name || !body.base_url) { setRefusal(mistake('Give it a name and an address.')); return; }
     sending.current = true; setSaving(true); setRefusal(null);
     try {
-      const { reply, changeId } = await recorded<Reply>('POST', '/providers/connect', body);
+      const { reply, changeId } = await recorded<Reply>('POST', '/providers/connect', body, 'action_no_answer');
       setOpen(false);
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
       reload();
-    } catch (x) { setRefusal(bothWords(x)); }
+    } catch (x) { setRefusal(bothWords(x)); rereadIfUnanswered(x); }
     finally { sending.current = false; setSaving(false); }
   }
 

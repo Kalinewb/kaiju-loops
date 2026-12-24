@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProviderEntry } from '../../../../shared/providers.ts';
 import { Button } from '../../components/Button.tsx';
 import { Refusal } from '../../components/Refusal.tsx';
-import { bothWords, req } from '../../lib/api.ts';
+import { bothWords, req, rereadIfUnanswered } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { field } from './field.ts';
 import { mistake, type Reply } from './provider-form.tsx';
@@ -21,6 +21,8 @@ export function ProviderKey({ p, reload }: { p: ProviderEntry; reload: () => voi
   // Keyboard place: saving or removing swaps the controls, so the one that appears takes the keyboard.
   const swapped = useRef(false);
   useEffect(() => {
+    // A key that turns out to be saved, also one whose answer never came, is dropped from the screen.
+    if (p.hasKey) setKey('');
     if (!swapped.current) return;
     swapped.current = false;
     (p.hasKey ? removeRef.current : inputRef.current)?.focus();
@@ -31,12 +33,12 @@ export function ProviderKey({ p, reload }: { p: ProviderEntry; reload: () => voi
     if (sending.current) return;
     sending.current = true; setBusy(true); setRefusal(null);
     try {
-      const { note } = await req<Reply>(method, path, body);
+      const { note } = await req<Reply>(method, path, body, 'action_no_answer');
       toast(note.plain);
       setKey('');
       swapped.current = true;
       reload();
-    } catch (x) { setRefusal(bothWords(x)); }
+    } catch (x) { setRefusal(bothWords(x)); rereadIfUnanswered(x); }
     finally { sending.current = false; setBusy(false); }
   }
   function save() {

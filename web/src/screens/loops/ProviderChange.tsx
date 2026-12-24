@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProviderEntry } from '../../../../shared/providers.ts';
 import { Button } from '../../components/Button.tsx';
 import { Refusal } from '../../components/Refusal.tsx';
-import { bothWords, recorded } from '../../lib/api.ts';
+import { bothWords, recorded, rereadIfUnanswered } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { field } from './field.ts';
@@ -45,11 +45,12 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
     setRefusal(null); sending.current = false; setOpen(true);
   }
 
-  /** One request at a time. True when the server did it; its note then shows, with Undo when it recorded a change. */
+  /** One request at a time. True when the server did it; its note then shows, with Undo when it recorded a change.
+   *  'unanswered' when no answer came in time, so it may have been done. */
   async function send(method: 'PATCH' | 'DELETE', body?: { name?: string; base_url?: string }) {
     sending.current = true; setBusy(true); setRefusal(null);
     try {
-      const { reply, changeId } = await recorded<Reply>(method, path, body);
+      const { reply, changeId } = await recorded<Reply>(method, path, body, 'action_no_answer');
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
       reload();
@@ -57,7 +58,7 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
     } catch (x) {
       sending.current = false;
       setRefusal(bothWords(x));
-      return false;
+      return rereadIfUnanswered(x) ? 'unanswered' : false;
     } finally { setBusy(false); }
   }
 
@@ -69,14 +70,14 @@ export function ProviderChange({ p, reload }: { p: ProviderEntry; reload: () => 
     if (now.name !== filled.current.name) body.name = now.name;
     if (now.address !== filled.current.address) body.base_url = now.address;
     if (body.name === undefined && body.base_url === undefined) { setOpen(false); return; }
-    if (await send('PATCH', body)) { sending.current = false; setOpen(false); }
+    if (await send('PATCH', body) === true) { sending.current = false; setOpen(false); }
   }
 
   async function remove() {
     if (sending.current) return;
     removing.current = true;
-    // After a removal nothing more is sent: the row is about to go.
-    if (!await send('DELETE')) removing.current = false;
+    // After a removal nothing more is sent: the row is about to go. Without an answer it may go too, when the list is read again.
+    if (await send('DELETE') === false) removing.current = false;
   }
 
   const id = `change-provider-${p.id}`;

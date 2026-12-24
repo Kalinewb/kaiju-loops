@@ -8,7 +8,7 @@ import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Refusal } from '../../components/Refusal.tsx';
-import { bothWords, recorded, req } from '../../lib/api.ts';
+import { bothWords, recorded, req, rereadIfUnanswered } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { field } from './field.ts';
@@ -83,12 +83,12 @@ export function ProviderModels({ p, reload }: { p: ProviderEntry; reload: () => 
     if (!lines || saving) return;
     setSaving(true); setRefusal(null);
     try {
-      const { reply, changeId } = await recorded<Reply>('PUT', path, { models: lines.map(entry).filter((m) => m.id) });
+      const { reply, changeId } = await recorded<Reply>('PUT', path, { models: lines.map(entry).filter((m) => m.id) }, 'action_no_answer');
       close();
       if (changeId) offerUndo(reply.note.plain, () => undoChange(changeId));
       else toast(reply.note.plain);
       reload();
-    } catch (x) { setRefusal(bothWords(x)); }
+    } catch (x) { setRefusal(bothWords(x)); rereadIfUnanswered(x); }
     finally { setSaving(false); }
   }
 

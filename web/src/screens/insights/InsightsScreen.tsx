@@ -9,7 +9,7 @@ import type { InsightsAnswer } from '../../../../shared/insights.ts';
 import { insightsFinding } from '../../../../shared/insights-finding.ts';
 import { timeOfDay } from '../../../../shared/time-of-day.ts';
 import { Button } from '../../components/Button.tsx';
-import { bothWords, recorded } from '../../lib/api.ts';
+import { bothWords, recorded, rereadIfUnanswered } from '../../lib/api.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -81,7 +81,7 @@ export function InsightsScreen() {
     if (!run?.machineId) return;
     setTrying(true); setRefusal(null);
     try {
-      const { changeId } = await recorded('PATCH', `/machines/${encodeURIComponent(run.machineId)}`, { test_slots: 2 });
+      const { changeId } = await recorded('PATCH', `/machines/${encodeURIComponent(run.machineId)}`, { test_slots: 2 }, 'action_no_answer');
       if (changeId) offerUndo(`${run.machineName ?? 'The machine'} now takes two test runs at once.`, () => undoChange(changeId));
       else toast('Nothing was changed.');
       reload();
@@ -89,6 +89,7 @@ export function InsightsScreen() {
       const said = bothWords(x);
       setRefusal(said);
       toast(said, { tone: 'bad' });
+      rereadIfUnanswered(x);
     } finally { setTrying(false); }
   }
 
