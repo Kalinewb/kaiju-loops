@@ -64,8 +64,13 @@ const JS_CALL = String.raw`(?<![\w$])(?:test|it|describe|suite)(?:\s*\.\s*\w+)*?
 const BEFORE_VALUE = /^$|[(,?:|&.=]$/;
 /** A test call up to its arguments. `it.each` may take its rows as a template. */
 const JS_ARGUMENTS = new RegExp(String.raw`${JS_CALL}\s*(?:${'``'}\s*)?\(`, 'g');
-/** A line of an object's own: `{ …`, or `}, { … })` that closes a call after a test's body. */
-const OWN_OBJECT = /^\s*(?:\}\s*,\s*(?=\{.*\}\s*\)))?\{/;
+/** `}, …`: what follows a test's body. */
+const AFTER_BODY = /^\s*\}\s*,\s*/;
+/** A line of an object's own. */
+const OWN_OBJECT = /^\s*\{/;
+/** The `?` of a choice, not of `?.` or `??`. */
+const CHOICE = /(?<!\?)\?(?![?.])/y;
+
 /** A line that goes on with an object's keys: `timeout: 5, …`. */
 const OWN_KEYS = /^\s*['"]?[\w$]*['"]?\s*:/;
 
@@ -79,6 +84,16 @@ function closing(code: string, open: number): number {
 }
 
 /**
+ * Can the call's options start at `at`, after a test's body? In a choice, or in an object that closes the call, ends the
+ * line, or goes on over the next lines.
+ */
+function optionsAfterBody(code: string, at: number): boolean {
+  if (code[at] !== '{') return /^[^{}]*\?/.test(code.slice(at));
+  const end = closing(code, at);
+  return end < 0 || /^\s*,?\s*$/.test(code.slice(end + 1)) || /^\{.*\}\s*\)/.test(code.slice(at));
+}
+
+/**
  * Is one of the keys set (not to false), or in short form, in an object that is itself an argument? Reads from `from`:
  * the arguments of a call, or with `inside` the keys of an object. Deeper calls, arrays, objects and bodies do not count.
  */
@@ -87,25 +102,33 @@ function keyInArguments(code: string, from: number, key: RegExp, inside: boolean
   const open: ('object' | 'group' | 'other')[] = inside ? ['object'] : [];
   const keyAt = (at: number) => { key.lastIndex = at; return key.test(code); };
   if (inside && keyAt(from)) return true;
+  // The choices among the arguments that still wait for their `:`.
+  let choices = 0;
   for (let i = from; i < code.length; i++) {
     const c = code[i];
+    const among = open.every((o) => o === 'group');
     if ('([{'.includes(c)) {
-      const argument = open.every((o) => o === 'group') && BEFORE_VALUE.test(code.slice(0, i).trimEnd());
-      // Brackets followed by a body or a type hold parameters, such as `({ skip }) => …`.
+      const argument = among && BEFORE_VALUE.test(code.slice(0, i).trimEnd());
+      // Brackets followed by a body or a type hold parameters, such as `({ skip }) => …`. In a choice, a `:` is no type.
       const end = argument && c === '(' ? closing(code, i) : -1;
-      const parameters = end >= 0 && /^\s*(?:=>|\{|:)/.test(code.slice(end + 1));
+      const parameters = end >= 0 && (choices ? /^\s*(?:=>|\{)/ : /^\s*(?:=>|\{|:)/).test(code.slice(end + 1));
       open.push(argument && c === '{' ? 'object' : argument && c === '(' && !parameters ? 'group' : 'other');
     } else if (')]}'.includes(c)) {
       if (!open.length) return false;
       open.pop();
       continue;
-    } else if (c !== ',') continue;
+    } else if (c !== ',') {
+      CHOICE.lastIndex = i;
+      if (among && CHOICE.test(code)) choices++;
+      else if (among && c === ':' && choices) choices--;
+      continue;
+    }
     if (open.at(-1) === 'object' && keyAt(i + 1)) return true;
   }
   return false;
 }
 
-/** skip, only or todo as an option: in the arguments of a test call, or in an object on a line of its own. */
+/** skip, only or todo as an option: in the arguments of a test call, after its body, or in an object on a line of its own. */
 function jsOptions(names: string): Switch['form'] {
   const key = new RegExp(String.raw`\s*['"]?(?:${names})['"]?\s*(?::(?!\s*false\b)|(?=[,}]|$))`, 'y');
   return {
@@ -120,6 +143,8 @@ function jsOptions(names: string): Switch['form'] {
         }
         if (keyInArguments(code, open + 1, key, false)) return true;
       }
+      const after = AFTER_BODY.exec(code);
+      if (after && optionsAfterBody(code, after[0].length)) return keyInArguments(code, after[0].length, key, false);
       const object = OWN_OBJECT.exec(code);
       if (object) return keyInArguments(code, object[0].length, key, true);
       // Without braces only a key that is set starts such a line: a lone `skip,` could be anything.
