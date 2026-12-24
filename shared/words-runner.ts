@@ -6,6 +6,10 @@ import { text, count, attempt } from './words-parts.ts';
 export const RUNNER_WORDS = {
   // What the runner prints in its computer's journal when the server refuses its token.
   runner_token_refused: { tech: () => "the server refused the runner's token (401); the runner keeps asking", plain: () => 'VibMngr does not accept the key of this computer any more, so it gets no work. Open Loops in VibMngr, press "Add a machine" and run the new line on this computer.' },
+  // What the runner prints when the server has not answered for a long time, and when it does again. `address` (plain) is
+  // the server's address as the computer was given it, without any sign-in.
+  runner_server_away: { tech: (p) => `no request to ${text(p.address, 'the server')} has been answered for 5 min (no connection, or 502, 503 or 504); the runner keeps trying`, plain: (p) => `VibMngr has not answered at ${text(p.address, 'the address it was given')} for 5 minutes. Check that this address is right, that VibMngr is running, and that this computer can reach it over the network. This computer keeps trying.` },
+  runner_server_back: { tech: (p) => `${text(p.address, 'the server')} answers requests again`, plain: (p) => `VibMngr answers again at ${text(p.address, 'the address it was given')}.` },
   // The runner's join route and its token and events refusals.
   runner_join_needs_https: { tech: () => 'join refused: plain http from outside the home network would send the machine token in the clear', plain: () => 'A machine can only join over HTTPS when it is not on your home network. Use the https:// address of VibMngr.' },
   runner_join_too_many: { tech: (p) => `join refused: this address is locked out after too many wrong join codes${count(p.minutes) === undefined ? '' : `; retry in ${Math.ceil(count(p.minutes)!)} min`} (429)`, plain: (p) => `Too many wrong join codes came from this address. Try again in ${count(p.minutes) === undefined ? 'a few minutes' : `${Math.ceil(count(p.minutes)!)} minute(s)`}.` },

@@ -45,6 +45,12 @@ export const KEY_REFUSED_EXIT = 3;
 const MAX_LISTED_JOBS = 200;
 /** How long a running runner waits before it removes old kept attempts again. */
 const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
+/** How long the server may leave every request unanswered before the runner says so. A restart is shorter than this. */
+const SAY_AWAY_AFTER_MS = 5 * 60 * 1000;
+/** The answers client.ts counts as no answer: the server is not ready. */
+const NOT_READY = new Set([502, 503, 504]);
+/** The server's address as it may be printed: without a user name or password in it, however badly it was typed. */
+const shownAddress = (server: string) => server.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/i, '$1').replace(/\/+$/, '');
 
 export interface RunnerConfig {
   server: string;
@@ -64,7 +70,10 @@ export interface RunnerConfig {
   now?: () => number;
   /** For tests only. A real runner leaves it out and uses the sandbox of its machine. */
   sandbox?: SandboxOptions;
-  /** For the sample runner VibMngr starts itself: removing the sample data removes its key, and nobody has to act on that. */
+  /**
+   * For the sample runner VibMngr starts itself: removing the sample data removes its key, and nobody has to act on that,
+   * nor on the other things said here about a refusal or a server that does not answer.
+   */
   quietWhenRefused?: boolean;
 }
 
@@ -186,6 +195,11 @@ export class Runner {
   private connected = false;
   /** The server refused this runner's token, and has answered no claim or heartbeat normally since. */
   private tokenRefused = false;
+  /** The text of the lasting refusal (403) that was last met, until a claim or heartbeat is answered normally. */
+  private forbidden?: string;
+  /** When the first request failed since the server last answered one, and whether that absence has been said. */
+  private awaySince?: number;
+  private awaySaid = false;
   /** Where the server keeps its data: the last usable folder from a hello or a claimed job. Hidden from every job, never written anywhere. */
   private serverData?: string;
   /** How many of each it may run at once: as started, until the server says what the owner saved for this computer. */
@@ -205,7 +219,34 @@ export class Runner {
     const token = existsSync(config.tokenFile) ? readFileSync(config.tokenFile, 'utf8').trim() : undefined;
     if (token) hideOnConsole(token);
     this.token = token;
-    this.client = new RunnerClient({ baseUrl: config.server, token, spoolDir: this.home.spoolDir(), fetch: config.fetch, now: this.now });
+    this.client = new RunnerClient({ baseUrl: config.server, token, spoolDir: this.home.spoolDir(), fetch: this.watched(config.fetch ?? fetch), now: this.now });
+  }
+
+  /** The way to the server, noting for every request whether the server answered it. */
+  private watched(send: typeof fetch): typeof fetch {
+    return async (input, init) => {
+      let res: Response;
+      try { res = await send(input, init); } catch (e) { this.noteAnswer(false); throw e; }
+      this.noteAnswer(!NOT_READY.has(res.status));
+      return res;
+    };
+  }
+
+  /** A long absence is said once, and so is its end. A short one is a restart and says nothing. */
+  private noteAnswer(answered: boolean) {
+    const say = (code: 'runner_server_away' | 'runner_server_back') => {
+      if (!this.config.quietWhenRefused) printError(words(code, { address: shownAddress(this.config.server) }).plain);
+    };
+    if (answered) {
+      if (this.awaySaid) say('runner_server_back');
+      this.awaySince = undefined;
+      this.awaySaid = false;
+      return;
+    }
+    this.awaySince ??= this.now();
+    if (this.awaySaid || this.now() - this.awaySince < SAY_AWAY_AFTER_MS) return;
+    this.awaySaid = true;
+    say('runner_server_away');
   }
 
   /** Says hello: machine facts, what the providers here can do, what this runner still holds. Drops what the server says to drop. */
@@ -342,11 +383,28 @@ export class Runner {
     return true;
   }
 
+  /**
+   * A 403 does not go away by itself, so the same text is printed once while it stands. True when nothing is to be
+   * printed: it was said already, or this runner is a quiet one. Like a refused token, a hello alone does not end it.
+   */
+  private saidForbidden(e: unknown): boolean {
+    if (!(e instanceof ApiError) || e.status !== 403) return false;
+    const said = this.forbidden === e.message;
+    this.forbidden = e.message;
+    return said || !!this.config.quietWhenRefused;
+  }
+
+  /** A claim or heartbeat was answered normally: a refusal from before is over. */
+  private accepted() {
+    this.tokenRefused = false;
+    this.forbidden = undefined;
+  }
+
   /** One heartbeat: keeps the leases of the jobs it holds, obeys what the server says (stop a job), and tidies up. */
   async beat(): Promise<void> {
     try {
       const answer = await this.client.heartbeat(this.held());
-      this.tokenRefused = false;
+      this.accepted();
       this.keepSlots(answer);
       const { commands } = answer;
       for (const c of commands) if (c.type === 'stop') this.active.get(c.job_id)?.abort.abort();
@@ -354,7 +412,7 @@ export class Runner {
       await this.clearEnded(); // what is left over is asked about again at the next heartbeat
     } catch (e) {
       if (e instanceof Unreachable) this.connected = false; // the next claim says hello again
-      else if (!this.refusedToken(e)) printError(`heartbeat: ${(e as Error).message}`);
+      else if (!this.refusedToken(e) && !this.saidForbidden(e)) printError(`heartbeat: ${(e as Error).message}`);
     }
     await this.pruneWhenDue(); // on this machine only, so it is done with the server away too
   }
@@ -377,7 +435,7 @@ export class Runner {
     // a full computer merges one change at a time.
     if (room.free_engineer_slots + room.free_test_slots === 0 && [...this.active.values()].some((a) => a.kind === 'merge')) return null;
     const { job, data_folder } = await this.client.claim(room);
-    this.tokenRefused = false;
+    this.accepted();
     if (!job) return null;
     this.keepServerData(data_folder); // before the job starts
     return this.start(job);
@@ -509,7 +567,7 @@ export class Runner {
           if (!a) await sleep(this.config.pollMs, this.stopSignal.signal);
         } catch (e) {
           this.connected = false;
-          if (!(e instanceof Unreachable) && !this.refusedToken(e)) printError((e as Error).message);
+          if (!(e instanceof Unreachable) && !this.refusedToken(e) && !this.saidForbidden(e)) printError((e as Error).message);
           await sleep(Math.min(this.config.pollMs * 4, 30_000), this.stopSignal.signal);
         }
       }
