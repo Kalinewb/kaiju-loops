@@ -265,6 +265,15 @@ const routes = [
     unchanged: '', changed: 'Payments',
   },
   {
+    name: 'PATCH /api/areas/:id', method: 'PATCH', path: '/api/areas/a1', body: { name: 'Billing' }, ok: 200,
+    seed: (s: Server) => {
+      seedPlain(s);
+      s.db.prepare("INSERT INTO sensitive_areas (id, project_id, name, globs, sort) VALUES ('a1','p1','Payments','[\"src/pay/**\"]',1)").run();
+    },
+    state: (s: Server) => texts(s, 'SELECT name AS v FROM sensitive_areas'),
+    unchanged: 'Payments', changed: 'Billing',
+  },
+  {
     name: 'PATCH /api/projects/:project/approvals', method: 'PATCH', path: '/api/projects/p1/approvals',
     body: { approvals: [] }, ok: 200,
     seed: seedPlain,

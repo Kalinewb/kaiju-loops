@@ -43,6 +43,9 @@ export const RULES_WORDS_2 = {
   area_added: { tech: (p) => `area ${String(p.id ?? '')} added`, plain: () => 'Area added. It now gets extra care.' },
   area_same: { tech: (p) => `area ${String(p.id ?? '')} already has that name`, plain: () => 'There is already an area with this name.' },
   area_removed: { tech: (p) => `area ${String(p.id ?? '')} removed`, plain: () => 'Area removed. It no longer gets extra care.' },
+  area_changed: { tech: (p) => `area ${String(p.id ?? '')} changed; rules renamed with it: ${count(p.count) ?? 0}`, plain: (p) => { const n = count(p.count) ?? 0; return `Area changed.${n === 1 ? ' 1 rule that names it was changed too.' : n > 1 ? ` ${n} rules that name it were changed too.` : ''}`; } },
+  area_unchanged: { tech: (p) => `area ${String(p.id ?? '')} already has that name and those globs`, plain: () => 'That is saved already, so nothing was changed.' },
+  area_name_taken: { tech: () => 'area refused: another area of this project has this name (letter case ignored)', plain: () => 'There is already an area with this name. Choose another name. Nothing was changed.' },
 } satisfies Record<string, Template>;
 
 /** The refusals of the people and 'Who gets what' routes. */

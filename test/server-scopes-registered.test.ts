@@ -103,6 +103,7 @@ const LEVELS: Record<string, TokenScope> = {
   'POST /api/projects/:project/areas': 'operate',
   'PATCH /api/projects/:project/approvals': 'operate',
   'PATCH /api/projects/:project/checks': 'operate',
+  'PATCH /api/areas/:id': 'operate',
   'DELETE /api/areas/:id': 'operate',
   'POST /api/tasks/:id/assign': 'operate',
   'POST /api/tasks/:id/hint': 'operate',

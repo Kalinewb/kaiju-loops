@@ -12,6 +12,7 @@ import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
+import { readMatch } from '../engine/assign.ts';
 import { projectOf } from './project-of.ts';
 import { words } from '../../shared/words.ts';
 
@@ -37,6 +38,62 @@ registerUndoable('sensitive_areas', {
     } catch { throw refusal(409, 'restore_need_gone'); }
   },
 });
+
+// A change of an area is one undo line with the area and every rule that had to follow its new name. A rule names its area
+// by text, so these are put back together.
+interface FollowingRule { match: string; label_plain: string; label_tech: string }
+interface AreaChange extends Row { project_id: string; name: string; globs: string; rules: Record<string, FollowingRule> }
+
+const RULE_PARTS = 'match, label_plain, label_tech';
+
+/** Another area of the project that has this name, letter case ignored. */
+const nameTaken = (db: DatabaseSync, project: string, name: string, id: string): boolean =>
+  db.prepare('SELECT 1 FROM sensitive_areas WHERE project_id=? AND lower(name)=lower(?) AND id<>?').get(project, name, id) !== undefined;
+
+registerUndoable('area_change', {
+  topic: 'loops',
+  // The recorded row says which rules to read; a missing area or rule reads as gone, so the Undo is refused.
+  read(db, id, recorded) {
+    const area = db.prepare('SELECT project_id, name, globs FROM sensitive_areas WHERE id=?').get(id) as Row | undefined;
+    if (!area) return null;
+    const rules: Row = {};
+    for (const rule of Object.keys((recorded as AreaChange).rules)) {
+      const now = db.prepare(`SELECT ${RULE_PARTS} FROM assign_rules WHERE id=?`).get(rule) as Row | undefined;
+      if (!now) return null;
+      rules[rule] = { ...now };
+    }
+    return { ...area, rules };
+  },
+  write(db, id, row) {
+    const to = row as AreaChange;
+    if (nameTaken(db, to.project_id, to.name, id)) throw refusal(409, 'area_name_taken');
+    writeChange(db, id, to);
+  },
+});
+
+function writeChange(db: DatabaseSync, id: string, to: AreaChange): void {
+  db.prepare('UPDATE sensitive_areas SET name=?, globs=? WHERE id=?').run(to.name, to.globs, id);
+  const put = db.prepare('UPDATE assign_rules SET match=?, label_plain=?, label_tech=? WHERE id=?');
+  for (const [rule, r] of Object.entries(to.rules)) put.run(r.match, r.label_plain, r.label_tech, rule);
+}
+
+/** The rules of the project that name the area `from`, as they are and as they read once it is called `to`. */
+function followingRules(db: DatabaseSync, project: string, from: string, to: string) {
+  const was: AreaChange['rules'] = {}, next: AreaChange['rules'] = {};
+  const rows = db.prepare(`SELECT id, ${RULE_PARTS} FROM assign_rules WHERE project_id=?`).all(project) as unknown as (FollowingRule & { id: string })[];
+  // What the rule form writes in front of the arrow; a label of the owner's own stays as it is.
+  const start = `Work in ${from} → `;
+  const relabel = (label: string) => (label.startsWith(start) ? `Work in ${to} → ${label.slice(start.length)}` : label);
+  for (const { id, ...rule } of rows) {
+    // A match the engine cannot read is left alone.
+    if (readMatch(rule.match)?.area !== from.trim().toLowerCase()) continue;
+    const after = { match: JSON.stringify({ ...JSON.parse(rule.match), area: to }), label_plain: relabel(rule.label_plain), label_tech: relabel(rule.label_tech) };
+    if (after.match === rule.match && after.label_plain === rule.label_plain && after.label_tech === rule.label_tech) continue;
+    was[id] = rule;
+    next[id] = after;
+  }
+  return { was, next };
+}
 
 function list(db: DatabaseSync, project: string): AreaView[] {
   const rows = db.prepare('SELECT id, name, globs FROM sensitive_areas WHERE project_id=? ORDER BY sort, rowid').all(project) as unknown as { id: string; name: string; globs: string }[];
@@ -87,6 +144,26 @@ export function areaRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' | 'publ
       const changeId = record(db, { ...by(c), table: 'sensitive_areas', rowId: id, before: null, after: readArea(db, id) });
       return { id, changeId, note: words('area_added', { id }) };
     }, 201);
+  });
+
+  app.patch('/api/areas/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = await jsonObject(c);
+    return change(c, () => {
+      const before = readArea(db, id);
+      if (!before) throw refusal(404, 'refusal_area_gone');
+      const project = String(before.project_id), oldName = String(before.name), oldGlobs = String(before.globs);
+      const name = 'name' in body ? parseName(body.name) : oldName;
+      const globs = 'globs' in body ? JSON.stringify(parseGlobs(body.globs)) : oldGlobs;
+      if (name === oldName && globs === oldGlobs) return { changeId: null, note: words('area_unchanged', { id }) };
+      if (name !== oldName && nameTaken(db, project, name, id)) throw refusal(409, 'area_name_taken');
+      const rules = name === oldName ? { was: {}, next: {} } : followingRules(db, project, oldName, name);
+      const was: AreaChange = { project_id: project, name: oldName, globs: oldGlobs, rules: rules.was };
+      const now: AreaChange = { project_id: project, name, globs, rules: rules.next };
+      writeChange(db, id, now);
+      const changeId = record(db, { ...by(c), table: 'area_change', rowId: id, before: was, after: now });
+      return { changeId, note: words('area_changed', { id, count: Object.keys(rules.next).length }) };
+    });
   });
 
   app.delete('/api/areas/:id', (c) => {
