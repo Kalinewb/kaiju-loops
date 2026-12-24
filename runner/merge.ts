@@ -41,6 +41,9 @@ const CHECK_TIMEOUT_S = 600;
 const RERUNS = 2;
 /** The longest detail a merge answers with. */
 const DETAIL_MAX = 4000;
+/** The longest list of clashing files that is read, the same as for git's other lists of names. */
+const NAMES_MAX = 64 * 1024 * 1024;
+const NOT_CHECKED = 'It could not be checked whether the change is still on the main line, so nothing more was pushed.';
 const STOPPED = 'The merge was stopped, so nothing was pushed.';
 
 /**
@@ -86,21 +89,43 @@ async function markedSame(repo: string, ours: string, theirs: string): Promise<s
 const sameChanges = (repo: string, head: string, tip: string) => markedSame(repo, head, tip).catch((): string[] => []);
 
 /**
+ * Is `path` one of the files that clash, or inside one? `named` are the files merge-tree names. Where a file meets a
+ * folder or a link of the same name, git moves one of them to `name~side`, `side` being the commit as merge-tree was
+ * given it: `name` is in that clash too, with all that is in it.
+ */
+function clashes(named: string[], sides: string[]): (path: string) => boolean {
+  const all = new Set(named);
+  for (const name of named) {
+    for (const side of sides) {
+      const at = name.lastIndexOf(`~${side}`);
+      if (at > 0) all.add(name.slice(0, at));
+    }
+  }
+  return (path) => {
+    for (let part = path; part !== '.'; part = posix.dirname(part)) if (all.has(part)) return true;
+    return false;
+  };
+}
+
+/**
  * Does `tip`, on the main line or rebased onto it, have all of the change of `head`? merge-tree works out, without
  * touching a file, what merging `head` into `tip` would give: the tip's own tree when all of the change is there, another
  * one when some of it is missing. A commit that was pushed is in the tip's own history, so the two would always agree:
- * give asOneCommit() of it instead. The limit: a conflict (exit code 1) means that later work changed the same lines, and
- * whether the change was taken out under that work cannot be told. It counts as still there. Any other failure of the
- * command is no answer (a git older than 2.38 does not know --write-tree): this throws, with git's own reason and the
- * texts in `hide` hidden.
+ * give asOneCommit() of it instead. Where files clash (exit code 1), later work changed the same lines, and whether the
+ * change was taken out under that work cannot be told: those files are left out and count as still there, and all the
+ * other files are compared as ever. The limit: a part that was taken out of a file which also clashes is not seen. Any
+ * other failure of the command is no answer (a git older than 2.38 does not know --write-tree): this throws, with git's
+ * own reason and the texts in `hide` hidden.
  */
 async function stillThere(repo: string, tip: string, head: string, hide?: readonly string[]): Promise<boolean> {
-  const merged = await git(repo, ['merge-tree', '--write-tree', '--no-messages', tip, head], { allowFail: true });
-  if (merged.code === 1) return true;
-  if (merged.code !== 0) {
-    throw new Error(withReason('It could not be checked whether the change is still on the main line, so nothing more was pushed. Git said: ', reasonOf(merged, hide)));
-  }
-  return merged.out === (await git(repo, ['rev-parse', `${tip}^{tree}`])).out;
+  const merged = await git(repo, ['merge-tree', '--write-tree', '--no-messages', '--name-only', '-z', tip, head], { allowFail: true, maxBytes: NAMES_MAX + 1 });
+  if (merged.code !== 0 && merged.code !== 1) throw new Error(withReason(`${NOT_CHECKED} Git said: `, reasonOf(merged, hide)));
+  // Only the end of a longer output is kept, so it has neither the result nor all the names.
+  if (merged.raw.length > NAMES_MAX) throw new Error(`${NOT_CHECKED} There are too many clashing files to list.`);
+  // The result's tree, then the names of the clashing files.
+  const [result, ...named] = merged.raw.split('\0').filter(Boolean);
+  const differing = await gitList(repo, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', `${tip}^{tree}`, result]);
+  return differing.every(clashes(named, [tip, head]));
 }
 
 /**
