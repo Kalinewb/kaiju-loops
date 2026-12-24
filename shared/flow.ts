@@ -25,6 +25,7 @@
 // held, no question), and so is the owner's Start (`owner_start`: held -> ready); their Undo is the tasks table's whole-row
 // Undo (server/engine/task-undo.ts).
 import type { ApprovalKind } from './approvals.ts';
+import { shownPath } from './shown-path.ts';
 import { timeOfDay } from './time-of-day.ts';
 import type { WordParams } from './words.ts';
 import type { BuildResult, ChecksResult, JobKind, MergeResult, ProjectStage, ReviewResult, ReviewVerdict, Tier } from './runner-api.ts';
@@ -411,7 +412,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
           attemptSet: { headSha: r.sha }, attemptEnd: { outcome: 'merged', counted: true }, task: { mergedSha: r.sha },
         };
       }
-      if (r.outcome === 'conflict') return ended(task, attempt, policy, { outcome: 'conflict', code: 'conflict', params: { files: r.files?.join(', '), base: r.base, why: r.why, detail: r.detail }, counted: true, solo: true });
+      if (r.outcome === 'conflict') return ended(task, attempt, policy, { outcome: 'conflict', code: 'conflict', params: { files: r.files?.map(shownPath).join(', '), base: r.base, why: r.why, detail: r.detail }, counted: true, solo: true });
       return r.stopped ? stepStopped('merging', attempt) : stepFailed('merging', task, attempt, policy, r.detail ?? 'the merge did not finish', undefined, r.cause);
     }
 

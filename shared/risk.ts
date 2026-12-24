@@ -3,6 +3,7 @@
 // is the project's choice, read by shared/approvals.ts (high-risk changes by default), not part of this table. Pure: no I/O.
 import type { Words } from './api.ts';
 import type { ProjectStage } from './runner-api.ts';
+import { shownPath } from './shown-path.ts';
 import { words } from './words.ts';
 
 export type Stage = ProjectStage;
@@ -244,7 +245,7 @@ const SHOWN_FILES = 5;
 
 function hitTech(hit: Hit): string {
   const more = hit.files.length - SHOWN_FILES;
-  return `"${hit.name}" (${hit.globs.join(', ')}): ${hit.files.slice(0, SHOWN_FILES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  return `"${hit.name}" (${hit.globs.join(', ')}): ${hit.files.slice(0, SHOWN_FILES).map(shownPath).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 }
 
 /** The recorded reason, in the two wordings of shared/words.ts. */

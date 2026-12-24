@@ -14,8 +14,10 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { printError } from './console.ts';
 import { exec, gitEnv, serial } from './process.ts';
+import { shownPath } from '../shared/shown-path.ts';
 
 export { gitEnv };
+export { shownPath } from '../shared/shown-path.ts';
 
 export const KEEP_ATTEMPTS_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -58,9 +60,6 @@ export async function gitList(cwd: string, args: string[], o: { env?: Record<str
   if (raw.length > max) throw new GitError('there are too many files to list', args, err);
   return raw.split('\0').filter(Boolean);
 }
-
-/** A file name as a log line or a sentence writes it: one with a line break must not pass for a line of its own. */
-export const shownPath = (path: string) => (/[\x00-\x1f]/.test(path) ? JSON.stringify(path) : path);
 
 /** Words of git's or the system's, for a place that takes one line. */
 const oneLine = (text: string) => text.replace(/[\r\n\u2028\u2029]+/g, ' ');
