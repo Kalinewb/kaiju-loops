@@ -4,7 +4,9 @@
 // `onAdd`, and fetches nothing. UX: a template gives a working start (Postel's law); one question at a time (Hick's Law,
 // chunking); progress is shown (Zeigarnik effect); the caller offers Undo (user control and freedom); a wait says what it
 // is (Doherty Threshold). Each opening of the form is its own, with its own draft, typed text and wait. Closing a form
-// that was filled in offers Undo, so unfinished work can be taken up again and no question interrupts (Flow).
+// that was filled in offers Undo, so unfinished work can be taken up again and no question interrupts (Flow). An add that
+// fails after its form was closed offers to open that same form again, in a message that stays until it is closed, so
+// nothing written is lost (Zeigarnik effect, Postel's law). A form that is open then is closed first, as "Close" does it.
 import { useEffect, useReducer, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { PERSON_TEMPLATES, personFromTemplate } from '../../../../shared/presets.ts';
@@ -13,7 +15,7 @@ import type { Choices, Problem, SettingsChange } from '../../../../shared/setup-
 import { Button } from '../../components/Button.tsx';
 import { useMode } from '../../lib/mode.ts';
 import { useSetupView } from '../../lib/setup-view.ts';
-import { dismiss } from '../../lib/toast.ts';
+import { dismiss, toast } from '../../lib/toast.ts';
 import { offerUndo } from '../../lib/undo.ts';
 import { FieldList, useSettings } from '../../setup/fields.tsx';
 import type { TypedText } from '../../setup/fields.tsx';
@@ -162,13 +164,22 @@ export function AddPerson({ choices, onAdd }: {
   // Where the keyboard goes once the next draw has put that place on screen.
   const focusOn = useRef<Heading | RefObject<HTMLButtonElement | null> | null>(null);
   useEffect(() => { focusOn.current?.current?.focus(); focusOn.current = null; });
-  // The message that offers to bring a closed form back. It goes when a newer form is opened or this page is left.
-  const offer = useRef<number | null>(null);
-  const withdraw = () => { if (offer.current !== null) dismiss(offer.current); offer.current = null; };
-  useEffect(() => withdraw, []);
+  // The opening on screen, for an answer that comes after the draw it was sent from.
+  const shown = useRef<Opening | null>(null);
+  shown.current = opening;
+  // The messages that bring a closed form back. Those after "Close" go when a newer form is opened; those after a failed
+  // add stay, being the only way back. All go when this page is left.
+  const closed = useRef(new Set<number>());
+  const failed = useRef(new Set<number>());
+  const withdraw = (messages: Set<number>) => { messages.forEach(dismiss); messages.clear(); };
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; withdraw(closed.current); withdraw(failed.current); };
+  }, []);
 
   if (!opening) {
-    return <Button ref={addButton} className="w-full border-dashed" onClick={() => { withdraw(); setOpening(newOpening()); }}>Add a person</Button>;
+    return <Button ref={addButton} className="w-full border-dashed" onClick={() => { withdraw(closed.current); setOpening(newOpening()); }}>Add a person</Button>;
   }
   const { draft, typed } = opening;
 
@@ -191,10 +202,16 @@ export function AddPerson({ choices, onAdd }: {
     close(from);
     focusOn.current = addButton;
     if (from.adding || !filled(from)) return;
-    offer.current = offerUndo('Closed. This person was not added.', async () => {
-      focusOn.current = heading;
-      setOpening(from);
-    }, 'The form is open again.');
+    closed.current.add(offerUndo('Closed. This person was not added.', async () => bringBack(from), 'The form is open again.'));
+  }
+
+  // Puts a closed opening on screen again. One that is open now is closed first, so neither of the two is lost.
+  function bringBack(from: Opening) {
+    if (shown.current && shown.current !== from) leave(shown.current);
+    focusOn.current = heading;
+    // A new start of the form, so nothing marked or half done in the other one is carried over.
+    setKey((n) => n + 1);
+    setOpening(from);
   }
 
   // Kept with the opening, not in a view: switching views while the server answers must not allow a second request.
@@ -205,8 +222,12 @@ export function AddPerson({ choices, onAdd }: {
     let ok = false;
     try { ok = (await onAdd(values)) !== false; } catch { ok = false; }
     from.adding = false;
-    if (ok) close(from);
-    else redraw();
+    if (ok) { close(from); return; }
+    redraw();
+    // With the form on screen the page's reason is enough. Without it, this is the way back to what was written.
+    if (!here.current || shown.current === from) return;
+    failed.current.add(toast('This person was not added. What you filled in is kept.',
+      { tone: 'bad', action: { label: 'Open the form again', run: () => bringBack(from) } }));
   }
 
   const Form = view === 'guided' ? Steps : OnePage;
