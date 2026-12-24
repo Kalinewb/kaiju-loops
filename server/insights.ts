@@ -182,6 +182,8 @@ export const FAILURES: Record<string, Words> = {
   review_blocked: { tech: 'review_blocked', plain: 'Review' },
   guard_blocked: { tech: 'guard_blocked', plain: 'Change rules' },
   conflict: { tech: 'conflict', plain: 'Merge conflict' },
+  conflict_checks: { tech: 'conflict_checks', plain: 'Tests, together with newer work' },
+  conflict_taken_out: { tech: 'conflict_taken_out', plain: 'Change was taken back out' },
   requeued_red: { tech: 'requeued_red', plain: 'Waited because the main line was red' },
 };
 
@@ -189,12 +191,24 @@ export const FAILURES: Record<string, Words> = {
 export const FAILURE_FALLBACK = 'Something else';
 
 /**
+ * SQL for an attempt's failure code, for a query where `attempts` is `a`: the recorded code, else the outcome. A merge
+ * records 'conflict' for every change it sends back, so for that code the newest merge result says which it was: `why`
+ * 'checks' or 'taken_out'. Anything else, and no merge result at all, is a real clash.
+ */
+export const FAILURE_CODE = `CASE WHEN COALESCE(a.fail_code, a.outcome) = 'conflict' THEN
+    CASE (SELECT json_extract(j.result, '$.why') FROM jobs j
+        WHERE j.task_id = a.task_id AND j.attempt_id = a.id AND j.kind = 'merge' AND j.result IS NOT NULL
+        ORDER BY j.created_at DESC, j.rowid DESC LIMIT 1)
+      WHEN 'checks' THEN 'conflict_checks' WHEN 'taken_out' THEN 'conflict_taken_out' ELSE 'conflict' END
+  ELSE COALESCE(a.fail_code, a.outcome) END`;
+
+/**
  * "Why do attempts fail?": attempts that counted as a failed try, plus those put back because the main line was red.
  * Pauses that are nobody's failure (a usage limit, a lost machine, a stop, a question) are not listed. Largest first.
  */
 export function failureReasons(db: DatabaseSync, r: InsightsRange) {
   const failed = rows<{ projectId: string; code: string }>(db, r, `SELECT t.project_id AS projectId,
-      CASE WHEN a.outcome = 'requeued_red' THEN a.outcome ELSE COALESCE(a.fail_code, a.outcome) END AS code
+      CASE WHEN a.outcome = 'requeued_red' THEN a.outcome ELSE ${FAILURE_CODE} END AS code
     FROM attempts a JOIN tasks t ON t.id = a.task_id
     WHERE (a.outcome = 'requeued_red' OR (a.counted = 1 AND a.outcome <> 'merged'))
       AND a.ended_at BETWEEN :since AND :until AND (:project IS NULL OR t.project_id = :project)`);

@@ -8,7 +8,7 @@ import { ASK_TASKS_MAX, failedLead, isAskQuestion, mergedLead, waitingLead } fro
 import type { AskAnswer, AskGroup, AskTask } from '../../shared/ask.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { taskLoopSql } from '../engine/project-loops.ts';
-import { FAILURES, FAILURE_FALLBACK } from '../insights.ts';
+import { FAILURES, FAILURE_CODE, FAILURE_FALLBACK } from '../insights.ts';
 import { refusal } from '../http/refusal.ts';
 import { words } from '../../shared/words.ts';
 import type { Env } from '../http/guard.ts';
@@ -102,9 +102,9 @@ function mergedGroups(db: DatabaseSync, since: number, project: string | null): 
   } satisfies AskGroup)).sort((a, b) => b.count - a.count || b.tasks[0].at - a.tasks[0].at || (a.projectName ?? '').localeCompare(b.projectName ?? ''));
 }
 
-/** The tries that failed today: counted, not merged, not put back for a red main line. Grouped by the recorded failure code, else the outcome. */
+/** The tries that failed today: counted, not merged, not put back for a red main line. Grouped as Insights names failures (FAILURE_CODE). */
 function failedAnswer(db: DatabaseSync, since: number, project: string | null): { lead: Words; groups: AskGroup[] } {
-  const rows = db.prepare(`SELECT a.task_id AS id, t.title, p.name AS projectName, a.ended_at AS at, COALESCE(a.fail_code, a.outcome) AS code, t.stage
+  const rows = db.prepare(`SELECT a.task_id AS id, t.title, p.name AS projectName, a.ended_at AS at, ${FAILURE_CODE} AS code, t.stage
     FROM attempts a JOIN tasks t ON t.id=a.task_id JOIN projects p ON p.id=t.project_id
     WHERE a.counted=1 AND a.outcome<>'merged' AND a.outcome<>'requeued_red' AND a.ended_at >= ? AND (? IS NULL OR t.project_id=?)
     ORDER BY a.ended_at DESC, a.id`).all(since, project, project) as unknown as (AskTask & { code: string; stage: string })[];
