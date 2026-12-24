@@ -152,10 +152,13 @@ function reportRun(env: JobEnv, role: ModelRunRole, kind: string | null, r: Role
  */
 const runPrefix = (home: RunnerHome) => `vibmngr-run-${createHash('sha256').update(home.root).digest('hex').slice(0, 12)}-`;
 
+/** The result of a run that the adapter gave none for: no text, no usage and no limits. */
+const noAnswer = (state: RoleResult['state'], text = ''): RoleResult => ({ state, text, usage: { tokensIn: 0, tokensOut: 0, costEstimated: false }, limitsSeen: [], durationMs: 0 });
+
 /**
- * Has the provider do one piece of work inside the sandbox, and reports the run. When the run may not start on this
- * machine, nothing is started, and the result says why as a failure of the machine. `open` makes the sandbox; the default
- * one is for a git checkout.
+ * Has the provider do one piece of work inside the sandbox, and reports the run, also when the adapter breaks off with an
+ * error: that error is then thrown on. When the run may not start on this machine, nothing is started or reported, and
+ * the result says why as a failure of the machine. `open` makes the sandbox; the default one is for a git checkout.
  */
 async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter, work: Work, open: (run: RunSandbox) => ReturnType<typeof spawnerForRun> = spawnerForRun): Promise<RoleResult> {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), runPrefix(env.home))));
@@ -167,13 +170,18 @@ async function runRole(env: JobEnv, role: ModelRunRole, adapter: ProviderAdapter
     env.log(`${role}: ${status.code}: ${status.tech}\n`);
     const run = roleRun(env, work, spawn);
     const startedAt = env.now();
-    const res = await adapter.run(run);
+    let res: RoleResult;
+    try { res = await adapter.run(run); } catch (e) {
+      // The provider may have worked, so the run is recorded. The error's text stays out of the report: it can hold a key.
+      if (!(e instanceof SandboxError)) reportRun(env, role, adapter.kind, run, noAnswer(env.signal.aborted ? 'aborted' : 'error'), startedAt);
+      throw e;
+    }
     reportRun(env, role, adapter.kind, run, res, startedAt);
     return res;
   } catch (e) {
     if (!(e instanceof SandboxError)) throw e;
     env.log(`${e.message}\n`);
-    return { state: 'env_failed', text: e.message, usage: { tokensIn: 0, tokensOut: 0, costEstimated: false }, limitsSeen: [], durationMs: 0 };
+    return noAnswer('env_failed', e.message);
   } finally { removeThrowaway(scratch, env.log); }
 }
 
