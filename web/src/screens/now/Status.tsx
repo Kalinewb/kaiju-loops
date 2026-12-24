@@ -1,12 +1,13 @@
 // Around the board on Now: the failing main line, the figures and the team's moves. UX: one red element however many
-// projects fail (Von Restorff), four figures at most (Miller), every wait with its cause, a handful of moves and "and N
-// more" (pages in E-ink). Props only; the three parts are exported on their own because the board sits between them.
-import { useId } from 'react';
+// projects fail (Von Restorff), four figures at most (Miller), every wait with its cause, a handful of moves and an "and N
+// more" button for the rest, as in the board's columns (Jakob; pages in E-ink). Props only; the three parts are exported on their own because the board sits between them.
+import { useId, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { moveTime, newestFirst, nowFigures } from '../../../../shared/now-status.ts';
 import type { NowFigures, RedMain, TeamMove } from '../../../../shared/now-status.ts';
 import type { Words as Wording } from '../../../../shared/api.ts';
 import { TASK_FLOW_TITLE } from '../../../../shared/task-flow.ts';
+import { Button } from '../../components/Button.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { StatusLine } from '../../components/StatusLine.tsx';
 import { Words } from '../../components/Words.tsx';
@@ -61,9 +62,10 @@ export function TeamMoves({ moves, since = midnight() }: { moves: readonly TeamM
   const say = useSay();
   const eink = useAppearance()[0] === 'eink';
   const heading = useId();
+  const [open, setOpen] = useState(false);
   const all = newestFirst(moves);
-  const listed = eink ? all : all.slice(0, MOVES_SHOWN);
-  const more = all.length - listed.length;
+  const listed = eink || open ? all : all.slice(0, MOVES_SHOWN);
+  const label = open ? 'Show fewer' : `and ${all.length - MOVES_SHOWN} more`;
   return (
     <section aria-labelledby={heading} className="space-y-2">
       <h2 id={heading} className="text-lg">Team's moves</h2>
@@ -78,7 +80,9 @@ export function TeamMoves({ moves, since = midnight() }: { moves: readonly TeamM
             )}
           </Paged>
         )}
-      {more > 0 && <p className="figures text-mut">and {more} more</p>}
+      {!eink && all.length > MOVES_SHOWN && (
+        <Button className="figures w-full" aria-expanded={open} aria-label={`${label} of the team's moves`} onClick={() => setOpen(!open)}>{label}</Button>
+      )}
     </section>
   );
 }
