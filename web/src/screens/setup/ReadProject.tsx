@@ -154,8 +154,15 @@ function Suggestions({ draftId, found, stage, onChange }: { draftId: string; fou
       )}
       {paths.length > 0 && (
         <div className="space-y-1">
-          <p>These need extra care:</p>
-          <ul className="list-disc pl-6 [overflow-wrap:anywhere]">{paths.map((a) => <li key={a}>{a}</li>)}</ul>
+          {advanced ? (
+            <>
+              <p>These need extra care:</p>
+              <ul className="list-disc pl-6 [overflow-wrap:anywhere]">{paths.map((a) => <li key={a}>{a}</li>)}</ul>
+            </>
+          ) : (
+            // A count in Simple mode, the paths one press away (UX: Cognitive Load).
+            <p><Words plain={`These need extra care: ${paths.length} ${paths.length === 1 ? 'file or folder' : 'files or folders'}`} tech={`These need extra care: ${paths.join(', ')}`} /></p>
+          )}
           <Suggestion label="Use these areas" onUse={useAreas}
             inUse={!!areas.data?.areas?.some((a) => paths.every((p) => areaHolds(a.globs, p)))} />
           {areasRefused && <p role="alert" className="text-bad"><Said {...areasRefused} /></p>}
