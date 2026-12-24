@@ -6,7 +6,8 @@
 // either, so no AI role can: the engine's way in for a drop, suggestDrop, stores why an agent thinks an item should go
 // and leaves its state alone. Undo is no way round it: taking back or redoing a change of state ('plan_item_state') or
 // of a text ('plan_item_edit') needs the owner's level too, and so does taking items out of the plan or putting them
-// back ('plan_item_adds'), except for the one item that whoever asks added.
+// back ('plan_item_adds'), except for the one item that whoever asks added. So does taking back or redoing a suggestion
+// ('plan_item_suggestion'): taking one back is the same decision as the route that keeps the item.
 //
 // Every change is one line in the undo log. Each row shape holds only what its change wrote, so undoing one thing never
 // takes back a newer, unrelated one. The text is typed by a person or written by a model: it is data, never markup.
@@ -144,6 +145,7 @@ registerUndoable('plan_item_state', {
 
 registerUndoable('plan_item_suggestion', {
   topic: 'plan',
+  needs: 'full',
   read: (db, id) => readColumns(db, id, ['drop_suggested']),
   write: (db, id, row) => writeColumns(db, id, row!),
 });

@@ -38,12 +38,13 @@ export const PLAN_WORDS_3 = {
   plan_item_no_text: { tech: () => 'plan item refused: the text is missing or empty', plain: () => 'Write what it should say. Nothing was changed.' },
   plan_item_text_long: { tech: (p) => `plan item refused: the text is longer than ${count(p.limit) ?? 300} characters`, plain: (p) => `One line in the plan can be at most ${count(p.limit) ?? 300} characters. Make it shorter. Nothing was changed.` },
   plan_item_bad_kind: { tech: () => 'plan item refused: "kind" is not part, promise or not_included', plain: () => 'Choose whether this is something the app has, a promise, or something not included. Nothing was changed.' },
-  plan_item_bad_slice: { tech: () => 'plan item refused: "slice" must be a whole number from 1; a part needs one, not_included takes none', plain: () => 'Something the app has needs its slice, as a whole number from 1. A promise may have one, and something not included has none. Nothing was changed.' },
+  plan_item_bad_slice: { tech: () => 'plan item refused: "slice" must be a whole number from 1; a part needs one, not_included takes none', plain: () => 'Say which part of the plan this belongs to: 1 for the first part, 2 for the next, and so on. A promise can also be for the whole app, and something that is not included belongs to no part. Nothing was changed.' },
   plan_items_full: { tech: (p) => `plan item refused: the project would hold more than ${count(p.limit) ?? 200} open items`, plain: (p) => `A project's plan holds at most ${count(p.limit) ?? 200} open items, and this would go over that. Drop some first. Nothing was changed.` },
   plan_item_bad_direction: { tech: () => 'plan item move refused: "dir" was neither up nor down', plain: () => 'Choose whether this goes up or down. Nothing was changed.' },
   plan_item_is_dropped: { tech: () => 'plan item move refused: the item is dropped', plain: () => 'This was dropped from the plan. Open it again before you move it. Nothing was changed.' },
   plan_item_drop_owner_only: { tech: () => 'plan item drop refused: needs a login or a full token (403)', plain: () => `Only you, or an access token for "${tokenLevelTitle('full')}", can drop something from the plan. Nothing was changed.` },
   plan_item_text_owner_only: { tech: () => 'plan item text change refused: needs a login or a full token (403)', plain: () => `Only you, or an access token for "${tokenLevelTitle('full')}", can change what the plan says. Nothing was changed.` },
+  plan_item_keep_owner_only: { tech: () => 'plan item keep refused: needs a login or a full token (403)', plain: () => 'Only you, or a full access token, can decide to keep something that was suggested for dropping. Nothing was changed.' },
   plan_item_added: { tech: (p) => `plan item ${String(p.id ?? '')} added`, plain: () => 'Added to the plan.' },
   plan_item_changed: { tech: (p) => `plan item ${String(p.id ?? '')} changed`, plain: () => 'The plan is changed.' },
   plan_item_same: { tech: (p) => `plan item ${String(p.id ?? '')} already has that text and slice`, plain: () => 'It already reads like that.' },
@@ -52,6 +53,8 @@ export const PLAN_WORDS_3 = {
   plan_item_dropped: { tech: (p) => `plan item ${String(p.id ?? '')} dropped`, plain: () => 'Dropped from the plan.' },
   plan_item_already_dropped: { tech: (p) => `plan item ${String(p.id ?? '')} is already dropped`, plain: () => 'This was already dropped.' },
   plan_item_opened: { tech: (p) => `plan item ${String(p.id ?? '')} opened again`, plain: () => 'Back in the plan.' },
+  plan_item_kept: { tech: (p) => `plan item ${String(p.id ?? '')} kept: suggestion to drop cleared`, plain: () => 'Kept in the plan.' },
+  plan_item_no_suggestion: { tech: (p) => `plan item ${String(p.id ?? '')} has no suggestion to drop`, plain: () => 'Nobody suggested dropping this.' },
   plan_item_already_open: { tech: (p) => `plan item ${String(p.id ?? '')} is already open`, plain: () => 'This is already open.' },
 } satisfies Record<string, Template>;
 
@@ -104,7 +107,7 @@ export const PLAN_REFUSAL_CODES = ['plan_no_goal', 'plan_no_idea', 'plan_idea_do
 /** The refusals of the goal form, the sort direction and the Undo of a made task. */
 export const PLAN_FORM_REFUSAL_CODES = ['plan_goal_no_title', 'plan_goal_title_long', 'plan_bad_direction'] as const satisfies readonly (keyof typeof PLAN_WORDS_1 | keyof typeof PLAN_WORDS_2 | keyof typeof PLAN_WORDS_3 | keyof typeof PLAN_WORDS_4)[];
 /** The reasons the plan item routes refuse a change. */
-export const PLAN_ITEM_REFUSAL_CODES = ['plan_item_gone', 'plan_item_no_text', 'plan_item_text_long', 'plan_item_bad_kind', 'plan_item_bad_slice', 'plan_items_full', 'plan_item_bad_direction', 'plan_item_is_dropped', 'plan_item_drop_owner_only', 'plan_item_text_owner_only'] as const satisfies readonly (keyof typeof PLAN_WORDS_1 | keyof typeof PLAN_WORDS_2 | keyof typeof PLAN_WORDS_3 | keyof typeof PLAN_WORDS_4)[];
+export const PLAN_ITEM_REFUSAL_CODES = ['plan_item_gone', 'plan_item_no_text', 'plan_item_text_long', 'plan_item_bad_kind', 'plan_item_bad_slice', 'plan_items_full', 'plan_item_bad_direction', 'plan_item_is_dropped', 'plan_item_drop_owner_only', 'plan_item_text_owner_only', 'plan_item_keep_owner_only'] as const satisfies readonly (keyof typeof PLAN_WORDS_1 | keyof typeof PLAN_WORDS_2 | keyof typeof PLAN_WORDS_3 | keyof typeof PLAN_WORDS_4)[];
 /** The three things an answer about the goals can come to. */
 export const GOALS_CODES = ['pm_goals_made', 'pm_goals_none', 'pm_goals_refused'] as const satisfies readonly (keyof typeof PLAN_WORDS_1 | keyof typeof PLAN_WORDS_2 | keyof typeof PLAN_WORDS_3 | keyof typeof PLAN_WORDS_4)[];
 /** What an answer of a person who looks around can come to, and why its Undo can be refused. */

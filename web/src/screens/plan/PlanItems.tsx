@@ -1,9 +1,9 @@
 // Plan: what the app must have, the plan items of one project, grouped by part (Chunking, Common Region). Each says who
 // asked for it, because only the owner can drop one. A row is reworded in place, moved within its group or dropped, and
-// a dropped one is folded away until wanted. Every change is made at once and offers Undo (UX: Flow, no confirmation
+// a dropped one is folded away until wanted. Where an AI suggested dropping one, "Keep" says no to that. Every change is made at once and offers Undo (UX: Flow, no confirmation
 // dialogs). E-ink has pages.
-// The keyboard: after "Drop" and "Open again" it goes to the section's heading, after "Save" or "Cancel" to that row's
-// "Change", and after a move it follows the item (to its other move button at the end of its group, to the heading when
+// The keyboard: after "Drop" and "Open again" it goes to the section's heading, after "Save", "Cancel" or "Keep" to that row's
+// "Change" (to the heading on a row that is done and has none), and after a move it follows the item (to its other move button at the end of its group, to the heading when
 // it is on another E-ink page). A refused change keeps what was typed and gives the keyboard back to the pressed button.
 // After a saved or refused change, a keyboard the owner has put somewhere else in the meantime stays there.
 // While a change runs no other row can be opened and the typed text is locked, so its answer cannot lose anything typed.
@@ -45,7 +45,7 @@ function groups(items: PlanItem[]): Group[] {
 
 /** A pressed button whose keyboard still has to be placed. */
 interface Pressed {
-  key: 'up' | 'down' | 'drop' | 'open' | 'save';
+  key: 'up' | 'down' | 'drop' | 'keep' | 'open' | 'save';
   /** The item, and its place in its group when pressed. */
   id: string; from: number;
   node: Element;
@@ -104,6 +104,7 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     const here = document.activeElement;
     if (here && here !== document.body && here !== p.node) return;
     if (!p.made) { buttons.current.get(`${p.key}:${p.id}`)?.focus(); return; }
+    if (p.key === 'keep') { (buttons.current.get(`change:${p.id}`) ?? heading.current)?.focus(); return; }
     if (!move) { heading.current?.focus(); return; }
     let key = p.key;
     if (key === 'up' && at === 0) key = 'down';
@@ -148,7 +149,13 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
       <p className="font-medium">{item.text}</p>
       <p className="text-sm text-mut">{ASKED[item.askedBy]}</p>
       {item.state === 'done' && <p className="text-sm text-mut">Done</p>}
-      {item.state !== 'dropped' && item.dropSuggested !== null && <p className="text-sm">Suggested: drop this. {item.dropSuggested}</p>}
+      {item.state !== 'dropped' && item.dropSuggested !== null && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm">Suggested: drop this. {item.dropSuggested}</p>
+          <Button ref={keep(`keep:${item.id}`)} disabled={busy} aria-label={`Keep: ${item.text}`}
+            onClick={(e) => change({ key: 'keep', id: item.id, from: 0, node: e.currentTarget }, () => req<Changed>('POST', `${address(item.id)}/keep`, {}))}>Keep</Button>
+        </div>
+      )}
     </div>
   );
 

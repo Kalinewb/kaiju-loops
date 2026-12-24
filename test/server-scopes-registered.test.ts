@@ -76,6 +76,7 @@ const LEVELS: Record<string, TokenScope> = {
   'POST /api/plan-items/:id/open': 'operate',
   // by the token rule; the route itself also refuses an operate token (server/routes/plan-items.ts)
   'POST /api/plan-items/:id/drop': 'operate',
+  'POST /api/plan-items/:id/keep': 'operate',
   'POST /api/projects': 'operate',
   'PATCH /api/projects/:id': 'operate',
   'POST /api/projects/:id/finish': 'operate',

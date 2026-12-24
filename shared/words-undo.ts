@@ -30,6 +30,7 @@ export const UNDO_WORDS_2 = {
     const onThePlan = p.table === 'plan_item_state' ? 'drop something from the plan'
       : p.table === 'plan_item_edit' ? 'change what the plan says'
       : p.table === 'plan_item_adds' ? 'take this out of the plan or put it back'
+      : p.table === 'plan_item_suggestion' ? 'decide to keep something that was suggested for dropping'
       : undefined;
     return onThePlan
       ? `This token cannot undo that. Only you, or an access token for "${tokenLevelTitle('full')}", can ${onThePlan}. Nothing was changed.`
