@@ -10,8 +10,9 @@
 //
 // The names of fields are the runner's own and stay as they are, whatever the key. Names that come from outside are hidden
 // as redactDeep hides them: those in a deploy's state, of fields a reviewer's model added to a finding, and in a role's
-// answer. A role's answer keeps only what the job's schema fixes: the names it declares, and at each place that offers
-// words to choose from, a value that is one of them.
+// answer. A role's answer keeps what the job's schema fixes: the names it declares, and at each place that offers words
+// to choose from, a value that is one of them. In the commands, paths and ids that the schema declares (AS_GIVEN) only
+// the longSecrets are hidden, so that a key such as 'test' leaves `npm test` and the server can work with the answer.
 //
 // In paths only the longSecrets are hidden, so that a short key such as 'auth' leaves them readable. The paths are in four
 // places: `files_changed` of a build (the server judges the change by them), `files` of a merge result (the files that
@@ -70,8 +71,28 @@ function hideOutside(copy: unknown, from: unknown, name: string, secrets: readon
 }
 
 /**
- * A role's answer with every secret hidden, but for what its schema fixes at this very place. Where the answer has another
- * shape than the schema, or there is no schema, nothing is fixed and it is hidden as redactDeep hides it.
+ * The fields of a role's answer in which only the longSecrets are hidden, where the schema declares them: a command or
+ * what it must print, a path or an id that is wrong makes the answer useless, and a key this short is an ordinary word.
+ * `text` is one text, `list` a list of texts; a value of another shape is hidden like any other.
+ */
+const AS_GIVEN = new Map<string, 'text' | 'list'>([
+  ['cmd', 'text'], ['expect', 'text'], ['install', 'text'],
+  ['files', 'list'], ['sensitive_areas', 'list'],
+  ['id', 'text'], ['deps', 'list'], ['goal', 'text'],
+]);
+
+const isText = (v: unknown): boolean => typeof v === 'string';
+
+/** The hidden copy of a field that the schema declares under this name. */
+function hideDeclared(name: string, value: unknown, schema: unknown, secrets: readonly string[]): unknown {
+  const shape = AS_GIVEN.get(name);
+  const fits = shape === 'text' ? isText(value) : shape === 'list' && Array.isArray(value) && value.every(isText);
+  return hideAnswer(value, schema, fits ? longSecrets(secrets) : secrets);
+}
+
+/**
+ * A role's answer with every secret hidden, but for what its schema fixes at this very place and the fields of AS_GIVEN.
+ * Where the answer has another shape than the schema, or there is no schema, it is hidden as redactDeep hides it.
  */
 function hideAnswer(value: unknown, schema: unknown, secrets: readonly string[]): unknown {
   if (typeof value === 'string') {
@@ -84,7 +105,7 @@ function hideAnswer(value: unknown, schema: unknown, secrets: readonly string[])
   const entries = Object.entries(value);
   const declared = (name: string): boolean => isObject(properties) && Object.hasOwn(properties, name);
   const others = Object.fromEntries(entries.filter(([name]) => !declared(name)));
-  const own = entries.filter(([name]) => declared(name)).map(([name, x]) => [name, hideAnswer(x, field(properties, name), secrets)]);
+  const own = entries.filter(([name]) => declared(name)).map(([name, x]) => [name, hideDeclared(name, x, field(properties, name), secrets)]);
   return { ...redactDeep(others, secrets), ...Object.fromEntries(own) };
 }
 

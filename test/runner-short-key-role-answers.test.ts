@@ -37,11 +37,20 @@ function fixedWords(s: Schema): string[] {
   return [...(s.enum ?? []).filter((w): w is string => typeof w === 'string'), ...inside.flatMap(fixedWords)];
 }
 
-/** A valid answer: `word` where it can be chosen, another word of the list elsewhere, and `text` in every free text. */
-function sample(s: Schema, word: string, text: string): unknown {
+/** Commands, paths and ids: there a word shorter than 8 characters is not hidden. */
+const COMMANDS_PATHS_IDS = ['cmd', 'expect', 'install', 'files', 'sensitive_areas', 'id', 'deps', 'goal'];
+
+/**
+ * A valid answer: `word` where it can be chosen, another word of the list elsewhere, and `text` in every free text, but
+ * `kept` in the commands, paths and ids.
+ */
+function sample(s: Schema, word: string, text: string, kept = text): unknown {
   if (s.enum) return s.enum.includes(word) ? word : s.enum[0];
-  if (s.properties) return Object.fromEntries(Object.entries(s.properties).map(([name, x]) => [name, sample(x, word, text)]));
-  if (s.items) return [sample(s.items, word, text), sample(s.items, word, text)];
+  if (s.properties) {
+    return Object.fromEntries(Object.entries(s.properties).map(([name, x]) =>
+      [name, sample(x, word, COMMANDS_PATHS_IDS.includes(name) ? kept : text, kept)]));
+  }
+  if (s.items) return [sample(s.items, word, text, kept), sample(s.items, word, text, kept)];
   return [s.type].flat().includes('boolean') ? true : text;
 }
 
@@ -58,7 +67,8 @@ for (const [role, schema] of Object.entries(WITH_WORDS)) {
     for (const word of words) {
       const given = sample(schema, word, `said ${word} here`);
       const before = structuredClone(given);
-      assert.deepEqual(hide(given, word, schema), sample(schema, word, 'said *** here'), word);
+      const kept = word.length < 8 ? `said ${word} here` : 'said *** here';
+      assert.deepEqual(hide(given, word, schema), sample(schema, word, 'said *** here', kept), word);
       assert.deepEqual(given, before, 'the given answer is left as it was');
     }
   });
