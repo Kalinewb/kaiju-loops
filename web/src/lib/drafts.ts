@@ -1,6 +1,6 @@
-// What was typed in the Idea and Feedback panels and not yet sent, kept per device in localStorage (like the chosen
-// project), so closing a panel loses nothing. UX: what a person has put in is never thrown away (Postel, Peak-End).
-// When storage is blocked, full or holds something unreadable, a panel still keeps what is typed while it is open.
+// What was typed in the Idea and Feedback panels and in the Ask box on Now and not yet sent, kept per device in
+// localStorage (like the chosen project), so closing a panel or opening another screen loses nothing. UX: what a person has put in is never thrown away (Postel, Peak-End).
+// When storage is blocked, full or holds something unreadable, an open panel or box still keeps what is typed while it is open.
 // Whether a send is on its way, why the last one failed, and what was said about one accepted after its panel was closed
 // and another opened, is kept in memory only: it outlives the panel that started the send, and a page loaded again never
 // starts with a button that is stuck.
@@ -9,11 +9,14 @@ import type { bothWords } from './api.ts';
 
 export const IDEA_DRAFT_KEY = 'vibmngr-draft-idea';
 export const FEEDBACK_DRAFT_KEY = 'vibmngr-draft-feedback';
+export const ASK_DRAFT_KEY = 'vibmngr-draft-ask';
 
 /** `project` is null until the person picks one in the panel. */
 export interface IdeaDraft { text: string; project: string | null }
 /** `verdict` and `about` are null until the person picks one. */
 export interface FeedbackDraft { verdict: 'good' | 'bad' | null; about: 'last' | 'task' | 'screen' | null; picked: string; taskId: string; note: string }
+/** `back` is the words of an idea taken back while the input held others; they wait under the input. */
+export interface AskDraft { text: string; back: string }
 
 interface OpenPanel<T> { current: () => T; put: (draft: T, restored: boolean) => void }
 
@@ -36,6 +39,8 @@ function sender(panels: ReadonlySet<unknown>) {
   return {
     state: () => state,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    /** The person has pressed Send again, so why the last one failed no longer stands. */
+    dismiss() { if (state.problem !== null) set({ ...state, problem: null }); },
     /** The person has moved on from the sentence of the accepted send. */
     hush() { if (state.said !== null) set({ ...state, said: null }); },
     /** `job` sends, and resolves with the sentence about what was accepted. */
@@ -116,6 +121,15 @@ export const feedbackDraft = draftBox<FeedbackDraft>(
     picked: now.picked || sent.picked, taskId: now.taskId || sent.taskId,
     note: joined(sent.note, now.note, ' '),
   }),
+);
+
+export const askDraft = draftBox<AskDraft>(
+  ASK_DRAFT_KEY,
+  { text: '', back: '' },
+  (s) => ({ text: string(s.text), back: string(s.back) }),
+  (d) => d.text,
+  // Words in the input stay and the idea's words wait under it, replacing earlier ones; an empty input takes them.
+  (sent, now) => (now.text.trim() ? { text: now.text, back: sent.text } : { text: sent.text, back: '' }),
 );
 
 /** An open panel's draft: it starts from what was kept and is written on every change. `onRestored` runs after Undo. */

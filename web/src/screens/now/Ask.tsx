@@ -1,10 +1,11 @@
 // The Ask box on Now, under "Needs you": the input "Ask, or add an idea…", three plain buttons ("Why is it waiting?",
 // "Merged today", "Failed today") and the answer under them. Typed text is told apart by shared/ask.ts: a question is
 // answered, anything else is an idea (Postel's Law); a wrong reading never loses an idea. While an idea is being sent the
-// input is read-only and the box says so, so no typed word is lost. UX: Mental Model (every wait has a cause, and the
-// answer names it), Hick's Law (three choices), Cognitive Load (five titles, then "and N more"). A plain panel, not a
-// chat: no bubbles, no history. Asked only when pressed; while open it is read on the topics that change it, so it stays
-// true. A failed read shows its reason here and touches nothing else.
+// input is read-only and the box says so, so no typed word is lost. What is in the input, and an idea's words waiting under
+// it, are kept on this device (lib/drafts.ts): another screen or a page load loses nothing (Zeigarnik, Postel).
+// UX: Mental Model (every wait has a cause, and the answer names it), Hick's Law (three choices), Cognitive Load (five
+// titles, then "and N more"). A plain panel, not a chat: no bubbles, no history. Asked only when pressed; while open it is
+// read on the topics that change it, so it stays true. A failed read shows its reason here and touches nothing else.
 import { useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Words } from '../../../../shared/api.ts';
@@ -18,10 +19,9 @@ import { Said } from '../../components/Words.tsx';
 import { useAppearance } from '../../lib/appearance.ts';
 import { useMode } from '../../lib/mode.ts';
 import { api, bothWords } from '../../lib/api.ts';
-import type { Sentence } from '../../lib/drafts.ts';
+import { askDraft, useDraft, useSend, type Sentence } from '../../lib/drafts.ts';
 import { useResource } from '../../lib/resource.ts';
 import { ALL_PROJECTS, useProjectChoices, useScope } from '../../lib/scope.ts';
-import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { Field } from '../../components/Field.tsx';
 
@@ -92,50 +92,45 @@ export function Ask({ since }: { since: number }) {
   // The top bar's choice: questions ask about it and an idea goes to it.
   const [scope] = useScope();
   const [shown, setShown] = useState<AskQuestion | null>(null);
-  const [text, setText] = useState('');
+  // The input's words, and those of an idea taken back while the input held others, are kept (lib/drafts.ts).
+  const [{ text, back }, change] = useDraft(askDraft, () => setSaved(null));
   // What the input holds right now, for the code that runs when an answer arrives long after the press.
-  const typed = useRef('');
-  const write = (value: string) => { typed.current = value; setText(value); };
+  const typed = useRef(text);
+  typed.current = text;
+  const write = (value: string) => { typed.current = value; change({ text: value }); };
   // The text that was asked as a question: while it stands, "Add it as an idea" is offered.
   const [asked, setAsked] = useState(false);
   const [note, setNote] = useState('');
-  const [problem, setProblem] = useState<ReturnType<typeof bothWords> | null>(null);
   const [saved, setSaved] = useState<Sentence | null>(null); // the sentence after a sent idea; null when there is none
-  // The words of an idea taken back by Undo while the input held other words: shown under the input until put back.
-  const [back, setBack] = useState('');
-  const [sending, once] = useOnce();
+  // A send goes on when the owner leaves Now, so the box they come back to says so, and why it failed (lib/drafts.ts).
+  const { busy, problem, send: sendOnce } = useSend(askDraft);
   const input = useRef<HTMLInputElement>(null);
   const openers = useRef<Partial<Record<AskQuestion, HTMLButtonElement | null>>>({});
   const open = (q: AskQuestion) => { setShown(q); setNote(''); };
   // The button that opened the answer is still there, so the keyboard goes back to it.
   const close = (q: AskQuestion) => () => { setShown(null); openers.current[q]?.focus(); };
 
-  const addIdea = (idea: string) => once(async () => {
+  const addIdea = (idea: string) => sendOnce(async () => {
     const sent = idea.trim();
     if (!sent) return;
-    setProblem(null);
-    try {
-      const { reply, changeId } = await api.sendIdea(scope === ALL_PROJECTS ? { text: sent } : { text: sent, project: scope });
-      // Only what was sent is cleared away: other words in the input were not sent, so they stay and nothing says "Saved".
-      if (typed.current !== idea) return;
-      write(''); setAsked(false); setNote(''); setShown(null); setSaved(ideaSentence(reply.note)); setBack('');
-      // Undo takes the idea back and puts the words back in the input. If other words are there, they stay and the idea's
-      // words wait on a line under the input (replacing any earlier one), so neither is lost.
-      if (changeId) offerUndo('Idea added.', async () => {
-        await undoChange(changeId);
-        if (typed.current.trim()) setBack(sent); else { write(sent); setBack(''); }
-        setSaved(null);
-      }, 'Idea taken back.');
-    } catch (x) { setProblem(bothWords(x)); }
-  });
+    const { reply, changeId } = await api.sendIdea(scope === ALL_PROJECTS ? { text: sent } : { text: sent, project: scope });
+    // Only what was sent is cleared away: other words in the input were not sent, so they stay and nothing says "Saved".
+    const unchanged = typed.current === idea;
+    askDraft.sent({ text: idea, back: '' });
+    if (!unchanged) return;
+    setAsked(false); setNote(''); setShown(null); setSaved(ideaSentence(reply.note));
+    // Undo takes the idea back and puts the words back in the input. If other words are there, they stay and the idea's
+    // words wait on a line under the input (replacing any earlier one), so neither is lost.
+    if (changeId) offerUndo('Idea added.', async () => { await undoChange(changeId); askDraft.restore({ text: sent, back: '' }); }, 'Idea taken back.');
+  }, bothWords);
 
   const send = (e: FormEvent) => {
     e.preventDefault();
-    if (sending) return;
+    if (busy) return;
     const t = classifyTyped(text);
-    setSaved(null); setProblem(null);
+    setSaved(null); askDraft.sending.dismiss();
     if (t.kind === 'empty') return;
-    if (t.kind !== 'idea') setBack('');
+    if (t.kind !== 'idea') change({ back: '' });
     if (t.kind === 'idea') { void addIdea(text); return; }
     setAsked(true);
     if (t.kind === 'question') { open(t.q); return; }
@@ -151,11 +146,11 @@ export function Ask({ since }: { since: number }) {
       <h2 id={heading} className="text-lg">Ask</h2>
       <form className="space-y-2" onSubmit={send}>
         <Field label="Ask, or add an idea…" error={problem && <Said {...problem} />}>
-          {(c) => <input {...c} ref={input} type="text" readOnly={sending} value={text} onChange={(e) => { write(e.target.value); setAsked(false); setNote(''); }} />}
+          {(c) => <input {...c} ref={input} type="text" readOnly={busy} value={text} onChange={(e) => { write(e.target.value); setAsked(false); setNote(''); }} />}
         </Field>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="submit">Send</Button>
-          {sending && <span role="status"><Wording t={SENDING} /></span>}
+          {busy && <span role="status"><Wording t={SENDING} /></span>}
         </div>
       </form>
       <div className="flex flex-wrap gap-2">{ASK_QUESTIONS.map(chip)}</div>
@@ -167,7 +162,7 @@ export function Ask({ since }: { since: number }) {
           taken back), so a screen reader says the words when they appear. The button sits beside it, not inside it. */}
       <div className={back ? 'flex flex-wrap items-center gap-2' : 'sr-only'}>
         <p aria-live="polite" aria-atomic="true" className="min-w-0 [overflow-wrap:anywhere]">{back && <>Your idea: {back}</>}</p>
-        {back && <Button onClick={() => { write(typed.current.trim() ? `${typed.current} ${back}` : back); setBack(''); input.current?.focus(); }}>Put it back</Button>}
+        {back && <Button onClick={() => { change({ text: text.trim() ? `${text} ${back}` : back, back: '' }); input.current?.focus(); }}>Put it back</Button>}
       </div>
       {shown && <Panel q={shown} since={since} scope={scope} onClose={close(shown)} />}
     </section>
