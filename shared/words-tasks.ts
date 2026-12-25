@@ -208,12 +208,27 @@ export const TASKS_WORDS_4 = {
   },
 } satisfies Record<string, Template>;
 
+/** What the plain words say was failing, by failure code. Any other code adds nothing. */
+const STUCK_FAILURE_PLAIN: Readonly<Record<string, string>> = {
+  checks_failed: 'The tests did not pass.',
+  build_failed: 'It ended without a usable change.',
+  review_blocked: 'The reviewer found problems that must be fixed first.',
+  guard_blocked: "It broke one of the project's rules for changes.",
+  conflict: 'It clashed with newer work on the main line.',
+  conflict_checks: 'The tests did not pass together with newer work on the main line.',
+  conflict_taken_out: 'Its change had been taken back out of the project before.',
+};
+
 export const TASKS_WORDS_5 = {
   // The stuck detector's two verdicts (shared/stuck.ts). Neither is a wait: the task is not moving and will not move by itself.
-  // tech: times, fail (a failure code).  plain: times.
+  // tech: times, fail (a failure code).  plain: times, fail (a known code adds a sentence on what failed).
   stuck_same_failure: {
     tech: (p) => `stuck: same failure ${text(p.fail, 'unknown')} ${count(p.times) === undefined ? 'several' : Math.floor(count(p.times)!)} times in a row`,
-    plain: (p) => `Stuck: it failed the same way ${count(p.times) === undefined ? 'several' : Math.floor(count(p.times)!)} times in a row.`,
+    plain: (p) => {
+      const fail = text(p.fail, '');
+      const why = Object.hasOwn(STUCK_FAILURE_PLAIN, fail) ? ` ${STUCK_FAILURE_PLAIN[fail]}` : '';
+      return `Stuck: it failed the same way ${count(p.times) === undefined ? 'several' : Math.floor(count(p.times)!)} times in a row.${why}`;
+    },
   },
   // tech: stage, hours.  plain: stage (by the Now board's column names), hours (whole, floored).
   stuck_long_stage: {

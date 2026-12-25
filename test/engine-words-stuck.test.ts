@@ -9,7 +9,7 @@ test('same failure: plain says how many times and never the raw code', () => {
   assert.ok(w.plain.includes('3') && w.plain.includes('same way'));
   assert.ok(!w.plain.includes('checks_failed') && !w.plain.includes('_'));
   assert.ok(w.tech.includes('checks_failed'));
-  assert.equal(w.plain, 'Stuck: it failed the same way 3 times in a row.');
+  assert.equal(w.plain, 'Stuck: it failed the same way 3 times in a row. The tests did not pass.');
 });
 
 test('long stage: plain names the stage and floors the hours', () => {
