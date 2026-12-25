@@ -7,7 +7,7 @@ import { PRESET_FILE_MAX } from '../../../../shared/preset-file.ts';
 import { SETUP, validateChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
-import { offWhile } from '../../components/Saving.tsx';
+import { Saving, offWhile } from '../../components/Saving.tsx';
 import { Said } from '../../components/Words.tsx';
 import { bothWords, req } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
@@ -32,7 +32,10 @@ function SaveForm({ project, onClose }: { project: string; onClose: () => void }
   const [line, setLine] = useState('');
   const [missing, setMissing] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<ReturnType<typeof bothWords> | null>(null);
-  const [busy, once] = useOnce();
+  const [, once] = useOnce();
+  // True only while the request is out: a form that is not filled in sends nothing, so it shows no Saving line.
+  const [sending, setSending] = useState(false);
+  const savingId = useId();
   const first = useRef<HTMLInputElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => { first.current?.focus(); }, []);
@@ -44,15 +47,19 @@ function SaveForm({ project, onClose }: { project: string; onClose: () => void }
     if (!checked.ok) { setMissing(Object.values(checked.errors)[0].plain); return; }
     setMissing(null);
     const given = checked.change as { name: string; line: string };
+    setSending(true);
     try {
       told(await req<PresetChanged>('POST', `/projects/${encodeURIComponent(project)}/presets`,
         given.line ? given : { name: given.name }));
       onClose();
     } catch (x) {
       setRefusal(bothWords(x));
+    } finally {
+      setSending(false);
     }
   });
 
+  const off = offWhile(sending, savingId);
   return (
     <form noValidate className="box space-y-4 p-4" aria-label="Save this setup as my preset" onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <Field label={NAME.label} hint={NAME.help} error={missing}>
@@ -63,9 +70,10 @@ function SaveForm({ project, onClose }: { project: string; onClose: () => void }
       </Field>
       <p className="text-sm text-mut">Keeps who is working in this loop and how many. What you changed on a person, the goal and the pace stay with this loop.</p>
       {refusal && <p ref={alert} tabIndex={-1} role="alert" className="text-sm text-bad"><Said {...refusal} /></p>}
+      {sending && <Saving id={savingId} />}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="filled" disabled={busy} onClick={(e) => { e.preventDefault(); void save(); }}>Save preset</Button>
-        <Button variant="quiet" disabled={busy} onClick={onClose}>Cancel</Button>
+        <Button type="submit" variant="filled" {...off} onClick={(e) => { e.preventDefault(); void save(); }}>Save preset</Button>
+        <Button variant="quiet" {...off} onClick={() => { if (!sending) onClose(); }}>Cancel</Button>
       </div>
     </form>
   );
@@ -122,7 +130,10 @@ export function MyPresets({ project }: { project: string }) {
   const headingId = useId();
   const saved = useResource<{ presets: PresetView[] }>('/api/presets', TOPICS);
   const [open, setOpen] = useState(false);
-  const [busy, once] = useOnce();
+  const [, once] = useOnce();
+  // The preset whose removal the server has not answered yet.
+  const [removing, setRemoving] = useState<string | null>(null);
+  const removingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   // The button is only drawn again after the form has gone, so the keyboard is sent back to it then.
@@ -132,14 +143,18 @@ export function MyPresets({ project }: { project: string }) {
   }, [open]);
 
   const remove = (id: string) => once(async () => {
+    setRemoving(id);
     try {
       told(await req<PresetChanged>('DELETE', `/presets/${encodeURIComponent(id)}`));
       heading.current?.focus();
     } catch (x) {
       tellRefusal(x);
+    } finally {
+      setRemoving(null);
     }
   });
 
+  const off = offWhile(removing !== null, removingId);
   const rows = saved.data?.presets;
   return (
     <section aria-labelledby={headingId} className="space-y-3">
@@ -170,9 +185,10 @@ export function MyPresets({ project }: { project: string }) {
               <div className="flex flex-wrap items-center gap-2">
                 <a href={`/api/presets/${encodeURIComponent(p.id)}/file`} download className="inline-flex min-h-target items-center px-2 underline" aria-label={`Save as a file: preset ${p.name}`}>Save as a file</a>
                 {p.usedBy.length === 0 && (
-                  <Button variant="danger" disabled={busy} onClick={() => remove(p.id)} aria-label={`Remove preset ${p.name}`}>Remove</Button>
+                  <Button variant="danger" {...off} onClick={() => { if (removing === null) void remove(p.id); }} aria-label={`Remove preset ${p.name}`}>Remove</Button>
                 )}
               </div>
+              {removing === p.id && <p id={removingId} role="status" className="w-full text-sm text-mut">Removing the preset…</p>}
             </li>
           ))}
         </ul>
