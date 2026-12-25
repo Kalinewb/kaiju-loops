@@ -68,6 +68,7 @@ import { READ_JOBS } from './read-job.ts';
 import { START_JOBS, START_SETTING_UP, moveStartJob } from './start-job.ts';
 import { storedList } from './stored-list.ts';
 import { systemEvent } from './system-event.ts';
+import { usageLimitWait } from './usage-limits.ts';
 
 interface MachineRow { id: string; engineer_slots: number; test_slots: number }
 type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; files: string };
@@ -155,6 +156,23 @@ function latestSample(db: DatabaseSync, work: WorkProvider, window: 'week' | 'fi
 const isPaceMode = (goal: string): goal is PaceMode => (PACE_MODES as readonly string[]).includes(goal);
 
 /**
+ * Must new work for this provider wait for the loop's pace line, or for a weekly or daily limit of the owner's own
+ * (usage-limits.ts)? Of the two waits the longer one is given. The owner's limit holds every loop, also at full speed, and
+ * is asked first: it needs no loop row.
+ */
+export function paceHold(ctx: Pick<EngineContext, 'db' | 'now'>, loopId: string, work: WorkProvider): Hold | undefined {
+  return longer(ownLimitHold(ctx, work), loopHold(ctx, loopId, work));
+}
+
+function ownLimitHold({ db, now }: Pick<EngineContext, 'db' | 'now'>, work: WorkProvider): Hold | undefined {
+  const at = now();
+  const wait = usageLimitWait(db, work, at);
+  if (!wait) return undefined;
+  const { window, unit, used, limit, until } = wait;
+  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_own_limit', params: { window, unit, used: Math.round(used * 100) / 100, limit, next: localTime(until, at) } } } };
+}
+
+/**
  * Must new build or review work for this provider wait for the loop's pace line? A 'fast' or 'steady' loop follows the weekly
  * share (shared/pace.ts); a loop on one of the four pace modes follows its own line (shared/pace-modes.ts): the 5-hour window
  * for Steady and Leave room for me, the week for Make the week last. No figure, no reset time or a window that has ended
@@ -164,7 +182,7 @@ const isPaceMode = (goal: string): goal is PaceMode => (PACE_MODES as readonly s
  * So that Build cannot use up what another loop needs, the Build loop's line is lowered by the largest `reserve_pct` of the
  * project's other running loops. A wait that only the lowered line makes says that the rest is kept.
  */
-export function paceHold(ctx: Pick<EngineContext, 'db' | 'now'>, loopId: string, work: WorkProvider): Hold | undefined {
+function loopHold(ctx: Pick<EngineContext, 'db' | 'now'>, loopId: string, work: WorkProvider): Hold | undefined {
   const { db } = ctx;
   const loop = db.prepare('SELECT project_id, job, goal, week_share FROM loops WHERE id=?').get(loopId) as PacedLoop | undefined;
   if (!loop) return undefined;
@@ -235,7 +253,7 @@ function sandboxWait(db: DatabaseSync, machineId: string, phase: 'waiting_start'
 
 /** Does the task still show a hold, a pace wait or a reader wait included? Asked once the hold is over, so that a wait never names a time that has passed. */
 const showsHold = (db: DatabaseSync, taskId: string): boolean =>
-  showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_pace','waiting_reader','waiting_red','waiting_reserve','waiting_build_loop','waiting_sandbox')").get(taskId) !== undefined;
+  showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_pace','waiting_own_limit','waiting_reader','waiting_red','waiting_reserve','waiting_build_loop','waiting_sandbox')").get(taskId) !== undefined;
 
 /** Does the task still say its computer stopped answering? A review queued again after a lost lease does, until that computer asks for work. */
 const showsAsleep = (db: DatabaseSync, taskId: string): boolean => db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code='asleep'").get(taskId) !== undefined;

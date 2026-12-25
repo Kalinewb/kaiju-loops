@@ -201,8 +201,8 @@ function machineAway(t: Pick<LoopFields, 'machine_state' | 'machine_name' | 'mac
  * Why a task waits when its computer is away (machineAway), or null when it does not wait for that; a task that waits to be
  * split is splitWhy's. Worked out when read, never stored. A ready or shaping task needs a running loop. Started work also
  * goes on in a loop that is stopping: it waits for the computer when it waits for its tests or review, when its queued
- * review is held for a usage limit, the pace or the reserve (only a claim by that computer renews the reason, so the time
- * it names may have passed), when its finished change is kept while one step rests (the recorded time of that step may
+ * review is held for a usage limit, the pace, the reserve or the owner's own limit (only a claim by that computer renews
+ * the reason, so the time it names may have passed), when its finished change is kept while one step rests (the recorded time of that step may
  * have passed), when its merge is queued with no cause recorded (`merge_queued`), and when its tests are not handed out
  * because that computer said it cannot keep the AI inside the project folder ('waiting_sandbox': only that computer can
  * say otherwise). A merge that was taken is under way.
@@ -217,7 +217,7 @@ export function awayWhy(t: LoopFields & { stage: string; assignee_owner: number;
 }
 
 /** The holds under which a review stays queued. Until the computer is back it cannot start, whenever the hold ends. */
-const HELD_REVIEW = ['waiting_limit', 'waiting_pace', 'waiting_reserve'];
+const HELD_REVIEW = ['waiting_limit', 'waiting_pace', 'waiting_reserve', 'waiting_own_limit'];
 
 /** Is this started work waiting for something only its computer can do (awayWhy)? */
 function startedWaits(stage: string, cause: string | null, mergeQueued: boolean): boolean {
@@ -458,10 +458,10 @@ const startedWork = (tasks: TaskRow[]): TaskRow[] =>
 const longestAway = (reasons: (Words | null)[]): Words | null => reasons.every(Boolean) ? reasons[0] ?? null : null;
 
 /**
- * The recorded waits that say what holds work up: a usage limit, the pace, the reserve or a rest. Any other one is an
- * ordinary wait, or stopped work. Started work can also rest with its finished change kept ('waiting_retry_kept').
+ * The recorded waits that say what holds work up: a usage limit, the pace, the reserve, the owner's own limit or a rest.
+ * Any other one is an ordinary wait, or stopped work. Started work can also rest with its finished change kept ('waiting_retry_kept').
  */
-const HELD_UP = ['waiting_limit', 'waiting_pace', 'waiting_reserve', 'waiting_retry'];
+const HELD_UP = ['waiting_limit', 'waiting_pace', 'waiting_reserve', 'waiting_own_limit', 'waiting_retry'];
 
 /**
  * Every recorded wait that says why started work stands still, on the idle line. 'waiting_sandbox' is one: tests that are

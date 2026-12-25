@@ -148,6 +148,26 @@ export const WAITS_WORDS_2 = {
     tech: (p) => `pace: line lowered by the ${text(p.reserve, '?')}% reserve of a ${text(p.job, 'running')} loop${p.next ? ` · next start ${text(p.next, '')}` : ''}`,
     plain: (p) => `Build waits: the rest is kept for ${p.job === undefined || p.job === 'maintain' ? 'the maintenance loop' : 'another loop'}.${p.next ? (p.split ? ` The task is split at ${text(p.next, '')}.` : ` The next task starts at ${text(p.next, '')}.`) : ''}`,
   },
+  // A weekly or daily limit the owner set is reached (server/engine/usage-limits.ts). tech and plain: window ('week' or
+  // 'day'), unit ('pct' of the plan's week, or 'usd'), used, limit, next (when work goes on, formatted by the caller).
+  waiting_own_limit: {
+    tech: (p) => {
+      const figure = (v: unknown) => `${count(v) ?? '?'}${p.unit === 'usd' ? ' USD' : '%'}`;
+      return `owner's ${text(p.window, 'usage')} limit reached: ${figure(p.used)} used, limit ${figure(p.limit)}${p.next ? ` · next start ${text(p.next, '')}` : ''}`;
+    },
+    plain: (p) => {
+      const day = p.window === 'day';
+      const name = day ? 'Your daily limit' : p.window === 'week' ? 'Your weekly limit' : 'A limit you set';
+      const used = count(p.used); const limit = count(p.limit);
+      let figures = '';
+      if (used !== undefined && limit !== undefined) {
+        figures = p.unit === 'usd'
+          ? `: ${plural(used, 'dollar was', 'dollars were')} spent ${day ? 'today' : 'this week'}, and you allow ${plural(limit, 'dollar', 'dollars')}${day ? ' a day' : ' a week'}`
+          : `: ${used}% of the AI plan's week was used${day ? ' today' : ''}, and you allow ${limit}%${day ? ' a day' : ''}`;
+      }
+      return `${name} is reached${figures}.${p.next ? ` Work goes on at ${text(p.next, '')}.` : ' Work waits.'}`;
+    },
+  },
   // A new feature while only the maintenance loop runs.
   waiting_build_loop: {
     tech: () => 'no running build loop: a maintenance loop takes no features',

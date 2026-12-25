@@ -38,9 +38,10 @@ import { PM_MAX_SECONDS, PM_MAX_USD, pmPerson } from './triage.ts';
 
 /**
  * The waits a task shows while it waits for its split: the split itself, a usage limit, a pace wait (also for the share kept
- * for another loop) and a retry after a failure of the machine. A wait that is missing here would leave its task stuck.
+ * for another loop), the owner's own weekly or daily limit and a retry after a failure of the machine. A wait that is
+ * missing here would leave its task stuck.
  */
-const WAITS = "'split_waiting','waiting_limit','waiting_pace','waiting_reserve','waiting_retry'";
+const WAITS = "'split_waiting','waiting_limit','waiting_pace','waiting_reserve','waiting_own_limit','waiting_retry'";
 /** The most characters of a part's title that the history line shows. */
 const SHOWN_TITLE = 60;
 /** The most characters of the last failure that the question's technical wording holds. */
