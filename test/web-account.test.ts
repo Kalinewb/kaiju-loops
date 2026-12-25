@@ -54,7 +54,7 @@ test('the View panel leads to the Account page and closes; the four tabs stay', 
   const m = await app(t, '/now');
   await press(find(header(m)!, (n) => n.nodeName === 'BUTTON' && n.textContent.startsWith('View:')));
   assert.ok(byText(m.box, 'h3', 'Account'));
-  const link = byText(m.box, 'a', 'Password, access tokens, safety copies, log out')!;
+  const link = byText(m.box, 'a', 'Open Account')!;
   assert.equal(link.attributes.href, '/account');
   await press(link);
   await m.settle();

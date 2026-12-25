@@ -1,11 +1,13 @@
 // Account, "Safety copies": the daily ones, those made on request and those kept before a copy was put back, "Put this
-// copy back" on each, and "Make a copy now". A daily copy that failed is said here, where the owner can see it (visible
+// copy back" on each, and "Make a copy now". UX: Fitts's Law and Chunking: that action stands above the lists, and the
+// copies kept before a put-back are folded away with their number. A daily copy that failed is said here, where the owner can see it (visible
 // status). Putting a copy back asks nothing first: the server keeps how things are now, and the message offers Undo,
 // which puts that copy back. Nothing offers a download, because a copy holds the login.
 import { useEffect, useRef, useState } from 'react';
 import { dayMonthYear } from '../../../../shared/day-month.ts';
 import { timeOfDay, timeOfDayWithSeconds } from '../../../../shared/time-of-day.ts';
 import { Button } from '../../components/Button.tsx';
+import { Fold, takeKeyboard } from '../../components/Fold.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { Said, Words } from '../../components/Words.tsx';
@@ -58,13 +60,14 @@ function times(copies: { kind: Kind; copy: Copy }[]): Map<string, string> {
   }));
 }
 
-interface CopiesProps { title: string; line?: string; kind: Kind; copies: Copy[]; whens: Map<string, string>; busy: boolean; onPutBack: (kind: Kind, name: string) => void }
+/** `folded`: the group stands in a Fold, which says its title. */
+interface CopiesProps { title: string; line?: string; folded?: boolean; kind: Kind; copies: Copy[]; whens: Map<string, string>; busy: boolean; onPutBack: (kind: Kind, name: string) => void }
 
-function Copies({ title, line, kind, copies, whens, busy, onPutBack }: CopiesProps) {
+function Copies({ title, line, folded, kind, copies, whens, busy, onPutBack }: CopiesProps) {
   const advanced = useMode() === 'advanced';
   return (
     <div className="space-y-2">
-      <h3 className="text-lg">{title}</h3>
+      {!folded && <h3 className="text-lg">{title}</h3>}
       {line && <p>{line}</p>}
       {copies.length === 0 ? <p className="text-mut">None yet.</p> : (
         <Paged items={copies} label={title}>
@@ -104,7 +107,8 @@ export function SafetyCopies() {
     if (!pressed || busy) return;
     // Found by the copy's name: the new copy moves the rows, and on E-ink the row can be on another page.
     const row = [...section.current!.querySelectorAll<HTMLElement>('button[data-copy]')].find((b) => b.getAttribute('data-copy') === pressed);
-    (row ?? heading.current)?.focus();
+    // Opens the fold the row is in, if it is closed.
+    takeKeyboard(row ?? heading.current);
     setPressed(null);
   }, [pressed, busy]);
 
@@ -127,6 +131,8 @@ export function SafetyCopies() {
   const asked = data?.manual.filter((c) => c.why !== 'restore') ?? [];
   const before = data?.manual.filter((c) => c.why === 'restore') ?? [];
 
+  const beforeTitle = 'Made before a copy was put back';
+
   // Over all the groups and pages, so that a copy is never mistaken for one listed elsewhere.
   const whens = times([...(data?.daily ?? []).map((copy) => ({ kind: 'daily' as const, copy })), ...(data?.manual ?? []).map((copy) => ({ kind: 'manual' as const, copy }))]);
 
@@ -137,13 +143,17 @@ export function SafetyCopies() {
       {!data ? <LoadState error={error} problem={problem} onRetry={reload} /> : (
         <>
           {data.last_error && <p className="rounded-ui border border-warn bg-warns px-3 py-2 text-warn [overflow-wrap:anywhere]">Warning: <CopyFailure backups={data} /></p>}
+          <Button disabled={busy} onClick={() => void make()}>Make a copy now</Button>
+          <p role="status">{made && 'A safety copy was made.'}</p>
+          {refused && <p ref={alert} role="alert" tabIndex={-1} className="text-bad [overflow-wrap:anywhere]"><Said {...refused} /></p>}
           {data.daily.length + data.manual.length > 0 && <p>Putting a copy back replaces your projects, tasks and settings with the ones in it. VibMngr first makes a copy of how things are now, so you can undo it, and keeps the ten newest of these. Your password, logins and access tokens stay.</p>}
           <Copies title="Made every day" kind="daily" copies={data.daily} whens={whens} busy={busy} onPutBack={restore} />
           <Copies title="Made when you asked" kind="manual" copies={asked} whens={whens} busy={busy} onPutBack={restore} />
-          {before.length > 0 && <Copies title="Made before a copy was put back" line="Put one of these back to return to how things were before." kind="manual" copies={before} whens={whens} busy={busy} onPutBack={restore} />}
-          {refused && <p ref={alert} role="alert" tabIndex={-1} className="text-bad [overflow-wrap:anywhere]"><Said {...refused} /></p>}
-          <Button disabled={busy} onClick={() => void make()}>Make a copy now</Button>
-          <p role="status">{made && 'A safety copy was made.'}</p>
+          {before.length > 0 && (
+            <Fold title={beforeTitle} count={before.length}>
+              <Copies folded title={beforeTitle} line="Put one of these back to return to how things were before." kind="manual" copies={before} whens={whens} busy={busy} onPutBack={restore} />
+            </Fold>
+          )}
         </>
       )}
     </section>

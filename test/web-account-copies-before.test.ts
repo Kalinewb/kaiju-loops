@@ -42,7 +42,8 @@ test('without such a copy there is no group and no line', async (t) => {
 
 test('such a copy has its own group under the asked ones, and is not listed there too', async (t) => {
   const m = await screen(t, [kept, asked]);
-  assert.deepEqual(headings(m), ['Made every day', 'Made when you asked', TITLE]);
+  assert.deepEqual(headings(m), ['Made every day', 'Made when you asked']);
+  assert.ok(byText(m.box, 'h2', TITLE));
   assert.ok(byText(m.box, 'p', LINE));
   assert.deepEqual(rows(m, 'Made when you asked'), [`${when(ASKED)} · 1 KB`]);
   assert.deepEqual(rows(m, TITLE), [`${when(KEPT)} · 2 KB`]);
