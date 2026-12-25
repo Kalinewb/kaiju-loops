@@ -133,7 +133,7 @@ for (const [name, change] of SILENT) {
   });
 }
 
-const AGAIN = 'It is asked again when a goal changes, when a task is merged, or after a day.';
+const AGAIN = 'It is asked again when you change your goals or your plan, when a task is merged, or after a day.';
 const UNUSABLE: [string, FinishRequest, RegExp][] = [
   ['a refused planning answer', { result: { outcome: 'ok', answer: { secret_of_the_model: 'x' } } }, /goals answer refused: /],
   ['a run with no usable answer', { result: { outcome: 'error', detail: `spawn /usr/bin/model failed ${'z'.repeat(600)}` } }, /no usable answer: spawn \/usr\/bin\/model failed/],

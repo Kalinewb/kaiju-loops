@@ -71,7 +71,7 @@ export const PLAN_WORDS_4 = {
   },
   pm_goals_refused: {
     tech: (p) => `goals answer refused: ${text(p.detail, 'no reason given')}`,
-    plain: () => 'The product manager looked at your goals, but the answer could not be used, so no task was added. It is asked again when a goal changes, when a task is merged, or after a day.',
+    plain: () => 'The product manager looked at your goals, but the answer could not be used, so no task was added. It is asked again when you change your goals or your plan, when a task is merged, or after a day.',
   },
   // Written by goals-job.ts when so many tasks could not be sorted that planning is held. tech and plain: n.
   pm_goals_unsorted: {
@@ -81,7 +81,7 @@ export const PLAN_WORDS_4 = {
   // Written by goals-job.ts when runs keep failing. tech: n, detail.  plain: n (the failures in a row).
   pm_goals_failed: {
     tech: (p) => `planning from the goals failed ${count(p.n) ?? 'several'} time(s) in a row, resting: ${text(p.detail, 'no detail given')}`,
-    plain: (p) => `Planning from the goals failed ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it rests. It is tried again when a goal changes, when a task is merged, or after a day.`,
+    plain: (p) => `Planning from the goals failed ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it rests. It is tried again when you change your goals or your plan, when a task is merged, or after a day.`,
   },
   // A part of the plan whose work has all merged. tech: id.  plain: part (the owner's plan line).
   pm_part_done: {

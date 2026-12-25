@@ -81,7 +81,7 @@ test('after 1 and 2 failures it is asked again in 10 minutes; the third says onc
   assert.deepEqual([event.project_id, event.task_id, event.actor_kind, event.kind], ['p1', null, 'system', 'moved']);
   assert.match(event.text_tech, /3 time\(s\) in a row/);
   assert.match(event.text_tech, /the login is broken/);
-  assert.equal(event.text_plain, 'Planning from the goals failed 3 times in a row, so it rests. It is tried again when a goal changes, when a task is merged, or after a day.');
+  assert.equal(event.text_plain, 'Planning from the goals failed 3 times in a row, so it rests. It is tried again when you change your goals or your plan, when a task is merged, or after a day.');
   assert.ok(w.ctx.seen.some((x) => x.topic === 'events'), 'the open screens are told');
 
   for (const since of [10 * MINUTE, HOUR, 23 * HOUR, DAY - 1]) w.nothingAt(since);
