@@ -261,6 +261,6 @@ test('Undo of the draft is still refused for a project with another kind of job'
     w.spend(job, 0.02);
     w.finish(job, ASKS);
     w.s.db.prepare("INSERT INTO jobs (id, kind, project_id, payload, state, created_at) VALUES ('other',?,?,?,'done',1)").run(kind, w.id, JSON.stringify(payload));
-    await assertKept(w, {});
+    await assertKept(w, { kept: 'work' });
   }
 });

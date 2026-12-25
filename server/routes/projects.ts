@@ -16,7 +16,7 @@ import { LOOKS_JOBS } from '../engine/looks-job.ts';
 import { MOCK_JOBS } from '../engine/mock-job.ts';
 import { PROMISES_JOBS } from '../engine/promises-job.ts';
 import { dropStaleRead, READ_JOBS } from '../engine/read-job.ts';
-import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
+import { giveRulesIfNone, rulesAreUntouched, rulesDifferOnlyInPeople } from '../engine/rules-default.ts';
 import { readSampleMarker, sampleMachines } from '../engine/sample-projects.ts';
 import { START_JOBS, startNote } from '../engine/start-job.ts';
 import { addLookAfterLoop, giveTeamIfNone, OF_TEAM, ownersLoop, teamIsUntouched } from '../engine/team.ts';
@@ -228,7 +228,11 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
     // The team its preset gave, with nothing changed, is not work: finishing the setup makes it again.
     const has = (t: string) => !!db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id);
     const used = KEEPS.find(([t]) => has(t) && !(t === 'sensitive_areas' && areasAreUntouched(db, id)) && !(t === 'assign_rules' && rulesAreUntouched(db, id)));
-    if (used) throw refusal(409, 'project_has_work', { kept: used[1] });
+    if (used) {
+      // Rules that no longer fit only because a person was changed are not rules the owner changed.
+      const people = used[1] === 'rules' && !teamIsUntouched(db, id) && rulesDifferOnlyInPeople(db, id);
+      throw refusal(409, 'project_has_work', { kept: people ? 'people' : used[1] });
+    }
     // Asked before the people: somebody in an added loop is that loop's, not a goal, idea or task.
     const theirs = ownersLoop(db, id);
     if (theirs !== null) throw refusal(409, 'project_has_loop', { name: theirs });
@@ -240,7 +244,7 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
       // By project_id on purpose: removing a project removes every loop it has, not only its Build loop. None is the owner's.
       db.prepare('DELETE FROM loops WHERE project_id=?').run(id);
       db.prepare('DELETE FROM projects WHERE id=?').run(id);
-    } catch { throw refusal(409, 'project_has_work'); }
+    } catch { throw refusal(409, 'project_has_work', { kept: 'work' }); }
     return;
   }
   const values = COLUMNS.map((c) => (c === 'owner_only_paths' ? JSON.stringify(row[c]) : row[c]) as SQLInputValue);
