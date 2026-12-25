@@ -27,11 +27,12 @@ import { standsStill } from '../engine/sample-projects.ts';
 import { splitNotBegun } from '../engine/split.ts';
 import { SHOWN_LOOP } from '../engine/team.ts';
 import { limitWait, taskStuckLimitsReader } from '../engine/stuck-limits.ts';
-import { TRIAGE_JOBS, gaveUp, shapingLimit } from '../engine/triage.ts';
+import { TRIAGE_JOBS, gaveUp, shapesWhilePaused, shapingLimit } from '../engine/triage.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 import { reasonOf, startedHeld } from './loops.ts';
-import { projectId } from './plan.ts';
+// plan.ts imports from here too: both sides use the other only inside functions.
+import { loopWaitNote, projectId } from './plan.ts';
 import { tasksHeldByQuestion } from './questions.ts';
 import type { LoopRow } from './loops.ts';
 
@@ -118,7 +119,7 @@ export function boardTasks(db: DatabaseSync, since: number, project: string | nu
 export function taskStatus(db: DatabaseSync, id: string, now: number): Words | null {
   const t = db.prepare(`${TASK_COLUMNS} WHERE t.id=?`).get(id) as unknown as TaskRow | undefined;
   if (!t) return null;
-  if (t.stage === 'triage') return triageStatus(t, now, !!db.prepare(`SELECT 1 FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS} AND state='leased'`).get(t.id), limitWhy(db, t, now));
+  if (t.stage === 'triage') return triageStatus(t, now, triageLeased(db, t.id), ideaWhy(db, t, now) ?? limitWhy(db, t, now));
   if (t.stage !== 'ready') return statusOf(t, now, 0, splitWhy(db, t, now));
   const queue = db.prepare(`${TASK_COLUMNS} WHERE t.stage='ready' AND t.project_id=? ORDER BY t.stage_since, t.id`).all(t.project_id) as unknown as TaskRow[];
   return statusOf(t, now, placesAhead(readyInOrder(queue)).get(t.id), null, sampleStillWhy(db, t));
@@ -255,13 +256,31 @@ export function limitWhy(db: DatabaseSync, t: LoopFields & { id: string; project
   return hold && say('waiting_limit', hold.phase.cause!.params);
 }
 
+/** Does the product manager have this task's job now? */
+const triageLeased = (db: DatabaseSync, taskId: string): boolean => !!db.prepare(`SELECT 1 FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS} AND state='leased'`).get(taskId);
+
+/**
+ * Why an idea's task of a paused project waits to be shaped. Such an idea is still shaped (shapesWhilePaused), so the
+ * loop's pause is not the reason: it is what Plan says of it (loopWaitNote), else what was recorded. Null for any other
+ * task, and for one the owner keeps or the product manager is working on. Worked out when read, never stored. The task's
+ * detail and the answer to Ask use this one rule.
+ */
+export function ideaWhy(db: DatabaseSync, t: { id: string; project_id: string; stage: string; assignee_owner: number; cause_code: string | null; cause_tech: string | null; cause_plain: string | null }, now: number): Words | null {
+  if (t.stage !== 'triage' || t.assignee_owner) return null;
+  const idea = db.prepare("SELECT i.id FROM tasks t JOIN ideas i ON i.id=t.source_ref WHERE t.id=? AND t.source='idea'").get(t.id) as { id: string } | undefined;
+  if (!idea || !shapesWhilePaused(db, t.project_id) || triageLeased(db, t.id)) return null;
+  const note = loopWaitNote(db, 'idea_shape_waiting', t.project_id, { id: idea.id, taskId: t.id }, now);
+  return note ? { tech: note.tech, plain: note.plain } : recorded(t.cause_code, t.cause_tech, t.cause_plain) ?? say('waiting_pm');
+}
+
 /**
  * Why a task being shaped waits, the first that fits, as Ask orders it; `shaping` says the product manager has its job now
- * and `limit` is the usage limit that holds it (limitWhy).
+ * and `held` is what goes before the loop's and the recorded reason: a paused project's idea (ideaWhy), else the usage
+ * limit that holds it (limitWhy).
  */
-function triageStatus(t: TaskRow, now: number, shaping: boolean, limit: Words | null = null): Words {
+function triageStatus(t: TaskRow, now: number, shaping: boolean, held: Words | null = null): Words {
   if (t.assignee_owner) return say('assign_owner');
-  return awayWhy(t, now) ?? noMachineWhy(t) ?? (shaping ? say('status_triage') : loopWhy(t) ?? limit ?? causeOf(t) ?? say('waiting_pm'));
+  return awayWhy(t, now) ?? noMachineWhy(t) ?? (shaping ? say('status_triage') : held ?? loopWhy(t) ?? causeOf(t) ?? say('waiting_pm'));
 }
 
 /**

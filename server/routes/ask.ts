@@ -14,7 +14,7 @@ import { words } from '../../shared/words.ts';
 import type { Env } from '../http/guard.ts';
 import { projectId } from './plan.ts';
 import { namedIdle } from '../../shared/now-status.ts';
-import { LOOP_FIELDS, MERGE_QUEUED, atWorkOf, awayWhy, boardTasks, idleNamed, limitWhy, loopWhy, noMachineWhy, recorded, sampleStillWhy, say, splitWhy, startOfDay } from './now.ts';
+import { LOOP_FIELDS, MERGE_QUEUED, atWorkOf, awayWhy, boardTasks, ideaWhy, idleNamed, limitWhy, loopWhy, noMachineWhy, recorded, sampleStillWhy, say, splitWhy, startOfDay } from './now.ts';
 import type { LoopFields } from './now.ts';
 
 /** The plain text of `ask_bad_question`. */
@@ -43,9 +43,9 @@ const causeOf = (t: Row) => recorded(t.cause_code, t.cause_tech, t.cause_plain);
 /**
  * A ready task and a held one always wait. Work under way, or a task still being shaped, waits when a cause was recorded or
  * its computer is away (awayWhy), and a task being shaped also when no computer is chosen (noMachineWhy) or a usage limit
- * holds its shaping (limitWhy).
+ * holds its shaping (limitWhy). A paused project's idea that still waits to be shaped always waits (ideaWhy).
  */
-const waits = (db: DatabaseSync, t: Row, now: number) => t.stage === 'ready' || t.stage === 'held' || causeOf(t) !== null || awayWhy(t, now) !== null || noMachineWhy(t) !== null || limitWhy(db, t, now) !== null;
+const waits = (db: DatabaseSync, t: Row, now: number) => t.stage === 'ready' || t.stage === 'held' || causeOf(t) !== null || awayWhy(t, now) !== null || noMachineWhy(t) !== null || limitWhy(db, t, now) !== null || ideaWhy(db, t, now) !== null;
 
 /** The group a waiting task belongs to, and what the group says. First match wins. */
 function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: Words; several?: (n: number) => Words; projectName: string | null } {
@@ -56,6 +56,10 @@ function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: 
   const split = splitWhy(db, t, now);
   const away = awayWhy(t, now) ?? (t.others_run && t.machine_id !== null ? split : null);
   if (away) return { key: `${t.project_id}|away`, text: away, projectName: t.project_name };
+  // A paused project's idea is shaped all the same, so the pause is not why: one group per project and wording. The
+  // technical wording holds ids, so it is no part of the key.
+  const idea = ideaWhy(db, t, now);
+  if (idea) return { key: `${t.project_id}|idea|${idea.plain}`, text: idea, projectName: t.project_name };
   // 3. A ready or triage task whose loop is not running or has no computer chosen, or a task whose split cannot begin for
   // one of those: the loop is why.
   const loop = t.stage === 'ready' || t.stage === 'triage' ? noMachineWhy(t) ?? loopWhy(t) : split;
