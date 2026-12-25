@@ -3,7 +3,8 @@
 // The lists follow the project chosen in the top bar; with 'all' they show every project and a goal moves among them all.
 // When the owner closes or drops the last thing here, the keyboard moves to the empty state's heading. Goals marked done or
 // dropped are folded away under the lists, and under the empty state (ClosedGoals.tsx). What one project's app must have
-// stands between the two (PlanItems.tsx); a project that has such items is not empty.
+// stands between the two (PlanItems.tsx); a project that has such items is not empty. When that section empties with the
+// keyboard in it, the keyboard moves to the empty state's heading, or else to the goals' heading.
 import { useEffect, useRef, useState } from 'react';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -95,7 +96,7 @@ export function PlanScreen() {
             onAddGoal={addGoal} goalDraft={goalDraft} onRename={renameGoal} onClose={(goalId, state) => remember(closeGoal(goalId, state))} onMove={moveGoal} onTop={topTask} onShape={shapeIdea} onDrop={(ideaId) => remember(dropIdea(ideaId))} onUndo={undoChange} />
         </div>
       )}
-      {data && project && <PlanItems key={project} read={items} />}
+      {data && project && <PlanItems key={project} read={items} headingWhenGone={() => emptyHeading.current ?? goalsHeading()} />}
       {data && <ClosedGoals goals={data.closed ?? []} onReopen={reopenGoal} onUndo={undoChange} goalsHeading={goalsHeading} />}
     </Page>
   );

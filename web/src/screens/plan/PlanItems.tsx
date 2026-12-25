@@ -20,6 +20,9 @@
 // the form goes to the note, else to the heading (to the heading after the owner's own "Drop"). The same holds for a
 // refused or unanswered "Save" whose item is no longer open. "Change" on another item leaves such notes and their texts
 // alone. A read that failed or has not come takes nothing away.
+// When the plan is empty the section leaves the page. A keyboard that was in it, its heading too, goes to the heading
+// `headingWhenGone` gives (Flow: nobody has to find their place again). Elsewhere it stays. When the whole component goes,
+// with another project or another page, nothing is focused.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ComponentProps, FormEvent } from 'react';
 import { PLAN_ITEM_TEXT_MAX } from '../../../../shared/plan.ts';
@@ -105,7 +108,11 @@ interface Pressed {
   slice?: number | null;
 }
 
-export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
+export function PlanItems({ read, headingWhenGone }: {
+  read: ReturnType<typeof usePlanItems>;
+  /** The heading to use once the section is gone. It is asked for after the page has changed. */
+  headingWhenGone?: () => HTMLElement | null;
+}) {
   const simple = useMode() === 'simple';
   const [busy, once] = useOnce();
   // More than one is held while several have something changed, open in their rows or set aside as notes.
@@ -115,6 +122,8 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
   // The box that left the page with the keyboard in it, and the notes on the page.
   const lost = useRef<{ id: string; box: 'form' | 'note' } | null>(null);
   const notes = useRef(new Map<string, HTMLDivElement>());
+  // Whether the whole section left the page with the keyboard in it.
+  const sectionLost = useRef(false);
   const [folded, setFolded] = useState(true);
   const heading = useRef<HTMLHeadingElement>(null);
   const pressed = useRef<Pressed | null>(null);
@@ -180,6 +189,13 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     const note = from.box === 'form' && !ownDrop ? notes.current.get(from.id) : undefined;
     (note ?? heading.current)?.focus();
   }, [read.data, forms]);
+
+  // The section has gone and the component has not, so the plan is empty. When both go, this does not run.
+  useLayoutEffect(() => {
+    if (!sectionLost.current) return;
+    sectionLost.current = false;
+    headingWhenGone?.()?.focus();
+  });
 
   // An unchanged form of an item that is no longer open is not kept.
   useEffect(() => {
@@ -327,50 +343,52 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
   if (empty && aside.length === 0) return failed || null;
 
   return (
-    <section aria-label="What the app must have" data-pick="what the app must have" className="box space-y-3 p-4">
-      <h2 ref={heading} tabIndex={-1} className="text-lg">What the app must have</h2>
-      {aside.map((f) => {
-        const name = listed.get(f.id)?.text ?? f.was;
-        return (
-          <Held key={f.id} tabIndex={-1} className="box space-y-2 p-3 [overflow-wrap:anywhere]" onGone={() => { lost.current = { id: f.id, box: 'note' }; }}
-            place={(node) => { if (node) notes.current.set(f.id, node); else notes.current.delete(f.id); }}>
-            <div role="status" className="space-y-1">
-              <p>{happened(name, listed.get(f.id))}</p>
-              <p className="select-text whitespace-pre-wrap">What you wrote: {f.text}</p>
-            </div>
-            <Button aria-label={`Close: ${name}`} onClick={() => { heading.current?.focus(); remove(f.id); }}>Close</Button>
-          </Held>
-        );
-      })}
-      {failed}
-      {items.length > 0 && shown.length === 0 && <p className="text-mut">Everything in the plan is done.</p>}
-      {shown.map(drawn)}
-      {finished.length > 0 && (
-        <div className="space-y-2">
-          <Button variant="quiet" aria-expanded={!finishedFolded} onClick={() => setFinishedFolded(!finishedFolded)}>Finished ({finished.length})</Button>
-          {!finishedFolded && finished.map(drawn)}
-        </div>
-      )}
-      {!empty && (
-        <AddPlanItem items={[...items, ...dropped]} busy={busy} once={once}
-          add={(added) => send(() => request('POST', `/projects/${encodeURIComponent((items[0] ?? dropped[0]!).projectId)}/plan-items`, added))} />
-      )}
-      {dropped.length > 0 && (
-        <div className="space-y-2">
-          <Button variant="quiet" aria-expanded={!folded} onClick={() => setFolded(!folded)}>Dropped ({dropped.length})</Button>
-          {!folded && (
-            <Paged items={dropped} pageSize={PAGE} label="Dropped" keyOf={(item) => item.id}>
-              {(item) => (
-                <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
-                  {words(item)}
-                  <Button ref={keep(`open:${item.id}`)} disabled={busy} aria-label={`Open again: ${item.text}`}
-                    onClick={(e) => change({ key: 'open', id: item.id, from: 0, node: e.currentTarget }, () => request('POST', `${address(item.id)}/open`, {}))}>Open again</Button>
-                </div>
-              )}
-            </Paged>
-          )}
-        </div>
-      )}
-    </section>
+    <Held onGone={() => { sectionLost.current = true; }}>
+      <section aria-label="What the app must have" data-pick="what the app must have" className="box space-y-3 p-4">
+        <h2 ref={heading} tabIndex={-1} className="text-lg">What the app must have</h2>
+        {aside.map((f) => {
+          const name = listed.get(f.id)?.text ?? f.was;
+          return (
+            <Held key={f.id} tabIndex={-1} className="box space-y-2 p-3 [overflow-wrap:anywhere]" onGone={() => { lost.current = { id: f.id, box: 'note' }; }}
+              place={(node) => { if (node) notes.current.set(f.id, node); else notes.current.delete(f.id); }}>
+              <div role="status" className="space-y-1">
+                <p>{happened(name, listed.get(f.id))}</p>
+                <p className="select-text whitespace-pre-wrap">What you wrote: {f.text}</p>
+              </div>
+              <Button aria-label={`Close: ${name}`} onClick={() => { heading.current?.focus(); remove(f.id); }}>Close</Button>
+            </Held>
+          );
+        })}
+        {failed}
+        {items.length > 0 && shown.length === 0 && <p className="text-mut">Everything in the plan is done.</p>}
+        {shown.map(drawn)}
+        {finished.length > 0 && (
+          <div className="space-y-2">
+            <Button variant="quiet" aria-expanded={!finishedFolded} onClick={() => setFinishedFolded(!finishedFolded)}>Finished ({finished.length})</Button>
+            {!finishedFolded && finished.map(drawn)}
+          </div>
+        )}
+        {!empty && (
+          <AddPlanItem items={[...items, ...dropped]} busy={busy} once={once}
+            add={(added) => send(() => request('POST', `/projects/${encodeURIComponent((items[0] ?? dropped[0]!).projectId)}/plan-items`, added))} />
+        )}
+        {dropped.length > 0 && (
+          <div className="space-y-2">
+            <Button variant="quiet" aria-expanded={!folded} onClick={() => setFolded(!folded)}>Dropped ({dropped.length})</Button>
+            {!folded && (
+              <Paged items={dropped} pageSize={PAGE} label="Dropped" keyOf={(item) => item.id}>
+                {(item) => (
+                  <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
+                    {words(item)}
+                    <Button ref={keep(`open:${item.id}`)} disabled={busy} aria-label={`Open again: ${item.text}`}
+                      onClick={(e) => change({ key: 'open', id: item.id, from: 0, node: e.currentTarget }, () => request('POST', `${address(item.id)}/open`, {}))}>Open again</Button>
+                  </div>
+                )}
+              </Paged>
+            )}
+          </div>
+        )}
+      </section>
+    </Held>
   );
 }
