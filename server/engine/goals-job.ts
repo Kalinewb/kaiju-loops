@@ -3,16 +3,18 @@
 // Like the lead's job (lead-job.ts) it has no task.
 //
 // Nothing here is stored beyond the jobs that already exist, so what to do next is read from them. A run whose answer made no
-// task is not repeated for nothing: the job keeps the goals it was asked about and, once answered, how many tasks it made.
-// The next one waits until the goals differ, a task is merged, or a day has passed.
+// task is not repeated for nothing: the job keeps the goals it was asked about, a mark of the plan's open items and, once
+// answered, how many tasks it made. The next one waits until the goals or those items differ, a task is merged, or a day has
+// passed.
 //
 // A failure of the machine and a failed job bring no answer. After ENV_FAILED_CAP of them in a row the planning rests in the
 // same way, and says so in an event of the project; before that, and after a limit or a lost lease, only the usual wait
 // between two runs holds it. The row is counted from the stored jobs too: an answer ends it, and so does a change of the goals
-// or a merged task between two failures.
+// or of the plan, or a merged task, between two failures.
 //
 // The owner is told in an event of the project why the planning waits: too many tasks could not be sorted, an answer could
 // not be used, or the runs keep failing.
+import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP } from '../../shared/flow.ts';
 import type { Runs } from '../../shared/presets.ts';
@@ -57,6 +59,23 @@ function openGoals(db: DatabaseSync, projectId: string): Goal[] {
     .all(projectId) as unknown as Goal[];
 }
 
+/**
+ * A mark of the project's open plan items, by id, kind, text and part number: it differs when one of them does, and not
+ * when only their order does. undefined when there are none.
+ */
+function planMark(db: DatabaseSync, projectId: string): string | undefined {
+  const items = db.prepare("SELECT id, kind, text, slice FROM plan_items WHERE project_id=? AND state='open' ORDER BY id").all(projectId);
+  return items.length ? createHash('sha256').update(JSON.stringify(items)).digest('hex') : undefined;
+}
+
+/** What a run is asked about, as its job keeps it. */
+type Asked = Pick<GoalsPayload, 'goals' | 'plan_mark'>;
+
+function askedNow(db: DatabaseSync, projectId: string): Asked {
+  const mark = planMark(db, projectId);
+  return { goals: openGoals(db, projectId), ...(mark ? { plan_mark: mark } : {}) };
+}
+
 /** A stored JSON object, or an empty one for anything else, so that a damaged row never throws. */
 function stored(text: string | null): Record<string, unknown> {
   try {
@@ -74,26 +93,27 @@ function sameGoals(asked: unknown, goals: unknown): boolean {
 
 interface LastJob { state: JobRow['state']; payload: string; result: string | null; created_at: number }
 
-/** Was a task merged after `job` was made and up to `until`, or do `goals` differ from those the job was asked about? */
-function changedSince(db: DatabaseSync, projectId: string, job: LastJob, goals: unknown, until: number): boolean {
+/** Was a task merged after `job` was made and up to `until`, or do the goals or the plan of `then` differ from the job's? */
+function changedSince(db: DatabaseSync, projectId: string, job: LastJob, then: Record<string, unknown>, until: number): boolean {
   if (db.prepare('SELECT 1 FROM tasks WHERE project_id=? AND merged_at > ? AND merged_at <= ? LIMIT 1').get(projectId, job.created_at, until)) return true;
-  return !sameGoals(stored(job.payload).goals, goals);
+  const asked = stored(job.payload);
+  return !sameGoals(asked.goals, then.goals) || asked.plan_mark !== then.plan_mark;
 }
 
 /** Is `job` less than a day old, with nothing changed since that could bring another outcome? */
-function stillStands(db: DatabaseSync, projectId: string, job: LastJob, goals: Goal[], now: number): boolean {
-  return now - job.created_at < ASK_AGAIN_MS && !changedSince(db, projectId, job, goals, now);
+function stillStands(db: DatabaseSync, projectId: string, job: LastJob, asked: Asked, now: number): boolean {
+  return now - job.created_at < ASK_AGAIN_MS && !changedSince(db, projectId, job, asked, now);
 }
 
 /** Did the last run answer with no task, and has nothing happened since that could change the answer? */
-function nothingNewToAsk(db: DatabaseSync, projectId: string, last: LastJob, goals: Goal[], now: number): boolean {
-  return last.state === 'done' && stored(last.result).tasks_made === 0 && stillStands(db, projectId, last, goals, now);
+function nothingNewToAsk(db: DatabaseSync, projectId: string, last: LastJob, asked: Asked, now: number): boolean {
+  return last.state === 'done' && stored(last.result).tasks_made === 0 && stillStands(db, projectId, last, asked, now);
 }
 
 /**
  * The goals runs of the project that failed in a row, newest first: how many, and the newest. A job that failed counts, as
  * does one that ended env_failed. An answer ends the row; a usage limit and a lost lease neither count nor end it. A failure
- * before which the goals were changed or a task was merged, seen from the next failure, is not of the same row.
+ * before which the goals or the plan were changed or a task was merged, seen from the next failure, is not of the same row.
  */
 function failedInRow(db: DatabaseSync, projectId: string): { n: number; newest: LastJob } | null {
   const jobs = db.prepare(`SELECT state, payload, result, created_at FROM jobs WHERE project_id=? AND ${GOALS_JOBS} AND state IN ('done','failed')
@@ -107,7 +127,7 @@ function failedInRow(db: DatabaseSync, projectId: string): { n: number; newest: 
       if (outcome === 'ok' || outcome === 'error') break;
       continue;
     }
-    if (newer && changedSince(db, projectId, job, stored(newer.payload).goals, newer.created_at)) break;
+    if (newer && changedSince(db, projectId, job, stored(newer.payload), newer.created_at)) break;
     newest ??= job;
     newer = job;
     n += 1;
@@ -116,15 +136,15 @@ function failedInRow(db: DatabaseSync, projectId: string): { n: number; newest: 
 }
 
 /** The row of failures the planning rests after now, or null when it does not rest. */
-function failureRest(db: DatabaseSync, projectId: string, goals: Goal[], now: number): { n: number; newest: LastJob } | null {
+function failureRest(db: DatabaseSync, projectId: string, asked: Asked, now: number): { n: number; newest: LastJob } | null {
   const row = failedInRow(db, projectId);
-  return row && row.n >= ENV_FAILED_CAP && stillStands(db, projectId, row.newest, goals, now) ? row : null;
+  return row && row.n >= ENV_FAILED_CAP && stillStands(db, projectId, row.newest, asked, now) ? row : null;
 }
 
-interface Planner { runs: Runs; runs_arg: number | null; goals: Goal[] }
+interface Planner { runs: Runs; runs_arg: number | null }
 
 /**
- * Who plans from the goals of a project, and the goals: null when nothing is ever planned as things stand. That is so for a
+ * Who plans from the goals of a project: null when nothing is ever planned as things stand. That is so for a
  * sample project, without an open goal, and unless its product manager works, may do more than read, and runs neither
  * always nor only when asked (such a person is never scheduled).
  */
@@ -134,8 +154,7 @@ function planner(db: DatabaseSync, projectId: string): Planner | null {
   if (pm.id === null) return null;
   const p = db.prepare('SELECT working, may, runs, runs_arg FROM people WHERE id=?').get(pm.id) as { working: number; may: string; runs: Runs; runs_arg: number | null };
   if (p.working !== 1 || p.may === 'read' || p.runs === 'always' || p.runs === 'on_ask') return null;
-  const goals = openGoals(db, projectId);
-  return goals.length ? { runs: p.runs, runs_arg: p.runs_arg, goals } : null;
+  return openGoals(db, projectId).length ? { runs: p.runs, runs_arg: p.runs_arg } : null;
 }
 
 /** The project's tasks in triage that the owner does not keep, and those of them the product manager has given up on. */
@@ -160,12 +179,12 @@ export function goalsDue(db: DatabaseSync, projectId: string, now: number): bool
   if (!plan || openGoalsJobs(db, projectId) > 0) return false;
   const { all, givenUp } = unsortedTasks(db, projectId);
   if (givenUp.length < all.length || givenUp.length >= GAVE_UP_HOLDS_AT) return false;
-  const { goals } = plan;
   const last = db.prepare(`SELECT state, payload, result, created_at FROM jobs WHERE project_id=? AND ${GOALS_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
     .get(projectId) as LastJob | undefined;
   if (!scheduleDue(plan, scheduleFacts(db, projectId, now, last?.created_at ?? null))) return false;
-  if (failureRest(db, projectId, goals, now)) return false;
-  return !last || !nothingNewToAsk(db, projectId, last, goals, now);
+  const asked = askedNow(db, projectId);
+  if (failureRest(db, projectId, asked, now)) return false;
+  return !last || !nothingNewToAsk(db, projectId, last, asked, now);
 }
 
 /**
@@ -193,7 +212,7 @@ export function startGoalsJob(ctx: EngineContext, ob: Outbox, projectId: string,
   const instructions = personInstructions(db, pm.id);
   const payload: GoalsPayload = {
     kind: 'role', role_name: 'goals', person_id: pm.id, project, prompt, schema: GOALS_SCHEMA, role: pm.role, max_seconds: PM_MAX_SECONDS, max_usd: PM_MAX_USD,
-    goals: openGoals(db, projectId),
+    ...askedNow(db, projectId),
     ...(instructions ? { instructions } : {}),
   };
   const now = ctx.now();
@@ -208,7 +227,7 @@ type Done = { result: RoleJobResult } | { error: string };
 function sayIfItRests(ctx: EngineContext, ob: Outbox, projectId: string, detail: string | undefined): void {
   const { db } = ctx;
   const now = ctx.now();
-  const rest = failureRest(db, projectId, openGoals(db, projectId), now);
+  const rest = failureRest(db, projectId, askedNow(db, projectId), now);
   if (!rest) return;
   const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(projectId) as { key: string };
   const text = words('pm_goals_failed', { n: rest.n, detail: detail?.slice(0, 500) });

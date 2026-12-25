@@ -208,6 +208,8 @@ export interface GoalsPayload {
   instructions?: string;
   /** The open goals the run was asked about: the server compares them with those of a later time. */
   goals: { id: string; title: string }[];
+  /** A mark of the plan's open items, compared in the same way. Left out when the project has none. */
+  plan_mark?: string;
 }
 /**
  * The questions before a project exists: what a person with an idea wants to build. There is no repository, no task and no
