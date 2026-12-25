@@ -6,7 +6,7 @@ import type { MetersAnswer } from '../../../../shared/meters.ts';
 import { timeOfDay } from '../../../../shared/time-of-day.ts';
 import type { Option, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { LoadState } from '../../components/LoadState.tsx';
-import { recorded } from '../../lib/api.ts';
+import { ApiError, bothWords, recorded } from '../../lib/api.ts';
 import { useRedrawAt } from '../../lib/reset-timer.ts';
 import { useResource } from '../../lib/resource.ts';
 import { useSetupView } from '../../lib/setup-view.ts';
@@ -56,8 +56,9 @@ export function LoopSettings({ project }: { project: string }) {
 
   if (!answer) return <LoadState what="the settings" error={settings.error} problem={settings.problem} onRetry={settings.reload} />;
 
-  // The server's answer is the stored record; a refusal says why and returns false, so the stored value comes back.
-  const change = async (what: SettingsChange): Promise<boolean> => {
+  // The server's answer is the stored record. A change that fails is told at once, in both views, and the stored value
+  // comes back. `failed` is told what was thrown, for the caller that has more to say about it.
+  const change = async (what: SettingsChange, failed?: (x: unknown) => void): Promise<boolean> => {
     try {
       const { changeId } = await recorded('PATCH', path, what);
       tellChange(changeId, SAID[Object.keys(what)[0]] ?? 'Changed the loop.', 'Nothing was changed.');
@@ -65,17 +66,25 @@ export function LoopSettings({ project }: { project: string }) {
       return true;
     } catch (x) {
       tellRefusal(x);
+      failed?.(x);
       return false;
     }
   };
+  // The guided steps also say why beside Next. They get the reason when the server was reached, and false when it was
+  // not: their own line about the connection is true then.
+  const changeStep = async (what: SettingsChange) => {
+    let why: ReturnType<typeof bothWords> | undefined;
+    const saved = await change(what, (x) => { if (!(x instanceof ApiError && x.status === 0)) why = bothWords(x); });
+    return why ?? saved;
+  };
 
-  const props = { kind: 'loop' as const, values: answer.values, choices: { presets: answer.choices.presets }, onChange: change };
+  const props = { kind: 'loop' as const, values: answer.values, choices: { presets: answer.choices.presets } };
   return (
     <>
       {settings.error && <LoadState what="the settings" error={settings.error} problem={settings.problem} onRetry={settings.reload} />}
       {view === 'guided'
-        ? <Wizard key={project} {...props} onDone={() => toast('Everything is saved.')} />
-        : <SettingsForm key={project} {...props} />}
+        ? <Wizard key={project} {...props} onChange={changeStep} onDone={() => toast('Everything is saved.')} />
+        : <SettingsForm key={project} {...props} onChange={(what) => change(what)} />}
       <p aria-live="polite" data-pick="what the goal means for the week" className="text-sm text-mut">
         {goalLine(answer.values.goal, meters.data?.week?.sample ? null : meters.data?.week?.resetsAt, Date.now())}
       </p>
