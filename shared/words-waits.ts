@@ -1,6 +1,6 @@
 // Wordings: why something waits: pace, the gradual start, holds, the product manager's triage.
 import type { Template } from './words-parts.ts';
-import { text, count, plural, project, since, okTech, okPlain, keptStep } from './words-parts.ts';
+import { text, count, plural, project, since, okTech, okPlain, keptStep, notRun } from './words-parts.ts';
 
 export const PROVIDER_KINDS = ['claude-code', 'codex-cli', 'gemini-cli', 'opencode', 'openai-compat'];
 /** "about 12 minutes", or nothing when it is not known. */
@@ -20,15 +20,23 @@ export const WAITS_WORDS_1 = {
     tech: (p) => `waiting · sample project ${text(p.project, '') ? `"${text(p.project, '')}" ` : ''}on a sample machine that takes no work`,
     plain: (p) => `No team works on ${text(p.project, '') ? `the sample project "${text(p.project, '')}"` : 'this sample project'}, so ${(count(p.n) ?? 1) > 1 ? 'these tasks stay where they are' : 'this task stays where it is'}.`,
   },
-  // Something on the machine failed, and the task rests before the next try. tech: until.  plain: until.
+  // Something on the machine failed, and the task rests before the next try. tech: until.  plain: until, cause.
   waiting_retry: {
     tech: (p) => `retry after an environment failure${p.until ? `, not before ${text(p.until, '')}` : ''}`,
-    plain: (p) => `Something on the computer went wrong, so this waits a few minutes before the next try${p.until ? ` at ${text(p.until, '')}` : ''}.`,
+    plain: (p) => {
+      const why = notRun(p.cause);
+      return `${why ? `${why} This` : 'Something on the computer went wrong, so this'} waits a few minutes before the next try${p.until ? ` at ${text(p.until, '')}` : ''}.`;
+    },
   },
-  // The tests, the review or the merge of a built change did not finish, and only that step runs again. tech: step, until.  plain: step, until.
+  // The tests, the review or the merge of a built change did not finish, and only that step runs again. tech: step, until.  plain: step, until, cause.
   waiting_retry_kept: {
     tech: (p) => `retry of the ${keptStep(p.step).tech} only after an environment failure${p.until ? `, not before ${text(p.until, '')}` : ''}: change kept`,
-    plain: (p) => `The change is finished and kept. Something on the computer went wrong during ${keptStep(p.step).during}, so only ${keptStep(p.step).runs} again${p.until ? ` at ${text(p.until, '')}` : ''}.`,
+    plain: (p) => {
+      const step = keptStep(p.step);
+      const why = notRun(p.cause);
+      const kept = why ? `${why} The change is finished and kept, and` : `The change is finished and kept. Something on the computer went wrong during ${step.during}, so`;
+      return `${kept} only ${step.runs} again${p.until ? ` at ${text(p.until, '')}` : ''}.`;
+    },
   },
   // A new idea became a task in triage and the product manager has not taken it yet.
   waiting_pm: {

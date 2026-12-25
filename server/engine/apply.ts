@@ -194,7 +194,9 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   const red = event.type === 'checks_done' && project.red_since !== null && !neededWhileRed(db, project.id).has(taskId)
     ? redMain(db, project.id, project.stage) : undefined;
   // Tests, a review or a merge that did not finish are run again: how often that has happened, and until when the next rests.
-  const keeping = attempt !== null && isKeptStage(before.stage) ? { failed: stepRunsFailed(db, attempt.id), wait: keptHold(now, KEPT_STEPS[before.stage].step).phase } : undefined;
+  // The wait names the cause this run reported, so that it reads as the one stepRetryHold works out from the stored result.
+  const cause = event.type === 'checks_done' || event.type === 'merge_done' ? event.result.cause : undefined;
+  const keeping = attempt !== null && isKeptStage(before.stage) ? { failed: stepRunsFailed(db, attempt.id), wait: keptHold(now, KEPT_STEPS[before.stage].step, cause).phase } : undefined;
   const t = next(
     { id: before.id, stage: before.stage, priority: before.priority, kind: before.kind, attemptsCount: before.attempts_count, solo: before.solo === 1, envFailedInRow: attempt ? envFailedInRow(db, taskId) : 0,
       ...(event.type === 'owner_approve' ? { heldForOk: heldForOk(db, taskId) } : {}), ...(keeping ? { stepFailedRuns: keeping.failed } : {}) },

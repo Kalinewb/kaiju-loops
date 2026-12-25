@@ -32,6 +32,8 @@ const MIN = 60_000;
 const USAGE = { tokensIn: 1, tokensOut: 1, costEstimated: false };
 const bodyFor = (file: string) => `Make ${file}.\nFAKE-SCRIPT: ${JSON.stringify({ build: { files: [{ path: file, content: `${file}\n` }, { path: '.gitignore', content: 'deps/\n' }], commit: `Add ${file}` } })}`;
 type Step = 'tests' | 'review' | 'merge';
+const SHUTDOWN = 'The tests were cut off, as happens when the computer shuts down.';
+const PUSH_REFUSED = 'The place where the code is kept did not accept the finished change, although nobody else had changed the main line. Its rules, or what this computer is allowed to do there, have to be changed first.';
 const PLAIN: Record<Step, string> = { tests: 'the tests, so only the tests run', review: 'the review, so only the review runs', merge: 'the merge, so only the merge runs' };
 
 /**
@@ -159,10 +161,15 @@ async function world(t: TestContext) {
       assert.ok(w.hasBranch(), 'the branch stays');
     },
     /** The task and its card say that the change is kept and only this step runs again, in both wordings. */
-    async assertKeptWait(step: Step) {
+    async assertKeptWait(step: Step, cause?: string) {
       const wait = w.wait();
       assert.equal(wait.cause_code, 'waiting_retry_kept', step);
-      assert.match(wait.cause_plain!, new RegExp(`^The change is finished and kept\\. Something on the computer went wrong during ${PLAIN[step]} again at \\d\\d:\\d\\d\\.$`));
+      if (cause === undefined) assert.match(wait.cause_plain!, new RegExp(`^The change is finished and kept\\. Something on the computer went wrong during ${PLAIN[step]} again at \\d\\d:\\d\\d\\.$`));
+      else {
+        const start = `${cause} The change is finished and kept, and only the ${step === 'tests' ? 'tests run' : `${step} runs`} again at `;
+        assert.equal(wait.cause_plain!.slice(0, start.length), start);
+        assert.match(wait.cause_plain!.slice(start.length), /^\d\d:\d\d\.$/);
+      }
       assert.match(wait.cause_tech!, new RegExp(`retry of the ${step} only .*not before \\d\\d:\\d\\d: change kept`));
       const card = await w.card();
       assert.ok(card.status.plain.includes(`only the ${step === 'tests' ? 'tests run' : `${step} runs`} again at`), card.status.plain);
@@ -192,7 +199,7 @@ test('tests that could not run keep the change: after the rest the same commit i
   w.set('break', '1');
   assert.equal(await w.run(), true, 'the tests that are cut off');
   w.assertKept('tests', head);
-  await w.assertKeptWait('tests');
+  await w.assertKeptWait('tests', SHUTDOWN);
   assert.ok(existsSync(join(w.dir, 'left.txt')), 'the broken run left files');
   const moved = one<{ text_tech: string; text_plain: string }>(w.s.db, "SELECT * FROM events WHERE text_code='step_retry'");
   assert.match(moved.text_tech, /tests did not finish: .*exit 143/);
@@ -200,7 +207,7 @@ test('tests that could not run keep the change: after the rest the same commit i
 
   w.pass(5 * MIN - 5_000);
   assert.equal(await w.run(), false, 'nothing runs before its time');
-  await w.assertKeptWait('tests');
+  await w.assertKeptWait('tests', SHUTDOWN);
   w.pass(5_000);
   assert.equal(await w.run(), true, 'the tests again');
   assert.notEqual(w.wait().cause_code, 'waiting_retry_kept', 'the wait is gone once the step has run');
@@ -224,7 +231,7 @@ test('a merge that ends in an error is merged again, and the owner is not asked 
   w.set('push');
   assert.equal(await w.run(), true, 'the merge that fails');
   w.assertKept('merge', head);
-  await w.assertKeptWait('merge');
+  await w.assertKeptWait('merge', PUSH_REFUSED);
   assert.match(one<{ text_tech: string }>(w.s.db, "SELECT * FROM events WHERE text_code='step_retry'").text_tech, /merge did not finish: .*refused/);
   w.unset('push');
   assert.equal(await w.run(), false, 'it rests first');
@@ -245,7 +252,7 @@ test('a test run that rests holds back nobody: other tasks are tested meanwhile,
   assert.equal(w.wait('N-2').cause_code, 'waiting_tests');
   assert.doesNotMatch(w.wait('N-2').cause_tech!, /ahead/, 'the resting run is not ahead of it');
   assert.deepEqual(testQueue(w.s.db, w.machineId, w.now()).map((e) => [e.taskId, e.position]), [['N-2', 1]]);
-  await w.assertKeptWait('tests');
+  await w.assertKeptWait('tests', SHUTDOWN);
   assert.equal(await w.run(), true, 'the other tests');
   assert.equal(w.jobs('checks', 'N-2')[0]!.state, 'done');
   assert.equal(w.jobs('checks').at(-1)!.state, 'queued');

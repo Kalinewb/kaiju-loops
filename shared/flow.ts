@@ -272,7 +272,7 @@ function stepFailed(stage: KeptStage, task: FlowTask, a: FlowAttempt, policy: Fl
   if ((task.stepFailedRuns ?? 0) > ENV_FAILED_CAP) return ended(task, a, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail, cause }, counted: false, ...(lost ? { phase: lost } : {}) });
   const text: Cause = stage === 'review'
     ? { code: 'review_retry', params: { n: a.n, detail } }
-    : { code: 'step_retry', params: { n: a.n, step: KEPT_STEPS[stage].step, detail } };
+    : { code: 'step_retry', params: { n: a.n, step: KEPT_STEPS[stage].step, detail, ...(cause ? { cause } : {}) } };
   return stepAgain(stage, a, lost ?? policy.retryWait ?? queuedPhase(stage), text, lost ? 'lost' : 'env_failed');
 }
 

@@ -1,20 +1,6 @@
 // Wordings: why an attempt ended, the questions about it, and what the team did.
-import type { MergeCause } from './runner-api.ts';
 import type { Template } from './words-parts.ts';
-import { text, count, plural, attempt, who, project, okTech, okPlain, keptStep, lastTry } from './words-parts.ts';
-
-/** What stopped the tests, the install or the merge, by the cause the computer reported (MERGE_CAUSES in shared/runner-api.ts). */
-const NOT_RUN: Record<MergeCause, string> = {
-  memory: 'The computer stopped the tests, most likely because it ran out of memory.',
-  shutdown: 'The tests were cut off, as happens when the computer shuts down.',
-  too_long: 'The tests took longer than this project allows, so they were stopped. The limit is under "How it is tested" on the Loop page.',
-  no_start: 'The tests could not be started on the computer.',
-  no_sandbox: 'The computer cannot keep the tests inside the project folder, so they were not run. Ask whoever looks after it to set that up.',
-  packages: 'The project\'s packages could not be installed. Check how they are installed, under "How it is tested" on the Loop page.',
-  push_refused: 'The place where the code is kept did not accept the finished change, although nobody else had changed the main line. Its rules, or what this computer is allowed to do there, have to be changed first.',
-};
-/** The sentence for a cause, or nothing when there is none or it is not one of these. */
-const notRun = (v: unknown): string | undefined => (typeof v === 'string' && Object.hasOwn(NOT_RUN, v) ? NOT_RUN[v as MergeCause] : undefined);
+import { text, count, plural, attempt, who, project, okTech, okPlain, keptStep, lastTry, notRun } from './words-parts.ts';
 
 /** What a change rule (GuardRule in shared/guard.ts) found. A rule without its own entry gets the general sentence. */
 const TESTS_REMOVED = 'it removed existing tests or parts of them, so it was stopped. It goes back to be redone with the tests kept.';
@@ -128,10 +114,10 @@ export const ATTEMPTS_WORDS = {
     plain: (p) => `The AI plan's usage limit was reached during the review. The finished change is kept and will be reviewed ${p.until ? `after ${text(p.until, '')}` : 'when the limit resets'}. It does not count against the task.`,
   },
   // A review run that did not finish: the change is kept and reviewed again. tech: n, detail.  plain: none.
-  // Tests or a merge that did not finish: the change is kept and only that step runs again. tech: n, step, detail.  plain: step.
+  // Tests or a merge that did not finish: the change is kept and only that step runs again. tech: n, step, detail.  plain: step, cause.
   step_retry: {
     tech: (p) => `${attempt(p.n)} ${keptStep(p.step).tech} did not finish${p.detail ? `: ${text(p.detail, '')}` : ''}: change kept, ${keptStep(p.step).tech} queued again, not counted`,
-    plain: (p) => `Something went wrong during ${keptStep(p.step).during}. The finished change is kept and only ${keptStep(p.step).runs} again. It does not count against the task.`,
+    plain: (p) => `${notRun(p.cause) ?? `Something went wrong during ${keptStep(p.step).during}.`} The finished change is kept and only ${keptStep(p.step).runs} again. It does not count against the task.`,
   },
   // VibMngr on the computer was closed during a step. tech: n, step.  plain: step.
   step_stopped: {

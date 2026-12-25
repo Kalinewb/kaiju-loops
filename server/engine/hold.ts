@@ -30,11 +30,16 @@ export function limitHold(endedAt: number, resetsAt: number | null, window: stri
   return { until: given ? resetsAt : endedAt + LIMIT_FALLBACK_MS, phase: { phase: 'waiting_limit', cause: { code: 'waiting_limit', params } } };
 }
 
-/** The wait after something on the machine failed: rest for RETRY_AFTER_MS from when it ended. */
-export function retryHold(endedAt: number): Hold {
+/** The wait after something on the machine failed: rest for RETRY_AFTER_MS from when it ended. `cause` is what stopped it, when known. */
+export function retryHold(endedAt: number, cause?: string): Hold {
   const until = endedAt + RETRY_AFTER_MS;
-  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(until) } } } };
+  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry', params: { until: timeOfDay(until), ...(cause ? { cause } : {}) } } } };
 }
+
+/** A job's stored result, or nothing when it is damaged: reading into that would throw. */
+const readable = (column: string) => `CASE WHEN json_valid(${column}) THEN ${column} END`;
+/** The cause of not running that a job's stored result names. */
+const STORED_CAUSE = `json_extract(${readable('result')},'$.cause')`;
 
 const later = <T extends Hold>(a: T | undefined, b: T | undefined): T | undefined => (a && b ? (b.until > a.until ? b : a) : a ?? b);
 
@@ -120,19 +125,19 @@ export function providerHold(holds: ProviderHold[], work: WorkProvider): Hold | 
 }
 
 /** The wait before one step of a built change runs again: the same rest, and the card says that the change is kept. */
-export function keptHold(endedAt: number, step: KeptStep): Hold {
+export function keptHold(endedAt: number, step: KeptStep, cause?: string): Hold {
   const until = endedAt + RETRY_AFTER_MS;
-  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry_kept', params: { step, until: timeOfDay(until) } } } };
+  return { until, phase: { phase: 'waiting_start', cause: { code: 'waiting_retry_kept', params: { step, until: timeOfDay(until), ...(cause ? { cause } : {}) } } } };
 }
 
 /**
  * An ended run of the tests, the review or the merge that did not finish: the job failed or was lost, or its answer decided
  * nothing (a limit is no failure). A run the closing runner cut off is not one.
  */
-const UNFINISHED_STEP = `state IN ('done','failed','lost') AND coalesce(json_extract(result,'$.stopped'),0)=0 AND CASE kind
-  WHEN 'checks' THEN coalesce(json_extract(result,'$.outcome'),'') NOT IN ('passed','failed','blocked')
-  WHEN 'review' THEN coalesce(json_extract(result,'$.outcome'),'') NOT IN ('ok','limit')
-  WHEN 'merge' THEN coalesce(json_extract(result,'$.outcome'),'') NOT IN ('merged','conflict')
+const UNFINISHED_STEP = `state IN ('done','failed','lost') AND coalesce(json_extract(${readable('result')},'$.stopped'),0)=0 AND CASE kind
+  WHEN 'checks' THEN coalesce(json_extract(${readable('result')},'$.outcome'),'') NOT IN ('passed','failed','blocked')
+  WHEN 'review' THEN coalesce(json_extract(${readable('result')},'$.outcome'),'') NOT IN ('ok','limit')
+  WHEN 'merge' THEN coalesce(json_extract(${readable('result')},'$.outcome'),'') NOT IN ('merged','conflict')
   ELSE 0 END`;
 
 /** How many runs of this attempt's three steps did not finish. */
@@ -142,8 +147,10 @@ export function stepRunsFailed(db: DatabaseSync, attemptId: string): number {
 
 /** The rest before an attempt's `step` runs again after a run that did not finish; undefined when none has, or the rest is over. */
 export function stepRetryHold(db: DatabaseSync, attemptId: string, now: number, step: KeptStep): Hold | undefined {
-  const last = db.prepare(`SELECT max(ended_at) AS at FROM jobs WHERE attempt_id=? AND ${UNFINISHED_STEP}`).get(attemptId) as { at: number | null };
-  const hold = last.at === null ? undefined : keptHold(last.at, step);
+  // The newest run alone says why: one that was lost, or failed without a result, has no cause, whatever an older one had.
+  const last = db.prepare(`SELECT ended_at AS at, ${STORED_CAUSE} AS cause FROM jobs WHERE attempt_id=? AND ${UNFINISHED_STEP} ORDER BY ended_at DESC, rowid DESC LIMIT 1`)
+    .get(attemptId) as { at: number; cause: string | null } | undefined;
+  const hold = last && keptHold(last.at, step, last.cause ?? undefined);
   return hold && hold.until > now ? hold : undefined;
 }
 
@@ -154,12 +161,16 @@ export function stepRetryHold(db: DatabaseSync, attemptId: string, now: number, 
  * queued review waits for its own provider, in claim.ts.)
  */
 function attemptHold(db: DatabaseSync, taskId: string, builderId: string | null): Hold | undefined {
-  const a = db.prepare(`SELECT a.outcome, a.ended_at, j.id AS job_id, json_extract(j.payload,'$.role.provider_kind') AS kind, COALESCE(json_extract(j.payload,'$.person_id'), a.person_id) AS person_id,
+  const a = db.prepare(`SELECT a.id AS attempt_id, a.outcome, a.ended_at, j.id AS job_id, json_extract(j.payload,'$.role.provider_kind') AS kind, COALESCE(json_extract(j.payload,'$.person_id'), a.person_id) AS person_id,
       json_extract(j.payload,'$.provider_id') AS provider_id, json_extract(j.result,'$.limit.resets_at') AS resets_at, json_extract(j.result,'$.limit.window') AS window
-    FROM attempts a LEFT JOIN jobs j ON j.task_id=a.task_id AND j.attempt_id=a.id AND json_extract(j.result,'$.outcome')='limit'
-    WHERE a.task_id=? ORDER BY a.n DESC, j.ended_at DESC LIMIT 1`).get(taskId) as (LimitedJob & { outcome: string | null; ended_at: number | null; resets_at: number | null; window: string | null }) | undefined;
+    FROM attempts a LEFT JOIN jobs j ON j.task_id=a.task_id AND j.attempt_id=a.id AND json_extract(${readable('j.result')},'$.outcome')='limit'
+    WHERE a.task_id=? ORDER BY a.n DESC, j.ended_at DESC LIMIT 1`).get(taskId) as (LimitedJob & { attempt_id: string; outcome: string | null; ended_at: number | null; resets_at: number | null; window: string | null }) | undefined;
   if (!a || a.ended_at === null) return undefined;
-  if (a.outcome === 'env_failed') return retryHold(a.ended_at);
+  if (a.outcome === 'env_failed') {
+    const last = db.prepare(`SELECT ${STORED_CAUSE} AS cause FROM jobs WHERE task_id=? AND attempt_id=? AND ended_at IS NOT NULL ORDER BY ended_at DESC, rowid DESC LIMIT 1`)
+      .get(taskId, a.attempt_id) as { cause: string | null } | undefined;
+    return retryHold(a.ended_at, last?.cause ?? undefined);
+  }
   if (a.outcome !== 'limit') return undefined;
   const usedId = limitedProvider(db, a);
   if (usedId !== null && builderId !== null && usedId !== builderId) return undefined;
