@@ -187,6 +187,11 @@ export const TASKS_WORDS_4 = {
   // What the same screen says once a question's answer or dismissal was taken. tech: choice.  plain: choice.
   question_answered: { tech: (p) => `question closed: the choice "${text(p.choice, 'unknown')}" was recorded as its answer`, plain: (p) => `Answered: ${text(p.choice, 'your choice')}.` },
   question_dismissed: { tech: () => 'question closed: recorded as dismissed, with no answer', plain: () => 'Question dismissed.' },
+  // Said at the field of a "Needs you" card (web/src/screens/now/NeedsYou.tsx) when a press had no words to send. tech: cause.  plain: cause.
+  answer_no_words: {
+    tech: (p) => `${p.cause === 'send_back' ? 'send back' : 'answer'} not sent: the text is empty after trimming`,
+    plain: (p) => (p.cause === 'send_back' ? 'Write what should be different first.' : 'Write your answer first.'),
+  },
   // The line below the box of "Give a hint" (web/src/screens/now/Detail.tsx), near and over the limit. tech: n.  plain: n.
   hint_room: {
     tech: (p) => `hint length: ${plural(count(p.n) ?? 0, 'character', 'characters')} left after trimming`,

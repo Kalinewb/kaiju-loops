@@ -94,7 +94,7 @@ for (const [how, send] of [
   });
 }
 
-test('a blank field sends only the choice, and "Drop this task" never sends the text', async (t) => {
+test('a blank field sends nothing for an engineer\'s question, and "Drop this task" never sends the text', async (t) => {
   const m = await now(t, () => [asked('a'), asked('b'), asked('c')]);
   for (const id of ['a', 'b', 'c']) m.net.on(`POST /api/questions/${id}/answer`, () => ({ ok: true, changeId: null }));
   await press(button(m, 'a', 'I answered it')); await changed(m);
@@ -103,8 +103,6 @@ test('a blank field sends only the choice, and "Drop this task" never sends the 
   await type(m, 'c', 'Not wanted any more');
   await press(button(m, 'c', 'Drop this task')); await changed(m);
   assert.deepEqual(m.posts(), [
-    ['/api/questions/a/answer', { choice: 'I answered it' }],
-    ['/api/questions/b/answer', { choice: 'I answered it' }],
     ['/api/questions/c/answer', { choice: 'Drop this task' }],
   ]);
 });

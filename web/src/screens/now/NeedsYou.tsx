@@ -2,15 +2,17 @@
 // and is counted (Pareto), one filled button per card (Von Restorff), at most three answers before "Show all" (Hick),
 // large targets, full width on a phone (Fitts). No confirmation dialogs: whoever mounts this offers Undo.
 // A question that takes a typed answer (`takesAnswer`) has its field on the card (Law of Proximity: the answer stands
-// beside its question). The `retry` button and Enter send the trimmed text with their choice, no other button does, and
-// an empty field sends the choice alone (Postel's Law). Over the limit nothing is cut off and neither sends. What was
+// beside its question). The `retry` button and Enter send the trimmed text with their choice, no other button does. Over
+// the limit nothing is cut off and neither sends. An engineer's own question and a finished change sent back need words:
+// with an empty field, or one with only spaces, the button and Enter send nothing, the keyboard goes to the field and a
+// line there says what to write, until something is typed. The button stays pressable, so a press explains itself. Any
+// other card sends the choice alone when empty (Postel's Law): trying again without a hint is a real answer. What was
 // typed is held here by question id, so it outlives a re-read, another E-ink page, a refusal and an Undo, and is also
 // kept on this device (`kept-texts.ts`), so it is still there after another screen, project or page load.
 // A finished change that waits for an OK (an `approve` choice beside `retry`) asks what should be different. "Merge it"
 // leaves the words out, so while the field holds text the `retry` button is the filled one and stands first (Von
-// Restorff), and Enter in an empty field does nothing, so a stray key never sends the change back. Buttons are keyed by
-// label, so the keyboard stays on its button when the order changes.
-import { useId, useState } from 'react';
+// Restorff). Buttons are keyed by label, so the keyboard stays on its button when the order changes.
+import { useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { elsewhereLine } from '../../../../shared/questions.ts';
 import type { OpenQuestion, QuestionKind } from '../../../../shared/questions.ts';
@@ -37,6 +39,9 @@ function QuestionCard({ question: q, text, onText, onAnswer, onDismiss }: { ques
   const simple = useMode() === 'simple';
   const [all, setAll] = useState(false);
   const heading = useId();
+  const input = useRef<HTMLInputElement>(null);
+  // Set by a press that had no words to send, on a card that needs them.
+  const [missing, setMissing] = useState(false);
   const said = text.trim();
   const left = HINT_MAX - said.length;
   const over = !!q.takesAnswer && left < 0;
@@ -44,9 +49,17 @@ function QuestionCard({ question: q, text, onText, onAnswer, onDismiss }: { ques
   const retry = q.choices.find((c) => c.action === 'retry');
   // Set on the card of a finished change that takes words: the choice that sends them there.
   const sendBack = q.takesAnswer && q.choices.some((c) => c.action === 'approve') ? retry : undefined;
+  const ownQuestion = q.choices[0]?.label === 'I answered it';
+  const needsWords = !!q.takesAnswer && (!!sendBack || ownQuestion);
+  const gap = missing ? words('answer_no_words', { cause: sendBack ? 'send_back' : 'answer' }) : undefined;
   // The `retry` button and Enter in the field both come here.
   const sendAnswer = (choice: string) => {
     if (over) return;
+    if (needsWords && !said) {
+      setMissing(true);
+      input.current?.focus();
+      return;
+    }
     if (q.takesAnswer && said) onAnswer(q.id, choice, said);
     else onAnswer(q.id, choice);
   };
@@ -68,11 +81,12 @@ function QuestionCard({ question: q, text, onText, onAnswer, onDismiss }: { ques
       {q.blocks && <p className="text-sm text-mut">{q.blocks}</p>}
       {q.takesAnswer && (
         // One text box in a form of its own, so Enter submits it. No maxLength: nothing is cut off.
-        <form onSubmit={(e) => { e.preventDefault(); if (retry && (said || !sendBack)) sendAnswer(retry.label); }}>
-          <Field label={sendBack ? 'What should be different' : q.choices[0]?.label === 'I answered it' ? 'Your answer' : 'What to try next'}
+        <form onSubmit={(e) => { e.preventDefault(); if (retry) sendAnswer(retry.label); }}>
+          <Field label={sendBack ? 'What should be different' : ownQuestion ? 'Your answer' : 'What to try next'}
             hint={room ? (simple ? room.plain : room.tech)
-              : sendBack ? `Sent with "${sendBack.label}". The next engineer reads this.` : 'The next engineer reads this.'}>
-            {(c) => <input {...c} type="text" value={text} onChange={(e) => onText(e.target.value)} />}
+              : sendBack ? `Sent with "${sendBack.label}". The next engineer reads this.` : 'The next engineer reads this.'}
+            error={gap && (simple ? gap.plain : gap.tech)}>
+            {(c) => <input {...c} ref={input} type="text" value={text} onChange={(e) => { if (e.target.value.trim()) setMissing(false); onText(e.target.value); }} />}
           </Field>
         </form>
       )}

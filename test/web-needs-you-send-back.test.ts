@@ -158,7 +158,6 @@ test('cards that ask for an answer or another try keep their label, button order
     await enter(m, id); await changed(m);
   }
   assert.deepEqual(m.posts(), [
-    ['/api/questions/a/answer', { choice: 'I answered it' }],
     ['/api/questions/b/answer', { choice: 'Try again' }],
   ]);
 });
