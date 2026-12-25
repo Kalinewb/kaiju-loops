@@ -299,13 +299,13 @@ function shownAsNow(db: DatabaseSync, shown: ReadonlyMap<string, string> | null,
 
 /**
  * Marks as done each named id that is an open part of this project with at least one merged task and no unfinished one, with
- * a line in the undo log, and returns the parts marked as `done`. Any other id is passed over. A part that was opened again
- * (by the owner, or by taking a change back) is marked only when a task of it was merged after that. With `shown`, the texts
+ * a line in the undo log, and returns the parts marked as `done`, each with how many of its linked tasks were dropped. Any
+ * other id is passed over. A part that was opened again (by the owner, or by taking a change back) is marked only when a task of it was merged after that. With `shown`, the texts
  * the product manager judged, a part that was not among them or says something else now is passed over too. Those passed over
  * only because their text changed are returned as `changed`.
  */
 function finishParts(db: DatabaseSync, projectId: string, named: readonly string[], shown: ReadonlyMap<string, string> | null) {
-  const done: { id: string; text: string }[] = [];
+  const done: { id: string; text: string; dropped: number }[] = [];
   const changed: { id: string; text: string }[] = [];
   for (const id of new Set(named)) {
     const item = db.prepare("SELECT text FROM plan_items WHERE id=? AND project_id=? AND state='open' AND kind='part'").get(id, projectId) as { text: string } | undefined;
@@ -321,7 +321,7 @@ function finishParts(db: DatabaseSync, projectId: string, named: readonly string
     const before = readColumns(db, id, ['state'])!;
     writeColumns(db, id, { state: 'done' });
     record(db, { actor: 'system', via: 'engine', table: 'plan_item_state', rowId: id, before, after: { state: 'done' } });
-    done.push({ id, text: item.text });
+    done.push({ id, text: item.text, dropped: work.dropped });
   }
   return { done, changed };
 }
@@ -388,7 +388,7 @@ export function applyGoals(ctx: EngineContext, projectId: string, raw: unknown, 
     say(ids.length ? 'pm_goals_made' : 'pm_goals_none', { n: ids.length, left_out: leftOut }, { ids, left_out: leftOut });
     // After the tasks are made, so that a part they build is not finished.
     const { done, changed } = finishParts(db, projectId, read.finished, shown);
-    for (const p of done) say('pm_part_done', { id: p.id, part: p.text }, { item: p.id });
+    for (const p of done) say('pm_part_done', { id: p.id, part: p.text, dropped: p.dropped }, { item: p.id });
     for (const p of changed) say('pm_part_changed', { id: p.id, part: p.text }, { item: p.id });
     if (done.length) ob.add('plan', project.key);
     if (ids.length) {

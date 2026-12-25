@@ -97,7 +97,7 @@ test('a part with merged work and nothing unfinished becomes done, with one even
 
   const [event, ...more] = w.events();
   assert.deepEqual(more, []);
-  const text = words('pm_part_done', { id, part: 'See a recipe' });
+  const text = words('pm_part_done', { id, part: 'See a recipe', dropped: 1 });
   assert.deepEqual([event.text_tech, event.text_plain, event.actor_id, JSON.parse(event.data)], [text.tech, text.plain, 'pm1', { item: id }]);
   assert.ok(text.tech.includes(id));
   assert.ok(text.plain.includes('"See a recipe"') && !text.plain.includes(id));

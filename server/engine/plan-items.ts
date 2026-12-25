@@ -67,13 +67,15 @@ export const nextPlace = (db: DatabaseSync, projectId: string): number =>
 // ---------- the work on an item ----------
 
 /**
- * What the tasks linked to an item of the plan have come to: how many are linked, how many of them are merged and how many
- * are not finished (a dropped one is neither), and when the newest merged one was merged.
+ * What the tasks linked to an item of the plan have come to: how many are linked, how many of them are merged, how many
+ * are not finished and how many were dropped (a dropped one is neither merged nor unfinished), and when the newest merged one
+ * was merged.
  */
 export function linkedWork(db: DatabaseSync, itemId: string) {
   return db.prepare(`SELECT count(*) AS linked, count(*) FILTER (WHERE t.stage='merged') AS merged,
-      count(*) FILTER (WHERE t.stage NOT IN ('merged','dropped')) AS unfinished, max(t.merged_at) FILTER (WHERE t.stage='merged') AS newest
-    FROM task_plan_items l JOIN tasks t ON t.id=l.task_id WHERE l.plan_item_id=?`).get(itemId) as { linked: number; merged: number; unfinished: number; newest: number | null };
+      count(*) FILTER (WHERE t.stage NOT IN ('merged','dropped')) AS unfinished,
+      count(*) FILTER (WHERE t.stage='dropped') AS dropped, max(t.merged_at) FILTER (WHERE t.stage='merged') AS newest
+    FROM task_plan_items l JOIN tasks t ON t.id=l.task_id WHERE l.plan_item_id=?`).get(itemId) as { linked: number; merged: number; unfinished: number; dropped: number; newest: number | null };
 }
 
 // ---------- Undo ----------

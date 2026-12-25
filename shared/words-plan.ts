@@ -3,6 +3,9 @@ import type { Template, WordParams } from './words-parts.ts';
 import { text, count, plural, who, project } from './words-parts.ts';
 import { tokenLevelTitle } from './token-levels.ts';
 
+/** The count of dropped tasks, or 0 when none was given as a number. */
+const droppedOf = (p: WordParams): number => (typeof p.dropped === 'number' && p.dropped >= 1 ? p.dropped : 0);
+
 export const PLAN_WORDS_1 = {
   // The Plan's routes refused a change. Nothing was changed in any of these.
   plan_no_goal: { tech: () => 'plan refused: the goal does not exist or is no longer open', plain: () => 'This goal is no longer on the plan. Nothing was changed.' },
@@ -101,10 +104,13 @@ export const PLAN_WORDS_4 = {
     tech: (p) => `${counted(p) ? `${count(p.merged)}/${count(p.total)}` : 'all'} tasks merged. Marked done once the product manager finds nothing missing`,
     plain: (p) => `${counted(p) ? `${count(p.merged)} of ${plural(count(p.total)!, 'task', 'tasks')} merged` : 'All of its tasks are merged'}. It is marked done once the product manager finds nothing missing.`,
   },
-  // A part of the plan whose work has all merged. tech: id.  plain: part (the owner's plan line).
+  // A part of the plan marked done: some of its linked tasks are merged and none is unfinished. tech: id, dropped.
+  // plain: part (the owner's plan line), dropped (how many linked tasks were dropped, so never built; said only from 1 up).
   pm_part_done: {
-    tech: (p) => `plan item ${String(p.id ?? '')} marked done: its linked tasks are merged and none is unfinished`,
-    plain: (p) => `A part of your plan is done${text(p.part, '') ? `: "${text(p.part, '')}"` : ''}. The work planned for it has been merged.`,
+    tech: (p) => `plan item ${String(p.id ?? '')} marked done: its linked tasks are merged and none is unfinished${droppedOf(p)
+      ? `; ${plural(droppedOf(p), 'linked task was', 'linked tasks were')} dropped` : ''}`,
+    plain: (p) => `A part of your plan is done${text(p.part, '') ? `: "${text(p.part, '')}"` : ''}. The work planned for it has been merged${droppedOf(p)
+      ? `, except ${plural(droppedOf(p), 'task that was', 'tasks that were')} dropped and never built. If something is missing, press "Add to the plan" on Plan.` : '.'}`,
   },
   // A part named as finished and kept open only because its text changed while the job ran. tech: id.  plain: part.
   pm_part_changed: {
