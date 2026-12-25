@@ -20,6 +20,7 @@ import { WORK_JOBS, builtBySql } from './project-loops.ts';
 import { createFollowUpTasks } from './review-followups.ts';
 import { assessAttempt, buildPayload, countLessonsUsed, jobPriority } from './payload.ts';
 import { keptHold, stepRunsFailed } from './hold.ts';
+import { engineerRan, foundBefore } from './resume.ts';
 import { refreshTestWaits } from './queue.ts';
 import { canSplit } from './roles/split.ts';
 import { standsStill } from './sample-projects.ts';
@@ -237,14 +238,19 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
     .run(t.stage, t.stage, now, now, t.task.attemptsCount ?? null, t.task.solo === undefined ? null : t.task.solo ? 1 : 0, riskReasons, t.task.assigneePersonId ?? null,
       t.task.mergedSha ? now : null, t.task.mergedSha ?? null, rc, rt, rp, rb, taskId);
 
+  // What became of the kept work is said only of an attempt an engineer worked on: when the computer failed before one ran,
+  // nobody went on and nobody started again, and the next attempt that does start says it.
+  const nobodyWorked = event.type === 'build_done' && attempt !== null && event.result.outcome === 'env_failed' && !engineerRan(db, attempt.id);
   // Said only when the runner really did go on from kept work, and before what came of the run.
-  if (event.type === 'build_done' && event.result.resumed && attempt) {
+  const wentOn = event.type === 'build_done' && !!event.result.resumed && !nobodyWorked;
+  if (wentOn && attempt) {
     eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: 'system', actorId: null, kind: 'assigned', text: { code: 'work_resumed', params: { n: attempt.n } }, data: { attempt: attempt.n } });
   }
   // The other way round: the server asked for that work and the run started without it. Only when this attempt's job did ask.
-  const cleanStart = event.type === 'build_done' && attempt && !event.result.resumed && event.result.clean_start
+  const reported = event.type === 'build_done' && attempt && !nobodyWorked && !event.result.resumed && event.result.clean_start
     && db.prepare("SELECT 1 FROM jobs WHERE attempt_id=? AND kind='build' AND json_extract(payload, '$.resume')").get(attempt.id)
     ? event.result.clean_start : undefined;
+  const cleanStart = reported === 'nothing_kept' && attempt ? foundBefore(db, taskId, attempt.n) ?? reported : reported;
   if (cleanStart && attempt) {
     eventRow(db, { at: now, projectId: before.project_id, taskId, actorKind: 'system', actorId: null, kind: 'assigned', text: { code: 'work_not_used', params: { n: attempt.n, cause: cleanStart } }, data: { attempt: attempt.n } });
   }
@@ -283,7 +289,7 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   // waits for the owner's OK before it merges.
   if (event.type === 'review_done' && (t.stage === 'merging' || t.stage === 'held') && event.result.verdict) createFollowUpTasks(db, before, event.result.verdict, now);
   ob.add('tasks', project.key);
-  if (t.events.length || hintRead || cleanStart || (event.type === 'build_done' && event.result.resumed)) ob.add('events', project.key);
+  if (t.events.length || hintRead || cleanStart || wentOn) ob.add('events', project.key);
   if (t.question) ob.add('questions', project.key);
   if (!running && settleStoppingLoop(db, project.id)) ob.add('loops');
   // A stopping loop says that its change now waits for the limit (server/routes/loops.ts), so open Loops screens are told.

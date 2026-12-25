@@ -695,7 +695,7 @@ export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: n
     if (merged.code === 1) return clean('the unfinished work of the last attempt conflicts with the main line', 'conflict');
     if (merged.code !== 0) return clean(`the unfinished work of the last attempt could not be put on the main line (${merged.err.trim()})`);
     const tree = merged.out.split('\n')[0];
-    if (tree === (await git(dir, ['rev-parse', 'HEAD^{tree}'])).out) return clean('the last attempt left nothing that the main line does not have');
+    if (tree === (await git(dir, ['rev-parse', 'HEAD^{tree}'])).out) return clean('the last attempt left nothing that the main line does not have', 'already_there');
     const named = (filter: 'A' | 'D') => gitList(dir, [...QUIET, 'diff-tree', '-r', '-z', '--name-only', '--no-renames', `--diff-filter=${filter}`, 'HEAD', tree]);
     const adds = await named('A'), deleted = await named('D');
     // Asked before the write: what is there already, such as an installed file, is not removed when the write fails.

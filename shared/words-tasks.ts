@@ -209,13 +209,20 @@ export const TASKS_WORDS_4 = {
   // The line in a task's story when a build was to go on from kept work and started from the beginning (server/engine/apply.ts).
   // tech: n, cause (BuildResult.clean_start).  plain: the same.
   work_not_used: {
-    tech: (p) => `${attempt(p.n)} started from the main line without the unfinished work of the attempt before it: ${
-      p.cause === 'conflict' ? 'merge conflict with the main line'
-        : p.cause === 'nothing_kept' ? 'no kept ref of that work on this machine, or one older than it is kept for'
-          : 'git could not put that work into the worktree (see the job log)'}`,
-    plain: (p) => `${count(p.n) === undefined ? 'This attempt' : `Attempt ${count(p.n)}`} could not use the unfinished work of the last try${
-      p.cause === 'conflict' ? ', because the project has changed in the same places since'
-        : p.cause === 'nothing_kept' ? ', because it is not on this computer any more' : ''}. It started from the beginning.`,
+    tech: (p) => p.cause === 'already_there'
+      ? `${attempt(p.n)} started from the main line, which already holds everything in the unfinished work of the attempt before it`
+      : `${attempt(p.n)} started from the main line without the unfinished work of the attempt before it: ${
+        p.cause === 'conflict' ? 'merge conflict with the main line'
+          : p.cause === 'nothing_kept' ? 'no kept ref of that work on this machine, or one older than it is kept for'
+            : 'git could not put that work into the worktree (see the job log)'}`,
+    plain: (p) => {
+      const who = count(p.n) === undefined ? 'This attempt' : `Attempt ${count(p.n)}`;
+      // Nothing was lost here, so no word of a new beginning.
+      if (p.cause === 'already_there') return `${who} did not need the unfinished work of the last try, because the project already has all of it.`;
+      return `${who} could not use the unfinished work of the last try${
+        p.cause === 'conflict' ? ', because the project has changed in the same places since'
+          : p.cause === 'nothing_kept' ? ', because it is not on this computer any more' : ''}. It started from the beginning.`;
+    },
   },
 } satisfies Record<string, Template>;
 

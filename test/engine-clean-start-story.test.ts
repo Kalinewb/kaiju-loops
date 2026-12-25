@@ -25,6 +25,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const PLAIN: Record<CleanStart, string> = {
   conflict: 'Attempt 2 could not use the unfinished work of the last try, because the project has changed in the same places since. It started from the beginning.',
   nothing_kept: 'Attempt 2 could not use the unfinished work of the last try, because it is not on this computer any more. It started from the beginning.',
+  already_there: 'Attempt 2 did not need the unfinished work of the last try, because the project already has all of it.',
   failed: 'Attempt 2 could not use the unfinished work of the last try. It started from the beginning.',
 };
 

@@ -441,9 +441,10 @@ export const MERGE_CAUSES = [...NOT_RUN_CAUSES, 'push_refused', 'main_moving', '
 export type MergeCause = (typeof MERGE_CAUSES)[number];
 /**
  * Why an attempt that was asked to go on from kept work started from the beginning: the work does not fit on the main line
- * any more, nothing is kept on this computer (or it is too old), or it could not be put back for another reason.
+ * any more, nothing is kept on this computer (or it is too old), it holds nothing the main line does not already have, or
+ * it could not be put back for another reason.
  */
-export const CLEAN_STARTS = ['conflict', 'nothing_kept', 'failed'] as const;
+export const CLEAN_STARTS = ['conflict', 'nothing_kept', 'already_there', 'failed'] as const;
 export type CleanStart = (typeof CLEAN_STARTS)[number];
 export interface BuildResult {
   outcome: 'ok' | 'no_change' | 'needs_you' | 'limit' | 'error' | 'timeout' | 'budget' | 'aborted' | 'env_failed';
