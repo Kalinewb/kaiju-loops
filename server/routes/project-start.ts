@@ -2,16 +2,18 @@
 // idea, the answers to the open questions or a change of an earlier answer, ask a failed round again, or take back a round
 // that still waits. A round is one question job (server/engine/start-job.ts) and nothing else is made, so a round has no
 // undo line: taking back the draft project takes the talk too (server/routes/projects.ts). Using the summary fills in the
-// project and makes its first steps goals, with one undo line.
+// project and makes its first steps goals, with one undo line. A first step an earlier use made and the new summary no
+// longer has is taken off Plan in the same line, as long as nobody has touched it.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { isDeepStrictEqual } from 'node:util';
 import type { Hono } from 'hono';
 import { DECIDE_FOR_ME } from '../../shared/start-talk.ts';
 import type { Answered, SentAnswer } from '../../shared/start-talk.ts';
 import { DRAFT_NAME } from '../../shared/setup-schema.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode } from '../../shared/words.ts';
-import { record, registerUndoable } from '../changes.ts';
+import { record, registerUndoable, standingLines } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { inTransaction } from '../engine/apply.ts';
 import type { EngineContext } from '../engine/context.ts';
@@ -105,7 +107,7 @@ function takeBack(db: DatabaseSync, projectId: string): void {
 
 // ---------- using the summary, and its Undo ----------
 
-/** What one use changes: the project's name and stage, and each goal it made (null while that goal is not there). */
+/** What one use changes: the project's name and stage, and each goal it made or took off (null while that goal is not there). */
 type Used = Row & { name: string; stage: string; goals: Record<string, Row | null> };
 
 /** Reads the same goals as the recorded row holds. A goal renamed since then makes Undo refuse. */
@@ -124,6 +126,25 @@ function writeUse(db: DatabaseSync, projectId: string, row: Row | null): void {
 }
 
 registerUndoable('start_use', { topic: 'loops', read: readUse, write: writeUse });
+
+/**
+ * The goals an earlier use made that are no longer among the steps and that nobody has touched: still open, not renamed,
+ * without recorded progress and with no task. The newest standing line of a goal says how a use left it, so a goal the
+ * owner opened again after a use took it off stays. A goal's place in the list is not part of its row.
+ */
+function outdatedGoals(db: DatabaseSync, projectId: string, steps: Set<string>): Record<string, Row> {
+  const left: Record<string, Row | null> = {};
+  for (const line of standingLines(db, 'start_use', projectId)) {
+    for (const [id, goal] of Object.entries((JSON.parse(line.after!) as Used).goals)) left[id] ??= goal as Row;
+  }
+  const served = db.prepare('SELECT 1 FROM tasks WHERE goal_id=?');
+  const out: Record<string, Row> = {};
+  for (const [id, goal] of Object.entries(left)) {
+    if (!goal || goal.state !== 'open' || steps.has(goal.title as string)) continue;
+    if (isDeepStrictEqual(readGoal(db, id), goal) && !served.get(id)) out[id] = goal;
+  }
+  return out;
+}
 
 /** Fills the project in from the talk's summary. Call in a transaction. Makes no task, idea or job. */
 function useSummary(db: DatabaseSync, projectId: string, by: { actor: string; via: string }, now: number) {
@@ -144,12 +165,19 @@ function useSummary(db: DatabaseSync, projectId: string, by: { actor: string; vi
     made[id] = readGoal(db, id)!;
   }
   const ids = Object.keys(made);
-  if (!ids.length && name === old.name && summary.stage === old.stage) return { changeId: null, note: words('start_talk_used_same') };
+  const outdated = outdatedGoals(db, projectId, steps);
+  const dropped: Record<string, Row> = {};
+  for (const [id, goal] of Object.entries(outdated)) {
+    writeGoal(db, id, { ...goal, state: 'dropped' });
+    dropped[id] = readGoal(db, id)!;
+  }
+  const off = Object.keys(dropped).length;
+  if (!ids.length && !off && name === old.name && summary.stage === old.stage) return { changeId: null, note: words('start_talk_used_same') };
   db.prepare('UPDATE projects SET name=?, stage=? WHERE id=?').run(name, summary.stage, projectId);
-  const before: Used = { ...old, goals: Object.fromEntries(ids.map((id) => [id, null])) };
-  const after: Used = { name, stage: summary.stage, goals: made };
+  const before: Used = { ...old, goals: { ...Object.fromEntries(ids.map((id) => [id, null])), ...outdated } };
+  const after: Used = { name, stage: summary.stage, goals: { ...made, ...dropped } };
   const changeId = record(db, { ...by, table: 'start_use', rowId: projectId, before, after });
-  return { changeId, note: words('start_talk_used', { goals: steps.size, added: ids.length, kept: name !== summary.name }) };
+  return { changeId, note: words('start_talk_used', { goals: steps.size, added: ids.length, kept: name !== summary.name, dropped: off || undefined }) };
 }
 
 export function projectStartRoutes(app: Hono<Env>, ctx: EngineContext): void {
