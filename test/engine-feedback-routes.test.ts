@@ -24,6 +24,7 @@ async function server(t: { after: (f: () => void) => void }) {
 
 function project(db: DatabaseSync) {
   db.prepare("INSERT INTO projects (id, key, name, created_at) VALUES ('p1','N','Notch',1)").run();
+  db.prepare("INSERT INTO loops (project_id, state) VALUES ('p1','running')").run();
 }
 function task(db: DatabaseSync, id: string, title: string, mergedAt: number | null = null) {
   const seq = all(db, 'tasks').length + 1;

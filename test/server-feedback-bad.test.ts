@@ -26,6 +26,7 @@ async function server(t: { after: (f: () => void) => void }) {
 /** A project with two merged tasks and one that is not merged. */
 function project(db: DatabaseSync) {
   db.prepare("INSERT INTO projects (id, key, name, created_at) VALUES ('p1','N','Notch',1)").run();
+  db.prepare("INSERT INTO loops (project_id, state) VALUES ('p1','running')").run();
   const task = db.prepare(`INSERT INTO tasks (id, project_id, seq, title, stage, stage_since, merged_at, checks, created_at, updated_at)
     VALUES (?,'p1',?,?,?,1,?,'["npm test"]',1,1)`);
   task.run('N-1', 1, 'Older change', 'merged', 100);

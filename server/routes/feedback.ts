@@ -262,7 +262,7 @@ export function feedbackRoutes(app: Hono<Env>, ctx: EngineContext) {
     if (verdict !== 'good' && verdict !== 'bad') throw refusal(400, 'feedback_no_verdict');
     const note = noteOf(body.note);
     const id = randomUUID();
-    const { changeId, project, taskId } = transaction(db, () => {
+    const { changeId, project, shaped, taskId } = transaction(db, () => {
       const subject = subjectOf(db, body.about);
       const { about, task, screen, praise } = subject;
       const now = ctx.now();
@@ -283,13 +283,17 @@ export function feedbackRoutes(app: Hono<Env>, ctx: EngineContext) {
       if (lessonId) insert(db, 'lessons', { id: lessonId, project_id: task?.project_id ?? null, text: note || praise, source: 'feedback', source_ref: id });
       const table = ideaId ? BAD_UNDO : FEEDBACK_UNDO;
       const after = ideaId ? readBad(db, id, { idea: { id: ideaId } }) : readFeedback(db, id);
-      return { project: task?.key, taskId, changeId: record(db, { actor: c.get('actor'), via: c.get('via'), table, rowId: id, before: null, after }) };
+      const shaped = task && ideaId && taskId ? { project: task.project_id, id: ideaId, taskId } : null;
+      return { project: task?.key, shaped, taskId, changeId: record(db, { actor: c.get('actor'), via: c.get('via'), table, rowId: id, before: null, after }) };
     });
     told('events', project);
     if (verdict === 'bad') told('plan', project);
     if (taskId) told('tasks', project);
     c.header('X-Change-Id', changeId);
     // No field called `outcome`: the panel would show its value in place of the sentence.
+    // When the product manager would not get to it as promised, bad feedback says why, as an idea does.
+    const waits = shaped ? loopWaitNote(db, 'idea_saved_waiting', shaped.project, { id: shaped.id, taskId: shaped.taskId }, ctx.now()) : null;
+    if (waits) return c.json({ id, text: waits.plain, note: waits }, 201);
     const text = verdict === 'bad' && !taskId ? words('feedback_saved_bad_no_project').plain : SAVED[verdict];
     return c.json({ id, text }, 201);
   });
