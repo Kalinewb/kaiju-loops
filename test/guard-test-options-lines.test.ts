@@ -3,8 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkGuard } from '../shared/guard.ts';
 
-const rules = (status: 'A' | 'M', line: string) => checkGuard({
-  changes: [{ status, path: 'test/a.test.ts', addedLines: [line], removedLines: [] }], uncommitted: false, task: {},
+const rules = (status: 'A' | 'M', line: string, path = 'test/a.test.ts') => checkGuard({
+  changes: [{ status, path, addedLines: [line], removedLines: [] }], uncommitted: false, task: {},
   config: { protectedGlobs: [], ownerOnlyGlobs: [], testGlobs: ['test/*'] },
 }).map((b) => b.rule);
 const refused = (status: 'A' | 'M', line: string) => assert.deepEqual(rules(status, line), ['test_switched_off'], line);
@@ -87,12 +87,21 @@ test('look-alike lines that switch nothing off still pass', () => {
     `  ['${name}', 5],`,
     `rows['${name}'] = 5;`,
     `const x = rows['${name}'];`,
+    `const x = flag ? rows['${name}'] : null;`,
     `  [${name}]: true,`,
     `test('a', { [${name}]: true }, fn);`,
     `test('a', { ['${name}']: false }, fn);`,
     `test('a', { ['no${name}']: true }, fn);`,
     `test('a', () => page({ ['${name}']: 1 }));`,
   ]) passes('M', line);
+});
+
+test('a name in square brackets is read only in JavaScript and TypeScript', () => {
+  for (const name of NAMES) for (const line of [
+    `value = flag ? opts['${name}'] : nil`,
+    `value = flag ? opts["${name}"] : nil`,
+    `value = flag ? opts[ '${name}' ]: nil`,
+  ]) for (const path of ['test/a_spec.rb', 'test/test_a.py']) assert.deepEqual(rules('M', line, path), [], `${path}: ${line}`);
 });
 
 test('the refused forms inside a comment or a string switch nothing off', () => {

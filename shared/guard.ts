@@ -65,6 +65,8 @@ interface Language {
   switches: Switch[];
   /** The language writes patterns between slashes, whose quotes open no string. */
   patterns?: true;
+  /** The language can write an object's key as a string in square brackets: `['skip']: true`. */
+  computedNames?: true;
 }
 
 /** A test call of JavaScript, with what may be chained to it, as in `test.describe` or `it.concurrent`. */
@@ -234,6 +236,7 @@ const LANGUAGES: Language[] = [
     files: /\.[cm]?[jt]sx?$/,
     comments: 'slash',
     patterns: true,
+    computedNames: true,
     switches: [
       { form: new RegExp(String.raw`${JS_CALL}\s*\.\s*(?:skip|skipIf|runIf|todo)\b`) },
       { form: new RegExp(String.raw`${JS_CALL}\s*\.\s*only\b`), narrows: true },
@@ -293,7 +296,7 @@ const BEFORE_PATTERN = /(?:^|=>|[(,=:[!&|?{};]|\breturn)\s*$/;
  * The line with its comments and the insides of its strings taken out, as far as the one line tells. A string or comment
  * that began on an earlier line cannot be seen, and a quote that never closes stays: what is in doubt counts.
  */
-function codeOf(line: string, { comments, strings = QUOTED, patterns }: Language): string {
+function codeOf(line: string, { comments, strings = QUOTED, patterns, computedNames }: Language): string {
   let code = '';
   for (let i = 0; i < line.length; i++) {
     const rest = line.slice(i);
@@ -310,10 +313,11 @@ function codeOf(line: string, { comments, strings = QUOTED, patterns }: Language
     if (pattern) { code += '//'; i += pattern.length - 1; continue; }
     const string = strings.exec(rest)?.[0];
     if (!string) { code += rest[0]; continue; }
-    // A quoted name of an option stays readable: `{ 'skip': true }`, `{ ['skip']: true }`.
+    // A quoted name of an option stays readable: `{ 'skip': true }`, and where the language has it `{ ['skip']: true }`.
+    // Elsewhere `opts['skip'] : nil` reads a value, and keeping the word there would look like a call of it.
     const after = rest.slice(string.length);
     const named = /^(?:skip|only|todo)$/.test(string.slice(1, -1))
-      && (/^\s*:/.test(after) || (/^\s*\]\s*:/.test(after) && signsBefore(line, i).endsWith('[')));
+      && (/^\s*:/.test(after) || (computedNames && /^\s*\]\s*:/.test(after) && signsBefore(line, i).endsWith('[')));
     code += named ? string : string[0] + string.at(-1);
     i += string.length - 1;
   }
