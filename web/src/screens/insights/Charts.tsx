@@ -1,11 +1,11 @@
 // The Insights charts: four tiles and four charts, each titled with the question it answers and each with its words and
-// figures written out beside the drawing. UX: a chart's title is the question and it says how much it rests on
+// figures written out beside the drawing. The tiles stay open; each chart is folded under its question, closed at first
+// (Miller's Law, Choice Overload). UX: a chart's title is the question and it says how much it rests on
 // (Cognitive Bias); figures come in groups of four or fewer (Chunking); never state by colour alone (Von Restorff), so
 // every group has its word, its figure and a line style of its own; Simple mode has no ids or technical wording.
 // With one project shown, a title also names it (and the spend chart its total), except "Why do attempts fail?"; Simple
 // mode then leaves the name out below that title, where Advanced mode keeps it for the project id.
 // The data comes in as props (no fetch) and InsightsScreen mounts it with the data as props.
-import { useId } from 'react';
 import type { ReactNode } from 'react';
 import type { Figure, InsightsData, Note, ProjectRef, TimeGroup } from '../../../../shared/insights.ts';
 import {
@@ -13,6 +13,7 @@ import {
   TIME_GROUPS, UNNAMED_JOB_PLAIN, usd,
 } from '../../../../shared/insights.ts';
 import { modelWorkShare } from '../../../../shared/insights-finding.ts';
+import { Fold } from '../../components/Fold.tsx';
 import { Words } from '../../components/Words.tsx';
 import { useMode } from '../../lib/mode.ts';
 import { cx } from '../../lib/ui.ts';
@@ -45,13 +46,13 @@ function titled(question: string, projects: readonly ProjectRef[], figure?: stri
 const repeatsTitle = (projects: readonly ProjectRef[], simple: boolean): boolean => simple && projects.length === 1;
 
 function Chart({ title, intro, children }: { title: string; intro?: ReactNode; children: ReactNode }) {
-  const heading = useId();
   return (
-    <section aria-labelledby={heading} className="box min-w-0 space-y-3 p-4">
-      <h2 id={heading} className="text-lg">{title}</h2>
-      {intro && <p className="text-sm text-mut">{intro}</p>}
-      {children}
-    </section>
+    <Fold title={title}>
+      <div className="box min-w-0 space-y-3 p-4">
+        {intro && <p className="text-sm text-mut">{intro}</p>}
+        {children}
+      </div>
+    </Fold>
   );
 }
 
@@ -307,10 +308,8 @@ export function Charts({ data, jobNames = {} }: ChartsProps) {
       <Tiles data={data} />
       <TimeChart data={data.time} />
       <PerDayChart data={data.perDay} />
-      <div className="grid gap-4 grid-cols-1 min-[75rem]:grid-cols-2">
-        <FailureChart data={data.failures} />
-        <SpendChart data={data.spend} jobNames={jobNames} />
-      </div>
+      <FailureChart data={data.failures} />
+      <SpendChart data={data.spend} jobNames={jobNames} />
       <p className="text-sm text-mut">{DOLLAR_NOTE}</p>
     </div>
   );
