@@ -10,6 +10,7 @@
 // are added on the Checks and approvals page and links there.
 // Only a press of save that cannot go through is answered with the form's alert.
 // A new rule that is not saved yet is kept per project (kept-rule.ts) until "Close" or a save; an edit is not kept.
+// Why a new rule was not added is kept with it, so a form drawn after the answer came still says it.
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { matchTech } from '../../../../shared/assign.ts';
@@ -18,7 +19,7 @@ import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Said } from '../../components/Words.tsx';
 import { bothWords } from '../../lib/api.ts';
-import { RULE_START, forgetRule, keepRule, openForm, readRule, ruleOnTheWay, sendRule } from './kept-rule.ts';
+import { RULE_START, forgetRefusal, forgetRule, keepRule, openForm, readRule, refusedRule, ruleOnTheWay, sendRule } from './kept-rule.ts';
 import type { KeptRule } from './kept-rule.ts';
 
 export interface RuleFull {
@@ -132,7 +133,10 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
     latest.current = { ...latest.current, ...part };
     setChoices(latest.current);
     // Only an edit can say 'kept', and an edit is not kept.
-    if (!rule) keepRule(project, latest.current as KeptRule);
+    if (rule) return;
+    // A changed choice makes an earlier reason old; opening "More choices" changes none.
+    if (Object.keys(part).some((k) => k !== 'more')) { forgetRefusal(project); setLate(null); }
+    keepRule(project, latest.current as KeptRule);
   };
   const { when, area: picked, failed, words, person, tier, then, more } = choices;
   const setWhen = (value: When) => change({ when: value });
@@ -150,17 +154,20 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
   const listed = names?.find((n) => areaKey(n) === areaKey(area));
   // A save that began before this form was opened again is still on its way, so it cannot be sent twice.
   const [busy, setBusy] = useState(() => !rule && ruleOnTheWay(project));
+  /** Why a new rule was not added, also when the form that sent it is gone. */
+  const [late, setLate] = useState(() => (rule ? null : refusedRule(project)));
   const close = useRef(onClose);
   close.current = onClose;
   const adding = !rule;
   useLayoutEffect(() => (adding
-    ? openForm(project, { current: () => latest.current as KeptRule, sending: setBusy, close: () => close.current() })
+    ? openForm(project, { current: () => latest.current as KeptRule, sending: setBusy, refused: setLate, close: () => close.current() })
     : undefined), [adding, project]);
   const [problem, setProblem] = useState<string | Refusal | typeof NO_AREAS | null>(null);
   const noAreas = Array.isArray(areas) ? null : areas.failed
     ? 'The sensitive areas cannot be read, so none can be chosen. Press "Try again" under "Which area".'
     : 'The sensitive areas are still loading. Save again in a moment.';
-  const said = problem === NO_AREAS ? noAreas : problem === CHOOSE_AREA && area ? null : problem;
+  // One alert: what this form's own press found, else why the last send was not added.
+  const said = (problem === NO_AREAS ? noAreas : problem === CHOOSE_AREA && area ? null : problem) ?? late;
 
   const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? GONE;
   // A rule whose person left the list still shows its person, so nothing is lost by opening it.
@@ -197,6 +204,7 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
 
   async function save() {
     setProblem(null);
+    if (!rule) { forgetRefusal(project); setLate(null); }
     const made = matchOf();
     if ('error' in made) { setProblem(made.error); return; }
     if (!person) { setProblem('Choose who gets the task.'); return; }
