@@ -122,6 +122,10 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   const questions = talk?.questions ?? [];
   const thinking = state === 'waiting' || state === 'thinking';
   const held = state === 'waiting' && HELD.includes(talk?.wait?.code ?? '');
+  // With answers the app may sum up instead of asking more, so the line speaks of the answers.
+  const working = talk?.answered.length
+    ? (held ? 'Your answers are waiting to be read' : 'Thinking about your answers')
+    : (held ? 'Your idea is waiting to be asked' : 'Thinking of questions');
 
   // When what was being waited for arrives, the keyboard moves to it. A talk that was already there when the page opened
   // moves nothing.
@@ -252,7 +256,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
         {thinking && (
           <div className="flex flex-wrap items-center gap-3">
             <div role="status">
-              <p>{held ? 'Your idea is waiting to be asked' : 'Thinking of questions'}</p>
+              <p>{working}</p>
               {state === 'waiting' && talk?.wait && <p className="text-mut"><Words t={talk.wait} /></p>}
             </div>
             {state === 'waiting' && talk && <Button onClick={() => takeBack(talk)}>Take it back</Button>}

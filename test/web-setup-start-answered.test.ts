@@ -89,9 +89,9 @@ test('in a later round the earlier questions are no fields and stand above the n
 
 test('a waiting or thinking round has the answers under its status line, a failure has them above it', async (t) => {
   const m = await page(t, { state: 'waiting', answered: PAIRS });
-  inOrder(m, ['Thinking of questions', TITLE, WHO]);
+  inOrder(m, ['Thinking about your answers', TITLE, WHO]);
   await m.becomes({ state: 'thinking', answered: PAIRS });
-  inOrder(m, ['Thinking of questions', 'A computer is thinking', TITLE, WHO]);
+  inOrder(m, ['Thinking about your answers', 'A computer is thinking', TITLE, WHO]);
   await m.becomes({ state: 'failed', answered: PAIRS, failure: { tech: 'The job failed.', plain: 'No answer came.' } });
   inOrder(m, [TITLE, WHO, 'No answer came.']);
 });

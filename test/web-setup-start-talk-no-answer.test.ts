@@ -82,7 +82,7 @@ const CASES: Case[] = [
     name: 'Send answers', talk: ASKED, label: 'Send answers',
     before: async (p) => { for (const x of PAIRS) await type(field(p.m, x.question), x.answer); },
     kept: answersKept,
-    arrived: WAITING, shows: (p) => { assert.match(p.m.view(), /Thinking of questions/); assert.ok(!button(p.m, 'Send answers')); },
+    arrived: WAITING, shows: (p) => { assert.match(p.m.view(), /Thinking about your answers/); assert.ok(!button(p.m, 'Send answers')); },
   },
   {
     name: 'Take it back', talk: WAITING, label: 'Take it back',
