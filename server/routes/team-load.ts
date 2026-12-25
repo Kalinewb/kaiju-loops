@@ -7,11 +7,17 @@ import { boardTasks, figures, say } from './now.ts';
 /** The role jobs that take a place, in the order they are listed. 'start' and 'plain' jobs are left out. */
 const ROLE_CODES = [['look', 'load_look'], ['lead', 'load_lead'], ['pm', 'load_shaping'], ['split', 'load_split'], ['goals', 'load_goals']] as const;
 
-/** The role and the person a stored payload names; empty when it cannot be read. */
-function namedIn(payload: string): { role?: string; personId?: string } {
+/**
+ * The role and the person a stored payload names, and whether it lists the goals it is about and there are none (a goals job
+ * that plans from the plan alone). Empty when it cannot be read.
+ */
+function namedIn(payload: string): { role?: string; personId?: string; noGoals?: boolean } {
   try {
-    const p = JSON.parse(payload) as { role_name?: unknown; person_id?: unknown } | null;
-    return { role: typeof p?.role_name === 'string' ? p.role_name : undefined, personId: typeof p?.person_id === 'string' ? p.person_id : undefined };
+    const p = JSON.parse(payload) as { role_name?: unknown; person_id?: unknown; goals?: unknown } | null;
+    return {
+      role: typeof p?.role_name === 'string' ? p.role_name : undefined, personId: typeof p?.person_id === 'string' ? p.person_id : undefined,
+      noGoals: Array.isArray(p?.goals) && p.goals.length === 0,
+    };
   } catch { return {}; }
 }
 
@@ -28,7 +34,7 @@ export function teamLoad(db: DatabaseSync, projectId: string, now: number): Word
   for (const [role, code] of ROLE_CODES) {
     for (const job of jobs.filter((j) => j.role === role)) {
       const person = job.personId ? name.get(job.personId) as { name: string } | undefined : undefined;
-      load.push(say(code, { who: person?.name }));
+      load.push(say(code, { who: person?.name, ...(role === 'goals' && job.noGoals ? { from: 'plan' } : {}) }));
       roles++;
     }
   }

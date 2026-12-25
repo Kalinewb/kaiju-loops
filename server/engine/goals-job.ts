@@ -1,6 +1,6 @@
-// The product manager plans the next tasks from the goals (docs/design/screens.md, "People": 'when the queue runs low'): a
-// running loop whose product manager is due is given a goals job, and the answer becomes tasks in triage (roles/goals.ts).
-// Like the lead's job (lead-job.ts) it has no task.
+// The product manager plans the next tasks from the goals (docs/design/screens.md, "People": 'when the queue runs low'), or,
+// with no open goal, from the parts of the plan still to build: a running loop whose product manager is due is given a goals
+// job, and the answer becomes tasks in triage (roles/goals.ts). Like the lead's job (lead-job.ts) it has no task.
 //
 // Nothing here is stored beyond the jobs that already exist, so what to do next is read from them. A run whose answer made no
 // task is not repeated for nothing: the job keeps the goals it was asked about, a mark of the plan's open items and, once
@@ -26,7 +26,7 @@ import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { openJobs } from './machine-failed.ts';
-import { OPEN_GOAL, applyGoals, buildGoalsPrompt, goalsSchema, partsToBuildNow } from './roles/goals.ts';
+import { OPEN_GOAL, applyGoals, buildGoalsPrompt, goalsSchema, openParts, partsToBuildNow, plannedFrom } from './roles/goals.ts';
 import { readSampleMarker } from './sample-projects.ts';
 import { scheduleFacts } from './schedule-facts.ts';
 import { insertEvent, systemEvent } from './system-event.ts';
@@ -145,8 +145,8 @@ interface Planner { runs: Runs; runs_arg: number | null }
 
 /**
  * Who plans from the goals of a project: null when nothing is ever planned as things stand. That is so for a
- * sample project, without an open goal, and unless its product manager works, may do more than read, and runs neither
- * always nor only when asked (such a person is never scheduled).
+ * sample project, without an open goal or an open part of the plan, and unless its product manager works, may do more than
+ * read, and runs neither always nor only when asked (such a person is never scheduled).
  */
 function planner(db: DatabaseSync, projectId: string): Planner | null {
   if (readSampleMarker(db)?.projects.includes(projectId)) return null;
@@ -154,7 +154,7 @@ function planner(db: DatabaseSync, projectId: string): Planner | null {
   if (pm.id === null) return null;
   const p = db.prepare('SELECT working, may, runs, runs_arg FROM people WHERE id=?').get(pm.id) as { working: number; may: string; runs: Runs; runs_arg: number | null };
   if (p.working !== 1 || p.may === 'read' || p.runs === 'always' || p.runs === 'on_ask') return null;
-  return openGoals(db, projectId).length ? { runs: p.runs, runs_arg: p.runs_arg } : null;
+  return openGoals(db, projectId).length || openParts(db, projectId).size ? { runs: p.runs, runs_arg: p.runs_arg } : null;
 }
 
 /** The project's tasks in triage that the owner does not keep, and those of them the product manager has given up on. */
@@ -165,9 +165,9 @@ function unsortedTasks(db: DatabaseSync, projectId: string): { all: string[]; gi
 
 /**
  * Is the product manager of this project to be asked for tasks now? Never for a sample project. The product manager is working
- * and may do more than read; the project has an open goal, no goals job is open and no task waits to be sorted; the person's
- * schedule says it is time (a person who runs always or when asked is never scheduled); there is something new to ask; and the
- * planning does not rest after runs that failed.
+ * and may do more than read; the project has an open goal or an open part of its plan, no goals job is open and no task
+ * waits to be sorted; the person's schedule says it is time (a person who runs always or when asked is never scheduled); there
+ * is something new to ask; and the planning does not rest after runs that failed.
  *
  * Which tasks in triage hold the planning back: one the owner keeps never does, since the product manager never sorts it
  * (triage.ts). One the product manager has given up on (gaveUp) does not either, since it is not asked about again until the
@@ -198,7 +198,8 @@ export function sayIfUnsortedHold(ctx: EngineContext, ob: Outbox, job: JobRow): 
   const { givenUp } = unsortedTasks(db, job.project_id);
   if (givenUp.length !== GAVE_UP_HOLDS_AT || !givenUp.includes(job.task_id)) return;
   const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(job.project_id) as { key: string };
-  systemEvent(db, { at: ctx.now(), projectId: job.project_id, taskId: null, kind: 'moved', text: words('pm_goals_unsorted', { n: givenUp.length }), data: {} });
+  const text = words('pm_goals_unsorted', { n: givenUp.length, ...plannedFrom(openGoals(db, job.project_id).length) });
+  systemEvent(db, { at: ctx.now(), projectId: job.project_id, taskId: null, kind: 'moved', text, data: {} });
   ob.add('events', key);
 }
 
@@ -229,10 +230,11 @@ type Done = { result: RoleJobResult } | { error: string };
 function sayIfItRests(ctx: EngineContext, ob: Outbox, projectId: string, detail: string | undefined): void {
   const { db } = ctx;
   const now = ctx.now();
-  const rest = failureRest(db, projectId, askedNow(db, projectId), now);
+  const asked = askedNow(db, projectId);
+  const rest = failureRest(db, projectId, asked, now);
   if (!rest) return;
   const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(projectId) as { key: string };
-  const text = words('pm_goals_failed', { n: rest.n, detail: detail?.slice(0, 500) });
+  const text = words('pm_goals_failed', { n: rest.n, detail: detail?.slice(0, 500), ...plannedFrom(asked.goals.length) });
   systemEvent(db, { at: now, projectId, taskId: null, kind: 'moved', text, data: { failed: rest.n } });
   ob.add('events', key);
 }
@@ -241,7 +243,9 @@ function sayIfItRests(ctx: EngineContext, ob: Outbox, projectId: string, detail:
 function sayNoAnswer(ctx: EngineContext, ob: Outbox, projectId: string, personId: string | undefined, detail: string | undefined) {
   const { db } = ctx;
   const { key } = db.prepare('SELECT key FROM projects WHERE id=?').get(projectId) as { key: string };
-  const text = words('pm_goals_refused', { detail: `the product manager gave no usable answer${detail ? `: ${detail.slice(0, 500)}` : ''}` });
+  const text = words('pm_goals_refused', {
+    detail: `the product manager gave no usable answer${detail ? `: ${detail.slice(0, 500)}` : ''}`, ...plannedFrom(openGoals(db, projectId).length),
+  });
   insertEvent(db, {
     at: ctx.now(), projectId, taskId: null, actorKind: personId ? 'person' : 'system', actorId: personId ?? null, kind: 'moved', text, plainBy: 'template', data: {},
   });

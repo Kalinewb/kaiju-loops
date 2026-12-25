@@ -1,5 +1,5 @@
 // Wordings: goals, plan items, tasks made from goals, findings.
-import type { Template } from './words-parts.ts';
+import type { Template, WordParams } from './words-parts.ts';
 import { text, count, plural, who, project } from './words-parts.ts';
 import { tokenLevelTitle } from './token-levels.ts';
 
@@ -58,30 +58,35 @@ export const PLAN_WORDS_3 = {
   plan_item_already_open: { tech: (p) => `plan item ${String(p.id ?? '')} is already open`, plain: () => 'This is already open.' },
 } satisfies Record<string, Template>;
 
+/** What the planning is from: the goals, or, with `from: 'plan'`, the plan of a project that has no open goal. */
+const planned = (p: WordParams) => (p.from === 'plan' ? 'plan' : 'goals');
+/** What the owner can change to have the product manager asked again. */
+const changed = (p: WordParams) => (p.from === 'plan' ? 'your plan' : 'your goals or your plan');
+
 export const PLAN_WORDS_4 = {
   // ---------- tasks planned from the goals (server/engine/roles/goals.ts) ----------
-  // tech: n, left_out, detail.  plain: n (how many tasks were made). Nothing the model wrote is repeated.
+  // tech: n, left_out, detail, from.  plain: n (how many tasks were made), from. Nothing the model wrote is repeated.
   pm_goals_made: {
-    tech: (p) => `goals answer: ${count(p.n) ?? 0} task(s) made, ${count(p.left_out) ?? 0} left out`,
-    plain: (p) => `The product manager planned ${count(p.n) === undefined ? 'new tasks' : plural(count(p.n)!, 'new task', 'new tasks')} from your goals.`,
+    tech: (p) => `${planned(p)} answer: ${count(p.n) ?? 0} task(s) made, ${count(p.left_out) ?? 0} left out`,
+    plain: (p) => `The product manager planned ${count(p.n) === undefined ? 'new tasks' : plural(count(p.n)!, 'new task', 'new tasks')} from your ${planned(p)}.`,
   },
   pm_goals_none: {
-    tech: (p) => `goals answer: no task made, ${count(p.left_out) ?? 0} left out`,
-    plain: () => 'The product manager looked at your goals and found nothing new to add for now.',
+    tech: (p) => `${planned(p)} answer: no task made, ${count(p.left_out) ?? 0} left out`,
+    plain: (p) => `The product manager looked at your ${planned(p)} and found nothing new to add for now.`,
   },
   pm_goals_refused: {
-    tech: (p) => `goals answer refused: ${text(p.detail, 'no reason given')}`,
-    plain: () => 'The product manager looked at your goals, but the answer could not be used, so no task was added. It is asked again when you change your goals or your plan, when a task is merged, or after a day.',
+    tech: (p) => `${planned(p)} answer refused: ${text(p.detail, 'no reason given')}`,
+    plain: (p) => `The product manager looked at your ${planned(p)}, but the answer could not be used, so no task was added. It is asked again when you change ${changed(p)}, when a task is merged, or after a day.`,
   },
-  // Written by goals-job.ts when so many tasks could not be sorted that planning is held. tech and plain: n.
+  // Written by goals-job.ts when so many tasks could not be sorted that planning is held. tech and plain: n, from.
   pm_goals_unsorted: {
-    tech: (p) => `planning from the goals held: the product manager has given up on ${count(p.n) ?? 'several'} task(s) in triage`,
-    plain: (p) => `Planning from your goals waits, because ${count(p.n) === undefined ? 'several tasks' : plural(count(p.n)!, 'task', 'tasks')} could not be sorted. On one of them, press "Give a hint", or choose "Me" under "Assigned to" to keep it yourself, and the planning goes on.`,
+    tech: (p) => `planning from the ${planned(p)} held: the product manager has given up on ${count(p.n) ?? 'several'} task(s) in triage`,
+    plain: (p) => `Planning from your ${planned(p)} waits, because ${count(p.n) === undefined ? 'several tasks' : plural(count(p.n)!, 'task', 'tasks')} could not be sorted. On one of them, press "Give a hint", or choose "Me" under "Assigned to" to keep it yourself, and the planning goes on.`,
   },
-  // Written by goals-job.ts when runs keep failing. tech: n, detail.  plain: n (the failures in a row).
+  // Written by goals-job.ts when runs keep failing. tech: n, detail, from.  plain: n (the failures in a row), from.
   pm_goals_failed: {
-    tech: (p) => `planning from the goals failed ${count(p.n) ?? 'several'} time(s) in a row, resting: ${text(p.detail, 'no detail given')}`,
-    plain: (p) => `Planning from the goals failed ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it rests. It is tried again when you change your goals or your plan, when a task is merged, or after a day.`,
+    tech: (p) => `planning from the ${planned(p)} failed ${count(p.n) ?? 'several'} time(s) in a row, resting: ${text(p.detail, 'no detail given')}`,
+    plain: (p) => `Planning from ${p.from === 'plan' ? 'your plan' : 'the goals'} failed ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it rests. It is tried again when you change ${changed(p)}, when a task is merged, or after a day.`,
   },
   // A part of the plan whose work has all merged. tech: id.  plain: part (the owner's plan line).
   pm_part_done: {

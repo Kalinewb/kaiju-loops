@@ -350,7 +350,11 @@ export const LOOPS_WORDS_4 = {
   load_lead: { tech: (p) => `${who(p.who, 'unknown person')}: lead job leased`, plain: (p) => `${who(p.who, 'The lead')} is going through the queue.` },
   load_shaping: { tech: (p) => `${who(p.who, 'unknown person')}: shaping job leased`, plain: (p) => `${who(p.who, 'The product manager')} is shaping a task.` },
   load_split: { tech: (p) => `${who(p.who, 'unknown person')}: split job leased`, plain: (p) => `${who(p.who, 'The product manager')} is cutting a task into smaller parts.` },
-  load_goals: { tech: (p) => `${who(p.who, 'unknown person')}: goals job leased`, plain: (p) => `${who(p.who, 'The product manager')} is planning tasks from your goals.` },
+  // from: 'plan' when the job plans from the plan because there is no open goal.
+  load_goals: {
+    tech: (p) => `${who(p.who, 'unknown person')}: ${p.from === 'plan' ? 'plan' : 'goals'} job leased`,
+    plain: (p) => `${who(p.who, 'The product manager')} is planning tasks from your ${p.from === 'plan' ? 'plan' : 'goals'}.`,
+  },
   load_review: {
     tech: (p) => `tasks waiting for review: ${count(p.n) ?? 'unknown'}`,
     plain: (p) => (count(p.n) === undefined ? 'Changes wait for the reviewer.' : `Changes waiting for the reviewer: ${count(p.n)}.`),
