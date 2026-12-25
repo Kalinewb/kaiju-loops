@@ -440,14 +440,21 @@ const SUMMARY_MAX = 4000;
 /** The most characters the server takes in the text and in the path of a finding (parseResult in shared/runner-api.ts). */
 const FINDING_TEXT_MAX = 4000, FINDING_PATH_MAX = 1000;
 
+/** The most findings the server takes with a verdict (parseResult in shared/runner-api.ts). */
+const FINDINGS_MAX = 200;
+
+/** A text of at most `max` characters, ending in '…' when it was cut. Half of a character pair is not left behind. */
+const cutToFit = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`);
+
 /**
- * What a reviewer wrote, with the passwords of the addresses it quotes hidden. The known keys are hidden when the report
- * is sent (hideResult). The server's limit judges the text as it did before: one within it stays within it, and one over
- * it stays over it, also when hiding made it shorter.
+ * What a reviewer wrote, fit for the server, which refuses the whole review for one text over its limit. A text that fits
+ * once the passwords of the addresses it quotes are hidden is returned like that; the known keys in it are hidden when the
+ * report is sent (hideResult). A longer one has the known keys hidden too, and only then is cut: a cut through a key or an
+ * address leaves a part of it that is no longer recognised.
  */
-function hiddenInReview(text: string, max: number): string {
+function hiddenInReview(text: string, max: number, hide: readonly string[] | undefined): string {
   const safe = hideInAddresses(text);
-  return text.length > max ? safe.padEnd(max + 1) : safe.slice(0, max);
+  return safe.length <= max ? safe : cutToFit(hidden(text, hide), max);
 }
 
 const kb = (n: number) => `${Math.ceil(n / 1000).toLocaleString('en-US')} KB`;
@@ -543,9 +550,9 @@ async function readSources(dir: string, base: string, head: string, files: LeftO
   return { lines, unread, cut: found.some((f, i) => fit[i]! < f.places.length) };
 }
 
-/** What the record of a review says when its lock files were not read in full. */
-function sourcesSummary(summary: string, { unread, cut }: { unread: boolean; cut: boolean }, hide?: readonly string[]): string {
-  const whole = ['The lock files were too big to read in full, so only the places they get packages from were checked.',
+/** What the record of a review says when its lock files were not read in full. `first` is put in front of everything. */
+function sourcesSummary(first: string, summary: string, { unread, cut }: { unread: boolean; cut: boolean }, hide?: readonly string[]): string {
+  const whole = [first, 'The lock files were too big to read in full, so only the places they get packages from were checked.',
     ...(cut ? ['Not all places were listed, because there were too many.'] : []),
     ...(unread ? ['One or more of them could not be read.'] : []), summary].join(' ').trim();
   return hiddenCut(whole, hide, SUMMARY_MAX);
@@ -626,15 +633,24 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
     const v = res.structured as Partial<ReviewVerdict> | undefined;
     if (!v || typeof v.pass !== 'boolean' || !Array.isArray(v.findings)) result = { outcome: 'error', detail: 'The reviewer did not answer with a verdict.' };
     else {
-      // Copies: nothing is written into what the adapter gave.
-      const findings = v.findings.filter((f) => f && typeof f.text === 'string' && (f.severity === 'blocking' || f.severity === 'follow_up'))
-        // A finding about no file has no path at all: the server refuses a path that is not a text.
-        .map(({ path, ...f }) => ({ ...f, text: hiddenInReview(f.text, FINDING_TEXT_MAX), ...(typeof path === 'string' && path !== '' ? { path: hiddenInReview(path, FINDING_PATH_MAX) } : {}) }));
+      const given = v.findings.filter((f) => f && typeof f.text === 'string' && (f.severity === 'blocking' || f.severity === 'follow_up'));
+      // Judged on all that was given, before any is left out.
+      const blockers = given.filter((f) => f.severity === 'blocking');
+      const tooMany = given.length > FINDINGS_MAX;
+      const kept = tooMany ? [...blockers, ...given.filter((f) => f.severity !== 'blocking')].slice(0, FINDINGS_MAX) : given;
+      // Copies: nothing is written into what the adapter gave. A finding about no file has no path at all: the server
+      // refuses a path that is not a text. A path over the limit is left out too, since a cut one would name a file that
+      // does not exist. Hiding never makes a text longer, so a path within the limit stays within it.
+      const findings = kept.map(({ path, ...f }) => ({
+        ...f, text: hiddenInReview(f.text, FINDING_TEXT_MAX, env.hide),
+        ...(typeof path === 'string' && path !== '' && path.length <= FINDING_PATH_MAX ? { path: hideInAddresses(path) } : {}),
+      }));
       const blocking = findings.filter((f) => f.severity === 'blocking').length;
-      const said = typeof v.summary === 'string' ? v.summary : '';
-      // With lock files left out, the summary is hidden and cut together with the sentence put in front of it.
-      const summary = sources ? sourcesSummary(said, sources, env.hide) : hiddenInReview(said, SUMMARY_MAX);
-      result = { outcome: 'ok', verdict: { pass: v.pass && blocking === 0, blocking, findings, summary } };
+      const own = typeof v.summary === 'string' ? v.summary : '';
+      const leftOut = tooMany ? `The reviewer named ${given.length.toLocaleString('en-US')} findings. ${FINDINGS_MAX} are kept here, the blocking ones first.` : '';
+      // With lock files left out, the summary is hidden and cut together with the sentences put in front of it.
+      const summary = sources ? sourcesSummary(leftOut, own, sources, env.hide) : hiddenInReview(leftOut ? `${leftOut} ${own}`.trim() : own, SUMMARY_MAX, env.hide);
+      result = { outcome: 'ok', verdict: { pass: v.pass && blockers.length === 0, blocking, findings, summary } };
     }
   }
   // Only a refusal throws the change away. After a limit, a failure or a stop it is kept, and the server has the same commit

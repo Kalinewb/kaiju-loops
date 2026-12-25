@@ -86,7 +86,7 @@ test('a pass stays a pass, and texts without an address and a short key in a pat
   assert.deepEqual(result.verdict, given);
 });
 
-test('the limits of the server judge a text as before, however much shorter hiding made it', async (t) => {
+test('a text over the limit of the server is cut and accepted, and a path over it is left out', async (t) => {
   /** A text of `length` characters that ends in an address with this password. */
   const long = (length: number, password: string) => {
     const end = ` ${BEFORE}${password}${AFTER}`;
@@ -94,16 +94,17 @@ test('the limits of the server judge a text as before, however much shorter hidi
   };
   const accepted = (result: unknown) => parseResult('review', result).ok;
   for (const password of ['q', 'qz', PASSWORD]) {
-    for (const [length, within] of [[4000, true], [4001, false]] as const) {
+    for (const [length, within] of [[4000, true], [4001, true]] as const) {
       const inText = await reviewed(t, { pass: true, blocking: 0, summary: '', findings: [{ severity: 'follow_up', text: long(length, password) }] });
       assert.equal(accepted(inText), within, `a text of ${length} with a password of ${password.length}`);
       const inSummary = await reviewed(t, { pass: true, blocking: 0, summary: long(length, password), findings: [] });
       assert.equal(accepted(inSummary), within, `a summary of ${length} with a password of ${password.length}`);
       noPiece([inText, inSummary]);
     }
-    for (const [length, within] of [[1000, true], [1001, false]] as const) {
+    for (const [length, within] of [[1000, true], [1001, true]] as const) {
       const inPath = await reviewed(t, { pass: true, blocking: 0, summary: '', findings: [{ severity: 'follow_up', text: 'Look.', path: long(length, password) }] });
       assert.equal(accepted(inPath), within, `a path of ${length} with a password of ${password.length}`);
+      assert.equal('path' in inPath.verdict!.findings[0]!, length === 1000, `a path of ${length} with a password of ${password.length}`);
     }
   }
 });
