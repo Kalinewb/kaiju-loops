@@ -14,7 +14,7 @@ const { setMe } = await import('../web/src/lib/me.ts');
 const { BAD_ANSWER, setUnauthorizedHandler } = await import('../web/src/lib/api.ts');
 const { connection } = await import('../web/src/lib/connection.ts');
 
-const LINE = 'No machine has joined yet. Add one on Loops, then choose it under "Runs on".';
+const LINE = 'No machine has joined yet. Add one on the Machines page, then choose it under "Runs on".';
 const OFFLINE = "Can't reach VibMngr right now. Check your connection, then try again.";
 const LAPTOP = { value: 'm1', label: 'This laptop' };
 
@@ -62,9 +62,9 @@ for (const view of ['guided', 'all'] as const) {
   test(`${view}: with no machine the line and its link show, and the fields still work`, async (t) => {
     const m = await page(t, { view, machines: () => [], post: made });
     assert.ok(m.view().includes(LINE), m.view());
-    const link = byText(m.box, 'a', 'Loops');
+    const link = byText(m.box, 'a', 'Machines page');
     assert.ok(link, m.view());
-    assert.equal(link.attributes.href, '/loops');
+    assert.equal(link.attributes.href, '/loops/machines');
     assert.match(link.attributes.class ?? '', /\bmin-h-target\b.*\bmin-w-target\b/);
     await fill(m, CODE, 'https://github.com/someone/thing');
     assert.deepEqual(writes(m), [['POST', '/api/projects']]);

@@ -8,14 +8,14 @@ import { byText, createElement, find, mount, press, props } from './helpers/web-
 import type { Node_ } from './helpers/web-harness.ts';
 import type { MachineEntry } from '../shared/machines.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { MachinesScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const w = (code: string, tech: string, plain: string) => ({ code, tech, plain });
 const machine: MachineEntry = { id: 'm1', name: 'Server', state: 'ready', status: w('machine_ready', 'ready', 'Ready for work.'), detail: null, runs: [], lastSeenAt: 1, engineerSlots: 2, testSlots: 1 };
 
 async function screen(t: TestContext) {
-  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
+  const router = createMemoryRouter([{ path: '/loops/machines', element: createElement(MachinesScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const me = { user: { id: 'u1', name: 'Owner' }, mode: 'simple', setup: 'guided' } as const;
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)), { me });
   (await import('../web/src/lib/me.ts')).setMe(me);
@@ -23,7 +23,7 @@ async function screen(t: TestContext) {
   m.net.on('GET /api/projects', () => ({ projects: [], choices: { machines: [] } }));
   m.net.on('GET /api/machines', () => ({ machines: [machine] }));
   m.net.on('PATCH /api/machines/m1', () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'x-change-id': 'c1' } }));
-  await act(async () => { await router.navigate('/loops'); });
+  await act(async () => { await router.navigate('/loops/machines'); });
   await m.settle();
   await press(byText(m.box as Node_, 'button', 'Change')); await m.settle();
   return m;

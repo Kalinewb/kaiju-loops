@@ -8,7 +8,7 @@ import { byText, createElement, find, json, mount, press, props, store } from '.
 import type { Mounted, Node_ } from './helpers/web-harness.ts';
 import type { ProviderEntry } from '../shared/providers.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { ProvidersScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const KEY = 'sk-test-xyz';
@@ -21,7 +21,7 @@ const provider = (o: Partial<ProviderEntry> = {}): ProviderEntry => ({
 });
 
 async function screen(t: TestContext, row: () => ProviderEntry) {
-  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
+  const router = createMemoryRouter([{ path: '/loops/providers', element: createElement(ProvidersScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const me = { user: { id: 'u1', name: 'Owner' }, mode: 'simple', setup: 'guided' } as const;
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)), { me });
   (await import('../web/src/lib/me.ts')).setMe(me);
@@ -29,7 +29,7 @@ async function screen(t: TestContext, row: () => ProviderEntry) {
   m.net.on('GET /api/projects', () => ({ projects: [], choices: { machines: [] } }));
   m.net.on('GET /api/machines', () => ({ machines: [] }));
   m.net.on('GET /api/providers', () => ({ providers: [row()], people: 1 }));
-  await act(async () => { await router.navigate('/loops'); });
+  await act(async () => { await router.navigate('/loops/providers'); });
   await m.settle();
   return m;
 }

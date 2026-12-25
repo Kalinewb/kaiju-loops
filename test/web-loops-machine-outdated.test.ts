@@ -10,7 +10,7 @@ import type { Node_ } from './helpers/web-harness.ts';
 import type { MachineEntry } from '../shared/machines.ts';
 import { words } from '../shared/words.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { MachinesScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const w = (code: string, tech: string, plain: string) => ({ code, tech, plain });
@@ -20,7 +20,7 @@ const COMMAND = 'curl -fsSL http://vibmngr/install-runner.sh | VIBMNGR_JOIN_CODE
 const LABEL = 'The line to run on Laptop';
 
 async function screen(t: TestContext, o: { machines: MachineEntry[]; mode?: 'simple' | 'advanced'; join?: () => Response | object | Promise<Response | object> }) {
-  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
+  const router = createMemoryRouter([{ path: '/loops/machines', element: createElement(MachinesScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const me = { user: { id: 'u1', name: 'Owner' }, mode: o.mode ?? 'simple', setup: 'guided' } as const;
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)), { me });
   (await import('../web/src/lib/me.ts')).setMe(me);
@@ -28,7 +28,7 @@ async function screen(t: TestContext, o: { machines: MachineEntry[]; mode?: 'sim
   m.net.on('GET /api/projects', () => ({ projects: [], choices: { machines: [] } }));
   m.net.on('GET /api/machines', () => ({ machines: o.machines }));
   m.net.on('POST /api/machines/join-code', o.join ?? (() => json(201, { code: 'vmj_example', expiresAt: Date.now() + 600_000, command: COMMAND, note: 'Run this on the new computer.' })));
-  await act(async () => { await router.navigate('/loops'); });
+  await act(async () => { await router.navigate('/loops/machines'); });
   await m.settle();
   return m;
 }

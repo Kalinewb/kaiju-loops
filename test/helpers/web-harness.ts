@@ -37,6 +37,11 @@ export class Node_ extends FakeNode {
   querySelector(sel: string) { return this.querySelectorAll(sel)[0] ?? null; }
   getElementById() { return null; }
   scrollIntoView() {}
+  /** element.click(): a press the page makes itself. As in a browser, a button that is off does nothing. */
+  click() {
+    const p = (this as any)[Object.keys(this).find((k) => k.startsWith('__reactProps'))!];
+    if (!p?.disabled) p?.onClick?.({ button: 0, preventDefault() {}, stopPropagation() {}, currentTarget: this, target: this });
+  }
 }
 
 function events() {

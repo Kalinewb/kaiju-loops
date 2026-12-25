@@ -10,7 +10,7 @@ import type { Node_ } from './helpers/web-harness.ts';
 import type { MachineEntry } from '../shared/machines.ts';
 import type { ProviderEntry } from '../shared/providers.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { MachinesScreen, ProvidersScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const w = (code: string, tech: string, plain: string) => ({ code, tech, plain });
@@ -22,9 +22,9 @@ const provider: ProviderEntry = {
   status: w('provider_connected', 'connected: 1 machine ready', 'Connected and ready.'), note: null,
 };
 
-/** The Loops screen whose first read of the providers is refused with `body`; later reads work. */
+/** The page of the AI providers whose first read of the providers is refused with `body`; later reads work. */
 async function screen(t: TestContext, mode: 'simple' | 'advanced', body: { error: string; tech?: string }) {
-  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
+  const router = createMemoryRouter([{ path: '/loops/providers', element: createElement(ProvidersScreen) }, { path: '/loops/machines', element: createElement(MachinesScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const me = { user: { id: 'u1', name: 'Owner' }, mode, setup: 'guided' } as const;
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)), { me });
   (await import('../web/src/lib/me.ts')).setMe(me);
@@ -32,9 +32,9 @@ async function screen(t: TestContext, mode: 'simple' | 'advanced', body: { error
   m.net.on('GET /api/projects', () => ({ projects: [], choices: { machines: [] } }));
   m.net.on('GET /api/machines', () => ({ machines: [machine] }));
   m.net.on('GET /api/providers', () => (reads++ === 0 ? json(500, body) : { providers: [provider], people: 1 }));
-  await act(async () => { await router.navigate('/loops'); });
+  await act(async () => { await router.navigate('/loops/providers'); });
   await m.settle();
-  return m;
+  return Object.assign(m, { go: async (path: string) => { await act(async () => { await router.navigate(path); }); await m.settle(); } });
 }
 /** The failure's own box, so that a button of another part of the screen does not count. */
 const failure = (m: { box: Node_ }) => find(m.box, (n) => n.attributes?.role === 'alert');
@@ -67,15 +67,15 @@ test('with only one wording there is no button for another', async (t) => {
   }
 });
 
-test("'Try again' reads the list again and the failure goes, with the machines shown all along", async (t) => {
+test("'Try again' reads the list again and the failure goes, and the machines still show on their page", async (t) => {
   const m = await screen(t, 'simple', { error: PLAIN, tech: TECH });
-  assert.match(m.view(), /Server/);
-  assert.match(m.view(), /Ready for work\./);
   await press(byText(failure(m)!, 'button', 'Try again'));
   await m.settle();
   assert.equal(m.net.sent.filter((s) => s.path === '/api/providers').length, 2);
   assert.equal(failure(m), undefined);
   assert.doesNotMatch(m.view(), /could not be read|database is locked/);
   assert.match(m.view(), /Claude · your Claude plan/);
+  await m.go('/loops/machines');
   assert.match(m.view(), /Server/);
+  assert.match(m.view(), /Ready for work\./);
 });

@@ -3,6 +3,6 @@ import { Link } from 'react-router-dom';
 
 export function NoMachine() {
   return (
-    <p>No machine has joined yet. Add one on <Link to="/loops" className="inline-flex min-h-target min-w-target items-center justify-center underline">Loops</Link>, then choose it under "Runs on".</p>
+    <p>No machine has joined yet. Add one on the <Link to="/loops/machines" className="inline-flex min-h-target min-w-target items-center justify-center underline">Machines page</Link>, then choose it under "Runs on".</p>
   );
 }

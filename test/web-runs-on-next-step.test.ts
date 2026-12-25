@@ -14,7 +14,7 @@ const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { openStream } = await import('../web/src/lib/stream.ts');
 const { setMe } = await import('../web/src/lib/me.ts');
 
-const LINE = 'No machine has joined yet. Add one on Loops, then choose it under "Runs on".';
+const LINE = 'No machine has joined yet. Add one on the Machines page, then choose it under "Runs on".';
 const LAPTOP = { value: 'm1', label: 'My laptop' };
 const TOWER = { value: 'm2', label: 'New tower' };
 const SAMPLE = { value: 's1', label: 'Sample machine' };
@@ -70,7 +70,7 @@ for (const mode of MODES) {
     assert.ok(!section.textContent.includes(LINE), section.textContent);
     await toggle();
     assert.ok(section.textContent.includes(LINE), section.textContent);
-    assert.equal(byText(section, 'a', 'Loops')!.attributes.href, '/loops');
+    assert.equal(byText(section, 'a', 'Machines page')!.attributes.href, '/loops/machines');
     const line = all(section, 'P').find((p) => p.textContent === LINE)!;
     assert.equal(line.attributes.role, undefined);
     assert.ok(section.textContent.indexOf(LINE) < section.textContent.indexOf('Where is the code?'), 'the line is not above the fields');

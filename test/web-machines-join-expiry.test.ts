@@ -8,7 +8,7 @@ import { until } from './helpers/settle.ts';
 import { byText, createElement, json, mount, press } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { MachinesScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const RUN_OUT = /This code has run out\. Press Add a machine for a fresh one\./;
@@ -18,7 +18,7 @@ const SHORT_MS = 4000;
 let askedAt: number[] = []; // when each code was asked for, by its number
 
 async function screen(t: TestContext, ahead: (n: number) => number) {
-  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
+  const router = createMemoryRouter([{ path: '/loops/machines', element: createElement(MachinesScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const me = { user: { id: 'u1', name: 'Owner' }, mode: 'simple', setup: 'guided' } as const;
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)), { me });
   (await import('../web/src/lib/me.ts')).setMe(me);
@@ -30,7 +30,7 @@ async function screen(t: TestContext, ahead: (n: number) => number) {
   m.net.on('GET /api/projects', () => ({ projects: [], choices: { machines: [] } }));
   m.net.on('GET /api/machines', () => ({ machines: [] }));
   m.net.on('POST /api/machines/join-code', () => { n += 1; return json(201, { code: `c${n}`, expiresAt: Date.now() + ahead(n), command: `run ${n}`, note: 'Run this on the computer you want to add.' }); });
-  await act(async () => { await router.navigate('/loops'); });
+  await act(async () => { await router.navigate('/loops/machines'); });
   await m.settle();
   return m;
 }

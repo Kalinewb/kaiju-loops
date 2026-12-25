@@ -10,7 +10,7 @@ import type { Node_ } from './helpers/web-harness.ts';
 import type { LoopEntry } from '../shared/loops.ts';
 import type { MachineEntry } from '../shared/machines.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { LoopsScreen, MachinesScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const w = (code: string, tech: string, plain: string) => ({ code, tech, plain });
@@ -20,7 +20,7 @@ const COMMAND = 'curl -fsSL http://vibmngr/install-runner.sh | bash -s -- --join
 const NOTE = 'Run this on the computer you want to add. It works once, for 10 minutes.';
 
 async function screen(t: TestContext, o: { machines: MachineEntry[]; loops?: LoopEntry[]; join?: () => Response | object }) {
-  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
+  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '/loops/machines', element: createElement(MachinesScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const me = { user: { id: 'u1', name: 'Owner' }, mode: 'simple', setup: 'guided' } as const;
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)), { me });
   (await import('../web/src/lib/me.ts')).setMe(me);
@@ -28,9 +28,9 @@ async function screen(t: TestContext, o: { machines: MachineEntry[]; loops?: Loo
   m.net.on('GET /api/projects', () => ({ projects: [], choices: { machines: [] } }));
   m.net.on('GET /api/machines', () => ({ machines: o.machines }));
   m.net.on('POST /api/machines/join-code', o.join ?? (() => json(201, { code: 'abc123', expiresAt: Date.now() + 600_000, command: COMMAND, note: NOTE })));
-  await act(async () => { await router.navigate('/loops'); });
+  await act(async () => { await router.navigate('/loops/machines'); });
   await m.settle();
-  return m;
+  return Object.assign(m, { go: async (path: string) => { await act(async () => { await router.navigate(path); }); await m.settle(); } });
 }
 const posts = (m: { net: { sent: { method: string; path: string }[] } }) => m.net.sent.filter((s) => s.method === 'POST' && s.path === '/api/machines/join-code').length;
 
@@ -86,7 +86,9 @@ test('a refusal is shown in the server\'s words and no command', async (t) => {
 
 test('the section also shows on the page with no project', async (t) => {
   const m = await screen(t, { machines: [machine({})], loops: [] });
+  await m.go('/loops');
   assert.match(m.view(), /No loops yet\./);
+  await m.go('/loops/machines');
   assert.match(m.view(), /Where the loops run\./);
   assert.match(m.view(), /Server/);
   assert.ok(byText(m.box as Node_, 'button', 'Add a machine'));

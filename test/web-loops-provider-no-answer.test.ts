@@ -10,7 +10,7 @@ import type { Mounted, Node_ } from './helpers/web-harness.ts';
 import type { InsightsData } from '../shared/insights.ts';
 import type { ProviderEntry } from '../shared/providers.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { ProvidersScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 const { InsightsScreen } = await import('../web/src/screens/insights/InsightsScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { SEND_LIMIT_MS } = await import('../web/src/lib/api.ts');
@@ -75,7 +75,7 @@ async function mounted(t: TestContext, screen: () => ReturnType<typeof createEle
   await m.settle();
   return m;
 }
-const loops = (t: TestContext, rows: () => ProviderEntry[] = () => [provider()]) => mounted(t, LoopsScreen, '/loops', rows);
+const loops = (t: TestContext, rows: () => ProviderEntry[] = () => [provider()]) => mounted(t, ProvidersScreen, '/loops/providers', rows);
 
 interface Case {
   name: string;

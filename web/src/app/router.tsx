@@ -1,6 +1,7 @@
-// Routes and the router. The four places are Now, Plan, Insights and Loops (UX: few choices at a time); /setup and
-// /loop/:project open from Loops, /loop/:project/team, /checks and /settings from that page, /account from the View
-// panel, /account/password, /copies and /tokens from Account, /how from Now. One catch-all data route holds the app, so Back can close a panel instead of leaving the page.
+// Routes and the router. The four places are Now, Plan, Insights and Loops (UX: few choices at a time); /setup,
+// /loop/:project and the pages for AI providers and machines open from Loops, /loop/:project/team, /checks and /settings
+// from the project's page, /account from the View panel, /account/password, /copies and /tokens from Account, /how from
+// Now. One catch-all data route holds the app, so Back can close a panel instead of leaving the page.
 import { createContext, useContext, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Navigate, Route, RouterProvider, Routes, createBrowserRouter, useBlocker } from 'react-router-dom';
@@ -11,7 +12,7 @@ import { Page } from '../screens/Page.tsx';
 import { NowScreen } from '../screens/now/NowScreen.tsx';
 import { PlanScreen } from '../screens/plan/PlanScreen.tsx';
 import { InsightsScreen } from '../screens/insights/InsightsScreen.tsx';
-import { LoopsScreen } from '../screens/loops/LoopsScreen.tsx';
+import { LoopsScreen, MachinesScreen, ProvidersScreen } from '../screens/loops/LoopsScreen.tsx';
 import { LoopChecksScreen, LoopScreen, LoopSettingsScreen, LoopTeamScreen } from '../screens/loop/LoopScreen.tsx';
 import { SetupScreen } from '../screens/setup/SetupScreen.tsx';
 import { AccountCopiesScreen, AccountPasswordScreen, AccountScreen, AccountTokensScreen } from '../screens/account/AccountScreen.tsx';
@@ -33,6 +34,8 @@ export function AppRoutes() {
       <Route path="plan" element={<PlanScreen />} />
       <Route path="insights" element={<InsightsScreen />} />
       <Route path="loops" element={<LoopsScreen />} />
+      <Route path="loops/providers" element={<ProvidersScreen />} />
+      <Route path="loops/machines" element={<MachinesScreen />} />
       <Route path="setup" element={<SetupScreen />} />
       <Route path="loop/:project" element={<LoopScreen />} />
       <Route path="loop/:project/team" element={<LoopTeamScreen />} />

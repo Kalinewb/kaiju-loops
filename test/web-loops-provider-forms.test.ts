@@ -11,7 +11,7 @@ import type { ProviderEntry } from '../shared/providers.ts';
 import type { LoopEntry } from '../shared/loops.ts';
 import { words } from '../shared/words.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { LoopsScreen, ProvidersScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const KEY = 'sk-test-xyz';
@@ -26,8 +26,8 @@ const provider = (o: Partial<ProviderEntry> = {}): ProviderEntry => ({
   status: w('provider_needs_key', 'no key kept', 'Needs a key.'), note: null, ...o,
 });
 
-async function screen(t: TestContext, row: ProviderEntry = provider(), mode: 'simple' | 'advanced' = 'simple', serve?: (m: Mounted) => void) {
-  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
+async function screen(t: TestContext, row: ProviderEntry = provider(), mode: 'simple' | 'advanced' = 'simple', serve?: (m: Mounted) => void, at = '/loops/providers') {
+  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '/loops/providers', element: createElement(ProvidersScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const me = { user: { id: 'u1', name: 'Owner' }, mode, setup: 'guided' } as const;
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)), { me });
   (await import('../web/src/lib/me.ts')).setMe(me);
@@ -36,7 +36,7 @@ async function screen(t: TestContext, row: ProviderEntry = provider(), mode: 'si
   m.net.on('GET /api/machines', () => ({ machines: [] }));
   m.net.on('GET /api/providers', () => ({ providers: [row], people: 1 }));
   serve?.(m);
-  await act(async () => { await router.navigate('/loops'); });
+  await act(async () => { await router.navigate(at); });
   await m.settle();
   return m;
 }
@@ -163,7 +163,7 @@ test('when the machines cannot be read, the card offers both wordings and Try ag
       const m = await screen(t, provider(), mode, (m) => {
         m.net.on('GET /api/loops', () => ({ loops: [waiting] }));
         m.net.on('GET /api/projects', () => (fail ? json(500, { error: PLAIN, tech: TECH }) : { projects: [], choices: { machines: [{ value: 'm1', label: 'This laptop' }] } }));
-      });
+      }, '/loops');
       const card = () => find(box(m), (n) => n.attributes.role === 'alert' && n.textContent.includes('The machines could not be read.'))!;
       const [first, other, more] = mode === 'simple' ? [PLAIN, TECH, 'Show technical detail'] : [TECH, PLAIN, 'Show plain wording'];
       assert.equal(card().textContent, `The machines could not be read.${first}${more}`);

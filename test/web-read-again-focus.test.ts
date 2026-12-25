@@ -15,7 +15,7 @@ const { NowScreen } = await import('../web/src/screens/now/NowScreen.tsx');
 const { SampleNote } = await import('../web/src/components/SampleNote.tsx');
 const { PlanScreen } = await import('../web/src/screens/plan/PlanScreen.tsx');
 const { Page } = await import('../web/src/screens/Page.tsx');
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { ProvidersScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 const { LoadState } = await import('../web/src/components/LoadState.tsx');
 const { SidePanel } = await import('../web/src/components/SidePanel.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
@@ -143,7 +143,7 @@ test('a screen that places the keyboard itself keeps its own place', async (t) =
   const path = '/api/providers/or/models';
   const provider = { id: 'or', kind: 'openai-compat', name: 'Router', how: 'OpenAI-compatible address', connected: false, machines: 0, hasKey: true, usedBy: 0, status: { code: 'c', tech: 't', plain: 'Needs a key.' }, note: null };
   const s = await failed(t, {
-    draw: routed(createElement(LoopsScreen)), reads: { [path]: { models: [{ id: 'big', tier: 'strong', label: 'big' }] } },
+    draw: routed(createElement(ProvidersScreen)), reads: { [path]: { models: [{ id: 'big', tier: 'strong', label: 'big' }] } },
     also: { '/api/projects': { projects: [], choices: { machines: [] } }, '/api/machines': { machines: [] }, '/api/providers': { providers: [provider], people: 1 } },
     open: ['Models'],
   });

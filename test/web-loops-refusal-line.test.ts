@@ -10,11 +10,11 @@ import { byText, createElement, find, json, mount, press, props } from './helper
 import type { Mounted, Node_ } from './helpers/web-harness.ts';
 import { field } from '../web/src/screens/loops/field.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { MachinesScreen, ProvidersScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
-async function screen(t: TestContext) {
-  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
+async function screen(t: TestContext, at: '/loops/providers' | '/loops/machines') {
+  const router = createMemoryRouter([{ path: '/loops/providers', element: createElement(ProvidersScreen) }, { path: '/loops/machines', element: createElement(MachinesScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const me = { user: { id: 'u1', name: 'Owner' }, mode: 'simple', setup: 'guided' } as const;
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)), { me });
   (await import('../web/src/lib/me.ts')).setMe(me);
@@ -23,7 +23,7 @@ async function screen(t: TestContext) {
   m.net.on('GET /api/projects', () => ({ projects: [], choices: { machines: [] } }));
   m.net.on('GET /api/machines', () => ({ machines: [{ id: 'm1', name: 'Server', state: 'ready', status, detail: null, runs: [], lastSeenAt: 1, engineerSlots: 2, testSlots: 1 }] }));
   m.net.on('GET /api/providers', () => ({ providers: [], people: 1 }));
-  await act(async () => { await router.navigate('/loops'); });
+  await act(async () => { await router.navigate(at); });
   await m.settle();
   return m;
 }
@@ -59,7 +59,7 @@ test('no file of the Loops screen draws its own refusal line that takes the keyb
 });
 
 test('a provider form: each refusal takes the keyboard, also one with the same words', async (t) => {
-  const m = await screen(t);
+  const m = await screen(t, '/loops/providers');
   m.net.on('POST /api/providers/connect', () => json(409, { error: 'That name is taken.' }));
   await click(m, 'Connect');
   await refusedTwice(m, 'Add', 'Give it a name and an address.', 'connect-provider-address');
@@ -69,7 +69,7 @@ test('a provider form: each refusal takes the keyboard, also one with the same w
 });
 
 test('a computer\'s form: each refusal takes the keyboard, also one with the same words', async (t) => {
-  const m = await screen(t);
+  const m = await screen(t, '/loops/machines');
   m.net.on('PATCH /api/machines/m1', () => json(400, { error: 'That name is taken.' }));
   await press(find(root(m), (n) => n.nodeName === 'BUTTON' && n.attributes['aria-label'] === 'Change Server')!);
   await m.settle();
@@ -81,7 +81,7 @@ test('a computer\'s form: each refusal takes the keyboard, also one with the sam
 });
 
 test('the line for a new computer looks like the other fields and is read-only text a person can copy', async (t) => {
-  const m = await screen(t);
+  const m = await screen(t, '/loops/machines');
   const command = 'curl https://vib.example/join | sh';
   m.net.on('POST /api/machines/join-code', () => ({ command, note: 'Run this on the new computer.', expiresAt: Date.now() + 60_000 }));
   await click(m, 'Add a machine');

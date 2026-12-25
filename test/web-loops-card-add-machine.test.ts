@@ -1,5 +1,5 @@
-// A card on Loops that has no machine to choose offers the way to 'Add a machine' further down the page. A press only
-// takes the person there: it makes no join code and sends nothing.
+// A card on Loops that has no machine to choose offers the way to 'Add a machine'. A press goes to the machines page,
+// where the line for the new computer is opened at once, with the keyboard in it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
@@ -10,7 +10,8 @@ import type { Mounted } from './helpers/web-harness.ts';
 import type { LoopEntry } from '../shared/loops.ts';
 import { words } from '../shared/words.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { LoopsScreen, MachinesScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { Machines } = await import('../web/src/screens/loops/Machines.tsx');
 const { markStale } = await import('../web/src/lib/resource.ts');
 const { setMe } = await import('../web/src/lib/me.ts');
 
@@ -25,7 +26,7 @@ const listed = (machines: typeof LAPTOP[]) => ({ projects: [], choices: { machin
 
 /** `pending`: the list of machines is not answered yet, so the page cannot settle; it is given a moment instead. */
 async function openLoops(t: TestContext, projects: () => Response | object | Promise<Response>, pending = false) {
-  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
+  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '/loops/machines', element: createElement(MachinesScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const m = await mount(t, () => createElement(RouterProvider, { router }));
   m.net.on('GET /api/loops', () => ({ loops: CARDS }));
   m.net.routes.set('GET /api/projects', projects);
@@ -33,7 +34,7 @@ async function openLoops(t: TestContext, projects: () => Response | object | Pro
   await act(async () => { setMe({ user: { id: 'u1', name: 'Owner' }, mode: 'simple', setup: 'all' }); await router.navigate('/loops'); });
   if (pending) await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
   else await m.settle();
-  return m;
+  return Object.assign(m, { router, go: async (path: string) => { await act(async () => { await router.navigate(path); }); await m.settle(); } });
 }
 
 const card = (m: Mounted, id: string) => find(m.box, (n) => n.nodeName === 'SECTION' && n.attributes['aria-labelledby'] === `loop-${id}`)!;
@@ -64,35 +65,45 @@ test('each card without a machine has the button, described by its own heading',
   assert.equal(filled(m.box).length, 1);
 });
 
-test('a press brings Add a machine into sight, gives it the keyboard and sends nothing but reads', async (t) => {
+const line = (m: Mounted) => find(m.box, (n) => n.nodeName === 'INPUT' && n.attributes['aria-label'] === 'The line to run on the new computer')!;
+const JOINED = () => json(201, { code: 'abc123', expiresAt: Date.now() + 600_000, command: 'join', note: 'Run this.' });
+
+test('a press opens the machines page, brings Add a machine into sight and puts the keyboard in the line', async (t) => {
   const seen = sighted(t);
   const m = await openLoops(t, () => listed([]));
+  m.net.on('POST /api/machines/join-code', JOINED);
   for (const id of ['p1', 'p2']) {
+    await m.go('/loops');
     await press(go(m, id));
     await m.settle();
-    assert.ok(active() === addButton(m), 'Add a machine has the keyboard');
+    assert.equal(m.router.state.location.pathname, '/loops/machines');
+    assert.ok(active() === line(m), 'the line has the keyboard');
     assert.ok(seen.at(-1) === addButton(m), 'Add a machine is brought into sight');
   }
-  assert.deepEqual(m.net.sent.filter((s) => s.method !== 'GET'), []);
+  assert.deepEqual(m.net.sent.filter((s) => s.method !== 'GET').map((s) => `${s.method} ${s.path}`), ['POST /api/machines/join-code', 'POST /api/machines/join-code'], 'one code for each press');
   assert.equal(dialogs(m.box).length, 0);
 });
 
-test('while a join code is being made, the press puts the keyboard on the heading of the section', async (t) => {
+test('while a join code is being made, the section asked to show Add a machine gives its heading the keyboard', async (t) => {
   const seen = sighted(t);
-  const m = await openLoops(t, () => listed([]));
+  const place: { current: { show: () => void } | null } = { current: null };
+  const m = await mount(t, () => createElement(Machines, { placeRef: place }));
+  m.net.on('GET /api/machines', () => ({ machines: [] }));
+  await act(async () => { markStale(); });
+  await m.settle();
   let answer!: (r: Response) => void;
   m.net.routes.set('POST /api/machines/join-code', () => new Promise<Response>((r) => { answer = r; }));
   await press(addButton(m));
   assert.equal(props(addButton(m)).disabled, true);
-  await press(go(m, 'p1'));
+  await act(async () => { place.current!.show(); });
   assert.ok(active() === heading(m), 'the heading has the keyboard');
   assert.ok(seen.at(-1) === heading(m), 'the heading is brought into sight');
   assert.equal(heading(m).attributes.tabindex, '-1');
   assert.equal(m.net.sent.filter((s) => s.method === 'POST').length, 1);
 
-  await act(async () => { answer(json(201, { code: 'abc123', expiresAt: Date.now() + 600_000, command: 'join', note: 'Run this.' })); });
+  await act(async () => { answer(JOINED()); });
   await m.settle();
-  await press(go(m, 'p1'));
+  await act(async () => { place.current!.show(); });
   assert.ok(active() === addButton(m), 'once the code is there the button takes the keyboard again');
 });
 

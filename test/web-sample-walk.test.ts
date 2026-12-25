@@ -82,11 +82,17 @@ test('every screen over the sample data is complete, read without a failure and 
       const ledger = cards.find((c) => tag(c, 'H2')[0]!.textContent === 'Ledger API')!;
       assert.match(ledger.textContent, mode === 'simple' ? /Stopped: ready to start\./ : /stopped · setup complete/);
       assert.ok(button(ledger, 'Start'), 'Ledger API has no Start button');
-      for (const part of ['AI providers', 'Where the loops run.']) {
-        const list = tag(m.box, 'SECTION').find((c) => c.textContent.includes(part) && !c.attributes['aria-labelledby']?.startsWith('loop-'));
-        assert.ok(list && tag(list, 'LI').length > 0, `"${part}" is empty`);
-      }
     });
+
+    for (const [path, name, part] of [['/loops/providers', 'AI providers', 'AI providers'], ['/loops/machines', 'Machines', 'Where the loops run.']] as const) {
+      await t.test(`${name}, ${mode}`, async (t) => {
+        const m = await open(t, s, path, mode);
+        m.check(name);
+        assert.ok(m.view().includes('are sample data. They are made up.'));
+        const list = tag(m.box, 'SECTION').find((c) => c.textContent.includes(part));
+        assert.ok(list && tag(list, 'LI').length > 0, `"${part}" is empty`);
+      });
+    }
 
     for (const [name, id] of NAMES.map((n) => [n, `sample-${n.toLowerCase().replaceAll(' ', '-')}`])) {
       await t.test(`the loop of ${name}, ${mode}`, async (t) => {

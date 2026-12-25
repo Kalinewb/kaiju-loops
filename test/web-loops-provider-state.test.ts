@@ -9,7 +9,7 @@ import type { Node_ } from './helpers/web-harness.ts';
 import type { ProviderEntry } from '../shared/providers.ts';
 import { words } from '../shared/words.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { ProvidersScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 
 const provider = (id: string, code: string, o: Partial<ProviderEntry> = {}): ProviderEntry => ({
   id, kind: 'claude-code', name: id, how: 'an address you give', connected: true, machines: 0, hasKey: true, usedBy: 0,
@@ -17,7 +17,7 @@ const provider = (id: string, code: string, o: Partial<ProviderEntry> = {}): Pro
 });
 
 async function screen(t: TestContext, providers: ProviderEntry[], mode: 'simple' | 'advanced') {
-  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
+  const router = createMemoryRouter([{ path: '/loops/providers', element: createElement(ProvidersScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const me = { user: { id: 'u1', name: 'Owner' }, mode, setup: 'guided' } as const;
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router })), { me });
   (await import('../web/src/lib/me.ts')).setMe(me);
@@ -25,7 +25,7 @@ async function screen(t: TestContext, providers: ProviderEntry[], mode: 'simple'
   m.net.on('GET /api/projects', () => ({ projects: [], choices: { machines: [] } }));
   m.net.on('GET /api/machines', () => ({ machines: [] }));
   m.net.on('GET /api/providers', () => ({ providers, people: 0 }));
-  await act(async () => { await router.navigate('/loops'); });
+  await act(async () => { await router.navigate('/loops/providers'); });
   await m.settle();
   return m;
 }

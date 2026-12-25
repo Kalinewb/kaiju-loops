@@ -9,7 +9,7 @@ import type { Node_ } from './helpers/web-harness.ts';
 import type { LoopEntry } from '../shared/loops.ts';
 import type { ProviderEntry } from '../shared/providers.ts';
 
-const { LoopsScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
+const { LoopsScreen, MachinesScreen, ProvidersScreen } = await import('../web/src/screens/loops/LoopsScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const w = (code: string, tech: string, plain: string) => ({ code, tech, plain });
@@ -23,7 +23,7 @@ const gone = provider({ id: 'other', name: 'Other', connected: false, usedBy: 0,
   note: w('provider_note', 'login expired on m1', 'Sign in again on the computer.') });
 
 async function screen(t: TestContext, o: { providers?: ProviderEntry[]; people?: number; mode?: 'simple' | 'advanced'; fail?: boolean }) {
-  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
+  const router = createMemoryRouter([{ path: '/loops', element: createElement(LoopsScreen) }, { path: '/loops/machines', element: createElement(MachinesScreen) }, { path: '/loops/providers', element: createElement(ProvidersScreen) }, { path: '*', element: null }], { initialEntries: ['/elsewhere'] });
   const me = { user: { id: 'u1', name: 'Owner' }, mode: o.mode ?? 'simple', setup: 'guided' } as const;
   const m = await mount(t, () => createElement(Fragment, null, createElement(RouterProvider, { router }), createElement(ToastHost)), { me });
   (await import('../web/src/lib/me.ts')).setMe(me);
@@ -35,9 +35,9 @@ async function screen(t: TestContext, o: { providers?: ProviderEntry[]; people?:
     if (!failed) { failed = true; return json(500, { error: 'The AI providers could not be read.' }); }
     return { providers: o.providers ?? [], people: o.people ?? 3 };
   });
-  await act(async () => { await router.navigate('/loops'); });
+  await act(async () => { await router.navigate('/loops/providers'); });
   await m.settle();
-  return m;
+  return Object.assign(m, { go: async (path: string) => { await act(async () => { await router.navigate(path); }); await m.settle(); } });
 }
 
 test('the heading and its sentence show, with the provider name and how it connects', async (t) => {
@@ -45,7 +45,8 @@ test('the heading and its sentence show, with the provider name and how it conne
   const v = m.view();
   assert.match(v, /AI providers/); assert.match(v, /Each person in a loop can use a different one\./);
   assert.match(v, /Claude · your Claude plan/);
-  assert.ok(v.indexOf('AI providers') < v.indexOf('Where the loops run.'));
+  await m.go('/loops');
+  assert.ok(m.view().indexOf('AI providers') < m.view().indexOf('Machines'));
 });
 
 test('Simple mode shows the plain status and the note only for the not-connected provider', async (t) => {
@@ -80,10 +81,13 @@ test('with no provider the section says none is known yet', async (t) => {
   assert.match(m.view(), /No AI provider is known yet\. One shows here when a machine that has Claude Code installed joins, or connect an address below\./);
 });
 
-test('a failed read shows the section error with Try again and leaves the cards and machines showing', async (t) => {
+test('a failed read shows the section error with Try again and leaves the cards and machines to show', async (t) => {
   const m = await screen(t, { providers: [provider()], fail: true });
   const v = m.view();
   assert.match(v, /The AI providers could not be read\./);
   assert.ok(byText(m.box as Node_, 'button', 'Try again'));
-  assert.match(v, /Notch/); assert.match(v, /Where the loops run\./);
+  await m.go('/loops');
+  assert.match(m.view(), /Notch/);
+  await m.go('/loops/machines');
+  assert.match(m.view(), /Where the loops run\./);
 });
