@@ -15,6 +15,11 @@ const DAILY_FAILED = "Today's safety copy could not be made, so the copies from 
 /** The system's own message, for the technical wording only: it may hold a path. */
 const cause = (p: WordParams): string => (p.detail ? ` (${String(p.detail).slice(0, 300)})` : '');
 
+/** The wait left on a lockout for the plain wording (minutes, rounded up): "1 minute", "4 minutes", or "a few minutes". */
+const waitPlain = (p: WordParams): string => { const n = count(p.minutes); return n === undefined ? 'a few minutes' : plural(n, 'minute', 'minutes'); };
+/** The same wait for the technical wording, left out when it is not known. */
+const waitTech = (p: WordParams): string => (count(p.minutes) === undefined ? '' : ` for another ${count(p.minutes)} min`);
+
 export const ACCESS_WORDS_1 = {
   prefs_bad_body: { tech: () => `prefs refused: the body is not a JSON object; ${PREFS_SEND}`, plain: () => PREFS_HELP },
   prefs_unknown_key: { tech: (p) => `prefs refused: unknown key "${prefKey(p)}"; ${PREFS_SEND}`, plain: (p) => `"${prefKey(p)}" is not a preference VibMngr keeps. ${PREFS_HELP}` },
@@ -30,8 +35,8 @@ export const ACCESS_WORDS_2 = {
   login_wrong_password: { tech: () => 'login refused: wrong password; the try counts toward the lockout (401)', plain: () => 'Wrong password.' },
   // tech and plain: minutes (the wait left, rounded up).
   password_tries_locked: {
-    tech: (p) => `login or password change refused: locked out after wrong passwords${count(p.minutes) === undefined ? '' : ` for another ${count(p.minutes)} min`} (429)`,
-    plain: (p) => { const n = count(p.minutes); return `Too many wrong passwords. Try again in ${n === undefined ? 'a few minutes' : plural(n, 'minute', 'minutes')}.`; },
+    tech: (p) => `login or password change refused: locked out after wrong passwords${waitTech(p)} (429)`,
+    plain: (p) => `Too many wrong passwords. Try again in ${waitPlain(p)}.`,
   },
   password_current_wrong: { tech: () => 'password change refused: the current password is wrong; the try counts toward the lockout (401)', plain: () => 'Your current password is wrong.' },
   // tech and plain: min (the fewest characters allowed).
@@ -57,7 +62,25 @@ export const ACCESS_WORDS_2 = {
   token_machine_only: { tech: () => "token refused: a machine's token was used outside the machine addresses (403)", plain: () => "This token belongs to a machine, so it can only be used for the machine's own jobs. Nothing was changed." },
   token_not_machine: { tech: () => "token refused: a person's token was used on a machine address (403)", plain: () => "This token cannot do that. This address is for machines that run jobs, and only a machine's own token can use it. Nothing was changed." },
   token_bad_scope: { tech: (p) => `token refused: "scope" was not one of ${text(p.levels, TOKEN_LEVELS.map((l) => l.value).join(', '))} (400); a machine token is made by the join flow`, plain: () => `That is not a level a token can have. Choose ${LEVEL_TITLES}. A machine's token is made by adding a machine.` },
-  token_revoke_self: { tech: () => 'token revoke refused: a token cannot revoke the token making the request (409)', plain: () => 'This is the token making this request, so it cannot revoke itself. Revoke it in the app.' },
+  token_revoke_self: { tech: () => 'token revoke refused: a token cannot revoke the token making the request (409)', plain: () => 'This access token is the one in use right now, so it cannot remove itself. Remove it on the Account page.' },
+  // Making a token (server/http/guard.ts): no name, and the four locks after wrong passwords. tech and plain: minutes.
+  token_name_needed: { tech: () => 'token refused: "name" was missing, empty or only spaces (400)', plain: () => 'Give the token a name.' },
+  token_lock_self: {
+    tech: (p) => `token creation refused: this token is locked out after wrong passwords${waitTech(p)} (429)`,
+    plain: (p) => `This token is locked out after wrong passwords, so it cannot create tokens. Try again in ${waitPlain(p)}.`,
+  },
+  token_lock_address: {
+    tech: (p) => `token creation refused: this address is locked out after wrong passwords sent with several tokens${waitTech(p)} (429)`,
+    plain: (p) => `Too many wrong passwords came from this address with several tokens, so no token here can create tokens for now. Try again in ${waitPlain(p)}, or create it in the app.`,
+  },
+  token_lock_token_login: {
+    tech: (p) => `token creation refused: the login that made this token is locked out after wrong passwords${waitTech(p)} (429)`,
+    plain: (p) => `The login that made this token is locked out after wrong passwords, so this token cannot create tokens. Try again in ${waitPlain(p)}.`,
+  },
+  token_lock_login: {
+    tech: (p) => `token creation refused: this login is locked out after wrong passwords${waitTech(p)} (429)`,
+    plain: (p) => `This login is locked out after wrong passwords, so it cannot create tokens. Try again in ${waitPlain(p)}.`,
+  },
   json_not_object: { tech: () => 'request refused: the body was not valid JSON, or was JSON but not an object (400)', plain: () => 'What was sent could not be read. Try again from the app. Nothing was changed.' },
   // Safety copies: the copy made on request (server/app.ts, server/backup.ts) and the daily one (server/daily-copies.ts).
   backup_no_place: { tech: () => 'safety copy refused: the server was started with no copy folder given, so there is nowhere to write a copy (503)', plain: () => 'VibMngr was started without a place for safety copies, so no copy was made. Ask whoever set up VibMngr to start it the usual way.' },
@@ -104,6 +127,8 @@ export const PREFS_REFUSAL_CODES = ['prefs_bad_body', 'prefs_unknown_key', 'pref
 export const LOGIN_REFUSAL_CODES = ['login_needs_https', 'login_wrong_password', 'password_tries_locked', 'password_current_wrong', 'password_too_short'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
 /** The refusals of the token routes and of a body that is not a JSON object. */
 export const TOKEN_REFUSAL_CODES = ['token_text_needed', 'token_bad_scope', 'token_revoke_self', 'json_not_object'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
+/** The refusals of making a token: no name, and the four locks after wrong passwords. */
+export const TOKEN_MAKING_REFUSAL_CODES = ['token_name_needed', 'token_lock_self', 'token_lock_address', 'token_lock_token_login', 'token_lock_login'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
 /** The three refusals of an access token that may not make a call (server/http/guard.ts). */
 export const TOKEN_LEVEL_REFUSAL_CODES = ['token_level_low', 'token_machine_only', 'token_not_machine'] as const satisfies readonly (keyof typeof ACCESS_WORDS_1 | keyof typeof ACCESS_WORDS_2)[];
 /** The two reasons a safety copy asked for is not made. */

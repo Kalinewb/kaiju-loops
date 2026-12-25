@@ -49,8 +49,6 @@ function tsFiles(dir: string): string[] {
 const EXEMPT: Record<string, string> = {
   'server/http/errors.ts: new HttpError(401, refused)':
     'recheckCaller: the sentence comes from the guard, which owns its wording',
-  "server/http/guard.ts: new HttpError(400, (e as Error).message)":
-    "tokens.create's own message is passed through; the guard owns it",
 };
 
 const swept = tsFiles(join(ROOT, 'server')).map((f) => relative(ROOT, f)).filter((f) => f !== HELPER);

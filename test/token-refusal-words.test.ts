@@ -37,7 +37,7 @@ test('a token that revokes itself is refused with token_revoke_self', async (t) 
   const s = setup(); t.after(s.close);
   await s.login();
   const made = (await s.call('POST', '/api/tokens', { name: 'f', scope: 'full' })).json;
-  refused(await s.withToken(made.token, 'DELETE', `/api/tokens/${made.id}`), 409, 'token_revoke_self', 'This is the token making this request, so it cannot revoke itself. Revoke it in the app.');
+  refused(await s.withToken(made.token, 'DELETE', `/api/tokens/${made.id}`), 409, 'token_revoke_self', 'This access token is the one in use right now, so it cannot remove itself. Remove it on the Account page.');
 });
 
 test('a body that is an array is refused with json_not_object', async (t) => {

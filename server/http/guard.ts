@@ -12,11 +12,16 @@ import { BUSY_WORDS, isBusy } from '../db.ts';
 import { HttpError, jsonObject, minutesLeft } from './errors.ts';
 import { refusal as wordRefusal } from './refusal.ts';
 import { words } from '../../shared/words.ts';
-import type { TOKEN_LEVEL_REFUSAL_CODES, TOKEN_REFUSAL_CODES } from '../../shared/words.ts';
+import type { TOKEN_LEVEL_REFUSAL_CODES, TOKEN_MAKING_REFUSAL_CODES, TOKEN_REFUSAL_CODES } from '../../shared/words.ts';
 
 /** A refusal of a token route: the plain wording is the message; the code and the technical wording travel with it. */
 function tokenRefusal(status: number, code: (typeof TOKEN_REFUSAL_CODES)[number], params?: Record<string, string>): HttpError {
   return wordRefusal(status, code, params);
+}
+
+/** Making a token is refused while a wrong-password lockout runs; the wait left is rounded up as in passwordLocked. */
+function tokenMakingRefusal(code: Exclude<(typeof TOKEN_MAKING_REFUSAL_CODES)[number], 'token_name_needed'>, wait: number): HttpError {
+  return wordRefusal(429, code, { minutes: Math.ceil(wait / 60) });
 }
 
 /** What the guard tells every later route about the request. */
@@ -311,8 +316,8 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
   // ---------- access tokens ----------
   app.get('/api/tokens', (c) => c.json(tokens.list()));
   // The lock checks for making a token, in one place: asked before the body is read and again after it, against the
-  // state as it is then, so a lock that started while the body arrived still holds. Returns the refusal, or null.
-  const tokenMakingLocked = (c: Context<any>): Response | null => {
+  // state as it is then, so a lock that started while the body arrived still holds. Throws the refusal.
+  const refuseIfTokenMakingLocked = (c: Context<any>): void => {
     // A token locked out for guessing the password may not make fresh tokens to keep guessing with.
     // While the address is locked, every token here is also refused when two or more of the tokens that guessed from
     // this address are locked out right now: tokens are being used in turn to guess. A token that made one old typo,
@@ -322,35 +327,33 @@ export function createGuard(app: Hono<Env>, o: GuardOptions) {
     // token created here buys no extra guesses either way.
     if (c.get('agent')) {
       const own = limiter.retryAfter(tokenPwKey(c.get('tokenId')));
-      if (own) return c.json({ error: `This token is locked out after wrong passwords, so it cannot create tokens. Try again in ${minutesLeft(own)}.` }, 429);
+      if (own) throw tokenMakingRefusal('token_lock_self', own);
       const addressKey = ipPwKey(clientIp(c));
       const lockedGuessers = limiter.sources(addressKey).filter((id) => limiter.retryAfter(tokenPwKey(id)) > 0).length;
       const shared = lockedGuessers > 1 ? limiter.retryAfter(addressKey) : 0;
-      if (shared) return c.json({ error: `Too many wrong passwords came from this address with several tokens, so no token here can create tokens for now. Try again in ${minutesLeft(shared)}, or create it in the app.` }, 429);
+      if (shared) throw tokenMakingRefusal('token_lock_address', shared);
       const signIn = tokenSignIn.get(c.get('tokenId'));
       const fromSignIn = signIn ? limiter.retryAfter(signIn) : 0;
-      if (fromSignIn) return c.json({ error: `The login that made this token is locked out after wrong passwords, so this token cannot create tokens. Try again in ${minutesLeft(fromSignIn)}.` }, 429);
+      if (fromSignIn) throw tokenMakingRefusal('token_lock_token_login', fromSignIn);
     } else {
       // A browser login locked out for guessing the current password may not make a token to keep guessing with.
       const own = limiter.retryAfter(sessionPwKey(getCookie(c, COOKIE) ?? ''));
-      if (own) return c.json({ error: `This login is locked out after wrong passwords, so it cannot create tokens. Try again in ${minutesLeft(own)}.` }, 429);
+      if (own) throw tokenMakingRefusal('token_lock_login', own);
     }
-    return null;
   };
   app.post('/api/tokens', async (c) => {
-    const lockedEarly = tokenMakingLocked(c);
-    if (lockedEarly) return lockedEarly;
+    refuseIfTokenMakingLocked(c);
     const b = await jsonObject(c);
     // The body may have taken a while: jsonObject has checked the caller again; check the locks as they are now, before anything is made.
-    const gone = tokenMakingLocked(c);
-    if (gone) return gone;
+    refuseIfTokenMakingLocked(c);
     if ([b.name, b.scope].some((v) => v != null && typeof v !== 'string')) throw tokenRefusal(400, 'token_text_needed');
     const scope = b.scope ?? 'read';
     if (!(PERSON_SCOPES as readonly string[]).includes(scope)) throw tokenRefusal(400, 'token_bad_scope', { levels: PERSON_SCOPES.join(', ') });
+    const name = b.name ?? '';
+    if (!name.trim()) throw wordRefusal(400, 'token_name_needed');
     // The new token belongs to this browser's sign-in, or to the sign-in that made the token asking for it.
     const signIn = c.get('agent') ? tokenSignIn.get(c.get('tokenId')) : sessionPwKey(getCookie(c, COOKIE) ?? '');
-    let made: ReturnType<ApiTokens['create']>;
-    try { made = tokens.create(b.name ?? '', scope); } catch (e) { throw isBusy(e) ? e : new HttpError(400, (e as Error).message); }
+    const made = tokens.create(name, scope);
     if (signIn) tokenSignIn.set(made.id, signIn);
     return c.json(made, 201);
   });
