@@ -49,6 +49,11 @@ export const ACCESS_WORDS_2 = {
     tech: (p) => `no answer to the password change within the time limit of ${count(p.seconds) ?? 'some'} seconds; the server may have processed the request`,
     plain: () => 'VibMngr did not answer in time. The new password may already be saved. Try again, and if your password now is refused, the new one is in use.',
   },
+  // The app's own, when a read gets no answer (web/src/lib/api.ts). tech: seconds.
+  read_no_answer: {
+    tech: (p) => `no answer to the read within the time limit of ${count(p.seconds) ?? 'some'} seconds`,
+    plain: () => 'VibMngr did not answer in time. Check your connection, then try again.',
+  },
   // The token routes and a body that is not a JSON object.
   token_text_needed: { tech: () => 'token refused: "name" or "scope" was present but not a string (400)', plain: () => 'The token needs a name and a level, both written as text. Nothing was changed.' },
   token_level_low: {

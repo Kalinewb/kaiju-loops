@@ -11,7 +11,7 @@ const { IdeaPanel } = await import('../web/src/app/IdeaPanel.tsx');
 const { FeedbackPanel } = await import('../web/src/app/FeedbackPanel.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { forgetSends } = await import('../web/src/lib/drafts.ts');
-const { SEND_LIMIT_MS, api } = await import('../web/src/lib/api.ts');
+const { READ_LIMIT_MS, SEND_LIMIT_MS, api } = await import('../web/src/lib/api.ts');
 const { connection } = await import('../web/src/lib/connection.ts');
 const { setMe } = await import('../web/src/lib/me.ts');
 
@@ -216,21 +216,23 @@ for (const which of ['idea', 'feedback'] as const) {
   });
 }
 
-test('A read has no limit', async (t) => {
+test('A read ends after its own limit and is aborted', async (t) => {
   const a = await app(t);
   let signal: AbortSignal | null | undefined = null;
   const inner = globalThis.fetch;
-  let give: (r: Response) => void = () => {};
-  globalThis.fetch = ((_: unknown, init?: RequestInit) => { signal = init?.signal; return new Promise<Response>((r) => { give = r; }); }) as typeof fetch;
+  globalThis.fetch = ((_: unknown, init?: RequestInit) => { signal = init?.signal; return new Promise<Response>(() => {}); }) as typeof fetch;
   t.after(() => { globalThis.fetch = inner; });
   a.freeze();
   let done = false;
   const read = api.me().finally(() => { done = true; });
-  await a.tick(SEND_LIMIT_MS * 20);
+  const failed = assert.rejects(read, (x: any) => x.status === 0 && x.body.code === 'read_no_answer'
+    && x.message === 'VibMngr did not answer in time. Check your connection, then try again.');
+  assert.ok(signal);
+  await a.tick(READ_LIMIT_MS - 1);
   assert.ok(!done);
-  assert.equal(signal, undefined);
-  give(json(200, {}));
-  await read;
+  await a.tick(1);
+  await failed;
+  assert.ok((signal as AbortSignal).aborted);
 });
 
 test('The limit aborts the request', async (t) => {

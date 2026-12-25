@@ -7,10 +7,15 @@ import { connection } from './connection.ts';
 const OFFLINE = "Can't reach VibMngr right now. Check your connection, then try again.";
 /** What an ApiError says when the reply carried no words of the server's own. */
 export const BAD_ANSWER = 'VibMngr did not answer properly. Wait a moment, then try again.';
-/** How long a request with a limit waits for its whole answer. */
+/** How long a send with a limit waits for its whole answer. */
 export const SEND_LIMIT_MS = 30_000;
-/** What a request with a limit ends with when the answer did not come: the sentence for sent words, for a new password,
- *  or for another action. A request that names none has no limit. */
+/** How long a read (every GET) waits for its whole answer. It must stay below the 30 seconds (POLL_MS in stream.ts)
+ *  after which the app asks for everything again while the live connection is down: otherwise each new read replaces
+ *  the hung one just before it could end, and the reason never shows. */
+export const READ_LIMIT_MS = 25_000;
+/** What a send with a limit ends with when the answer did not come: the sentence for sent words, for a new password,
+ *  or for another action. A send that names none has no limit. A read always has one; it ends with 'read_no_answer',
+ *  unless the caller names one of these because the read is a step of an action (the setup asking what a lost one left). */
 export type NoAnswer = 'send_no_answer' | 'action_no_answer' | 'password_no_answer';
 
 /** The message is shown to people as it is, so it is always plain words. `status` 0 means the server was not reached. */
@@ -57,17 +62,17 @@ export function rereadIfUnanswered(x: unknown): boolean {
 
 /** The reply and its whole text. With a limit (`says` names its sentence), one that is not all there in time is given
  *  up on: the request is aborted, and whatever it brings later is ignored, also where the abort is. */
-async function whole(url: string, init: RequestInit, says?: NoAnswer): Promise<{ res: Response; raw: string }> {
+async function whole(url: string, init: RequestInit, says?: NoAnswer | 'read_no_answer', limit = SEND_LIMIT_MS): Promise<{ res: Response; raw: string }> {
   const abort = says === undefined ? undefined : new AbortController();
   const read = async () => { const res = await fetch(url, { ...init, signal: abort?.signal }); return { res, raw: await res.text() }; };
   if (says === undefined) return read();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, no) => {
     timer = setTimeout(() => {
-      const w = words(says, { seconds: SEND_LIMIT_MS / 1000 });
+      const w = words(says, { seconds: limit / 1000 });
       no(new ApiError(0, { error: w.plain, tech: w.tech, code: w.code })); // first, so the abort's own error comes second
       abort!.abort();
-    }, SEND_LIMIT_MS);
+    }, limit);
   });
   try { return await Promise.race([read(), late]); } finally { clearTimeout(timer); }
 }
@@ -77,7 +82,8 @@ async function send(method: string, url: string, body?: unknown, seen?: (headers
   const text = body === undefined ? undefined : JSON.stringify(body);
   let res: Response, raw: string;
   try {
-    ({ res, raw } = await whole(url, { method, headers: text === undefined ? undefined : { 'content-type': 'application/json' }, body: text }, says));
+    const init = { method, headers: text === undefined ? undefined : { 'content-type': 'application/json' }, body: text };
+    ({ res, raw } = await (method === 'GET' ? whole(url, init, says ?? 'read_no_answer', READ_LIMIT_MS) : whole(url, init, says)));
   } catch (x) { connection.report(false); throw x instanceof ApiError ? x : new ApiError(0, { error: OFFLINE }); }
   let json: unknown;
   try { json = raw ? JSON.parse(raw) : null; } catch { json = undefined; }

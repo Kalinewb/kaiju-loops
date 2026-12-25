@@ -122,8 +122,10 @@ test('with none saved it says "None yet."', async (t) => {
 });
 
 test('while the list is read it says so', async (t) => {
-  const m = await loop(t, { waiting: true, presets: () => new Promise<Response>(() => {}) as unknown as Response });
+  let give: (r: Response) => void = () => {};
+  const m = await loop(t, { waiting: true, presets: () => new Promise<Response>((done) => { give = done; }) as unknown as Response });
   assert.ok(section(m).textContent.includes('Loading your presets'));
+  await act(async () => give(json(200, { presets: [] }))); // else the read's time limit keeps the file running
 });
 
 test('Remove sends one DELETE with the id encoded, offers Undo, and the keyboard is on the heading', async (t) => {
