@@ -87,6 +87,29 @@ function retryAt(header: string | null): number | undefined {
   return Math.abs(at) <= LAST_DATE_MS ? Math.round(at) : undefined;
 }
 
+/** What a refusal names when the server does not take `response_format`. */
+const REFUSED_FORM = /response_format|json_schema|structured output/i;
+
+/**
+ * The form of the answer in words, at the end of the system message. `response_format` alone is not enough: some servers
+ * refuse it and others ignore it without a word.
+ */
+const answerForm = (schema: object): string =>
+  `Answer with one JSON object and nothing before or after it. It must fit this JSON Schema:\n${JSON.stringify(schema)}`;
+
+/**
+ * The JSON of an answer: the whole of it, or else what is left without one leading <think> block and then without one
+ * code fence around all the rest. Nothing else is searched for, so that JSON quoted in a sentence is never taken for
+ * the answer. Undefined when it is no JSON.
+ */
+function answerJson(text: string): unknown {
+  const whole = parseJson(text);
+  if (whole !== undefined) return whole;
+  const rest = text.replace(/^\s*<think>[\s\S]*?<\/think>/, '').trim();
+  const fenced = /^```(?:json)?([\s\S]*)```$/i.exec(rest);
+  return parseJson(fenced ? fenced[1] : rest);
+}
+
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
 
 /** The environment this adapter reads, from the address and key the server sent with the job. What is missing is left out. */
@@ -140,21 +163,32 @@ export function createOpenAiCompatAdapter(options: OpenAiCompatOptions): Provide
     if ('problem' in server) return finish('env_failed', server.problem);
 
     const timeout = AbortSignal.timeout(Math.min(Math.max(0, Math.ceil(r.budget.maxSeconds * 1000)), LONGEST_TIMER_MS));
+    // One stop signal and one time budget, for both requests when the first is refused.
+    const signal = AbortSignal.any([r.signal, timeout]);
+    const system = r.output ? `${r.system}\n\n${answerForm(r.output.schema)}` : r.system;
+    const messages = [{ role: 'system', content: system }, { role: 'user', content: r.prompt }];
+    const ask = async (format?: object) => {
+      const response = await send(server.url('/chat/completions'), {
+        method: 'POST',
+        headers: { ...server.headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ model: r.model, messages, ...(format && { response_format: format }) }),
+        signal,
+      });
+      return { response, body: await response.text() };
+    };
     let response: Response;
     let body: string;
     r.log(server.hide(`asking ${r.model} at ${server.host}\n`));
     try {
-      response = await send(server.url('/chat/completions'), {
-        method: 'POST',
-        headers: { ...server.headers, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: r.model,
-          messages: [{ role: 'system', content: r.system }, { role: 'user', content: r.prompt }],
-          ...(r.output && { response_format: { type: 'json_schema', json_schema: { name: 'answer', schema: r.output.schema, strict: true } } }),
-        }),
-        signal: AbortSignal.any([r.signal, timeout]),
-      });
-      body = await response.text();
+      const format = r.output && { type: 'json_schema', json_schema: { name: 'answer', schema: r.output.schema, strict: true } };
+      ({ response, body } = await ask(format));
+      if (format && (response.status === 400 || response.status === 422)) {
+        const { message } = serverError(body);
+        if (REFUSED_FORM.test(message)) {
+          r.log(`${server.hide(server.host)} refused response_format (HTTP ${response.status}: ${short(server, message)}), asking once more without it\n`);
+          ({ response, body } = await ask());
+        }
+      }
     } catch (error) {
       if (r.signal.aborted) return finish('aborted', 'The run was stopped before the answer arrived.');
       if (timeout.aborted) return finish('timeout', `No answer from ${server.host} within ${r.budget.maxSeconds} seconds.`);
@@ -196,7 +230,7 @@ export function createOpenAiCompatAdapter(options: OpenAiCompatOptions): Provide
     }
     const text = server.hideInAnswer(content);
     if (!r.output) return finish('ok', text);
-    const structured = parseJson(text);
+    const structured = answerJson(text);
     if (structured === undefined) return finish('error', `The answer was not valid: it is not the JSON that was asked for${stopped}. It began: ${short(server, text)}`);
     return finish('ok', text, { structured });
   }
