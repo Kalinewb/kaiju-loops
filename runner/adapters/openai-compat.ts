@@ -168,15 +168,20 @@ export function createOpenAiCompatAdapter(options: OpenAiCompatOptions): Provide
     if (status !== 200) {
       const { message, quota } = serverError(body);
       const said = short(server, message) || 'no message';
-      if (status === 429) {
-        const window = quota ? 'quota' : 'rate';
+      // 402 says that the account has no money left: a used-up quota, however the server words it.
+      if (status === 429 || status === 402) {
+        const spent = quota || status === 402;
+        const window = spent ? 'quota' : 'rate';
         const resetsAt = retryAt(response.headers.get('retry-after'));
         const when = resetsAt === undefined ? '' : `, retry after ${new Date(resetsAt).toISOString()}`;
-        const tech = `${quota ? 'Quota used up' : 'Rate limit'} at ${server.host} (HTTP 429)${when}: ${said}`;
+        const tech = `${spent ? 'Quota used up' : 'Rate limit'} at ${server.host} (HTTP ${status})${when}: ${said}`;
         return finish('limit', tech, { limit: { window, resetsAt, tech } });
       }
       if (status === 401 || status === 403) return finish('env_failed', `The key was refused (HTTP ${status} from ${server.host}): ${said}`);
-      return finish('error', short(server, message) || `HTTP ${status} from ${server.host} with no message`);
+      // A server that is overloaded, too slow or broken, or a model or address it does not have, is not a bad answer:
+      // only what is left, such as a request that is too long, is the work's own fault.
+      const fault = status === 408 || status === 404 || status >= 500 ? 'env_failed' : 'error';
+      return finish(fault, short(server, message) || `HTTP ${status} from ${server.host} with no message`);
     }
 
     const data = parseJson(body);

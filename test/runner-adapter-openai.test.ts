@@ -194,17 +194,17 @@ test('a key repeated in a successful answer is taken out too', async (t) => {
 });
 
 test('other failures give the server\'s own message, shortened', async (t) => {
-  for (const [status, body, expected] of [
-    [500, { error: { message: 'The model crashed' } }, /^The model crashed$/],
-    [404, { error: 'model "fake-strong" not found' }, /^model "fake-strong" not found$/],
-    [400, { message: 'bad schema' }, /^bad schema$/],
-    [502, 'Bad gateway\n\nfrom the proxy', /^Bad gateway from the proxy$/],
-    [503, '', /^HTTP 503 from 127\.0\.0\.1:\d+ with no message$/],
-    [500, 'y'.repeat(5000), /^y{300}…$/],
-  ] as [number, unknown, RegExp][]) {
+  for (const [status, body, expected, state] of [
+    [500, { error: { message: 'The model crashed' } }, /^The model crashed$/, 'env_failed'],
+    [404, { error: 'model "fake-strong" not found' }, /^model "fake-strong" not found$/, 'env_failed'],
+    [400, { message: 'bad schema' }, /^bad schema$/, 'error'],
+    [502, 'Bad gateway\n\nfrom the proxy', /^Bad gateway from the proxy$/, 'env_failed'],
+    [503, '', /^HTTP 503 from 127\.0\.0\.1:\d+ with no message$/, 'env_failed'],
+    [500, 'y'.repeat(5000), /^y{300}…$/, 'env_failed'],
+  ] as [number, unknown, RegExp, string][]) {
     const server = await fake(t, send(status, body));
     const out = await runWith(server.env);
-    assert.equal(out.result.state, 'error', `HTTP ${status}`);
+    assert.equal(out.result.state, state, `HTTP ${status}`);
     assert.match(out.result.text, expected);
     assertNoKey(out);
   }
