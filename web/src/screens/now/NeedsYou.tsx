@@ -5,6 +5,10 @@
 // beside its question). The `retry` button and Enter send the trimmed text with their choice, no other button does, and
 // an empty field sends the choice alone (Postel's Law). Over the limit nothing is cut off and neither sends. What was
 // typed is held here by question id, so it outlives a re-read, another E-ink page, a refusal and an Undo.
+// A finished change that waits for an OK (an `approve` choice beside `retry`) asks what should be different. "Merge it"
+// leaves the words out, so while the field holds text the `retry` button is the filled one and stands first (Von
+// Restorff), and Enter in an empty field does nothing, so a stray key never sends the change back. Buttons are keyed by
+// label, so the keyboard stays on its button when the order changes.
 import { useId, useState } from 'react';
 import type { RefObject } from 'react';
 import { elsewhereLine } from '../../../../shared/questions.ts';
@@ -35,14 +39,18 @@ function QuestionCard({ question: q, text, onText, onAnswer, onDismiss }: { ques
   const over = !!q.takesAnswer && left < 0;
   const room = left < 0 ? words('hint_over', { n: -left }) : left < 100 ? words('hint_room', { n: left }) : undefined;
   const retry = q.choices.find((c) => c.action === 'retry');
+  // Set on the card of a finished change that takes words: the choice that sends them there.
+  const sendBack = q.takesAnswer && q.choices.some((c) => c.action === 'approve') ? retry : undefined;
   // The `retry` button and Enter in the field both come here.
   const sendAnswer = (choice: string) => {
     if (over) return;
     if (q.takesAnswer && said) onAnswer(q.id, choice, said);
     else onAnswer(q.id, choice);
   };
-  // The suggested answer first; "Dismiss" last, unless one of the answers already does that.
-  const buttons: { label: string; press: () => void; off?: boolean }[] = [...q.choices].sort((a, b) => Number(!!b.primary) - Number(!!a.primary))
+  // The suggested answer first, but the send-back answer once something is typed for it; "Dismiss" last, unless one of
+  // the answers already does that.
+  const rank = (c: OpenQuestion['choices'][number]) => (said && c === sendBack ? 2 : c.primary ? 1 : 0);
+  const buttons: { label: string; press: () => void; off?: boolean }[] = [...q.choices].sort((a, b) => rank(b) - rank(a))
     .map((c) => (c.action === 'retry'
       ? { label: c.label, press: () => sendAnswer(c.label), off: over }
       : { label: c.label, press: () => onAnswer(q.id, c.label) }));
@@ -57,16 +65,17 @@ function QuestionCard({ question: q, text, onText, onAnswer, onDismiss }: { ques
       {q.blocks && <p className="text-sm text-mut">{q.blocks}</p>}
       {q.takesAnswer && (
         // One text box in a form of its own, so Enter submits it. No maxLength: nothing is cut off.
-        <form onSubmit={(e) => { e.preventDefault(); if (retry) sendAnswer(retry.label); }}>
-          <Field label={q.choices[0]?.label === 'I answered it' ? 'Your answer' : 'What to try next'}
-            hint={room ? (simple ? room.plain : room.tech) : 'The next engineer reads this.'}>
+        <form onSubmit={(e) => { e.preventDefault(); if (retry && (said || !sendBack)) sendAnswer(retry.label); }}>
+          <Field label={sendBack ? 'What should be different' : q.choices[0]?.label === 'I answered it' ? 'Your answer' : 'What to try next'}
+            hint={room ? (simple ? room.plain : room.tech)
+              : sendBack ? `Sent with "${sendBack.label}". The next engineer reads this.` : 'The next engineer reads this.'}>
             {(c) => <input {...c} type="text" value={text} onChange={(e) => onText(e.target.value)} />}
           </Field>
         </form>
       )}
       <div className="flex flex-wrap gap-2">
         {(all ? buttons : buttons.slice(0, SHOWN)).map((b, i) => (
-          <Button key={i} variant={i === 0 ? 'filled' : 'plain'} className="max-[47.5rem]:w-full" disabled={b.off} onClick={b.press}>{b.label}</Button>
+          <Button key={b.label} variant={i === 0 ? 'filled' : 'plain'} className="max-[47.5rem]:w-full" disabled={b.off} onClick={b.press}>{b.label}</Button>
         ))}
         {!all && buttons.length > SHOWN && <Button variant="quiet" onClick={() => setAll(true)}>Show all</Button>}
       </div>
