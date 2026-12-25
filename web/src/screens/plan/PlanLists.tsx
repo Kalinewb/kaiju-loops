@@ -4,12 +4,14 @@
 // (show progress towards an end) and only an idea's "Shape it" is filled (Von Restorff). E-ink has pages instead of
 // scrolling. A closed goal, or a dropped or shaped idea, takes its button with it, so the keyboard moves to that list's
 // heading (Working Memory: keep the context on screen).
-// Goals are drawn by their place in the list, so after "Move up" or "Move down" the pressed button belongs to another
-// goal: once the new order is drawn the keyboard follows the goal that moved (to its other move button at the first or
-// last place, to the heading when it is on another E-ink page). "Top" disables its own button, so the keyboard goes to
-// the queue's heading. A refused change gives the keyboard back to the pressed button. A keyboard the owner has put
-// somewhere else in the meantime stays there.
-import { useEffect, useRef, useState } from 'react';
+// Goals are numbered by their place in the list, so after "Move up" or "Move down" the keyboard follows the goal that
+// moved once the new order is drawn (to its other move button at the first or last place, to the heading when it is on
+// another E-ink page). "Top" disables its own button, so the keyboard goes to the queue's heading. A refused or
+// unanswered change gives the keyboard back to the pressed button. A keyboard the owner has put somewhere else in the
+// meantime stays there. Goals and ideas are drawn by what they are, not by their place, so a list read again never
+// leaves the keyboard on the "Drop" of another one.
+// "Rename" opens its form with the keyboard in the input. "Add a goal" keeps the keyboard while it is on its way.
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode, RefObject } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import { PRIORITY_LETTER } from '../../../../shared/board.ts';
@@ -21,6 +23,7 @@ import type { Tone } from '../../components/Chip.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Meter } from '../../components/Meter.tsx';
 import { Paged } from '../../components/Paged.tsx';
+import { offWhile, Saving } from '../../components/Saving.tsx';
 import { ApiError } from '../../lib/api.ts';
 import { useAppearance } from '../../lib/appearance.ts';
 import { useMode } from '../../lib/mode.ts';
@@ -56,11 +59,11 @@ export interface PlanListsProps {
   onUndo: (changeId: string) => Promise<unknown>;
 }
 
-/** A pressed "Move up", "Move down" or "Top" whose keyboard still has to be placed. */
+/** A pressed button whose keyboard still has to be placed. "drop" is a goal's "Drop goal", "forget" an idea's "Drop". */
 interface Pressed {
-  key: 'up' | 'down' | 'top';
-  /** The goal or task, and the place it had when pressed. */
-  id: string; from: number;
+  key: 'up' | 'down' | 'top' | 'done' | 'drop' | 'shape' | 'forget';
+  /** The goal, task or idea, and for a move the place it had when pressed. */
+  id: string; from?: number;
   node: Element;
   /** Whether the server made the change. Not set while it is running. */
   made?: boolean;
@@ -95,6 +98,7 @@ export function AddGoal({ onAddGoal, onUndo, draft }: { onAddGoal: (title: strin
   const [busy, once] = useOnce();
   const own = useState('');
   const [title, setTitle] = draft ?? own;
+  const savingId = useId();
   const add = (e: FormEvent) => {
     e.preventDefault();
     const typed = title.trim();
@@ -118,7 +122,8 @@ export function AddGoal({ onAddGoal, onUndo, draft }: { onAddGoal: (title: strin
           {(c) => <input {...c} type="text" value={title} onChange={(e) => setTitle(e.target.value)} />}
         </Field>
       </div>
-      <Button type="submit" disabled={busy}>Add a goal</Button>
+      <Button type="submit" {...offWhile(busy, savingId)}>Add a goal</Button>
+      {busy && <Saving id={savingId} />}
     </form>
   );
 }
@@ -135,7 +140,10 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
   const queueHeading = useRef<HTMLHeadingElement>(null);
   const pressed = useRef<Pressed | null>(null);
   const [ended, setEnded] = useState(0);
-  // The move and Top buttons on the page, by what they do and to which goal or task.
+  const renameField = useRef<HTMLInputElement>(null);
+  // Only on opening: a form drawn again (another E-ink page and back) does not take the keyboard.
+  useEffect(() => { renameField.current?.focus(); }, [renaming]);
+  // The buttons the keyboard may have to go back to, by what they do and to which goal, task or idea.
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const keep = (name: string) => (el: HTMLButtonElement | null) => {
     if (!el) return;
@@ -145,7 +153,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
   const say = (w: Words) => (simple ? w.plain : <span className="mono">{w.tech}</span>);
 
   // `focus`: where the keyboard goes once the server has made a change that leaves the pressed button unusable.
-  // `from`: the button to give the keyboard back to after a refusal, and after a move to follow to the goal's new place.
+  // `from`: the button to give the keyboard back to after a refusal or no answer; a move also follows it to the new place.
   const change = (job: () => Promise<Changed>, { focus, from }: { focus?: RefObject<HTMLHeadingElement | null>; from?: Pressed } = {}) => once(async () => {
     pressed.current = from ?? null;
     try {
@@ -167,9 +175,11 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
   useEffect(() => {
     const p = pressed.current;
     if (!p || p.made === undefined || busy) return;
-    const list: { id: string }[] = p.key === 'top' ? queue : goals;
+    const [list, heading]: [{ id: string }[], RefObject<HTMLHeadingElement | null>] = p.key === 'top' ? [queue, queueHeading]
+      : p.key === 'shape' || p.key === 'forget' ? [ideas, ideasHeading] : [goals, goalsHeading];
     const at = list.findIndex((x) => x.id === p.id);
-    if (p.made && (p.key === 'top' || at === p.from)) return;
+    // Only a move that was made waits for the new order. The others have their place already.
+    if (p.made && ((p.key !== 'up' && p.key !== 'down') || at === p.from)) return;
     pressed.current = null;
     // Gone after a move: closed elsewhere, or another project was chosen.
     if (p.made && at < 0) return;
@@ -178,16 +188,15 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
     let key = p.key;
     if (key === 'up' && at === 0) key = 'down';
     else if (key === 'down' && at === list.length - 1) key = 'up';
-    const heading = p.key === 'top' ? queueHeading : goalsHeading;
     const button = p.key === 'top' && at === 0 ? undefined : buttons.current.get(`${key}:${p.id}`);
     (button ?? heading.current)?.focus();
-  }, [goals, queue, busy, ended]);
+  }, [goals, queue, ideas, busy, ended]);
 
   return (
     <div className="space-y-4">
       <Region title="Goals, in order" empty="No goals yet." count={goals.length} headingRef={goalsHeading}
         after={onAddGoal && <AddGoal onAddGoal={onAddGoal} onUndo={onUndo} draft={goalDraft} />}>
-        <Paged items={goals.map((g, i) => ({ g, i }))} pageSize={5} label="Goals">
+        <Paged items={goals.map((g, i) => ({ g, i }))} pageSize={5} label="Goals" keyOf={({ g }) => g.id}>
           {({ g, i }) => (
             <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
               <span className="figures w-6 text-mut">{i + 1}</span>
@@ -198,11 +207,12 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
               </div>
               <Button ref={keep(`up:${g.id}`)} disabled={busy || i === 0} aria-label={`Move up: ${g.title}`} onClick={(e) => change(() => onMove(g.id, 'up'), { from: { key: 'up', id: g.id, from: i, node: e.currentTarget } })}>Move up</Button>
               <Button ref={keep(`down:${g.id}`)} disabled={busy || i === goals.length - 1} aria-label={`Move down: ${g.title}`} onClick={(e) => change(() => onMove(g.id, 'down'), { from: { key: 'down', id: g.id, from: i, node: e.currentTarget } })}>Move down</Button>
-              {onRename && <Button aria-label={`Rename: ${g.title}`} aria-expanded={renaming === g.id} onClick={() => setRenaming(g.id)}>Rename</Button>}
-              {onClose && <Button disabled={busy} aria-label={`Mark done: ${g.title}`} onClick={() => change(() => onClose(g.id, 'done'), { focus: goalsHeading })}>Mark done</Button>}
-              {onClose && <Button disabled={busy} aria-label={`Drop: ${g.title}`} onClick={() => change(() => onClose(g.id, 'dropped'), { focus: goalsHeading })}>Drop goal</Button>}
+              {onRename && <Button ref={keep(`rename:${g.id}`)} aria-label={`Rename: ${g.title}`} aria-expanded={renaming === g.id} onClick={() => { setRenaming(g.id); if (renaming === g.id) renameField.current?.focus(); }}>Rename</Button>}
+              {onClose && <Button ref={keep(`done:${g.id}`)} disabled={busy} aria-label={`Mark done: ${g.title}`} onClick={(e) => change(() => onClose(g.id, 'done'), { focus: goalsHeading, from: { key: 'done', id: g.id, node: e.currentTarget } })}>Mark done</Button>}
+              {onClose && <Button ref={keep(`drop:${g.id}`)} disabled={busy} aria-label={`Drop: ${g.title}`} onClick={(e) => change(() => onClose(g.id, 'dropped'), { focus: goalsHeading, from: { key: 'drop', id: g.id, node: e.currentTarget } })}>Drop goal</Button>}
               {onRename && renaming === g.id && (
-                <RenameGoal key={g.id} goalId={g.id} title={g.title} onRename={onRename} onUndo={onUndo} onClose={() => setRenaming((r) => (r === g.id ? null : r))} />
+                <RenameGoal key={g.id} goalId={g.id} title={g.title} onRename={onRename} onUndo={onUndo} onClose={() => setRenaming((r) => (r === g.id ? null : r))}
+                  inputRef={renameField} opener={() => buttons.current.get(`rename:${g.id}`)} />
               )}
             </div>
           )}
@@ -229,7 +239,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
       </Region>
 
       <Region title="Ideas" empty="No ideas yet. Use “+ Idea” to add one." count={ideas.length} headingRef={ideasHeading}>
-        <Paged items={ideas} pageSize={4} label="Ideas">
+        <Paged items={ideas} pageSize={4} label="Ideas" keyOf={(idea) => idea.id}>
           {(idea) => {
             const ask = !idea.projectId && projects.length > 1;
             const project = chosen[idea.id] ?? projects[0]?.id;
@@ -251,8 +261,8 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
                         )}
                       </Field>
                     )}
-                    <Button variant="filled" disabled={busy} aria-label={`Shape it: ${idea.text}`} onClick={() => change(() => onShape(idea.id, ask ? project : undefined), { focus: ideasHeading })}>Shape it</Button>
-                    <Button disabled={busy} aria-label={`Drop: ${idea.text}`} onClick={() => change(() => onDrop(idea.id), { focus: ideasHeading })}>Drop</Button>
+                    <Button ref={keep(`shape:${idea.id}`)} variant="filled" disabled={busy} aria-label={`Shape it: ${idea.text}`} onClick={(e) => change(() => onShape(idea.id, ask ? project : undefined), { focus: ideasHeading, from: { key: 'shape', id: idea.id, node: e.currentTarget } })}>Shape it</Button>
+                    <Button ref={keep(`forget:${idea.id}`)} disabled={busy} aria-label={`Drop: ${idea.text}`} onClick={(e) => change(() => onDrop(idea.id), { focus: ideasHeading, from: { key: 'forget', id: idea.id, node: e.currentTarget } })}>Drop</Button>
                   </>
                 )}
               </div>
