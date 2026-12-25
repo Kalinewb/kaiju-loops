@@ -80,6 +80,8 @@ export function useProjectSetup() {
   const ours = useRef<string[]>([]);
   // The project whose Finish got no answer, until it is known what came of it.
   const unsure = useRef<string | null>(null);
+  // Set when the draft in use has left the list, until the address is put right.
+  const dropped = useRef(false);
 
   const projects = list.data?.projects ?? [];
   const all = useRef(projects); // for what runs after a wait, which may be of an earlier draw
@@ -90,7 +92,7 @@ export function useProjectSetup() {
   const listed = made.current ? projects.find((p) => p.id === made.current!.id) : undefined;
   // Once the list has shown the draft, a later list without it means Undo removed it: start again from nothing.
   if (listed) seen.current = true;
-  else if (made.current && seen.current && !list.refreshing) { made.current = null; seen.current = false; }
+  else if (made.current && seen.current && !list.refreshing) { made.current = null; seen.current = false; dropped.current = true; }
   const draft = made.current ? { id: made.current.id, values: listed?.values ?? made.current.values } : resumed ? { id: resumed.id, values: resumed.values } : null;
   // The server sends a draft its own list only when it differs from the shared one. A draft not listed yet has none.
   const own = projects.find((p) => p.id === draft?.id)?.machines;
@@ -105,6 +107,13 @@ export function useProjectSetup() {
     unsure.current = null; made.current = null; seen.current = false; draftId.current = null;
     setForm((n) => n + 1);
     address.name(NEW); // a reload does not open another one by itself either
+  });
+
+  // When that left the form empty, the address still names the removed project: a reload would open another one.
+  useEffect(() => {
+    if (!dropped.current) return;
+    dropped.current = false;
+    if (!draftId.current) address.name(NEW);
   });
 
   /** Goes on with one unfinished project, or with null starts from nothing. The one left behind is kept. */
@@ -238,6 +247,7 @@ export function useProjectSetup() {
       const { reply, changeId } = await ask<{ note?: Words } | null>('POST', `/projects/${encodeURIComponent(id)}/finish`, {});
       if (!reply) throw new Error(BAD_ANSWER);
       made.current = null; seen.current = false;
+      address.name(id); // a reload finds this project, also when the address did not name it yet
       saved(changeId, 'The project is set up and its loop can start.', undone);
       return { id, note: reply.note };
     } catch (x) {
@@ -248,6 +258,11 @@ export function useProjectSetup() {
   }
 
   return {
+    /** What the address named when the page opened: a project's id, 'new', or nothing. */
+    named: address.named,
+    /** Whether the list holds that project as set up. */
+    namedReady: projects.some((p) => p.id === address.named && p.setup_state === 'ready'),
+    name: address.name,
     waiting: list.state === 'loading' || list.state === 'error',
     loadError: list.error,
     loadProblem: list.problem,

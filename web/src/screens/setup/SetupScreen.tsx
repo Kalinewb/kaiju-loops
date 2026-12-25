@@ -1,7 +1,8 @@
 // Add a project: the guided steps or the one-page settings, on the same draft. Opening the page makes nothing; the
 // first answer does. A draft left half-way is picked up again, and named, and the owner can start another or take up a
 // different one (UX: Zeigarnik effect; Tesler's Law, the page keeps track of what is unfinished). Finishing never leaves
-// behind what was put in: it waits until that is saved (UX: Postel's Law, Peak-End Rule).
+// behind what was put in: it waits until that is saved (UX: Postel's Law, Peak-End Rule). A reload on the Start step
+// shows it again (UX: Jakob's Law, Zeigarnik effect).
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/Button.tsx';
@@ -148,6 +149,19 @@ export function SetupScreen() {
   // Loading or unreadable adds nothing and never blocks the page.
   const loops = useResource<LoopsAnswer>('/api/loops', ['loops']);
   const unstarted = (loops.data?.loops ?? []).filter((l) => l.setup_state === 'ready' && l.state === 'setting_up' && l.machine);
+  const startStep = (l: (typeof unstarted)[number]) => setFinished({ id: l.project_id, name: l.name, note: l.start_note });
+  // A page opened at the address of a project that is set up waits for the list of loops, and opens its Start step when
+  // its loop has not started. Decided once: a later address or list never swaps what is on the page.
+  const [opening, setOpening] = useState(s.named !== null);
+  useEffect(() => {
+    if (!opening || s.waiting) return;
+    if (s.namedReady) {
+      if (loops.state === 'loading') return;
+      const l = unstarted.find((x) => x.project_id === s.named);
+      if (l) startStep(l);
+    }
+    setOpening(false);
+  }, [opening, s.waiting, s.namedReady, loops.data, loops.state]);
   const hasDraft = Object.keys(s.values).length > 0; // nothing saved yet: nothing to finish
   // Undo of the finish: the project is being set up again, or gone, so the Start step goes and the setup is back. It is
   // seen in two ways, and the first one takes the page back: the Undo this page offered has worked, or the list of loops
@@ -162,7 +176,8 @@ export function SetupScreen() {
     if (onPage.current !== step) return;
     onPage.current = null;
     // The draft that comes back is the one that was finished, not whichever is newest.
-    if (!gone) void s.switchTo({ id: step.id, values: step.values ?? s.unfinished.find((p) => p.id === step.id)?.values ?? {} });
+    // A project that is gone leaves nothing to go back to: the page starts from nothing.
+    void s.switchTo(gone ? null : { id: step.id, values: step.values ?? s.unfinished.find((p) => p.id === step.id)?.values ?? {} });
     setFinished(null);
     heading.current?.focus();
   };
@@ -246,14 +261,24 @@ export function SetupScreen() {
       </Page>
     );
   }
+  const leave = <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>;
+  // No form of another project while it is not known whether the named one's Start step opens.
+  if (opening && !s.waiting && s.namedReady) {
+    return (
+      <Page title="Add a project" headingRef={heading}>
+        {leave}
+        <LoadState error={null} />
+      </Page>
+    );
+  }
   return (
     <Page title="Add a project" headingRef={heading}>
-      <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
+      {leave}
       <SetupViewSwitch />
       {unstarted.map((l) => (
         <div key={l.project_id} className="flex flex-wrap items-center gap-3">
           <p>{l.name} is set up, but its loop has not started yet.</p>
-          <Button onClick={() => setFinished({ id: l.project_id, name: l.name, note: l.start_note })}>Go to the Start step</Button>
+          <Button onClick={() => { s.name(l.project_id); startStep(l); }}>Go to the Start step</Button>
         </div>
       ))}
       {failure && <p ref={alert} role="alert" tabIndex={-1} className="text-bad">{failure.tech === failure.plain ? failure.plain : <Words t={failure} />}</p>}
