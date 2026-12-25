@@ -416,6 +416,9 @@ export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayl
 /** Why the tests or the install could not run. The plain wording of the failure is chosen by it (shared/words-attempts.ts). */
 export const NOT_RUN_CAUSES = ['memory', 'shutdown', 'too_long', 'no_start', 'no_sandbox', 'packages'] as const;
 export type NotRunCause = (typeof NOT_RUN_CAUSES)[number];
+/** A merge can also fail because the server the code is pushed to refused it, with nobody else having changed the main line. */
+export const MERGE_CAUSES = [...NOT_RUN_CAUSES, 'push_refused'] as const;
+export type MergeCause = (typeof MERGE_CAUSES)[number];
 export interface BuildResult {
   outcome: 'ok' | 'no_change' | 'needs_you' | 'limit' | 'error' | 'timeout' | 'budget' | 'aborted' | 'env_failed';
   head_sha?: string; base_sha?: string; files_changed: string[];
@@ -465,8 +468,8 @@ export interface MergeResult {
   failed?: ChecksResult['failed'];
   /** error: the runner was told to stop. */
   stopped?: true;
-  /** error: why the tests or the install could not run, when it is one of the known causes. */
-  cause?: NotRunCause;
+  /** error: why the merge did not finish, when it is one of the known causes. */
+  cause?: MergeCause;
 }
 /** Why a merge was sent back when no files clashed. */
 export const MERGE_WHYS = ['checks', 'taken_out'] as const;
@@ -751,7 +754,7 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
   for (const k of ['sha', 'base', 'detail'] as const) if (raw[k] !== undefined) value[k] = raw[k] as string;
   if (raw.files !== undefined) value.files = raw.files as string[];
   if (raw.stopped === true && raw.outcome === 'error') value.stopped = true;
-  if (oneOf(raw.cause, NOT_RUN_CAUSES)) value.cause = raw.cause;
+  if (oneOf(raw.cause, MERGE_CAUSES)) value.cause = raw.cause;
   // Both only add to what is told: one that is unknown or malformed is left out, so an older or newer runner still works.
   if (raw.outcome === 'conflict') {
     if (oneOf(raw.why, MERGE_WHYS)) value.why = raw.why;

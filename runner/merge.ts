@@ -273,6 +273,12 @@ export async function mergeAttempt(
     return null;
   };
 
+  /** Fetches the main line and says which commit is its tip, in the repository's turn. */
+  const fetchMain = () => serial(repo, async () => {
+    await git(repo, ['fetch', 'origin', `+refs/heads/${main}:${remoteMain}`]);
+    return (await git(repo, ['rev-parse', remoteMain])).out;
+  });
+
   // Merges take their own turn. The repository's turn is held only around git work on the clone, so that a long run of
   // the checks does not stop other tasks from getting their files.
   return serial(`merge ${repo}`, async () => {
@@ -282,10 +288,7 @@ export async function mergeAttempt(
       await removeKilledLocks(wt.dir, branchFor(p.task.id, p.attempt.n));
       sent.push(...await serial(repo, () => pushedCommits(repo, p.task.id, p.attempt.n, p.head_sha)));
       for (let tries = 0; tries < PUSH_TRIES; tries++) {
-        const tip = await serial(repo, async () => {
-          await git(repo, ['fetch', 'origin', `+refs/heads/${main}:${remoteMain}`]);
-          return (await git(repo, ['rev-parse', remoteMain])).out;
-        });
+        const tip = await fetchMain();
         // A commit that was pushed before. Before the files are touched: later work on the same lines would make the rebase
         // of what arrived clash. And before the built commit is looked for: one pushed as it was may be taken out by now.
         const earlier = await arrived(tip);
@@ -387,16 +390,13 @@ export async function mergeAttempt(
         log(`push refused (${reason.replace(/\s*[\r\n]\s*/g, ' / ')})${last ? '' : '; trying again'}\n`);
         if (!last) continue;
         // Only a look at the main line tells a moving line from a server that refuses (a rule, a missing right).
-        const now = await serial(repo, async () => {
-          const fetched = await git(repo, ['fetch', 'origin', `+refs/heads/${main}:${remoteMain}`], { allowFail: true });
-          return fetched.code === 0 ? (await git(repo, ['rev-parse', remoteMain])).out : null;
-        });
+        const now = await fetchMain().catch(() => null);
         const refused = `The push to ${main} was refused ${PUSH_TRIES} times`;
         if (now === null) return { outcome: 'error', detail: withReason(`${refused}: `, reason) };
         // A push arrived and only its answer was lost, perhaps with somebody else's commit on top by now.
         const done = await arrived(now);
         if (done) return done;
-        if (now === tip) return { outcome: 'error', detail: withReason(`${refused}, although the main line did not move: `, reason) };
+        if (now === tip) return { outcome: 'error', detail: withReason(`${refused}, although the main line did not move: `, reason), cause: 'push_refused' };
         break;
       }
       return { outcome: 'error', detail: `The push to ${main} was refused ${PUSH_TRIES} times because the main line kept moving.` };
