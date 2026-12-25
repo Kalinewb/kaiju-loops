@@ -13,7 +13,7 @@ import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
 // Loading this also registers the Undo of "Shape it".
 import { readShape, shapeIntoTask } from '../engine/idea-shape.ts';
-import { openDeps } from '../engine/open-deps.ts';
+import { depsWait } from '../engine/open-deps.ts';
 import { PAUSED_SHAPINGS_MAX, shapedTomorrow, shapesWhilePaused } from '../engine/triage.ts';
 import { readPin, writePin } from '../engine/pin.ts';
 import { localTime } from '../engine/claim.ts';
@@ -170,9 +170,9 @@ function readyInOrder(db: DatabaseSync, scope: string | null): ReadyRow[] {
 }
 
 function whyHere(db: DatabaseSync, t: ReadyRow): Words | null {
-  const deps = openDeps(db, t.id);
+  const deps = depsWait(db, t.id);
   const said = (code: string, params = {}): Words => { const w = words(code, params); return { tech: w.tech, plain: w.plain }; };
-  if (deps.length) return said('waiting_deps', { deps: deps.join(', '), count: deps.length });
+  if (deps) return said(deps.code, deps.params);
   if (t.kind === 'repair') return said('priority_repair');
   if (t.priority === 'critical') return said('priority_critical');
   if (t.severity === 'critical') return said('priority_critical', { by: 'severity' });

@@ -158,6 +158,19 @@ export const WAITS_WORDS_2 = {
     tech: (p) => `waiting for ${text(p.deps, 'earlier tasks')}`,
     plain: (p) => { const n = count(p.count); return n === undefined || n === 1 ? 'Waiting for an earlier task to be finished first.' : `Waiting for ${n} earlier tasks to be finished first.`; },
   },
+  // As waiting_deps, but at least one of those earlier tasks is on hold until the owner answers or decides.
+  // tech: deps (all), owner (those that wait for the owner).  plain: count (all), n (those), title (of the first of those).
+  waiting_deps_owner: {
+    tech: (p) => `waiting for ${text(p.deps, 'earlier tasks')}; on hold for the owner: ${text(p.owner, 'at least one')}`,
+    plain: (p) => {
+      const all = count(p.count) ?? 1;
+      const n = count(p.n) ?? 1;
+      const title = text(p.title, '') ? `"${text(p.title, '')}"` : '';
+      if (all <= 1) return `Waiting for ${title ? `${title},` : 'an earlier task,'} which waits for you.`;
+      const who = n > 1 ? `${n} of them wait for you.` : `${title || 'One of them'} waits for you.`;
+      return `Waiting for ${all} earlier tasks. ${who}`;
+    },
+  },
   // One line of a task's history: it starts although earlier tasks it waited for were dropped. tech: deps.  plain: count, title (of the one).
   deps_dropped: {
     tech: (p) => `goes on without dropped ${text(p.deps, 'earlier tasks')}`,

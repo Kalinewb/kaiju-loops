@@ -39,7 +39,7 @@ import { takeBisect } from './bisect-job.ts';
 import { busyEngineers } from './busy.ts';
 import { endLostBatches, takeBatch } from './batch-job.ts';
 import { takeDeploy } from './deploy-job.ts';
-import { openDeps } from './open-deps.ts';
+import { depsWait } from './open-deps.ts';
 import { neededWhileRed } from './red-line.ts';
 import { finishDueLoops } from './finish-by.ts';
 import { goalsDue, startGoalsJob } from './goals-job.ts';
@@ -689,8 +689,8 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
       }
       // A task waits for the tasks it depends on to be merged, or dropped (open-deps.ts).
       for (const t of mine) {
-        const deps = openDeps(db, t.id);
-        if (deps.length) setPhase(db, t, { phase: 'waiting_deps', cause: { code: 'waiting_deps', params: { deps: deps.join(', '), count: deps.length } } }, ctx.now());
+        const cause = depsWait(db, t.id);
+        if (cause) setPhase(db, t, { phase: 'waiting_deps', cause }, ctx.now());
         else open.push(t);
       }
     }

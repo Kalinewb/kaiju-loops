@@ -45,16 +45,18 @@ async function world(t: TestContext) {
 }
 
 const reason = (deps: string, count: number) => { const w = words('waiting_deps', { deps, count }); return { tech: w.tech, plain: w.plain }; };
+/** The texts while N-1, with the title 'Task N-1', is on hold for the owner. */
+const onOwner = () => { const w = words('waiting_deps_owner', { deps: 'N-1', owner: 'N-1', count: 1, n: 1, title: 'Task N-1' }); return { tech: w.tech, plain: w.plain }; };
 
 test('a task waits while the earlier one is on hold, and starts once the owner drops it; Plan agrees', async (t) => {
   const w = await world(t);
   w.hold();
   assert.equal(w.claim(), null);
   assert.equal(w.wait('N-2').phase, 'waiting_deps');
-  assert.deepEqual(await w.why('N-2'), reason('N-1', 1));
+  assert.deepEqual(await w.why('N-2'), onOwner());
 
   await w.drop();
-  assert.notDeepEqual(await w.why('N-2'), reason('N-1', 1));
+  assert.notDeepEqual(await w.why('N-2'), onOwner());
   assert.equal(w.claim()?.payload.task.id, 'N-2');
   assert.equal(w.stage('N-2'), 'building');
 });
@@ -68,8 +70,8 @@ test('Undo of the drop, before the task has started, makes it wait again', async
   assert.equal(undone.status, 200, JSON.stringify(undone.json));
   assert.equal(w.claim(), null);
   assert.equal(w.stage('N-2'), 'ready');
-  assert.equal(w.wait('N-2').cause_code, 'waiting_deps');
-  assert.deepEqual(await w.why('N-2'), reason('N-1', 1));
+  assert.equal(w.wait('N-2').cause_code, 'waiting_deps_owner');
+  assert.deepEqual(await w.why('N-2'), onOwner());
   assert.equal(w.lines('N-2').length, 0);
 });
 
