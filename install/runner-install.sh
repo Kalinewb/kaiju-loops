@@ -61,7 +61,8 @@ while [ $# -gt 0 ]; do
     --unit-dir) need_value "$1" $#; UNIT_DIR="$2"; shift 2 ;; --loginctl) need_value "$1" $#; LOGINCTL="$2"; shift 2 ;;
     --dry-run|-n) DRY=1; shift ;;
     -h|--help) usage; exit 0 ;;
-    *) fail "I do not know the option \"$1\"." "Use the line from \"Add a machine\" in VibMngr as it is. It has only --join and --server." ;;
+    *) OPTION="\"$1\""; case "$1" in *@*) OPTION="that holds the address you gave" ;; esac # It may hold a password.
+       fail "I do not know the option $OPTION." "Use the line from \"Add a machine\" in VibMngr as it is. It has only --join and --server." ;;
   esac
 done
 
@@ -69,14 +70,27 @@ done
 trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; v="${v#[\"\']}"; v="${v%[\"\']}"; printf '%s' "$v"; }
 JOIN="$(trim "$JOIN")"; SERVER="$(trim "$SERVER")"
 [ -n "$SERVER" ] || fail "I do not know where VibMngr is." "Add --server with the address you open VibMngr at, for example --server https://vibmngr.example.com"
+# One slash, or none, after http: would get https:// put in front of it and be taken for the name of a computer.
+case "$SERVER" in
+  [Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*) ;;
+  [Hh][Tt][Tt][Pp]:*|[Hh][Tt][Tt][Pp][Ss]:*) fail "The address of VibMngr needs two slashes after \"http:\" or \"https:\"." "Copy the address you open VibMngr at from your browser, and run this again." ;;
+esac
 case "$SERVER" in *://*) ;; *) SERVER="https://$SERVER" ;; esac
 # A sign-in in the address cannot be used, and the lines below would show it: stop here, without repeating the address.
-AUTHORITY="${SERVER#*://}"
-case "${AUTHORITY%%/*}" in
-  *@*) fail "The address of VibMngr has a sign-in in it (a name or password before the \"@\"), and that cannot be used here." "Take that part out, so that the address starts with http:// or https:// and goes straight on to the name of the computer, then run this again." ;;
+fail_sign_in() { fail "The address of VibMngr has a sign-in in it (a name or password before the \"@\"), and that cannot be used here." "Take that part out, so that the address starts with http:// or https:// and goes straight on to the name of the computer, then run this again."; }
+AUTHORITY="${SERVER#*://}"; AUTHORITY="${AUTHORITY%%/*}"
+case "$AUTHORITY" in *@*) fail_sign_in ;; esac
+# A password with a "/" in it puts the "@" further on. What stands before that "/" then has no readable port number
+# (the colons of an [IPv6] address are not the port's).
+case "$SERVER" in
+  *@*) case "${AUTHORITY#\[*\]}" in *:*[!0-9]*) fail_sign_in ;; esac ;;
 esac
 SERVER="${SERVER%/}"
-case "$SERVER" in http://*|https://*) ;; *) fail "The address \"$SERVER\" does not start with http:// or https://." "Use the address you open VibMngr at in your browser." ;; esac
+# The address as it may be shown. One with an "@" anywhere is never repeated, as it may hold part of a password: every
+# message uses these, and only the service file, the download and the runner get the real one.
+SHOWN="$SERVER"; QUOTED="\"$SERVER\""; BY_HAND="$SERVER"
+case "$SERVER" in *@*) SHOWN="the address you gave"; QUOTED="$SHOWN"; BY_HAND="ADDRESS" ;; esac
+case "$SERVER" in http://*|https://*) ;; *) fail "The address ${QUOTED#the address } does not start with http:// or https://." "Use the address you open VibMngr at in your browser." ;; esac
 
 # Plain http is only for this machine or a private network.
 HOSTPART="${SERVER#*://}"; HOSTPART="${HOSTPART%%/*}"
@@ -95,7 +109,7 @@ is_private_host() {
   return 1
 }
 case "$SERVER" in
-  http://*) is_private_host "$HOSTONLY" || fail "\"$SERVER\" is a public address that does not use https. Your token would travel in the open." "Use the https:// address of VibMngr. Plain http is only for this machine or a private network." ;;
+  http://*) is_private_host "$HOSTONLY" || fail "$QUOTED is a public address that does not use https. Your token would travel in the open." "Use the https:// address of VibMngr. Plain http is only for this machine or a private network." ;;
 esac
 
 [ "$(id -u)" != "0" ] || [ -n "${VIBMNGR_ALLOW_ROOT:-}" ] || fail "This was started as the administrator (root). The runner should run as your own user." "Run the same line again as the user that should run the loops, without sudo."
@@ -161,7 +175,11 @@ found_line() { printf 'Found the runner that is already on this computer, in %s.
 NOT_FOUND_SAID="There is a service file of an earlier runner on this computer, but it does not lead to that runner. This adds the computer as a new one. To update the earlier runner instead, stop now and run the line again with --home and its folder."
 STOP_OLD_SAID="If the runner is running now, stop it first: it still runs the older version."
 # A line the owner pastes into a shell: each value is quoted (%q), so nothing in a folder name is expanded or run.
-by_hand_line() { printf 'Start it by hand with: %q %q --server %q --home %q' "$NODE_PATH_FULL" "$APP/runner/index.ts" "$SERVER" "$HOME_DIR"; }
+by_hand_line() { printf 'Start it by hand with: %q %q --server %q --home %q' "$NODE_PATH_FULL" "$APP/runner/index.ts" "$BY_HAND" "$HOME_DIR"; }
+say_by_hand() { # say_by_hand "indent"
+  say "$1$(by_hand_line)"
+  [ "$BY_HAND" = "$SERVER" ] || say "$1Put the address you gave in place of ADDRESS."
+}
 linger_manual_line() { printf 'The runner will stop when you log out. To keep it running, run this once: loginctl enable-linger %s' "$1"; }
 
 if [ "$DRY" = 1 ]; then
@@ -170,8 +188,8 @@ if [ "$DRY" = 1 ]; then
   [ "$FOUND" = 0 ] || say "  $(found_line)"
   [ "$NOT_FOUND" = 0 ] || say "  $NOT_FOUND_SAID"
   say "  Runner folder: $HOME_DIR"
-  if [ -n "$SOURCE" ]; then say "  Install the runner from: $SOURCE"; else say "  Download the runner from: $SERVER/runner-package.tgz"; fi
-  if [ "$JOINED" = 1 ]; then say "  This machine has joined already: the join code is used only if VibMngr refuses the key it has."; else say "  Join $SERVER once as \"$NAME\" with the code you gave (it is not shown)."; fi
+  if [ -n "$SOURCE" ]; then say "  Install the runner from: $SOURCE"; else say "  Download the runner from: $SHOWN/runner-package.tgz"; fi
+  if [ "$JOINED" = 1 ]; then say "  This machine has joined already: the join code is used only if VibMngr refuses the key it has."; else say "  Join $SHOWN once as \"$NAME\" with the code you gave (it is not shown)."; fi
   say "  Keep the token file private (owner only)."
   if have "$SYSTEMCTL"; then
     say "  Write the service: $UNIT, then start it."
@@ -185,7 +203,7 @@ if [ "$DRY" = 1 ]; then
   else
     say "  Write the service: $UNIT, but do not start it. $NO_MANAGER_SAID"
     [ "$JOINED" = 0 ] || say "  $STOP_OLD_SAID"
-    say "  $(by_hand_line)"
+    say_by_hand "  "
   fi
   exit 0
 fi
@@ -208,7 +226,7 @@ else
   # An https server may never send us on to plain http (a redirect could otherwise get around the rule above).
   case "$SERVER" in https://*) PROTOS='=https' ;; *) PROTOS='=http,https' ;; esac
   "$CURL" -fsSL --proto "$PROTOS" --proto-redir "$PROTOS" -o "$STAGE/pkg.tgz" "$SERVER/runner-package.tgz" \
-    || fail "I could not download the runner from $SERVER." "Check that the address is right and that this machine can reach it, then run the same line again."
+    || fail "I could not download the runner from $SHOWN." "Check that the address is right and that this machine can reach it, then run the same line again."
   mkdir -p "$STAGE/new" && "$TAR" -xzf "$STAGE/pkg.tgz" -C "$STAGE/new" \
     || fail "The runner download could not be unpacked." "Run the same line again. If it keeps failing, ask whoever runs VibMngr."
   [ -f "$STAGE/new/runner/index.ts" ] || fail "The download did not hold the runner." "Run the same line again. If it keeps failing, ask whoever runs VibMngr."
@@ -239,13 +257,18 @@ else
   OUT="$(VIBMNGR_JOIN_CODE="$JOIN" "$NODE" "$APP/runner/index.ts" --server "$SERVER" --home "$HOME_DIR" --name "$NAME" 2>&1)"; STATUS=$?
   if [ "$STATUS" -ne 0 ]; then
     SAFE="${OUT//"$JOIN"/[code]}"
+    if [ "$SHOWN" != "$SERVER" ]; then # The runner may have named the address: whole, changed, or without what is before the "@".
+      SAFE="${SAFE//"$SERVER"/$SHOWN}"
+      [ -z "${SERVER##*@}" ] || SAFE="${SAFE//"${SERVER%%://*}://${SERVER##*@}"/$SHOWN}"
+      SAFE="$(printf '%s' "$SAFE" | sed "s/[^[:space:]]*@[^[:space:]]*/$SHOWN/g")"
+    fi
     printf 'Could not finish: VibMngr did not accept this machine.\n' >&2
-    printf 'What to do: Make a new line with "Add a machine" (a code works once and lasts 10 minutes) and run it again. If it fails again, check that this machine can reach %s.\n' "$SERVER" >&2
+    printf 'What to do: Make a new line with "Add a machine" (a code works once and lasts 10 minutes) and run it again. If it fails again, check that this machine can reach %s.\n' "$SHOWN" >&2
     printf 'Technical detail: %s\n' "$(printf '%s' "$SAFE" | head -n 3)" >&2
     exit 1
   fi
   [ -s "$TOKEN" ] || fail "VibMngr answered, but no token was saved." "Make a new line with \"Add a machine\" and run it again."
-  say "Joined $SERVER as \"$NAME\"."
+  say "Joined $SHOWN as \"$NAME\"."
   if [ "$REFUSED" = 1 ]; then
     rm -f "$ASIDE"; ASIDE=""
     say "VibMngr did not accept the key this computer had, so it joined again."
@@ -294,6 +317,6 @@ if have "$SYSTEMCTL"; then
 else
   say "$NO_MANAGER_SAID"
   [ "$JOINED" = 0 ] || say "$STOP_OLD_SAID"
-  say "$(by_hand_line)"
+  say_by_hand ""
 fi
 say "Done. The machine shows up under \"Where the loops run\"."
