@@ -11,7 +11,8 @@ import { fillSampleData } from '../server/engine/sample.ts';
 
 const PHONE = 390;
 const SIZES = [{ size: 'wide', width: undefined }, { size: 'phone', width: PHONE }];
-const PAGES = [{ path: '/setup', title: 'Add a project' }, { path: '/account', title: 'Account' }];
+const PAGES = [{ path: '/setup', title: 'Add a project' }, { path: '/account', title: 'Account' },
+  { path: '/account/password', title: 'Account' }, { path: '/account/copies', title: 'Account' }, { path: '/account/tokens', title: 'Account' }];
 
 const headings = (box: Node_) => tag(box, 'H1').map((h) => h.textContent);
 const changes = (asked: string[]) => asked.filter((a) => !a.startsWith('GET '));
@@ -32,6 +33,11 @@ test('Add a project, Account and the phone panels over the sample data are read 
           if (path === '/setup' && mode === 'simple') {
             assert.ok(button(m.box, 'Next'), 'the guided steps are not drawn');
             assert.ok('disabled' in button(m.box, 'Back')!.attributes, 'not on the first step');
+          }
+          // Nothing about tokens is read before it is asked for.
+          if (path === '/account/tokens') {
+            await press(button(m.box, 'Show access tokens'));
+            await m.settle();
           }
           m.check(`${path}, ${mode}, ${size}`);
           assert.deepEqual(changes(m.asked), [], `${path}: opening it changes nothing`);

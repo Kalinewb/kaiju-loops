@@ -3,11 +3,14 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
+import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { byText, createElement, find, json, mount, press, props } from './helpers/web-harness.ts';
 import type { Mounted, Node_ } from './helpers/web-harness.ts';
 
 const { AccountScreen } = await import('../web/src/screens/account/AccountScreen.tsx');
+const { AccessTokens } = await import('../web/src/screens/account/AccessTokens.tsx');
+const { PasswordForm } = await import('../web/src/screens/account/PasswordForm.tsx');
 const { clearToasts } = await import('../web/src/lib/toast.ts');
 
 const MADE_UP = 'vmt_MADE_UP_FOR_THIS_TEST';
@@ -19,14 +22,17 @@ const TOKENS = [
 const all = (m: Mounted) => m.box.all() as Node_[];
 const active = () => (globalThis.document as any).activeElement as Node_ | null;
 
-async function screen(t: TestContext) {
-  const m = await mount(t, () => createElement(MemoryRouter, { children: createElement(AccountScreen) }));
+/** Draws the section a test is about; the access tokens unless it says otherwise. */
+async function screen(t: TestContext, section: () => ReactElement = AccessTokens) {
+  const m = await mount(t, () => createElement(MemoryRouter, { children: createElement(section) }));
   t.after(() => clearToasts());
   m.net.on('GET /api/auth/status', () => ({ passwordSet: true, loggedIn: true, minPassword: 12 }));
   m.net.on('GET /api/backups', () => ({ daily: [], manual: [], last_error: null }));
   m.net.on('GET /api/tokens', () => TOKENS);
-  await press(byText(m.box, 'button', 'Show access tokens'));
-  await m.settle();
+  if (section === AccessTokens) {
+    await press(byText(m.box, 'button', 'Show access tokens'));
+    await m.settle();
+  }
   return m;
 }
 
@@ -50,12 +56,12 @@ async function push(m: Mounted, button: Node_) {
   }
 }
 
-interface Case { name: string; key: string; method: string; path: string; button: (m: Mounted) => Node_; ready?: (m: Mounted) => Promise<void> }
+interface Case { name: string; section?: () => ReactElement; key: string; method: string; path: string; button: (m: Mounted) => Node_; ready?: (m: Mounted) => Promise<void> }
 const CASES: Case[] = [
-  { name: 'Save the new password', key: 'POST /api/auth/change-password', method: 'POST', path: '/api/auth/change-password', button: (m) => byText(formOf(m, 'Save the new password'), 'button', 'Save the new password')!, ready: fillPassword },
+  { name: 'Save the new password', section: PasswordForm, key: 'POST /api/auth/change-password', method: 'POST', path: '/api/auth/change-password', button: (m) => byText(formOf(m, 'Save the new password'), 'button', 'Save the new password')!, ready: fillPassword },
   { name: 'Make a token', key: 'POST /api/tokens', method: 'POST', path: '/api/tokens', button: (m) => byText(m.box, 'button', 'Make a token')! },
   { name: 'Remove', key: 'DELETE /api/tokens/t1', method: 'DELETE', path: '/api/tokens/t1', button: (m) => find(m.box, (n) => n.attributes['aria-label'] === 'Remove Nightly script')! },
-  { name: 'Log out', key: 'POST /api/auth/logout', method: 'POST', path: '/api/auth/logout', button: (m) => byText(m.box, 'button', 'Log out')! },
+  { name: 'Log out', section: AccountScreen, key: 'POST /api/auth/logout', method: 'POST', path: '/api/auth/logout', button: (m) => byText(m.box, 'button', 'Log out')! },
 ];
 
 /** Every 'Saving…' line now on the page. */
@@ -63,7 +69,7 @@ const saving = (m: Mounted) => all(m).filter((n) => n.attributes.role === 'statu
 
 for (const c of CASES) {
   test(`${c.name}: says 'Saving…' while out, sends once, and after a refusal the keyboard is still on it`, async (t) => {
-    const m = await screen(t);
+    const m = await screen(t, c.section);
     await c.ready?.(m);
     let answer!: (r: Response) => void;
     m.net.on(c.key, () => new Promise<Response>((done) => { answer = done; }));

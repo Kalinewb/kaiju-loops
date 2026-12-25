@@ -23,8 +23,8 @@ async function app(t: TestContext, at = '/account', status: () => Response | obj
   const m = await mount(t, () => createElement(RouterShell, { router, children: createElement(ErrorBoundary, { children: createElement(App) }) }));
   m.net.on('GET /api/auth/status', status);
   m.net.on('GET /api/backups', () => ({ daily: [], manual: [], last_error: null }));
-  if (at === '/account') {
-    await act(async () => { await router.navigate('/account'); });
+  if (at.startsWith('/account')) {
+    await act(async () => { await router.navigate(at); });
     await m.settle();
   }
   return { ...m, router };
@@ -61,13 +61,15 @@ test('the View panel leads to the Account page and closes; the four tabs stay', 
   assert.equal(m.router.state.location.pathname, '/account');
   assert.equal(dialogs(m.box).length, 0);
   assert.equal(find(m.box, (n) => n.nodeName === 'H1')?.textContent, 'Account');
-  assert.deepEqual(m.box.all().filter((n) => n.nodeName === 'H2').map((n) => n.textContent), ['Password', 'Safety copies', 'Access tokens', 'Log out']);
+  assert.deepEqual(m.box.all().filter((n) => n.nodeName === 'H2').map((n) => n.textContent), ['Log out']);
+  const pages = find(m.box, (n) => n.attributes['aria-label'] === 'More about your account')!;
+  assert.deepEqual(pages.all().filter((n) => n.nodeName === 'A').map((n) => (n as Node_).attributes.href), ['/account/password', '/account/copies', '/account/tokens']);
   const tabs = find(header(m)!, (n) => n.attributes['data-nav'] === 'top')!;
   assert.deepEqual(tabs.all().filter((n) => n.nodeName === 'A').map((n) => n.textContent), ['Now', 'Plan', 'Insights', 'Loops']);
 });
 
 test('a right change sends one request, however often it is pressed, empties the fields and says so', async (t) => {
-  const m = await app(t);
+  const m = await app(t, '/account/password');
   let answer!: (reply: object) => void;
   m.net.on('POST /api/auth/change-password', () => new Promise<object>((done) => { answer = done; }));
   assert.deepEqual(inputs(m).map((n) => props(n).autoComplete), ['current-password', 'new-password', 'new-password']);
@@ -84,11 +86,11 @@ test('a right change sends one request, however often it is pressed, empties the
   // A password stays out of the messages, the storage and the address.
   assert.equal(m.view().includes('newer password'), false);
   assert.equal([...store.values()].join().includes('password'), false);
-  assert.equal(m.router.state.location.pathname + m.router.state.location.search, '/account');
+  assert.equal(m.router.state.location.pathname + m.router.state.location.search, '/account/password');
 });
 
 test('empty fields and two different new passwords send nothing and say why at the field', async (t) => {
-  const m = await app(t);
+  const m = await app(t, '/account/password');
   await save(m);
   assert.deepEqual([note(m, 0), note(m, 1), note(m, 2)], ['Type your password now.', 'Type a new password.', 'Type the new password again.']);
   await type(m, 'the old password', 'a much newer password', 'a much newer passwork');
@@ -100,7 +102,7 @@ test('empty fields and two different new passwords send nothing and say why at t
 });
 
 test('a refusal shows the server\'s words where they belong, keeps what was typed and never asks to log in', async (t) => {
-  const m = await app(t);
+  const m = await app(t, '/account/password');
   let answer = json(500, {});
   m.net.on('POST /api/auth/change-password', () => answer);
   await type(m, 'old', 'newer', 'newer');
@@ -161,12 +163,12 @@ test('a failed log out says why and the app stays', async (t) => {
 });
 
 test('the hint holds the number the server gives', async (t) => {
-  const m = await app(t);
+  const m = await app(t, '/account/password');
   assert.equal(note(m, 1), 'At least 17 characters.');
 });
 
 test('when the status cannot be read there is no hint and the form still works', async (t) => {
-  const m = await app(t, '/account', () => json(500, { error: 'No.' }));
+  const m = await app(t, '/account/password', () => json(500, { error: 'No.' }));
   assert.equal(note(m, 1), '');
   m.net.on('POST /api/auth/change-password', () => ({ ok: true }));
   await type(m, 'old', 'newer', 'newer');

@@ -55,7 +55,7 @@ test('a failed daily copy is said above the board, with the way to Account and n
   const m = await home(t);
   assertBefore(m.view(), `Warning: ${WHY}`, LINK);
   assertBefore(m.view(), LINK, 'Ready');
-  assert.equal(link(m)!.attributes.href, '/account');
+  assert.equal(link(m)!.attributes.href, '/account/copies');
   assert.match(link(m)!.attributes.class, /\bmin-h-target\b/);
   assert.ok(!announced(m), 'neither alert nor status');
 });

@@ -9,7 +9,7 @@ import type { Mounted, Node_ } from './helpers/web-harness.ts';
 import { until } from './helpers/settle.ts';
 import { dayMonth } from '../shared/day-month.ts';
 
-const { AccountScreen } = await import('../web/src/screens/account/AccountScreen.tsx');
+const { AccountTokensScreen } = await import('../web/src/screens/account/AccountScreen.tsx');
 const { AccessTokens } = await import('../web/src/screens/account/AccessTokens.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { clearToasts } = await import('../web/src/lib/toast.ts');
@@ -57,11 +57,11 @@ function clipboard(t: TestContext, writeText: (s: string) => Promise<void>) {
   t.after(() => { if (was) Object.defineProperty(globalThis, 'navigator', was); else delete (globalThis as any).navigator; });
 }
 
-test('the Account page has the section just before Log out, and asks for nothing until the button is pressed', async (t) => {
-  const m = await mount(t, () => createElement(MemoryRouter, { children: createElement(AccountScreen) }));
+test('the access tokens page has only that section, and asks for nothing until the button is pressed', async (t) => {
+  const m = await mount(t, () => createElement(MemoryRouter, { children: createElement(AccountTokensScreen) }));
   m.net.on('GET /api/tokens', () => LIST);
   const headings = all(m).filter((n) => n.nodeName === 'H2').map((n) => n.textContent);
-  assert.deepEqual(headings.slice(-2), ['Access tokens', 'Log out']);
+  assert.deepEqual(headings, ['Access tokens']);
   assert.match(m.view(), /another program or a script work with VibMngr for you/);
   assert.equal(sent(m, 'GET').length, 0);
   assert.equal(find(m.box, (n) => n.nodeName === 'INPUT' && props(n).type === 'text'), undefined);

@@ -10,6 +10,7 @@ import { Fragment, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { LoadState } from '../../components/LoadState.tsx';
+import { PageLinks } from '../../components/PageLinks.tsx';
 import { SampleNote } from '../../components/SampleNote.tsx';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
 import { bothWords, recorded, req, rereadIfUnanswered } from '../../lib/api.ts';
@@ -106,18 +107,7 @@ export function LoopScreen() {
       <Fragment key={project}>
         <ProjectLoops project={project} ready={entry && entry.setup_state === 'ready'} startNote={entry?.start_note} onChooseMachine={noMachine ? toMachine : undefined} />
         <p className="text-mut">The three pages below are for the Build loop. Some things on them, like approvals and the project&apos;s details, count for every loop.</p>
-        <nav aria-label="More about this project">
-          <ul className="space-y-3">
-            {Object.entries(PAGES).map(([path, page]) => (
-              <li key={path}>
-                <Link to={`${projectPage(project)}/${path}`} className="box block min-h-target p-4 no-underline hover:border-fg">
-                  <span className="block text-lg font-semibold">{page.title}</span>
-                  <span className="block text-mut">{page.line}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
+        <PageLinks label="More about this project" links={Object.entries(PAGES).map(([path, page]) => ({ ...page, to: `${projectPage(project)}/${path}` }))} />
       </Fragment>
     </Page>
   );

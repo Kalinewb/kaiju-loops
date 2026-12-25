@@ -180,12 +180,18 @@ test('every page of the closed goals and of the lists on Account is read in E-in
         assert.ok(lists.includes('Closed goals, pages'), 'the closed goals have no second page');
       });
 
-      await t.test(`/account, ${at}`, async (t) => {
-        const m = await open(t, s, '/account', mode, width, 'eink');
+      await t.test(`/account/copies, ${at}`, async (t) => {
+        const m = await open(t, s, '/account/copies', mode, width, 'eink');
+        const lists = await screen(m, 'Safety copies');
+        assert.ok(lists.includes('Made when you asked, pages'), 'no second page: the copies made when asked');
+      });
+
+      await t.test(`/account/tokens, ${at}`, async (t) => {
+        const m = await open(t, s, '/account/tokens', mode, width, 'eink');
         await press(button(m.box, 'Show access tokens'));
         await m.settle();
-        const lists = await screen(m, 'Account');
-        for (const list of ['Made when you asked, pages', 'Access tokens, pages']) assert.ok(lists.includes(list), `no second page: ${list}`);
+        const lists = await screen(m, 'Access tokens');
+        assert.ok(lists.includes('Access tokens, pages'), 'no second page: the access tokens');
       });
     }
   }
