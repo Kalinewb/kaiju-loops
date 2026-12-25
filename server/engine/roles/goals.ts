@@ -137,6 +137,16 @@ function openPlan(db: DatabaseSync, projectId: string): object | null {
 }
 
 /**
+ * A task as the prompt names it: with the id of the part it builds only when that id is in `named`, the parts the prompt
+ * names, so that no other id stands there.
+ */
+const taskEntry = (named: ReadonlySet<string>) => ({ part, ...task }: { title: string; stage: string; part: string | null }) =>
+  (part !== null && named.has(part) ? { ...task, part } : task);
+
+/** The part a task of the table `tasks` is linked to, or null. */
+const LINKED_PART = '(SELECT plan_item_id FROM task_plan_items l WHERE l.task_id=tasks.id) AS part';
+
+/**
  * What the product manager is asked about a project's goals, and about its plan when that has open items. null when there
  * is no such project, or it has neither an open goal nor an open part of the plan.
  * Text that others wrote goes in as JSON, so none of it can pass for part of the instructions.
@@ -152,10 +162,12 @@ export function buildGoalsPrompt(db: DatabaseSync, projectId: string): string | 
   if (!goals.length && !parts.size) return null;
   // Over the limit, held tasks are left out first, then the oldest; those chosen are still shown in their own order.
   const unfinished = "FROM tasks WHERE project_id=? AND stage NOT IN ('merged','dropped')";
-  const open = db.prepare(`SELECT title, stage FROM (SELECT title, stage, seq ${unfinished} ORDER BY stage='held', seq DESC LIMIT ?) ORDER BY seq`)
-    .all(projectId, SHOWN_UNFINISHED) as object[];
+  const withPart = taskEntry(new Set(partsToBuildNow(db, projectId).map((p) => p.id)));
+  const open = (db.prepare(`SELECT title, stage, part FROM (SELECT title, stage, seq, ${LINKED_PART} ${unfinished} ORDER BY stage='held', seq DESC LIMIT ?) ORDER BY seq`)
+    .all(projectId, SHOWN_UNFINISHED) as Parameters<typeof withPart>[0][]).map(withPart);
   const notShown = (db.prepare(`SELECT count(*) AS n ${unfinished}`).get(projectId) as { n: number }).n - open.length;
-  const finished = db.prepare("SELECT title, stage FROM tasks WHERE project_id=? AND stage IN ('merged','dropped') ORDER BY seq DESC LIMIT ?").all(projectId, SHOWN_FINISHED) as object[];
+  const finished = (db.prepare(`SELECT title, stage, ${LINKED_PART} FROM tasks WHERE project_id=? AND stage IN ('merged','dropped') ORDER BY seq DESC LIMIT ?`)
+    .all(projectId, SHOWN_FINISHED) as Parameters<typeof withPart>[0][]).map(withPart);
   const talk = startTalk(db, projectId);
   const summary = talk.state === 'summary' ? talk.summary : null;
   const assumed = summary?.assumptions ?? [];
@@ -186,6 +198,7 @@ export function buildGoalsPrompt(db: DatabaseSync, projectId: string): string | 
     '- Sizes, risk and checks are added later, so do not give them here.',
     ...(plan ? [
       '- `plan` is what the app is to be. Plan tasks for what stands in `parts_to_build_now` before anything else.',
+      ...(parts.size ? ['- A task with a `part` already builds that part. Before you plan more for a part, read its tasks, and plan only what they leave out.'] : []),
       '- Plan nothing for later parts. `parts_for_later` only says how many there are.',
       '- Plan nothing that stands under `not_included`.',
       '- No task may break a promise in `promises_to_keep`.',
