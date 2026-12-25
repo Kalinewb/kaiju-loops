@@ -83,6 +83,11 @@ export const PLAN_WORDS_4 = {
     tech: (p) => `planning from the goals failed ${count(p.n) ?? 'several'} time(s) in a row, resting: ${text(p.detail, 'no detail given')}`,
     plain: (p) => `Planning from the goals failed ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it rests. It is tried again when a goal changes, when a task is merged, or after a day.`,
   },
+  // A part of the plan whose work has all merged. tech: id.  plain: part (the owner's plan line).
+  pm_part_done: {
+    tech: (p) => `plan item ${String(p.id ?? '')} marked done: its linked tasks are merged and none is unfinished`,
+    plain: (p) => `A part of your plan is done${text(p.part, '') ? `: "${text(p.part, '')}"` : ''}. The work planned for it has been merged.`,
+  },
   // ---------- what the people who look around report (server/engine/roles/findings.ts) ----------
   // tech: n, left_out, detail.  plain: who (the person's name), n. Nothing the model wrote is repeated.
   findings_tasks: {

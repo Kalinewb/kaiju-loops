@@ -78,7 +78,7 @@ function hideOutside(copy: unknown, from: unknown, name: string, secrets: readon
 const AS_GIVEN = new Map<string, 'text' | 'list'>([
   ['cmd', 'text'], ['expect', 'text'], ['install', 'text'],
   ['files', 'list'], ['sensitive_areas', 'list'],
-  ['id', 'text'], ['deps', 'list'], ['goal', 'text'], ['part', 'text'],
+  ['id', 'text'], ['deps', 'list'], ['goal', 'text'], ['part', 'text'], ['parts_finished', 'list'],
 ]);
 
 const isText = (v: unknown): boolean => typeof v === 'string';
