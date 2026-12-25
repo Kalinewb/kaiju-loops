@@ -9,7 +9,7 @@ import { choose, createElement, find, mount, props } from './helpers/web-harness
 import type { Node_ } from './helpers/web-harness.ts';
 import { screenSettler } from './helpers/settle.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopChecksScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 const { markStale } = await import('../web/src/lib/resource.ts');
@@ -23,8 +23,8 @@ const UNREADABLE = 'The disk is busy.';
 
 async function loop(t: TestContext) {
   const router = createMemoryRouter([
-    { path: '/projects/:project/loop', element: createElement('div', null, createElement(LoopScreen), createElement(ToastHost)) },
-  ], { initialEntries: ['/projects/p2/loop'] });
+    { path: '/loop/:project/checks', element: createElement('div', null, createElement(LoopChecksScreen), createElement(ToastHost)) },
+  ], { initialEntries: ['/loop/p2/checks'] });
   let show: () => void = () => {};
   function Later() { const [on, set] = useState(false); show = () => set(true); return on ? createElement(RouterProvider, { router }) : null; }
   const m = await mount(t, () => createElement(Later));
@@ -48,7 +48,7 @@ async function loop(t: TestContext) {
   const settleRest = () => screenSettler(m.box, { quietMs: 40 })();
   const go = async (id: Id) => {
     const settle = screenSettler(m.box, { quietMs: 40 });
-    await act(async () => { await router.navigate(`/projects/${id}/loop`); });
+    await act(async () => { await router.navigate(`/loop/${id}/checks`); });
     await settle();
   };
   await go('p1');

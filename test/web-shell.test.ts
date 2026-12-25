@@ -60,6 +60,9 @@ test('setup and loop pages have the Guided / All settings switch, wired to the p
   await act(async () => { eventSources[0].onmessage!({ data: JSON.stringify({ topic: 'loops' }) }); });
   await m.settle();
   assert.equal(find(m.box, (n) => n.nodeName === 'H1')?.textContent, 'notch · loop');
+  await press(find(m.box, (n) => n.nodeName === 'A' && n.attributes.href === '/loop/notch/settings'));
+  await m.settle();
+  assert.equal(find(m.box, (n) => n.nodeName === 'H1')?.textContent, 'notch · settings');
   assert.ok(byText(m.box, 'label', 'Guided') && byText(m.box, 'label', 'All settings'));
   const all = find(m.box, (n) => n.nodeName === 'INPUT' && props(n)?.value === 'all')!;
   await choose(all);

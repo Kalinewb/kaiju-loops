@@ -9,7 +9,7 @@ import { createElement, find, mount } from './helpers/web-harness.ts';
 import { resetClock } from './helpers/reset-clock.ts';
 import type { Node_ } from './helpers/web-harness.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopSettingsScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 const { goalLine } = await import('../web/src/screens/loop/LoopSettings.tsx');
 
@@ -20,7 +20,7 @@ const choices = { presets: [{ value: 'small', label: 'Small team' }] };
 async function loop(t: TestContext, meters: () => object) {
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: '/loop/:project/settings', element: createElement(Fragment, null, createElement(LoopSettingsScreen)) }], { initialEntries: ['/loop/p1/settings'] });
   const m = await mount(t, () => createElement(Later));
   m.net.on(`GET ${URL}`, () => ({ values, choices }));
   m.net.on('GET /api/meters', meters);

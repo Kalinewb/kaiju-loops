@@ -10,7 +10,7 @@ import type { Node_ } from './helpers/web-harness.ts';
 import { words } from '../shared/words.ts';
 import type { Mode, SetupView } from '../shared/api.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopChecksScreen, LoopSettingsScreen, LoopTeamScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { SEND_LIMIT_MS } = await import('../web/src/lib/api.ts');
 const { connection } = await import('../web/src/lib/connection.ts');
@@ -38,15 +38,17 @@ const GETS: Record<string, object> = {
   '/api/presets': { presets: [{ id: 's1', name: 'Night crew', line: '', people: 'Engineer', usedBy: [] }] },
 };
 
+const PAGES = { team: LoopTeamScreen, checks: LoopChecksScreen, settings: LoopSettingsScreen };
+
 /** Lets promises and drawing run without moving the clock, which the tests move by hand. */
 const flush = async () => { for (let i = 0; i < 20; i++) await act(async () => { await new Promise<void>((r) => setImmediate(r)); }); };
 
-/** The project's page on a clock that stands still once `freeze` is called. Each held answer waits until it is given. */
-async function page(t: TestContext, o: { mode?: Mode; setup?: SetupView } = {}) {
+/** One of the project's pages on a clock that stands still once `freeze` is called. Each held answer waits until it is given. */
+async function page(t: TestContext, on: keyof typeof PAGES, o: { mode?: Mode; setup?: SetupView } = {}) {
   connection.report(true);
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: `/loop/:project/${on}`, element: createElement(Fragment, null, createElement(PAGES[on]), createElement(ToastHost)) }], { initialEntries: [`/loop/p1/${on}`] });
   const m = await mount(t, () => createElement(Later));
   for (const [path, body] of Object.entries(GETS)) m.net.on(`GET ${path}`, () => body);
   const me = { user: { id: 'u', name: 'O' }, mode: o.mode ?? 'simple', setup: o.setup ?? 'all' };
@@ -94,7 +96,7 @@ const AREAS = '/api/projects/p1/areas';
 
 for (const [mode, says, other] of [['simple', PLAIN, TECH], ['advanced', TECH, PLAIN]] as const) {
   test(`${mode}: adding an area without an answer ends with the sentence and the form keeps its text`, async (t) => {
-    const a = await page(t, { mode });
+    const a = await page(t, 'checks', { mode });
     a.hold(`POST ${AREAS}`);
     await a.tap(a.button('Add an area'));
     const name = () => a.control('Name', a.form('Add an area'));
@@ -109,7 +111,7 @@ for (const [mode, says, other] of [['simple', PLAIN, TECH], ['advanced', TECH, P
 }
 
 test('adding a person without an answer keeps the form and what was typed', async (t) => {
-  const a = await page(t);
+  const a = await page(t, 'team');
   const path = '/api/projects/p1/people';
   a.hold(`POST ${path}`);
   await a.tap(a.button('Add a person'));
@@ -122,7 +124,7 @@ test('adding a person without an answer keeps the form and what was typed', asyn
 });
 
 test('saving a rule without an answer keeps the form and what was typed', async (t) => {
-  const a = await page(t);
+  const a = await page(t, 'team');
   const path = '/api/projects/p1/rules';
   a.hold(`POST ${path}`);
   await a.tap(a.button('Add a rule'));
@@ -137,7 +139,7 @@ test('saving a rule without an answer keeps the form and what was typed', async 
 });
 
 test('saving the test settings without an answer keeps the form and what was typed', async (t) => {
-  const a = await page(t, { mode: 'advanced' });
+  const a = await page(t, 'checks', { mode: 'advanced' });
   const path = '/api/projects/p1/checks';
   a.hold(`PATCH ${path}`);
   await a.tap(a.button('Change how it is tested'));
@@ -150,7 +152,7 @@ test('saving the test settings without an answer keeps the form and what was typ
 });
 
 test('saving a preset without an answer keeps the form and what was typed', async (t) => {
-  const a = await page(t);
+  const a = await page(t, 'team');
   const path = '/api/projects/p1/presets';
   a.hold(`POST ${path}`);
   await a.tap(a.button('Save this setup as my preset'));
@@ -161,13 +163,13 @@ test('saving a preset without an answer keeps the form and what was typed', asyn
   assert.equal(props(name()).value, 'Day crew');
 });
 
-for (const [what, label, path, read] of [
-  ['a rule', 'Remove: Everything else → Ada', '/api/rules/r1', '/api/projects/p1/rules'],
-  ['an area', 'Remove: login', '/api/areas/a1', AREAS],
-  ['a preset', 'Remove preset Night crew', '/api/presets/s1', '/api/presets'],
+for (const [what, on, label, path, read] of [
+  ['a rule', 'team', 'Remove: Everything else → Ada', '/api/rules/r1', '/api/projects/p1/rules'],
+  ['an area', 'checks', 'Remove: login', '/api/areas/a1', AREAS],
+  ['a preset', 'team', 'Remove preset Night crew', '/api/presets/s1', '/api/presets'],
 ] as const) {
   test(`removing ${what} without an answer says the sentence and can be pressed again`, async (t) => {
-    const a = await page(t);
+    const a = await page(t, on);
     a.hold(`DELETE ${path}`);
     a.freeze();
     await a.tap(a.button(label));
@@ -181,7 +183,7 @@ for (const [what, label, path, read] of [
 }
 
 test('a stage without an answer goes back to the stored one, and a later choice is sent', async (t) => {
-  const a = await page(t);
+  const a = await page(t, 'checks');
   const path = '/api/projects/p1';
   const radio = (value: string) => find(a.m.box, (n) => n.nodeName === 'INPUT' && props(n).type === 'radio' && props(n).value === value)!;
   const pick = async () => { await choose(radio('maintained')); await flush(); };
@@ -198,7 +200,7 @@ test('a stage without an answer goes back to the stored one, and a later choice 
 });
 
 test('an approval without an answer goes back to the stored list, and a later tick is sent', async (t) => {
-  const a = await page(t);
+  const a = await page(t, 'checks');
   const path = '/api/projects/p1/approvals';
   const box = () => find(find(a.m.box, (n) => n.nodeName === 'LABEL' && n.textContent === 'Every change')!, (n) => n.nodeName === 'INPUT')!;
   const tickIt = async () => { await act(async () => { props(box()).onChange({ target: { checked: true } }); }); await flush(); };
@@ -219,7 +221,7 @@ const CONNECTION = words('setup_not_saved', { again: true, button: 'Next' }).pla
 
 /** The guided steps on "The goal", with the answer to the next change held or refused by the connection. */
 async function onGoal(t: TestContext) {
-  const a = await page(t, { setup: 'guided' });
+  const a = await page(t, 'settings', { setup: 'guided' });
   const steps = () => find(a.m.box, (n) => n.nodeName === 'FORM')!;
   const next = () => a.submit(steps());
   const fast = async () => { await choose(find(a.m.box, (n) => n.nodeName === 'INPUT' && props(n).type === 'radio' && props(n).value === 'fast')!); await flush(); };
@@ -258,7 +260,7 @@ test('in the guided steps a dropped connection still shows the line about the co
 });
 
 test('a changed project detail without an answer keeps the typed text, marked as not saved', async (t) => {
-  const a = await page(t);
+  const a = await page(t, 'settings');
   a.hold('PATCH /api/projects/p1');
   await a.tap(a.button('Change the project details'));
   const name = () => a.control('Name', find(a.m.box, (n) => n.nodeName === 'SECTION' && n.textContent.includes('Close the project details'))!);
@@ -275,7 +277,7 @@ test('a changed project detail without an answer keeps the typed text, marked as
 });
 
 test('an answer just before the limit counts as today', async (t) => {
-  const a = await page(t);
+  const a = await page(t, 'checks');
   a.hold(`POST ${AREAS}`);
   await a.tap(a.button('Add an area'));
   await a.type(a.control('Name', a.form('Add an area')), 'deploy scripts');

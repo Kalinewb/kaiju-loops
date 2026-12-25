@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test';
 import { byText, createElement, eventSources, find, mount, press, props } from './helpers/web-harness.ts';
 import type { Mounted, Node_ } from './helpers/web-harness.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopSettingsScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { SetupScreen } = await import('../web/src/screens/setup/SetupScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { openStream } = await import('../web/src/lib/stream.ts');
@@ -46,7 +46,7 @@ async function draw(t: TestContext, path: string, at: string, screen: () => Reac
 /** The "The project" section of the Loop page, its details still closed. */
 async function loopPage(t: TestContext, mode: Mode, o: { machine_id?: string; machines: () => Machines }) {
   const stored = { ...STORED, machine_id: o.machine_id ?? null };
-  const m = await draw(t, '/projects/:project/loop', '/projects/p1/loop', LoopScreen, mode, 'all', (m) => {
+  const m = await draw(t, '/loop/:project/settings', '/loop/p1/settings', LoopSettingsScreen, mode, 'all', (m) => {
     m.net.on('GET /api/projects', () => ({ projects: [{ id: 'p1', setup_state: 'ready', values: { ...stored } }], choices: { machines: o.machines() } }));
     m.net.on('GET /api/projects/p1/areas', () => ({ areas: [] }));
     m.net.on('GET /api/projects/p1/rules', () => ({ rules: [] }));

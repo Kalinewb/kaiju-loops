@@ -8,7 +8,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { byText, createElement, find, json, mount, press, props } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopTeamScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { SEND_LIMIT_MS } = await import('../web/src/lib/api.ts');
 const { connection } = await import('../web/src/lib/connection.ts');
@@ -28,7 +28,7 @@ async function page(t: TestContext, view: View) {
   connection.report(true);
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: '/loop/:project/team', element: createElement(Fragment, null, createElement(LoopTeamScreen), createElement(ToastHost)) }], { initialEntries: ['/loop/p1/team'] });
   const m = await mount(t, () => createElement(Later));
   const people: object[] = [];
   m.net.on('GET /api/projects/p1/areas', () => ({ areas: [] }));

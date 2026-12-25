@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { find, press, props } from './helpers/web-harness.ts';
-import { AREAS, URL, button, fillForm, loop, posts, type, type M } from './helpers/web-loop.ts';
+import { AREAS, URL, button, fillForm, checks, posts, type, type M } from './helpers/web-loop.ts';
 
 const recorded = (note: string, changeId: string | null) => ({ changeId, note: { code: 'x', tech: 'x', plain: note } });
 const NAME_ALERT = 'Give the area a name.';
@@ -12,7 +12,7 @@ const FILES_ALERT = 'Name at least one file or folder, one per line.';
 const alertText = (m: M) => find(find(m.box, (f) => f.nodeName === 'FORM' && f.attributes['aria-label'] === 'Add an area') ?? m.box, (n) => n.attributes.role === 'alert')?.textContent.trim();
 
 test('an empty name shows the alert and sends nothing but the GETs', async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   await fillForm(m, '', 'deploy/**');
   await press(button(m, 'Add this area'));
   await m.settle();
@@ -23,7 +23,7 @@ test('an empty name shows the alert and sends nothing but the GETs', async (t) =
 });
 
 test('only blank lines in the files field shows its alert, sends nothing and keeps the name', async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   await fillForm(m, 'deploy scripts', '\n  \n\n');
   await press(button(m, 'Add this area'));
   await m.settle();
@@ -34,7 +34,7 @@ test('only blank lines in the files field shows its alert, sends nothing and kee
 });
 
 test('after fixing the field the same form posts once and the alert is gone', async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   m.net.on(`POST ${URL}`, () => recorded('Area added.', 'cN'));
   await fillForm(m, 'deploy scripts', '  ');
   await press(button(m, 'Add this area'));
@@ -51,14 +51,14 @@ test('after fixing the field the same form posts once and the alert is gone', as
 });
 
 test('Advanced mode shows each area\'s files joined with a comma on its chip', async (t) => {
-  const m = await loop(t, AREAS, 'advanced');
+  const m = await checks(t, AREAS, 'advanced');
   const v = m.view();
   assert.ok(v.includes('src/auth/**, src/tokens.ts'));
   assert.ok(v.includes('db/**'));
 });
 
 test('Simple mode shows no chip text with a path', async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   const items = find(m.box, (n) => n.nodeName === 'LI' && n.textContent.includes('login and tokens'))!;
   assert.ok(items.textContent.includes('login and tokens'));
   const v = m.view();
@@ -67,7 +67,7 @@ test('Simple mode shows no chip text with a path', async (t) => {
 });
 
 test('while the POST is pending the Add button is disabled; after the answer it is gone with the form', async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   let answer: (v: unknown) => void = () => {};
   const pending = new Promise((r) => { answer = r; });
   m.net.on(`POST ${URL}`, () => pending);
@@ -82,7 +82,7 @@ test('while the POST is pending the Add button is disabled; after the answer it 
 });
 
 test("pressing 'Close' removes the form and sends nothing but GETs", async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   await press(button(m, 'Add an area'));
   assert.ok(button(m, 'Add this area'));
   await press(button(m, 'Close'));

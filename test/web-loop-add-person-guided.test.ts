@@ -9,7 +9,9 @@ import { byText, choose, createElement, find, json, mount, press, props } from '
 import type { Node_ } from './helpers/web-harness.ts';
 import { personFromTemplate } from '../shared/presets.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopTeamScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+// The switch is on the Settings page; the view can also change from another device while the Team page is open.
+const { SetupViewSwitch } = await import('../web/src/components/SetupViewSwitch.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 
@@ -20,7 +22,7 @@ const NEW = { id: 'n1', template: 'security-auditor', name: 'Security auditor', 
 async function loop(t: TestContext, setup: 'guided' | 'all' = 'guided') {
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: '/loop/:project/team', element: createElement(Fragment, null, createElement(SetupViewSwitch), createElement(LoopTeamScreen), createElement(ToastHost)) }], { initialEntries: ['/loop/p1/team'] });
   const m = await mount(t, () => createElement(Later));
   m.net.on('GET /api/projects/p1/areas', () => ({ areas: [] }));
   m.net.on('GET /api/projects/p1/rules', () => ({ rules: [] }));

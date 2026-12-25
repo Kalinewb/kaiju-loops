@@ -9,7 +9,7 @@ import { byText, createElement, dialogs, find, json, mount, press, props } from 
 import type { Node_ } from './helpers/web-harness.ts';
 import { PRESET_FILE_MAX } from '../shared/preset-file.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopTeamScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const PRESETS = [
@@ -20,7 +20,7 @@ const imported = { id: 'new', left: 0, changeId: 'c1', note: { code: 'preset_imp
 const TEXT = '{"vibmngr_preset":1,"name":"Crew é","line":"","people":[{"template":"engineer","count":1}]}';
 
 async function loop(t: TestContext) {
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: '/loop/:project/team', element: createElement(Fragment, null, createElement(LoopTeamScreen), createElement(ToastHost)) }], { initialEntries: ['/loop/p1/team'] });
   let show: () => void = () => {};
   const { useState } = await import('react');
   function Later() { const [on, set] = useState(false); show = () => set(true); return on ? createElement(RouterProvider, { router }) : null; }

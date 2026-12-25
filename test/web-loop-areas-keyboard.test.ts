@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { byText, find, json, press, props, type Node_ } from './helpers/web-harness.ts';
-import { AREAS, URL, button, fillForm, loop, posts, type M } from './helpers/web-loop.ts';
+import { AREAS, URL, button, fillForm, checks, posts, type M } from './helpers/web-loop.ts';
 
 const ADD = 'POST /api/projects/p1/areas';
 const recorded = (note: string, changeId: string | null) => ({ changeId, note: { code: 'x', tech: 'x', plain: note } });
@@ -45,7 +45,7 @@ async function removeByKey(m: M, a: { name: string }) {
 }
 
 test("'Add an area' puts the keyboard on Name, and Close puts it back on the button", async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   await press(button(m, 'Add an area'));
   assert.equal(focused(), nameBox(m));
   await press(inForm(m, 'Close'));
@@ -54,7 +54,7 @@ test("'Add an area' puts the keyboard on Name, and Close puts it back on the but
 });
 
 test("an accepted add puts the keyboard on 'Add an area'", async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   const answer = held(m, ADD);
   await fillForm(m, 'payments', 'pay/**');
   await press(inForm(m, 'Add this area'));
@@ -65,7 +65,7 @@ test("an accepted add puts the keyboard on 'Add an area'", async (t) => {
 });
 
 test('a refused add keeps the form and does not move the keyboard', async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   m.net.on(ADD, () => json(409, { error: 'There is already an area with this name.' }));
   await fillForm(m, 'database changes', 'db/**');
   const at = nameBox(m);
@@ -77,7 +77,7 @@ test('a refused add keeps the form and does not move the keyboard', async (t) =>
 });
 
 test('a keyboard that moved on while the add was on its way stays there', async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   const answer = held(m, ADD);
   await fillForm(m, 'payments', 'pay/**');
   await press(inForm(m, 'Add this area'));
@@ -89,7 +89,7 @@ test('a keyboard that moved on while the add was on its way stays there', async 
 });
 
 test('three presses on Remove send one DELETE, also between the answer and the new list', async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   let answer: (v: object) => void = () => {};
   const pending = new Promise<object>((r) => { answer = r; });
   m.net.on('DELETE /api/areas/a1', () => pending as never);
@@ -113,7 +113,7 @@ test('three presses on Remove send one DELETE, also between the answer and the n
 
 for (const [what, reply] of [['a refused removal', () => json(409, { error: 'That area cannot be removed now.' })], ['a removal that recorded nothing', () => recorded('That is removed already.', null)]] as const) {
   test(`after ${what}, Remove works again and has the keyboard`, async (t) => {
-    const m = await loop(t);
+    const m = await checks(t);
     m.net.on('DELETE /api/areas/a1', reply);
     await removeByKey(m, AREAS[0]);
     assert.equal(isOff(removeOf(m, AREAS[0])), false);
@@ -123,7 +123,7 @@ for (const [what, reply] of [['a refused removal', () => json(409, { error: 'Tha
   });
 
   test(`after ${what}, a keyboard that moved on stays there`, async (t) => {
-    const m = await loop(t);
+    const m = await checks(t);
     const answer = held(m, 'DELETE /api/areas/a1');
     await press(removeOf(m, AREAS[0]));
     const elsewhere = change(m, AREAS[1]);
@@ -139,7 +139,7 @@ for (const [what, areas, gone, next] of [
   ['one in the middle puts it on Change of the next', THREE, 1, 2],
 ] as const) {
   test(`removing ${what}`, async (t) => {
-    const m = await loop(t, [...areas]);
+    const m = await checks(t, [...areas]);
     server(m, [...areas]);
     await removeByKey(m, areas[gone]);
     assert.equal(removeOf(m, areas[gone]), undefined);
@@ -148,7 +148,7 @@ for (const [what, areas, gone, next] of [
 }
 
 test('removing the only area puts the keyboard on the heading', async (t) => {
-  const m = await loop(t, [AREAS[0]]);
+  const m = await checks(t, [AREAS[0]]);
   server(m, [AREAS[0]]);
   await removeByKey(m, AREAS[0]);
   assert.ok(m.view().includes('No sensitive areas yet.'));
@@ -156,7 +156,7 @@ test('removing the only area puts the keyboard on the heading', async (t) => {
 });
 
 test('Undo of a removal brings the area back with a Remove that works', async (t) => {
-  const m = await loop(t);
+  const m = await checks(t);
   server(m, AREAS);
   await removeByKey(m, AREAS[0]);
   await press(byText(m.box, 'button', 'Undo'));
@@ -169,7 +169,7 @@ test('Undo of a removal brings the area back with a Remove that works', async (t
 
 for (const [what, areas] of [['a neighbour', AREAS], ['the heading', [AREAS[0]]]] as const) {
   test(`removing an area whose change form is open leaves the keyboard on ${what}`, async (t) => {
-    const m = await loop(t, [...areas]);
+    const m = await checks(t, [...areas]);
     server(m, [...areas]);
     await press(change(m, areas[0]));
     await removeByKey(m, areas[0]);

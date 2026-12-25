@@ -1,4 +1,4 @@
-// Every section of the Loop page says what it is loading or could not read, also when only the newest read failed and the
+// Every section of the Team, Checks and Settings pages says what it is loading or could not read, also when only the newest read failed and the
 // old data is still shown.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test';
 import { byText, createElement, find, json, mount, press, props } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopChecksScreen, LoopSettingsScreen, LoopTeamScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { LoadState } = await import('../web/src/components/LoadState.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
@@ -24,22 +24,27 @@ const ANSWERS: Record<string, object> = {
   '/api/projects/p1/areas': { areas: [{ id: 'a1', name: 'login and tokens', globs: ['src/auth/**'] }] },
   '/api/projects/p1/people': { people: [], choices: { providers: [] } },
 };
-/** Each section: its address, the name it uses and something only its drawn data shows. */
+const PAGES = { team: LoopTeamScreen, checks: LoopChecksScreen, settings: LoopSettingsScreen };
+type PageName = keyof typeof PAGES;
+/** Each section, in the order its page draws it: its page, its address, the name it uses and something only its drawn data shows. */
 const SECTIONS = [
-  ['/api/loops/p1/settings', 'the settings', 'Product team'],
-  ['/api/projects', 'the stage', 'Stage and risk'],
-  ['/api/projects/p1/rules', 'the rules', 'Who gets what'],
-  ['/api/projects/p1/approvals', 'the approvals', 'What waits for your OK'],
-  ['/api/projects/p1/checks', 'the checks', 'How it is tested'],
-  ['/api/projects/p1/areas', 'the sensitive areas', 'login and tokens'],
-  ['/api/projects/p1/people', 'the people', 'Who is in this loop'],
+  ['team', '/api/projects/p1/rules', 'the rules', 'Who gets what'],
+  ['team', '/api/projects/p1/people', 'the people', 'Who is in this loop'],
+  ['checks', '/api/projects/p1/approvals', 'the approvals', 'What waits for your OK'],
+  ['checks', '/api/projects/p1/checks', 'the checks', 'How it is tested'],
+  ['checks', '/api/projects/p1/areas', 'the sensitive areas', 'login and tokens'],
+  ['checks', '/api/projects', 'the stage', 'Stage and risk'],
+  ['settings', '/api/loops/p1/settings', 'the settings', 'Product team'],
+  ['settings', '/api/projects', "the project's details", 'Change the project details'],
 ] as const;
+const PAGE_NAMES = Object.keys(PAGES) as PageName[];
+const on = (page: PageName) => SECTIONS.filter((s) => s[0] === page);
 const said = (name: string) => `${name[0]!.toUpperCase()}${name.slice(1)} cannot be read.`;
 
-async function loop(t: TestContext, answer: (url: string) => object | Response | Promise<object | Response>, early?: (box: Node_) => void) {
+async function loop(t: TestContext, page: PageName, answer: (url: string) => object | Response | Promise<object | Response>, early?: (box: Node_) => void) {
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: `/loop/:project/${page}`, element: createElement(Fragment, null, createElement(PAGES[page]), createElement(ToastHost)) }], { initialEntries: [`/loop/p1/${page}`] });
   const m = await mount(t, () => createElement(Later));
   for (const url of Object.keys(ANSWERS)) m.net.on(`GET ${url}`, () => answer(url) as object);
   await act(async () => { setMe({ user: { id: 'u', name: 'O' }, mode: 'advanced', setup: 'all' }); show(true); });
@@ -50,28 +55,30 @@ async function loop(t: TestContext, answer: (url: string) => object | Response |
 const role = (box: Node_, what: string) => (box.all() as Node_[]).filter((n) => n.attributes.role === what);
 const alerts = (box: Node_) => role(box, 'alert').map((n) => n.textContent);
 
-test('while waiting, each section names what it loads', async (t) => {
-  let lines: string[] = [];
-  await loop(t, (url) => new Promise((done) => setTimeout(() => done(ANSWERS[url]!), 300)),
-    (box) => { lines = role(box, 'status').map((n) => n.textContent); });
-  for (const [, name] of SECTIONS) assert.ok(lines.includes(`Loading ${name}…`), name);
-  assert.equal(lines.includes('Loading…'), false);
-});
+for (const page of PAGE_NAMES) {
+  test(`${page}: while waiting, each section names what it loads`, async (t) => {
+    let lines: string[] = [];
+    await loop(t, page, (url) => new Promise((done) => setTimeout(() => done(ANSWERS[url]!), 300)),
+      (box) => { lines = role(box, 'status').map((n) => n.textContent); });
+    for (const [, , name] of on(page)) assert.ok(lines.includes(`Loading ${name}…`), name);
+    assert.equal(lines.includes('Loading…'), false);
+  });
 
-test('a failed first read names the section and holds the server\'s words', async (t) => {
-  const m = await loop(t, () => json(500, { error: WHY }));
-  assert.deepEqual(alerts(m.box), SECTIONS.map(([, name]) => `${said(name)}${WHY}Try again`));
-});
+  test(`${page}: a failed first read names the section and holds the server's words`, async (t) => {
+    const m = await loop(t, page, () => json(500, { error: WHY }));
+    assert.deepEqual(alerts(m.box), on(page).map(([, , name]) => `${said(name)}${WHY}Try again`));
+  });
 
-test('there is no alert when every read succeeds', async (t) => {
-  const m = await loop(t, (url) => ANSWERS[url]!);
-  assert.deepEqual(alerts(m.box), []);
-});
+  test(`${page}: there is no alert when every read succeeds`, async (t) => {
+    const m = await loop(t, page, (url) => ANSWERS[url]!);
+    assert.deepEqual(alerts(m.box), []);
+  });
+}
 
-for (const [url, name, kept] of SECTIONS) {
+for (const [page, url, name, kept] of SECTIONS) {
   test(`a failed later read of ${name} keeps the data, says so, and "Try again" clears it`, async (t) => {
     let down = false;
-    const m = await loop(t, (u) => (down && u === url ? json(500, { error: WHY }) : ANSWERS[u]!));
+    const m = await loop(t, page, (u) => (down && u === url ? json(500, { error: WHY }) : ANSWERS[u]!));
     down = true;
     await act(async () => { markStale(); });
     await m.settle();
@@ -90,7 +97,7 @@ for (const [url, name, kept] of SECTIONS) {
 
 test('what is being typed stays when a later read fails', async (t) => {
   let down = false;
-  const m = await loop(t, (u) => (down && u === '/api/projects/p1/checks' ? json(500, { error: WHY }) : ANSWERS[u]!));
+  const m = await loop(t, 'checks', (u) => (down && u === '/api/projects/p1/checks' ? json(500, { error: WHY }) : ANSWERS[u]!));
   await press(find(m.box, (n) => n.attributes['aria-label'] === 'Change how it is tested'));
   const area = () => find(m.box, (n) => n.nodeName === 'TEXTAREA')!;
   await act(async () => { props(area()).onChange({ target: { value: 'npm run typed' } }); });

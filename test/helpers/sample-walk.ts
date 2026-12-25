@@ -4,7 +4,7 @@ import { Fragment, act, useState } from 'react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { createElement, find, mount } from './web-harness.ts';
+import { createElement, find, mount, press } from './web-harness.ts';
 import { screenSettler } from './settle.ts';
 import type { Node_ } from './web-harness.ts';
 import type { setup } from './server.ts';
@@ -40,6 +40,15 @@ const read = (n: Node_): string => {
   const inside = n.childNodes.length ? (n.childNodes as Node_[]).map((c) => (c.nodeType === 3 ? c.nodeValue : `\n${read(c)}\n`)).join('') : n.nodeValue;
   return own ? `${own}\n${inside}` : inside;
 };
+
+/** Follows a project page's link to one of the three pages behind it, going back first when one of them is open. */
+export async function follow(m: { box: Node_; settle: () => Promise<void> }, page: 'team' | 'checks' | 'settings') {
+  const link = (is: (a: Node_) => boolean) => find(m.box, (n) => n.nodeName === 'A' && is(n));
+  const back = link((a) => a.textContent === 'Back to the project');
+  if (back) { await press(back); await m.settle(); }
+  await press(link((a) => (a.attributes.href ?? '').endsWith(`/${page}`)));
+  await m.settle();
+}
 
 export async function open(t: TestContext, s: ReturnType<typeof setup>, path: string, mode: Mode, width?: number, appearance?: Appearance, whole?: boolean) {
   // At a phone's width the whole app is drawn, so the phone's top and bottom bar are on the page too. `whole` draws it

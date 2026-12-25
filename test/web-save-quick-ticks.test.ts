@@ -12,7 +12,7 @@ import { screenSettler } from './helpers/settle.ts';
 import type { AfterRefusal } from '../web/src/lib/save-queue.ts';
 
 const { useSaveQueue } = await import('../web/src/lib/save-queue.ts');
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopChecksScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 
@@ -115,8 +115,8 @@ const LABELS = ['Every change', 'High-risk changes', 'Changes in a sensitive are
 /** The Loop page of a project with nothing ticked. Every save waits until `answer` lets it through or refuses it. */
 async function loop(t: TestContext) {
   const router = createMemoryRouter([
-    { path: '/projects/:project/loop', element: createElement('div', null, createElement(LoopScreen), createElement(ToastHost)) },
-  ], { initialEntries: ['/projects/p1/loop'] });
+    { path: '/loop/:project/checks', element: createElement('div', null, createElement(LoopChecksScreen), createElement(ToastHost)) },
+  ], { initialEntries: ['/loop/p1/checks'] });
   let show: () => void = () => {};
   function Later() { const [on, set] = useState(false); show = () => set(true); return on ? createElement(RouterProvider, { router }) : null; }
   const m = await mount(t, () => createElement(Later));

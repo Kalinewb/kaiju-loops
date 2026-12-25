@@ -13,7 +13,7 @@ const { App } = await import('../web/src/app/App.tsx');
 const { RouterShell, CATCH_ALL } = await import('../web/src/app/router.tsx');
 const { ErrorBoundary } = await import('../web/src/app/error-screen.tsx');
 const { markStale } = await import('../web/src/lib/resource.ts');
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopSettingsScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 const { goalLine } = await import('../web/src/screens/loop/LoopSettings.tsx');
 
@@ -74,7 +74,7 @@ test('on the Loop page a made-up week leaves the goal line without a reset', asy
   const values = { preset_id: 'small', goal: 'steady', finish_by: null, week_share: 50, engineers_max: 2, max_attempts: 3, batch_merges: 5, batch_age_s: 21600 };
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: '/loop/:project/settings', element: createElement(Fragment, null, createElement(LoopSettingsScreen)) }], { initialEntries: ['/loop/p1/settings'] });
   const m = await mount(t, () => createElement(Later));
   let reads = 0;
   m.net.on('GET /api/loops/p1/settings', () => ({ values, choices: { presets: [{ value: 'small', label: 'Small team' }] } }));

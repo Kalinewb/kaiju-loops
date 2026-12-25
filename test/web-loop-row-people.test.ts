@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import type { TestContext } from 'node:test';
-import { loop, button, posts, type } from './helpers/web-loop.ts';
+import { loopAndTeam as loop, button, posts, type } from './helpers/web-loop.ts';
 import type { M } from './helpers/web-loop.ts';
 import { byText, dialogs, find, json, press, props } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';

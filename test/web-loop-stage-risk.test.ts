@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test';
 import { byText, choose, createElement, dialogs, find, json, mount, press, props, resize } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopChecksScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 const { STAGES, rulesFor } = await import('../shared/risk.ts');
@@ -20,7 +20,7 @@ const listed = (stage: Stage, id = 'p1') => ({ projects: [{ id, setup_state: 're
 async function loop(t: TestContext, o: { stored?: Stage; width?: number; answer?: () => Response | object } = {}) {
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: '/loop/:project/checks', element: createElement(Fragment, null, createElement(LoopChecksScreen), createElement(ToastHost)) }], { initialEntries: ['/loop/p1/checks'] });
   const m = await mount(t, () => createElement(Later), { width: o.width });
   const state = { stored: o.stored ?? 'development' as Stage };
   m.net.on('GET /api/projects', o.answer ?? (() => listed(state.stored)));

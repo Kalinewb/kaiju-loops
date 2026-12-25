@@ -7,7 +7,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { createElement, dialogs, find, mount, press } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopTeamScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 const { words } = await import('../shared/words.ts');
 
@@ -20,7 +20,7 @@ const URL = '/api/projects/p1/rules';
 async function page(t: TestContext, mode: 'simple' | 'advanced') {
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(LoopScreen) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: '/loop/:project/team', element: createElement(LoopTeamScreen) }], { initialEntries: ['/loop/p1/team'] });
   const m = await mount(t, () => createElement(Later));
   m.net.on(`GET ${URL}`, () => ({ rules: [{ ...RULES[0], note: NOTE }, RULES[1]] }));
   m.net.on('GET /api/projects/p1/areas', () => ({ areas: [] }));

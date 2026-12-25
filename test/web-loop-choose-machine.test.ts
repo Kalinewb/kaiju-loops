@@ -1,5 +1,5 @@
 // 'Choose a machine' under 'Loops' on a project's page: there only for a finished project with no machine, and a press
-// leads to 'Runs on' in the project's details, sending nothing.
+// leads to 'Runs on' in the project's details on its Settings page, sending nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Fragment, act, useState } from 'react';
@@ -9,7 +9,7 @@ import { byText, createElement, dialogs, filled, find, mount, press, props } fro
 import type { Node_ } from './helpers/web-harness.ts';
 import { screenSettler } from './helpers/settle.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopScreen, LoopSettingsScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 
@@ -25,7 +25,10 @@ interface Options { machine?: string | null; setup?: string; machines?: typeof M
 async function loop(t: TestContext, o: Options = {}) {
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([
+    { path: '/loop/:project', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) },
+    { path: '/loop/:project/settings', element: createElement(Fragment, null, createElement(LoopSettingsScreen), createElement(ToastHost)) },
+  ], { initialEntries: ['/loop/p1'] });
   const m = await mount(t, () => createElement(Later));
   const state = { machine: o.machine === undefined ? null : o.machine };
   const setup = o.setup ?? 'ready';
@@ -40,7 +43,8 @@ async function loop(t: TestContext, o: Options = {}) {
   const settle = screenSettler(m.box, { quietMs: 40, held: o.held });
   await act(async () => { setMe({ user: { id: 'u', name: 'O' }, mode: 'simple', setup: 'all' }); show(true); });
   await settle();
-  return { ...m, settle, state, projects };
+  const go = async (to: string) => { await act(async () => { await router.navigate(to); }); await settle(); };
+  return { ...m, settle, state, projects, go, at: () => router.state.location.pathname };
 }
 type M = Awaited<ReturnType<typeof loop>>;
 
@@ -73,6 +77,7 @@ test('one button for the section, above the rows, not filled, also with three lo
 test('a press opens the details, puts the keyboard on Runs on and sends nothing', async (t) => {
   const m = await loop(t);
   await choose(m);
+  assert.equal(m.at(), '/loop/p1/settings');
   assert.equal(toggle(m).attributes['aria-expanded'], 'true');
   assert.ok(focused(m) === runsOn(m), 'the keyboard is not on Runs on');
   assert.equal(dialogs(m.box).length, 0);
@@ -95,6 +100,9 @@ test('choosing there sends only machine_id, offers Undo, and the button goes whi
   assert.ok(byText(m.box, 'button', 'Undo'));
   assert.equal(buttons(m).length, 0);
   assert.ok(focused(m) === list, 'the keyboard moved');
+  await m.go('/loop/p1');
+  assert.ok(section(m, 'Loops'));
+  assert.equal(buttons(m).length, 0);
 });
 
 test('with no machine joined the keyboard goes to the heading, with the way to add one shown', async (t) => {
@@ -106,11 +114,13 @@ test('with no machine joined the keyboard goes to the heading, with the way to a
   assert.ok(section(m, 'The project').textContent.includes('No machine has joined yet.'));
 });
 
-test('with the details already open a press keeps them open and moves the keyboard', async (t) => {
+test('with the details opened on an earlier visit a press opens them again and moves the keyboard', async (t) => {
   const m = await loop(t);
+  await m.go('/loop/p1/settings');
   await press(toggle(m));
   await m.settle();
   assert.ok(focused(m) === toggle(m));
+  await m.go('/loop/p1');
   await choose(m);
   assert.equal(toggle(m).attributes['aria-expanded'], 'true');
   assert.ok(focused(m) === runsOn(m), 'the keyboard is not on Runs on');
@@ -119,9 +129,10 @@ test('with the details already open a press keeps them open and moves the keyboa
 /** A read that stays unanswered until `answer` is called, then says what `give` gives. */
 function holding(give: () => object) {
   let answer: () => void = () => {};
-  let waiting = 1;
-  const released = new Promise<void>((done) => { answer = () => { waiting = 0; done(); }; });
-  return { read: async () => { await released; return give(); }, answer: () => answer(), held: () => waiting };
+  let waiting = 0;
+  let answered = false;
+  const released = new Promise<void>((done) => { answer = () => { answered = true; waiting = 0; done(); }; });
+  return { read: async () => { if (!answered) waiting = 1; await released; return give(); }, answer: () => answer(), held: () => waiting };
 }
 
 test('a press before the projects are read is done once they are', async (t) => {

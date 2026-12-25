@@ -13,7 +13,7 @@ const { RouterShell, CATCH_ALL } = await import('../web/src/app/router.tsx');
 const { ErrorBoundary } = await import('../web/src/app/error-screen.tsx');
 
 const derived = { user: { id: 'u1', name: 'Owner' }, mode: 'simple' } as unknown as Me; // no stored setup: the server derives it
-const start = (t: TestContext) => mount(t, () => createElement(RouterShell, { router: createMemoryRouter(CATCH_ALL, { initialEntries: ['/loop/notch'] }), children: createElement(ErrorBoundary, { children: createElement(App) }) }), { me: { ...derived, setup: 'guided' } as Me });
+const start = (t: TestContext) => mount(t, () => createElement(RouterShell, { router: createMemoryRouter(CATCH_ALL, { initialEntries: ['/loop/notch/settings'] }), children: createElement(ErrorBoundary, { children: createElement(App) }) }), { me: { ...derived, setup: 'guided' } as Me });
 const option = (m: Mounted, v: string) => find(m.box, (n) => n.nodeName === 'INPUT' && props(n)?.value === v)!;
 const patches = (m: Mounted) => m.net.sent.filter((s) => s.method === 'PATCH' && s.path === '/api/me/prefs');
 

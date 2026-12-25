@@ -10,7 +10,7 @@ import { byText, createElement, find, json, mount, press, props } from './helper
 import type { Mounted, Node_ } from './helpers/web-harness.ts';
 import type { Mode } from '../shared/api.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopChecksScreen, LoopSettingsScreen, LoopTeamScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { RuleForm } = await import('../web/src/screens/loop/RuleForm.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { ApiError, BAD_ANSWER } = await import('../web/src/lib/api.ts');
@@ -20,6 +20,8 @@ const PLAIN = 'That cannot be changed while the loop is busy.';
 const TECH = 'loop_busy: attempt 7 holds the project row';
 const OFFLINE = "Can't reach VibMngr right now. Check your connection, then try again.";
 const MODES = ['simple', 'advanced'] as const;
+const PAGES = { team: LoopTeamScreen, checks: LoopChecksScreen, settings: LoopSettingsScreen };
+type PageName = keyof typeof PAGES;
 const refuse = () => json(409, { error: PLAIN, tech: TECH });
 
 const person = { id: 'u1', template: 'engineer', name: 'Ada', jobLine: 'Builds.', instructions: '', may: 'write', runs: 'per_task', runsArg: null,
@@ -34,9 +36,9 @@ const READS: Record<string, object> = {
   '/api/presets': { presets: [{ id: 'own', name: 'Night crew', line: '', people: 'Lead', usedBy: [] }] },
 };
 
-async function screen(t: TestContext, mode: Mode, routes: Record<string, () => Response | object> = {}) {
+async function screen(t: TestContext, mode: Mode, page: PageName, routes: Record<string, () => Response | object> = {}) {
   let show: (on: boolean) => void = () => {};
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: `/loop/:project/${page}`, element: createElement(Fragment, null, createElement(PAGES[page]), createElement(ToastHost)) }], { initialEntries: [`/loop/p1/${page}`] });
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
   const m = await mount(t, () => createElement(Later));
   for (const [url, body] of Object.entries(READS)) m.net.on(`GET ${url}`, () => body);
@@ -78,6 +80,7 @@ function one(box: Node_, sentence: string) {
 
 interface Place {
   name: string;
+  page: PageName;
   write: string;
   act: (m: Mounted) => Promise<void>;
   /** Where the refusal is said. */
@@ -90,12 +93,12 @@ const openOnce = async (m: Mounted, form: string, opener: string) => { if (!form
 
 const PLACES: Place[] = [
   {
-    name: 'a change to a person', write: 'PATCH /api/people/u1', box: message,
+    name: 'a change to a person', page: 'team', write: 'PATCH /api/people/u1', box: message,
     act: async (m) => { await act(async () => { props(labelled(m, 'Working: Ada')).onChange({ target: { checked: false } }); }); await m.settle(); },
     kept: (m) => assert.equal(props(labelled(m, 'Working: Ada')).checked, true),
   },
   {
-    name: 'adding a person', write: 'POST /api/projects/p1/people', box: message,
+    name: 'adding a person', page: 'team', write: 'POST /api/projects/p1/people', box: message,
     act: async (m) => {
       if (!formOf(m, 'Add a person')) {
         await press(byText(m.box, 'button', 'Add a person'));
@@ -105,11 +108,11 @@ const PLACES: Place[] = [
     },
     kept: (m) => assert.ok(formOf(m, 'Add a person')),
   },
-  { name: 'moving a rule', write: 'POST /api/rules/r1/move', box: message, act: async (m) => { await press(labelled(m, 'Move down: First rule')); await m.settle(); } },
-  { name: 'removing a rule', write: 'DELETE /api/rules/r1', box: message, act: async (m) => { await press(labelled(m, 'Remove: First rule')); await m.settle(); } },
-  { name: 'removing an area', write: 'DELETE /api/areas/a1', box: message, act: async (m) => { await press(labelled(m, 'Remove: login')); await m.settle(); } },
+  { name: 'moving a rule', page: 'team', write: 'POST /api/rules/r1/move', box: message, act: async (m) => { await press(labelled(m, 'Move down: First rule')); await m.settle(); } },
+  { name: 'removing a rule', page: 'team', write: 'DELETE /api/rules/r1', box: message, act: async (m) => { await press(labelled(m, 'Remove: First rule')); await m.settle(); } },
+  { name: 'removing an area', page: 'checks', write: 'DELETE /api/areas/a1', box: message, act: async (m) => { await press(labelled(m, 'Remove: login')); await m.settle(); } },
   {
-    name: 'adding an area', write: 'POST /api/projects/p1/areas', box: message,
+    name: 'adding an area', page: 'checks', write: 'POST /api/projects/p1/areas', box: message,
     act: async (m) => {
       if (!formOf(m, 'Add an area')) {
         await press(byText(m.box, 'button', 'Add an area'));
@@ -121,7 +124,7 @@ const PLACES: Place[] = [
     kept: (m) => assert.equal(props(fieldIn(formOf(m, 'Add an area'), 'Name')).value, 'money'),
   },
   {
-    name: 'saving a rule', write: 'POST /api/projects/p1/rules', box: (m) => alertIn(formOf(m, 'Add a rule')),
+    name: 'saving a rule', page: 'team', write: 'POST /api/projects/p1/rules', box: (m) => alertIn(formOf(m, 'Add a rule')),
     act: async (m) => {
       await openOnce(m, 'Add a rule', 'Add a rule');
       await type(fieldIn(formOf(m, 'Add a rule'), 'Give it to'), 'u1');
@@ -130,7 +133,7 @@ const PLACES: Place[] = [
     kept: (m) => assert.equal(props(fieldIn(formOf(m, 'Add a rule'), 'Give it to')).value, 'u1'),
   },
   {
-    name: 'saving a preset', write: 'POST /api/projects/p1/presets', box: (m) => alertIn(formOf(m, 'Save this setup as my preset')),
+    name: 'saving a preset', page: 'team', write: 'POST /api/projects/p1/presets', box: (m) => alertIn(formOf(m, 'Save this setup as my preset')),
     act: async (m) => {
       await openOnce(m, 'Save this setup as my preset', 'Save this setup as my preset');
       await type(fieldIn(formOf(m, 'Save this setup as my preset'), 'Name'), 'Mine');
@@ -138,9 +141,9 @@ const PLACES: Place[] = [
     },
     kept: (m) => assert.equal(props(fieldIn(formOf(m, 'Save this setup as my preset'), 'Name')).value, 'Mine'),
   },
-  { name: 'removing a preset', write: 'DELETE /api/presets/own', box: message, act: async (m) => { await press(labelled(m, 'Remove preset Night crew')); await m.settle(); } },
+  { name: 'removing a preset', page: 'team', write: 'DELETE /api/presets/own', box: message, act: async (m) => { await press(labelled(m, 'Remove preset Night crew')); await m.settle(); } },
   {
-    name: 'the project\'s details', write: 'PATCH /api/projects/p1', box: message,
+    name: 'the project\'s details', page: 'settings', write: 'PATCH /api/projects/p1', box: message,
     act: async (m) => {
       if (!byText(m.box, 'button', 'Close the project details')) await press(byText(m.box, 'button', 'Change the project details'));
       await m.settle();
@@ -156,7 +159,7 @@ const PLACES: Place[] = [
 for (const p of PLACES) {
   for (const mode of MODES) {
     test(`${p.name}, ${mode}: a refusal has both wordings`, async (t) => {
-      const m = await screen(t, mode, { [p.write]: refuse });
+      const m = await screen(t, mode, p.page, { [p.write]: refuse });
       await p.act(m);
       p.kept?.(m);
       await both(() => p.box(m), mode);
@@ -164,7 +167,7 @@ for (const p of PLACES) {
 
     test(`${p.name}, ${mode}: without a technical text, or with no connection, it is one sentence`, async (t) => {
       let answer: () => Response = () => json(409, { error: PLAIN });
-      const m = await screen(t, mode, { [p.write]: () => answer() });
+      const m = await screen(t, mode, p.page, { [p.write]: () => answer() });
       await p.act(m);
       one(p.box(m), PLAIN);
       const dismiss = find(m.box, (b) => b.attributes['aria-label'] === 'Dismiss');
@@ -177,28 +180,28 @@ for (const p of PLACES) {
 }
 
 const READ_FAILS = [
-  ['the rules', '/api/projects/p1/rules', 'The rules cannot be read.'],
-  ['the sensitive areas', '/api/projects/p1/areas', 'The sensitive areas cannot be read.'],
-  ['the people', '/api/projects/p1/people', 'The people cannot be read.'],
+  ['the rules', 'team', '/api/projects/p1/rules', 'The rules cannot be read.'],
+  ['the sensitive areas', 'checks', '/api/projects/p1/areas', 'The sensitive areas cannot be read.'],
+  ['the people', 'team', '/api/projects/p1/people', 'The people cannot be read.'],
 ] as const;
 const readBox = (m: Mounted, heading: string) => all(m.box).find((n) => n.attributes.role === 'alert' && n.textContent.startsWith(heading))!;
 /** "Your presets cannot be read." with its reason and "Check again". It is no alert. */
 const presetsBox = (m: Mounted) => find(m.box, (n) => n.nodeName === 'DIV' && n.childNodes.some((c) => (c as Node_).textContent === 'Your presets cannot be read.'))!;
 
 for (const mode of MODES) {
-  for (const [name, url, heading] of READ_FAILS) {
+  for (const [name, page, url, heading] of READ_FAILS) {
     test(`${name} not read, ${mode}: both wordings, or one sentence`, async (t) => {
-      const m = await screen(t, mode, { [`GET ${url}`]: refuse });
+      const m = await screen(t, mode, page, { [`GET ${url}`]: refuse });
       await both(() => readBox(m, heading), mode);
     });
     test(`${name} not read, ${mode}: without a technical text it is one sentence`, async (t) => {
-      const m = await screen(t, mode, { [`GET ${url}`]: () => json(500, { error: PLAIN }) });
+      const m = await screen(t, mode, page, { [`GET ${url}`]: () => json(500, { error: PLAIN }) });
       one(readBox(m, heading), PLAIN);
     });
   }
 
   test(`presets not read, ${mode}: both wordings between the line and "Check again"`, async (t) => {
-    const m = await screen(t, mode, { 'GET /api/presets': refuse });
+    const m = await screen(t, mode, 'team', { 'GET /api/presets': refuse });
     const text = presetsBox(m).textContent;
     assert.ok(text.startsWith('Your presets cannot be read.') && text.endsWith('Check again'), text);
     await both(() => presetsBox(m), mode);
@@ -206,7 +209,7 @@ for (const mode of MODES) {
 
   test(`presets not read, ${mode}: without a technical text, or with no connection, one sentence`, async (t) => {
     let answer: () => Response = () => json(500, { error: PLAIN });
-    const m = await screen(t, mode, { 'GET /api/presets': () => answer() });
+    const m = await screen(t, mode, 'team', { 'GET /api/presets': () => answer() });
     one(presetsBox(m), PLAIN);
     answer = () => { throw new Error('the line is down'); };
     await submit(m, 'Check again');
@@ -215,7 +218,7 @@ for (const mode of MODES) {
 }
 
 test('the same preset refusal twice takes the keyboard both times', async (t) => {
-  const m = await screen(t, 'simple', { 'POST /api/projects/p1/presets': refuse });
+  const m = await screen(t, 'simple', 'team', { 'POST /api/projects/p1/presets': refuse });
   const p = PLACES.find((x) => x.name === 'saving a preset')!;
   const focused = () => (m.box.ownerDocument as any).activeElement as Node_;
   await p.act(m);
@@ -227,7 +230,7 @@ test('the same preset refusal twice takes the keyboard both times', async (t) =>
 
 for (const mode of MODES) {
   test(`the rule form's own sentences have no wording button, ${mode}`, async (t) => {
-    const m = await screen(t, mode, { 'GET /api/projects/p1/areas': () => ({ areas: [] }) });
+    const m = await screen(t, mode, 'team', { 'GET /api/projects/p1/areas': () => ({ areas: [] }) });
     await press(byText(m.box, 'button', 'Add a rule'));
     const form = () => formOf(m, 'Add a rule');
     const says = async (sentence: string) => {
@@ -246,7 +249,7 @@ for (const mode of MODES) {
   });
 
   test(`areas not read: the rule form's sentence has no wording button, ${mode}`, async (t) => {
-    const m = await screen(t, mode, { 'GET /api/projects/p1/areas': refuse });
+    const m = await screen(t, mode, 'team', { 'GET /api/projects/p1/areas': refuse });
     await press(byText(m.box, 'button', 'Add a rule'));
     await type(fieldIn(formOf(m, 'Add a rule'), 'When'), 'area');
     await submit(m, 'Add this rule');

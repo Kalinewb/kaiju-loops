@@ -1,5 +1,5 @@
-// The Loop page: switching the setup view keeps the guided step, for the loop's settings and for "Add a person", and
-// what was typed there is not lost (UX: Zeigarnik effect, Postel's Law).
+// The Settings and Team pages, drawn together: switching the setup view keeps the guided step, for the loop's settings
+// and for "Add a person", and what was typed there is not lost (UX: Zeigarnik effect, Postel's Law).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Fragment, act, useState } from 'react';
@@ -10,7 +10,7 @@ import type { Node_ } from './helpers/web-harness.ts';
 import { screenSettler } from './helpers/settle.ts';
 import { words } from '../shared/words.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopSettingsScreen, LoopTeamScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 
@@ -22,7 +22,7 @@ const ENGINEERS = 'Engineers at most';
 async function page(t: TestContext) {
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: '/loop/:project/settings', element: createElement(Fragment, null, createElement(LoopSettingsScreen), createElement(LoopTeamScreen), createElement(ToastHost)) }], { initialEntries: ['/loop/p1/settings'] });
   await act(async () => setMe(null));
   const m = await mount(t, () => createElement(Later), { me: null });
   let lost = false;
@@ -48,7 +48,7 @@ async function page(t: TestContext) {
     lose: (on: boolean) => { lost = on; },
     go: async (id: string) => {
       const settle = screenSettler(m.box, { quietMs: 40 });
-      await act(async () => { await router.navigate(`/projects/${id}/loop`); });
+      await act(async () => { await router.navigate(`/loop/${id}/settings`); });
       await settle();
     },
     saves: () => m.net.sent.filter((s) => s.method === 'PATCH' && /\/api\/loops\//.test(s.path)).map((s) => s.body),

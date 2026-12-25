@@ -1,5 +1,6 @@
 // Routes and the router. The four places are Now, Plan, Insights and Loops (UX: few choices at a time); /setup and
-// /loop/:project open from Loops, /account from the View panel, /how from Now. One catch-all data route holds the app, so Back can close a panel instead of leaving the page.
+// /loop/:project open from Loops, /loop/:project/team, /checks and /settings from that page, /account from the View
+// panel, /how from Now. One catch-all data route holds the app, so Back can close a panel instead of leaving the page.
 import { createContext, useContext, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Navigate, Route, RouterProvider, Routes, createBrowserRouter, useBlocker } from 'react-router-dom';
@@ -11,7 +12,7 @@ import { NowScreen } from '../screens/now/NowScreen.tsx';
 import { PlanScreen } from '../screens/plan/PlanScreen.tsx';
 import { InsightsScreen } from '../screens/insights/InsightsScreen.tsx';
 import { LoopsScreen } from '../screens/loops/LoopsScreen.tsx';
-import { LoopScreen } from '../screens/loop/LoopScreen.tsx';
+import { LoopChecksScreen, LoopScreen, LoopSettingsScreen, LoopTeamScreen } from '../screens/loop/LoopScreen.tsx';
 import { SetupScreen } from '../screens/setup/SetupScreen.tsx';
 import { AccountScreen } from '../screens/account/AccountScreen.tsx';
 import { TaskFlowScreen } from '../screens/help/TaskFlowScreen.tsx';
@@ -34,6 +35,9 @@ export function AppRoutes() {
       <Route path="loops" element={<LoopsScreen />} />
       <Route path="setup" element={<SetupScreen />} />
       <Route path="loop/:project" element={<LoopScreen />} />
+      <Route path="loop/:project/team" element={<LoopTeamScreen />} />
+      <Route path="loop/:project/checks" element={<LoopChecksScreen />} />
+      <Route path="loop/:project/settings" element={<LoopSettingsScreen />} />
       <Route path="account" element={<AccountScreen />} />
       <Route path="how" element={<TaskFlowScreen />} />
       <Route path="*" element={<NotFound />} />

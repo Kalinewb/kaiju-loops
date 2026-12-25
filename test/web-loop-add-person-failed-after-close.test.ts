@@ -7,7 +7,7 @@ import type { TestContext } from 'node:test';
 import { byText, createElement, find, json, mount, press, props } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopTeamScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { openStream } = await import('../web/src/lib/stream.ts');
 const { setMe } = await import('../web/src/lib/me.ts');
@@ -23,7 +23,7 @@ const VIEWS: View[] = ['guided', 'all'];
 async function loop(t: TestContext, setup: View) {
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }, { path: '/elsewhere', element: createElement(ToastHost) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: '/loop/:project/team', element: createElement(Fragment, null, createElement(LoopTeamScreen), createElement(ToastHost)) }, { path: '/elsewhere', element: createElement(ToastHost) }], { initialEntries: ['/loop/p1/team'] });
   const m = await mount(t, () => createElement(Later));
   m.net.on('GET /api/projects/p1/areas', () => ({ areas: [] }));
   m.net.on('GET /api/projects/p1/rules', () => ({ rules: [] }));
@@ -192,7 +192,7 @@ for (const view of VIEWS) {
     assert.equal(button(m, AGAIN), undefined);
   });
 
-  for (const [what, to] of [['the page', '/elsewhere'], ['the project', '/projects/p2/loop']] as const) {
+  for (const [what, to] of [['the page', '/elsewhere'], ['the project', '/loop/p2/team']] as const) {
     test(`(6) ${view}: leaving ${what} before the refusal offers nothing`, async (t) => {
       const m = await loop(t, view);
       const server = held(m);

@@ -10,7 +10,7 @@ import { createElement, find, json, mount, press, props } from './helpers/web-ha
 import type { Node_ } from './helpers/web-harness.ts';
 import { screenSettler } from './helpers/settle.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopChecksScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 
@@ -27,9 +27,9 @@ type How = 'refused' | 'lost';
  *  fake server refuses an Undo when the stored list is no longer what that change left, as the real one does. */
 async function loop(t: TestContext) {
   const router = createMemoryRouter([
-    { path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) },
+    { path: '/loop/:project/checks', element: createElement(Fragment, null, createElement(LoopChecksScreen), createElement(ToastHost)) },
     { path: '/elsewhere', element: createElement(Fragment, null, createElement('h1', null, 'Elsewhere'), createElement(ToastHost)) },
-  ], { initialEntries: ['/projects/p1/loop'] });
+  ], { initialEntries: ['/loop/p1/checks'] });
   let show: () => void = () => {};
   function Later() { const [on, set] = useState(false); show = () => set(true); return on ? createElement(RouterProvider, { router }) : null; }
   const m = await mount(t, () => createElement(Later));
@@ -195,7 +195,7 @@ test('Undo pressed after leaving the page is sent, and the box is unticked on re
   await m.press('Undo');
   assert.deepEqual(m.sent(), ['every_change', 'undo c0']);
   await m.answer(1);
-  await m.visit('/projects/p1/loop');
+  await m.visit('/loop/p1/checks');
   assert.deepEqual(m.ticked(), []);
   assert.deepEqual(m.state.stored, []);
   assert.equal(m.saving(), false);
@@ -211,7 +211,7 @@ for (const leaves of [false, true]) {
     await m.answer(0);
     await m.answer(1);
     await m.press('Undo');
-    if (leaves) await m.visit('/projects/p1/loop');
+    if (leaves) await m.visit('/loop/p1/checks');
     assert.deepEqual(m.ticked(), ['Every change']);
     await m.tick('Changes in a sensitive area');
     await m.answer(2);

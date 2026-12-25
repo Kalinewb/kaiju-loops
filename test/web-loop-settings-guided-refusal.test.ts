@@ -9,7 +9,7 @@ import { byText, choose, createElement, find, json, mount, props } from './helpe
 import type { Mounted, Node_ } from './helpers/web-harness.ts';
 import { words } from '../shared/words.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopSettingsScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 
@@ -28,7 +28,7 @@ const SHOWN = [['simple', 'plain', 'tech'], ['advanced', 'tech', 'plain']] as co
 async function loop(t: TestContext, mode: Mode, setup: 'guided' | 'all', reply: () => object) {
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: '/loop/:project/settings', element: createElement(Fragment, null, createElement(LoopSettingsScreen), createElement(ToastHost)) }], { initialEntries: ['/loop/p1/settings'] });
   await act(async () => setMe(null));
   const m = await mount(t, () => createElement(Later), { me: null });
   m.net.on(`GET ${URL}`, () => ANSWER);

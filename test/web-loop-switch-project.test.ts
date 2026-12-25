@@ -10,7 +10,7 @@ import { byText, choose, createElement, eventSources, find, mount, press, props 
 import type { Node_ } from './helpers/web-harness.ts';
 import { screenSettler } from './helpers/settle.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopChecksScreen, LoopTeamScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 const { openStream } = await import('../web/src/lib/stream.ts');
@@ -18,10 +18,11 @@ const { openStream } = await import('../web/src/lib/stream.ts');
 type Id = 'p1' | 'p2';
 const IDS: Id[] = ['p1', 'p2'];
 
-async function loop(t: TestContext, mode: 'simple' | 'advanced' = 'simple') {
+async function loop(t: TestContext, mode: 'simple' | 'advanced' = 'simple', page: 'checks' | 'team' = 'checks') {
+  const screen = page === 'team' ? LoopTeamScreen : LoopChecksScreen;
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p2/loop'] });
+  const router = createMemoryRouter([{ path: `/loop/:project/${page}`, element: createElement(Fragment, null, createElement(screen), createElement(ToastHost)) }], { initialEntries: [`/loop/p2/${page}`] });
   const m = await mount(t, () => createElement(Later));
   const state = {
     stage: { p1: 'development', p2: 'maintained' } as Record<Id, string>,
@@ -42,7 +43,7 @@ async function loop(t: TestContext, mode: 'simple' | 'advanced' = 'simple') {
   // A settler made now does not wait for a save that a test is already holding back.
   const go = async (id: Id) => {
     const settle = screenSettler(m.box, { quietMs: 40 });
-    await act(async () => { await router.navigate(`/projects/${id}/loop`); });
+    await act(async () => { await router.navigate(`/loop/${id}/${page}`); });
     await settle();
   };
   await go('p1');
@@ -89,7 +90,7 @@ test('a half-filled "Add an area" form does not follow to the other project', as
 });
 
 test('a half-filled "Add a person" form does not follow to the other project', async (t) => {
-  const m = await loop(t);
+  const m = await loop(t, 'simple', 'team');
   await press(byText(m.box, 'button', 'Add a person'));
   await type(find(form(m, 'Add a person'), (n) => n.nodeName === 'INPUT')!, 'Kim');
   await m.go('p2');

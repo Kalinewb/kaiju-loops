@@ -6,7 +6,7 @@ import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { find, press, props } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';
-import { MODES, NAMES, button, buttons, labelled, open, section, tag } from './helpers/sample-walk.ts';
+import { MODES, NAMES, button, buttons, follow, labelled, open, section, tag } from './helpers/sample-walk.ts';
 import type { Mode } from './helpers/sample-walk.ts';
 import { setup } from './helpers/server.ts';
 import { fillSampleData } from '../server/engine/sample.ts';
@@ -144,12 +144,18 @@ test('every screen over the sample data is complete on a phone, read without a f
         const m = await phone(t, s, `/loop/sample-${name.toLowerCase().replaceAll(' ', '-')}`, mode);
         m.check(name);
         assert.ok(m.view().includes('This project is sample data. It is made up.'));
-        assert.match(m.view(), /Prototype crew/);
+        await follow(m, 'team');
+        m.check(`${name}, team`);
         assert.ok(tag(section(m.box, 'Who gets what'), 'LI').length > 0, 'no rules');
-        assert.ok(tag(section(m.box, 'Sensitive areas'), 'LI').length > 0, 'no areas');
         assert.match(section(m.box, 'Who is in this loop').textContent, /Product manager.*Engineer/s);
+        await follow(m, 'checks');
+        m.check(`${name}, checks`);
+        assert.ok(tag(section(m.box, 'Sensitive areas'), 'LI').length > 0, 'no areas');
         // The live project is really worked on, so it has no made-up commands.
         if (mode === 'advanced' && name !== 'Pocket Notes') assert.match(m.view(), /npm run lint.*npm test/s);
+        await follow(m, 'settings');
+        m.check(`${name}, settings`);
+        assert.match(m.view(), /Prototype crew/);
         if (mode === 'advanced') return;
         // The other steps of the Guided wizard are read too. Its Next button submits the step's form.
         let steps = 1;

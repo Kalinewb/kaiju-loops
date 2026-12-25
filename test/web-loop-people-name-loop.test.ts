@@ -7,7 +7,7 @@ import type { TestContext } from 'node:test';
 import { seedPresets } from '../server/presets-seed.ts';
 import { joinMachine } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
-import { button, loop } from './helpers/web-loop.ts';
+import { button, loopAndTeam as loop } from './helpers/web-loop.ts';
 import type { M } from './helpers/web-loop.ts';
 import { find, press } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';

@@ -8,14 +8,14 @@ import type { TestContext } from 'node:test';
 import { byText, createElement, find, json, mount, press, props } from './helpers/web-harness.ts';
 import type { Node_ } from './helpers/web-harness.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopTeamScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const LINE = 'Reading the file…';
 const imported = { id: 'new', left: 0, changeId: 'c1', note: { code: 'preset_imported', tech: 't', plain: 'Preset imported.' } };
 
 async function loop(t: TestContext) {
-  const router = createMemoryRouter([{ path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) }], { initialEntries: ['/projects/p1/loop'] });
+  const router = createMemoryRouter([{ path: '/loop/:project/team', element: createElement(Fragment, null, createElement(LoopTeamScreen), createElement(ToastHost)) }], { initialEntries: ['/loop/p1/team'] });
   let show: () => void = () => {};
   const { useState } = await import('react');
   function Later() { const [on, set] = useState(false); show = () => set(true); return on ? createElement(RouterProvider, { router }) : null; }

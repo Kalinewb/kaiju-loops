@@ -9,7 +9,7 @@ import { choose, createElement, find, mount, props } from './helpers/web-harness
 import type { Node_ } from './helpers/web-harness.ts';
 import { screenSettler } from './helpers/settle.ts';
 
-const { LoopScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
+const { LoopChecksScreen } = await import('../web/src/screens/loop/LoopScreen.tsx');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 const { setMe } = await import('../web/src/lib/me.ts');
 const { markStale } = await import('../web/src/lib/resource.ts');
@@ -25,9 +25,9 @@ async function loop(t: TestContext) {
   let show: (on: boolean) => void = () => {};
   function Later() { const [on, set] = useState(false); show = set; return on ? createElement(RouterProvider, { router }) : null; }
   const router = createMemoryRouter([
-    { path: '/projects/:project/loop', element: createElement(Fragment, null, createElement(LoopScreen), createElement(ToastHost)) },
+    { path: '/loop/:project/checks', element: createElement(Fragment, null, createElement(LoopChecksScreen), createElement(ToastHost)) },
     { path: '/elsewhere', element: createElement(Fragment, null, createElement('h1', null, 'Elsewhere'), createElement(ToastHost)) },
-  ], { initialEntries: ['/projects/p2/loop'] });
+  ], { initialEntries: ['/loop/p2/checks'] });
   const m = await mount(t, () => createElement(Later));
   const state = {
     stage: { p1: 'development', p2: 'maintained' } as Record<Id, string>,
@@ -52,7 +52,7 @@ async function loop(t: TestContext) {
     await act(async () => { await router.navigate(path); });
     await settle();
   };
-  const go = (id: Id) => visit(`/projects/${id}/loop`);
+  const go = (id: Id) => visit(`/loop/${id}/checks`);
   await go('p1');
   return { ...m, state, go, visit, router, settleRest };
 }
@@ -172,7 +172,7 @@ test('a save that ended while the owner was away shows the stored list at once, 
   await release(0);
   m.state.approvals.p1 = ['sensitive_area'];
   // No settling yet: this is what the page shows the moment it is back.
-  await act(async () => { await m.router.navigate('/projects/p1/loop'); });
+  await act(async () => { await m.router.navigate('/loop/p1/checks'); });
   assert.notDeepEqual(ticked(m), ['High-risk changes'], 'the list from before the save does not show');
   assert.equal(saving(m, WAITS), false);
   await m.settleRest();
@@ -251,7 +251,7 @@ test('a save that ended unseen is not shown as being saved during a later read',
   m.state.stage.p1 = 'maintained';
   heldReads(m, '/api/projects', () => ({ projects: [] }));
   await act(async () => { markStale('loops'); });
-  await act(async () => { await m.router.navigate('/projects/p1/loop'); });
+  await act(async () => { await m.router.navigate('/loop/p1/checks'); });
   assert.deepEqual(stageShown(m), ['prototype']);
   assert.equal(saving(m, STAGE), false, 'nothing is being saved');
 });
