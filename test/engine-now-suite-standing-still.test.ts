@@ -43,7 +43,8 @@ async function world(t: TestContext, o: { red?: boolean } = {}) {
   /** Claims the suite and ends it as `req` says; returns when it ended. */
   const run = (req: any) => { finish(take().id, req); return c.now; };
   /** Claims the suite and lets its lease run out; returns when that was seen. */
-  const lose = () => { take(); c.tick(LEASE_MS + 1000); assert.equal(expireLeases(ctx).length, 1); return c.now; };
+  const lose = () => { take(); c.tick(LEASE_MS + 1000); assert.equal(expireLeases(ctx).length, 1);
+    s.db.prepare("UPDATE machines SET state='ready' WHERE id=?").run(m.machine_id); return c.now; };
   const rest = () => c.tick(NOT_RUN_REST_MS);
   const published = () => ctx.seen.filter((x) => x.topic === 'events').length;
   const now = async (query = '') => {

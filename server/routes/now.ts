@@ -22,6 +22,7 @@ import { localTime } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { WORK_JOBS, hasWorkLoop, taskLoopSql } from '../engine/project-loops.ts';
 import { checkDurations, median, queuedChecks } from '../engine/queue.ts';
+import { readCheckConfig } from '../engine/payload.ts';
 import { standsStill } from '../engine/sample-projects.ts';
 import { splitNotBegun } from '../engine/split.ts';
 import { SHOWN_LOOP } from '../engine/team.ts';
@@ -190,7 +191,7 @@ export function sampleStillWhy(db: DatabaseSync, t: LoopFields & {
  * That the computer stopped answering ('asleep'; one that is 'offline' never said hello and changes nothing), with its name
  * and since when; null when it did not.
  */
-function machineAway(t: LoopFields, now: number): Words | null {
+function machineAway(t: Pick<LoopFields, 'machine_state' | 'machine_name' | 'machine_seen_at'>, now: number): Words | null {
   if (t.machine_state !== 'asleep') return null;
   return say('waiting_machine_away', { machineName: t.machine_name ?? undefined, since: t.machine_seen_at === null ? undefined : localTime(t.machine_seen_at, now) });
 }
@@ -335,10 +336,13 @@ function redLines(db: DatabaseSync, now: number, project: string | null = null):
  * The projects with a running loop that takes tasks whose full test run stands still (suiteStandingStill). Why is what
  * the history recorded since it began; a run of lost ones may have recorded nothing yet. That text promises a try every
  * 30 minutes, so without a rest the plain one says instead what happens next; the technical one keeps the detail.
+ * When no try can start (no computer, no whole-suite commands, computer asleep) that is the reason, with the recorded
+ * technical text behind its own.
  */
 function untestedLines(db: DatabaseSync, now: number, project: string | null): RedMain[] {
-  const rows = db.prepare(`SELECT p.id, p.name FROM projects p WHERE (? IS NULL OR p.id=?) AND ${hasWorkLoop('p.id')} ORDER BY p.key`)
-    .all(project, project) as unknown as { id: string; name: string }[];
+  const rows = db.prepare(`SELECT p.id, p.name, p.machine_id, p.check_config, m.name AS machine_name, m.state AS machine_state, m.last_seen_at AS machine_seen_at
+    FROM projects p LEFT JOIN machines m ON m.id=p.machine_id WHERE (? IS NULL OR p.id=?) AND ${hasWorkLoop('p.id')} ORDER BY p.key`)
+    .all(project, project) as unknown as (Pick<LoopFields, 'machine_id' | 'machine_name' | 'machine_state' | 'machine_seen_at'> & { id: string; name: string; check_config: string })[];
   const reason = db.prepare(`SELECT text_code, text_tech, text_plain FROM events
     WHERE project_id=? AND text_code IN ('batch_not_run','batch_lost_often') AND at >= ? ORDER BY at DESC, rowid DESC LIMIT 1`);
   return rows.flatMap((p) => {
@@ -347,10 +351,15 @@ function untestedLines(db: DatabaseSync, now: number, project: string | null): R
     const e = reason.get(p.id, still.since) as { text_code: string; text_tech: string | null; text_plain: string | null } | undefined;
     const last = (e && recorded(e.text_code, e.text_tech, e.text_plain)) ?? say('batch_not_run', { project: p.name });
     const state = suiteRunState(db, p.id, now);
+    const blocked = p.machine_id === null ? say('loop_running_no_machine')
+      : state !== 'going' && !readCheckConfig(p.check_config).full.length ? say('suite_no_command', { project: p.name })
+        : machineAway(p, now);
+    const why = blocked ? { tech: `${blocked.tech} · ${last.tech}`, plain: blocked.plain }
+      : state === 'resting' ? last : { tech: last.tech, plain: say('suite_next_try', { project: p.name, going: state === 'going' }).plain };
     return [{
       projectName: p.name,
       status: say('suite_standing_still', { project: p.name, since: localTime(still.since, now), cause: still.cause }),
-      why: state === 'resting' ? last : { tech: last.tech, plain: say('suite_next_try', { project: p.name, going: state === 'going' }).plain },
+      why,
     }];
   });
 }

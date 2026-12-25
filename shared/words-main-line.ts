@@ -83,6 +83,11 @@ export const MAIN_LINE_WORDS_2 = {
     tech: (p) => p.going ? 'a full test run on the main line is open' : 'the next full test run on the main line is due, without a rest',
     plain: (p) => `${project(p.project)}: the last full test runs gave no result, which says nothing about the code. ${p.going ? 'The tests are being tried again now.' : 'The next try starts as soon as the computer has room for it.'}`,
   },
+  // Behind that line when the project has no whole-suite commands (takeBatch passes over it). plain: project.
+  suite_no_command: {
+    tech: () => 'check_config has no `full` commands, so no run is made',
+    plain: (p) => `${project(p.project)}: there are no whole-project checks any more, so the tests cannot be tried again. Add them on the project's page under "How it is tested", in the mode "Advanced".`,
+  },
   repair_task: {
     tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',
     plain: () => 'The tests fail on the main line. Find what broke them and make them pass again.',
