@@ -135,6 +135,15 @@ for (const { name, triage, hold, line, end } of CASES) {
   });
 }
 
+test('failed jobs give the reason the one-time event gave', async (t) => {
+  const w = await world(t);
+  for (let i = 0; i < ENV_FAILED_CAP; i++) w.run({ error: 'the computer fell over' });
+  const [said, ...more] = all<{ text_tech: string; text_plain: string }>(w.db, "SELECT text_tech, text_plain FROM events WHERE text_code='pm_goals_failed'");
+  assert.equal(more.length, 0);
+  assert.match(said.text_tech, /the computer fell over/);
+  assert.deepEqual(await w.held(), [{ tech: said.text_tech, plain: said.text_plain }]);
+});
+
 test('no line when planning is simply not due yet, or a planning job is queued or running', async (t) => {
   const w = await world(t);
   assert.deepEqual(await w.held(), [], 'due and not held');

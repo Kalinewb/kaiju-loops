@@ -210,7 +210,9 @@ export function goalsHeld(db: DatabaseSync, projectId: string, now: number): { c
   if (givenUp.length >= GAVE_UP_HOLDS_AT) return { code: 'pm_goals_unsorted', params: { n: givenUp.length, ...from } };
   const rest = failureRest(db, projectId, asked, now);
   if (rest) {
-    const { detail } = stored(rest.newest.result);
+    // A run that ended env_failed keeps its reason in `detail`, a failed job in `error` (report.ts).
+    const kept = stored(rest.newest.result);
+    const detail = kept.detail ?? kept.error;
     return { code: 'pm_goals_failed', params: { n: rest.n, detail: typeof detail === 'string' ? detail.slice(0, 500) : undefined, ...from } };
   }
   if (!last || !nothingNewToAsk(db, projectId, last, asked, now)) return null;
