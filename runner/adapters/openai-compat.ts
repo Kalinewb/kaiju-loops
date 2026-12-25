@@ -74,6 +74,18 @@ function serverError(body: string): { message: string; quota: boolean } {
   return { message, quota: [error?.code, error?.type].includes('insufficient_quota') };
 }
 
+/** An `error` in a body: an object, or a text that says something. */
+function isError(error: unknown): boolean {
+  if (typeof error === 'string') return error.trim() !== '';
+  return typeof error === 'object' && error !== null && !Array.isArray(error);
+}
+
+/** The HTTP status an error's code stands for, when it is one of a failure: a number, or digits in a text. */
+function errorStatus(code: unknown): number | undefined {
+  const status = typeof code === 'number' || (typeof code === 'string' && /^\d+$/.test(code)) ? Number(code) : NaN;
+  return Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined;
+}
+
 /** One line, shortened. The key is taken out first, so that cutting can not leave half of it. */
 function short(server: Server, message: string): string {
   const line = server.hide(message).replace(/\s+/g, ' ').trim();
@@ -198,31 +210,44 @@ export function createOpenAiCompatAdapter(options: OpenAiCompatOptions): Provide
       return finish('env_failed', `Could not reach ${server.host} (${code}).`);
     }
 
-    const { status } = response;
-    if (status !== 200) {
-      const { message, quota } = serverError(body);
-      const said = short(server, message) || 'no message';
+    /**
+     * How a run ends on an error the provider names. `status` is undefined when it names none; `sent` says for the
+     * technical line how the error came.
+     */
+    const failed = (status: number | undefined, errorBody: string, sent: string): RoleResult => {
+      const { message, quota } = serverError(errorBody);
+      const said = short(server, message);
       // 402 says that the account has no money left: a used-up quota, however the server words it.
-      if (status === 429 || status === 402) {
+      if (status === 429 || status === 402 || (status === undefined && quota)) {
         const spent = quota || status === 402;
         const window = spent ? 'quota' : 'rate';
         const resetsAt = retryAt(response.headers.get('retry-after'));
         const when = resetsAt === undefined ? '' : `, retry after ${new Date(resetsAt).toISOString()}`;
-        const tech = `${spent ? 'Quota used up' : 'Rate limit'} at ${server.host} (HTTP ${status})${when}: ${said}`;
+        const tech = `${spent ? 'Quota used up' : 'Rate limit'} at ${server.host} (${sent})${when}: ${said || 'no message'}`;
         return finish('limit', tech, { limit: { window, resetsAt, tech } });
       }
-      if (status === 401 || status === 403) return finish('env_failed', `The key was refused (HTTP ${status} from ${server.host}): ${said}`);
+      if (status === 401 || status === 403) return finish('env_failed', `The key was refused (${sent} from ${server.host}): ${said || 'no message'}`);
       // A server that is overloaded, too slow or broken, or a model or address it does not have, is not a bad answer:
       // only what is left, such as a request that is too long, is the work's own fault.
-      const fault = status === 408 || status === 404 || status >= 500 ? 'env_failed' : 'error';
-      return finish(fault, short(server, message) || `HTTP ${status} from ${server.host} with no message`);
-    }
+      const fault = status === undefined || status === 408 || status === 404 || status >= 500 ? 'env_failed' : 'error';
+      return finish(fault, said || `${sent} from ${server.host} with no message`);
+    };
+
+    const { status } = response;
+    if (status !== 200) return failed(status, body, `HTTP ${status}`);
 
     const data = parseJson(body);
     usage.tokensIn = count(data?.usage?.prompt_tokens);
     usage.tokensOut = count(data?.usage?.completion_tokens);
     const choice = data?.choices?.[0];
     const content: unknown = choice?.message?.content;
+    // Some gateways answer 200 and put the failure of the model behind them in the body, at the top or in the choice.
+    const holder = [data, choice].find((h) => isError(h?.error));
+    if (holder && (typeof content !== 'string' || content.trim() === '')) {
+      const code = errorStatus(holder.error.code);
+      const sent = code === undefined ? 'error sent with HTTP 200' : `error ${code} sent with HTTP 200`;
+      return failed(code, holder === data ? body : JSON.stringify(holder), sent);
+    }
     const stopped = typeof choice?.finish_reason === 'string' ? ` (finish_reason ${short(server, choice.finish_reason)})` : '';
     if (typeof content !== 'string') {
       const why = typeof choice?.message?.refusal === 'string' ? choice.message.refusal : serverError(body).message;
