@@ -2,6 +2,9 @@
 // same controls the project page uses: the steps when the setup view is Guided, one page otherwise. Each change is
 // one PATCH with only the changed key, acts at once and offers Undo. UX: related things share a box (Law of Common
 // Region); a half-set loop shows what is left (Zeigarnik effect).
+// Both views share one store for as long as the page shows this project, so switching the view keeps the guided step and
+// what was typed, refused or not saved (Postel's Law). LoopScreen draws this anew for another project.
+import { useState } from 'react';
 import type { MetersAnswer } from '../../../../shared/meters.ts';
 import { timeOfDay } from '../../../../shared/time-of-day.ts';
 import type { Option, SettingsChange } from '../../../../shared/setup-schema.ts';
@@ -13,6 +16,7 @@ import { useSetupView } from '../../lib/setup-view.ts';
 import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
 import type { Sentence } from '../../lib/toast.ts';
+import { newSettingsStore } from '../../setup/fields.tsx';
 import { SettingsForm } from '../../setup/SettingsForm.tsx';
 import { Wizard } from '../../setup/Wizard.tsx';
 
@@ -46,6 +50,7 @@ const SAID: Record<string, string> = {
 
 export function LoopSettings({ project }: { project: string }) {
   const view = useSetupView();
+  const [store] = useState(() => newSettingsStore());
   // GET /api/loops/:project/settings reads it, PATCH to the same address changes it (`recorded` adds the /api itself).
   const path = `/loops/${encodeURIComponent(project)}/settings`;
   const settings = useResource<Answer>(`/api/loops/${encodeURIComponent(project)}/settings`, TOPICS);
@@ -82,7 +87,7 @@ export function LoopSettings({ project }: { project: string }) {
     return why ?? saved;
   };
 
-  const props = { kind: 'loop' as const, values: answer.values, choices: { presets: answer.choices.presets } };
+  const props = { kind: 'loop' as const, values: answer.values, choices: { presets: answer.choices.presets }, store };
   return (
     <>
       {settings.error && <LoadState what="the settings" error={settings.error} problem={settings.problem} onRetry={settings.reload} />}

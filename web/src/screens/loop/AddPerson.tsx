@@ -3,7 +3,8 @@
 // view is Guided, and one page otherwise; both fill in the same draft, so switching keeps it. It is given the choices and
 // `onAdd`, and fetches nothing. UX: a template gives a working start (Postel's law); one question at a time (Hick's Law,
 // chunking); progress is shown (Zeigarnik effect); the caller offers Undo (user control and freedom); a wait says what it
-// is (Doherty Threshold). Each opening of the form is its own, with its own draft, typed text and wait. Closing a form
+// is (Doherty Threshold). Each opening of the form is its own, with its own draft, typed text, guided step and wait.
+// Switching the view keeps the step; a new opening, or a closed one brought back, starts at step 1. Closing a form
 // that was filled in offers Undo, so unfinished work can be taken up again and no question interrupts (Flow). An add that
 // fails after its form was closed offers to open that same form again, in a message that stays until it is closed, so
 // nothing written is lost (Zeigarnik effect, Postel's law). A form that is open then is closed first, as "Close" does it.
@@ -22,6 +23,7 @@ import { offerUndo } from '../../lib/undo.ts';
 import { FieldList, useSettings } from '../../setup/fields.tsx';
 import type { TypedText } from '../../setup/fields.tsx';
 import { Wizard } from '../../setup/Wizard.tsx';
+import type { StepPlace } from '../../setup/Wizard.tsx';
 
 // The template chosen is kept in the draft, but is not a field to fill in: the chips are how it is chosen.
 const FIELDS = SETUP.person.fields.filter((f) => f.key !== 'template');
@@ -59,12 +61,14 @@ interface Opening {
   draft: { current: SettingsChange };
   /** Text typed and not applied, such as a refused name: it outlives a change of view and a ready-made job. */
   typed: TypedText;
+  /** The step the guided view is on. Not a whole settings store: saves kept in one would outlive a ready-made job. */
+  place: StepPlace;
   /** The ready-made job last pressed. */
   last: string | null;
   /** True while this opening's add is on its way. Changed in place, so a second press before the next draw sees it. */
   adding: boolean;
 }
-const newOpening = (): Opening => ({ draft: { current: defaultsOf('person') }, typed: new Map(), last: null, adding: false });
+const newOpening = (): Opening => ({ draft: { current: defaultsOf('person') }, typed: new Map(), place: { step: null }, last: null, adding: false });
 
 /** Whether closing would lose something: a ready-made job, a changed value, or text typed and not applied. */
 function filled({ draft, typed, last }: Opening): boolean {
@@ -76,6 +80,7 @@ function filled({ draft, typed, last }: Opening): boolean {
 interface FormProps {
   draft: { current: SettingsChange };
   typed: TypedText;
+  place: StepPlace;
   adding: boolean;
   choices?: Choices;
   /** The first heading of the form, where the keyboard goes when a closed form is brought back. */
@@ -133,7 +138,7 @@ function OnePage({ draft, typed, adding, choices, heading, onTemplate, onSend, o
   );
 }
 
-function Steps({ draft, typed, adding, choices, heading, onTemplate, onSend, onClose }: FormProps) {
+function Steps({ draft, typed, place, adding, choices, heading, onTemplate, onSend, onClose }: FormProps) {
   const { props, problem, setProblem } = useDraft(draft, typed, choices);
 
   // Each step has checked its own fields; this is the last look at the whole.
@@ -146,7 +151,7 @@ function Steps({ draft, typed, adding, choices, heading, onTemplate, onSend, onC
 
   return (
     <div className="space-y-2">
-      <Wizard {...props} onChange={(change) => { setProblem(null); return props.onChange(change); }} label="Add a person" finishLabel="Add this person" omit={['template']} onDone={add} waitWords={ADDING} sending={adding}
+      <Wizard {...props} place={place} onChange={(change) => { setProblem(null); return props.onChange(change); }} label="Add a person" finishLabel="Add this person" omit={['template']} onDone={add} waitWords={ADDING} sending={adding}
         top={(settings) => <Jobs chosen={draft.current.template} heading={heading} onPick={(id) => { settings.flush(FIELDS); onTemplate(id); }} />} />
       <Told problem={problem} />
       <Button variant="quiet" onClick={onClose}>Close</Button>
@@ -214,6 +219,8 @@ export function AddPerson({ choices, onAdd }: {
   function bringBack(from: Opening) {
     if (shown.current && shown.current !== from) leave(shown.current);
     focusOn.current = heading;
+    // Back at step 1, where that heading is.
+    from.place.step = null;
     // A new start of the form, so nothing marked or half done in the other one is carried over.
     setKey((n) => n + 1);
     setOpening(from);
@@ -238,6 +245,6 @@ export function AddPerson({ choices, onAdd }: {
   }
 
   const Form = view === 'guided' ? Steps : OnePage;
-  return <Form key={key} draft={draft} typed={typed} adding={opening.adding} choices={choices} heading={heading}
+  return <Form key={key} draft={draft} typed={typed} place={opening.place} adding={opening.adding} choices={choices} heading={heading}
     onTemplate={(id) => applyTemplate(opening, id)} onSend={(values) => send(opening, values)} onClose={() => leave(opening)} />;
 }

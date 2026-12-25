@@ -175,10 +175,10 @@ test('(8) going to All settings and back keeps the values', async (t) => {
   assert.ok(textarea(m, String(personFromTemplate('security-auditor').job_line)));
   await setupView(m, 'guided');
   await m.settle();
-  assert.equal(step(m), '1');
-  assert.ok(textarea(m, String(personFromTemplate('security-auditor').job_line)));
-  await next(m);
+  assert.equal(step(m), '2');
   assert.ok(input(m, 'Night watch'));
+  await back(m);
+  assert.ok(textarea(m, String(personFromTemplate('security-auditor').job_line)));
 });
 
 test('(9) "Close" stands under every step, and opening again starts empty at step 1', async (t) => {

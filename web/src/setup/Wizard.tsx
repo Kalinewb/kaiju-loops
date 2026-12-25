@@ -4,8 +4,9 @@
 // answered, in both wordings, or else to check the connection. Text that was not saved stays in its box, and the next
 // press of Next or Finish sends it again. The last button goes back to an earlier step that still holds such text, or
 // typed text that fails its check, and finishes nothing. With a `store`, the step is kept there, so the next wizard given
-// it opens where this one was. UX: one question first; progress towards an end is shown; one filled button; a wait says
-// what it is (Doherty Threshold); the place reached is kept (Zeigarnik effect); the end is true (Peak-End Rule).
+// it opens where this one was. A caller that keeps no store can hand it a `place`, which holds the step alone, to the
+// same end. UX: one question first; progress towards an end is shown; one filled button; a wait says what it is (Doherty
+// Threshold); the place reached is kept (Zeigarnik effect); the end is true (Peak-End Rule).
 // A screen may name the form, word the last button and the wait, leave fields out and draw something above the first
 // step's fields.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
@@ -17,17 +18,22 @@ import { Refusal } from '../components/Refusal.tsx';
 import { useMode } from '../lib/mode.ts';
 import { cx } from '../lib/ui.ts';
 import { FieldList, useSettings } from './fields.tsx';
-import type { SaveRefusal, Settings, SettingsProps } from './fields.tsx';
+import type { SaveRefusal, Settings, SettingsProps, SettingsStore } from './fields.tsx';
 
 /** Where a press of Next or Finish has got to: nothing pressed, waiting for an answer, all saved, or a save failed. */
 type Press = 'none' | 'waiting' | 'saved' | 'refused';
 
 export type { SaveRefusal };
 
+/** Where the guided view is, for a caller that keeps that and nothing else of the form. */
+export type StepPlace = Pick<SettingsStore, 'step'>;
+
 interface WizardProps extends SettingsProps {
   /** Called when the wizard says why a save failed, so the screen need not say it a second time. */
   onTold?: () => void;
   onDone: () => unknown;
+  /** Where the step is kept when there is no `store`: the next wizard given it opens on that step. */
+  place?: StepPlace;
   /** The form's accessible name. */
   label?: string;
   /** The words of the last button. */
@@ -42,13 +48,13 @@ interface WizardProps extends SettingsProps {
   sending?: boolean;
 }
 
-export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, waitWords = 'Saving…', sending = false, onTold, ...props }: WizardProps) {
+export function Wizard({ onDone, label, finishLabel = 'Finish', omit = [], top, waitWords = 'Saving…', sending = false, onTold, place: held, ...props }: WizardProps) {
   const settings = useSettings(props);
   const simple = useMode() === 'simple';
-  // Without a store the step lasts as long as this wizard. With one, the failures it already holds were reported by the
-  // form that was left, so they do not hold Next back. Text that was not saved keeps its mark.
+  // Without a store or a place the step lasts as long as this wizard. With a store, the failures it already holds were
+  // reported by the form that was left, so they do not hold Next back. Text that was not saved keeps its mark.
   const [ownPlace] = useState(() => { props.store?.failed.clear(); return { step: null as string | null }; });
-  const place = props.store ?? ownPlace;
+  const place: StepPlace = props.store ?? held ?? ownPlace;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const [reason, setReason] = useState<SaveRefusal | null>(null);
   const { steps } = SETUP[props.kind];
