@@ -39,7 +39,7 @@ export interface DetailActions {
   /** Puts a held task back in the queue. */
   onStart?: () => void;
   onLog?: () => void;
-  /** The opened log, drawn under the actions. */
+  /** The opened log, drawn under the actions and, while the hint form is open, under that form. */
   log?: ReactNode;
   onFeedback?: (verdict: 'good' | 'bad') => void;
 }
@@ -153,9 +153,9 @@ function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, log, onFe
           {onStop && <Button variant="danger" className="ml-auto" onClick={() => onStop()}>Stop</Button>}
         </div>
       )}
-      {log}
-      {/* Whoever mounts this says why a hint was not taken. */}
+      {/* Right under its button and above the log, however long that is (Proximity). Whoever mounts this says why a hint was not taken. */}
       {onHint && hinting && <Hint text={hintText} sending={sending} onText={(t) => { setHintText(t); keepHint(task.id, t); }} onSend={sendHint} />}
+      {log}
     </div>
   );
 }
