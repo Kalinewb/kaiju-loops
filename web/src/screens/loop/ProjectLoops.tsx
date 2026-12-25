@@ -21,7 +21,7 @@ import { loopSaid } from '../../lib/loop-said.ts';
 import { useResource } from '../../lib/resource.ts';
 import { tellChange } from '../../lib/tell.ts';
 import { FieldList, useSettings } from '../../setup/fields.tsx';
-import { ChangeForm, MOMENTS, MomentCards, PeopleCards, Question, limitsFor, useOnce, wakesWords } from './ChangeLoop.tsx';
+import { ChangeForm, MOMENTS, MomentCards, PeopleQuestion, Question, limitsFor, useOnce, wakesWords } from './ChangeLoop.tsx';
 import type { NewJob } from './ChangeLoop.tsx';
 import { changePerson } from './changePerson.ts';
 import { People } from './People.tsx';
@@ -247,12 +247,7 @@ function AddForm({ project, loops, ready, onClose }: { project: string; loops: r
           <MomentCards cards={MOMENTS} chosen={MOMENTS.find((m) => m.wakes === wakes)!} onSelect={(m) => setWakes(m.wakes)} />
         </Question>
       )}
-      {at === 'people' && (
-        <Question title="Who is in it?">
-          <PeopleCards job={job} ticked={(id) => people.includes(id)} onToggle={toggle} />
-        </Question>
-      )}
-      {at === 'people' && job === 'maintain' && <p className="text-mut">Testers and auditors look around at a moment you choose. Add a loop that looks around for them.</p>}
+      {at === 'people' && <PeopleQuestion job={job} ticked={(id) => people.includes(id)} onToggle={toggle} />}
       {at === 'limits' && (
         <div className="space-y-4">
           <h3 className="text-lg font-medium">How much may it use?</h3>

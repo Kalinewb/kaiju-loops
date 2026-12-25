@@ -89,13 +89,30 @@ export function MomentCards({ cards, chosen, onSelect }: { cards: readonly Momen
   ));
 }
 
-export function PeopleCards({ job, ticked, onToggle }: { job: NewJob; ticked: (template: string) => boolean; onToggle: (template: string) => void }) {
-  return peopleFor(job).map(([id, t]) => (
-    <label key={id} className="box flex min-h-target cursor-pointer items-start gap-3 p-3 has-checked:border-acc has-checked:bg-accs has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-acc">
-      <input type="checkbox" className="mt-1" value={id} checked={ticked(id)} onChange={() => onToggle(id)} />
-      <span><span className="block font-medium">{t.name}</span><span className="block text-mut">{t.job_line}</span></span>
+function PersonCard({ template, checked, onToggle, note }: { template: string; checked: boolean; onToggle: (template: string) => void; note?: string }) {
+  const t = PERSON_TEMPLATES[template];
+  return (
+    <label className="box flex min-h-target cursor-pointer items-start gap-3 p-3 has-checked:border-acc has-checked:bg-accs has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-acc">
+      <input type="checkbox" className="mt-1" value={template} checked={checked} onChange={() => onToggle(template)} />
+      <span><span className="block font-medium">{t.name}</span><span className="block text-mut">{t.job_line}</span>{note && <span className="block text-mut">{note}</span>}</span>
     </label>
-  ));
+  );
+}
+
+/**
+ * 'Who is in it?' of both forms: the people a loop with this job can use, then `extra`, those who are in this loop all the
+ * same, and what a maintenance loop cannot use.
+ */
+export function PeopleQuestion({ job, extra = [], ticked, onToggle }: { job: NewJob; extra?: readonly string[]; ticked: (template: string) => boolean; onToggle: (template: string) => void }) {
+  return (
+    <>
+      <Question title="Who is in it?">
+        {peopleFor(job).map(([id]) => <PersonCard key={id} template={id} checked={ticked(id)} onToggle={onToggle} />)}
+        {extra.map((id) => <PersonCard key={id} template={id} checked={ticked(id)} onToggle={onToggle} note="Not usual in this loop. Untick to take them out." />)}
+      </Question>
+      {job === 'maintain' && <p className="text-mut">Testers and auditors look around at a moment you choose. Add a loop that looks around for them.</p>}
+    </>
+  );
 }
 
 export function ChangeForm({ loop, onClose }: { loop: ProjectLoopEntry; onClose: () => void }) {
@@ -130,12 +147,19 @@ export function ChangeForm({ loop, onClose }: { loop: ProjectLoopEntry; onClose:
   /** People with a job of the owner's own. They cannot be named in what is sent, and the server leaves them alone. */
   const own = working.filter((p) => p.template === 'custom');
 
-  /** Ready-made people who work in the loop and whom the form does not offer. It cannot untick them, so they stay. */
-  const kept = (offeredIds: string[]) => [...new Set(working.map((p) => p.template).filter((t) => t !== 'custom' && !offeredIds.includes(t)))];
+  const offeredIds = peopleFor(job).map(([id]) => id);
+  /**
+   * Ready-made people who work in the loop and whom its job does not offer. They get a box too, so that they can be seen
+   * and taken out. One whose box was pressed keeps it until the form is closed.
+   */
+  const extra = [...new Set([...working.map((p) => p.template), ...Object.keys(ticks)])]
+    .filter((t) => t !== 'custom' && !offeredIds.includes(t) && Object.hasOwn(PERSON_TEMPLATES, t));
+  /** Everybody who has a box. */
+  const ids = [...offeredIds, ...extra];
 
   /** The whole list the server takes: a ready-made person who is left out rests. */
-  function team(offeredIds: string[], engineers: number, engineersChanged: boolean) {
-    return [...offeredIds.filter(ticked), ...kept(offeredIds)].map((template) => {
+  function team(engineers: number, engineersChanged: boolean) {
+    return ids.filter(ticked).map((template) => {
       if (template === 'engineer' && (engineersChanged || !isIn(template))) return { template, count: Math.max(1, engineers) };
       const count = working.filter((p) => p.template === template).reduce((sum, p) => sum + p.count, 0);
       return { template, count: count || (loop.people.find((p) => p.template === template)?.count ?? 1) };
@@ -158,12 +182,11 @@ export function ChangeForm({ loop, onClose }: { loop: ProjectLoopEntry; onClose:
       const value = draft.current[f.key];
       if (value !== undefined && value !== stored[f.key]) change[f.key] = value;
     }
-    const ids = peopleFor(job).map(([id]) => id);
     const reticked = ids.some((id) => ticked(id) !== isIn(id));
     if (!reticked && !Object.keys(change).length) { onClose(); return; }
-    if (!own.length && !kept(ids).length && !ids.some(ticked)) { setProblem('Choose at least one person.'); return; }
+    if (!own.length && !ids.some(ticked)) { setProblem('Choose at least one person.'); return; }
     const engineersChanged = 'engineers_max' in change;
-    if (reticked || engineersChanged) change.people = team(ids, Number(change.engineers_max ?? engineers_max), engineersChanged);
+    if (reticked || engineersChanged) change.people = team(Number(change.engineers_max ?? engineers_max), engineersChanged);
     await run(async () => {
       const { changeId } = await recorded('PATCH', `/project-loops/${encodeURIComponent(loop.id)}`, change, 'action_no_answer');
       tellChange(changeId, `${name} was changed.`);
@@ -181,9 +204,7 @@ export function ChangeForm({ loop, onClose }: { loop: ProjectLoopEntry; onClose:
           <MomentCards cards={cards} chosen={moment ?? now} onSelect={(m) => setMoment(same(m, now) ? null : m)} />
         </Question>
       )}
-      <Question title="Who is in it?">
-        <PeopleCards job={job} ticked={ticked} onToggle={(id) => { setProblem(null); setTicks({ ...ticks, [id]: !ticked(id) }); }} />
-      </Question>
+      <PeopleQuestion job={job} extra={extra} ticked={ticked} onToggle={(id) => { setProblem(null); setTicks({ ...ticks, [id]: !ticked(id) }); }} />
       {own.length > 0 && <p className="text-mut [overflow-wrap:anywhere]">Staying in it, with a job of your own: {own.map((p) => p.name).join(', ')}.</p>}
       <div className="space-y-4">
         <h4 className="text-lg font-medium">How much may it use?</h4>

@@ -181,7 +181,7 @@ test('nobody ticked says so and sends nothing', async (t) => {
 
 test('a loop whose only person the form does not offer can still be renamed and have its limits changed', async (t) => {
   const { m } = await opened(t, { ...CARE, people: [person('reviewer')] });
-  assert.deepEqual(ticked(form(m)), []);
+  assert.deepEqual(ticked(form(m)), ['reviewer']);
   await type(nameBox(form(m)), 'Keep it well');
   await save(m);
   assert.deepEqual(sent(m), [{ name: 'Keep it well' }]);
