@@ -251,10 +251,13 @@ function applySplit(ctx: EngineContext, ob: Outbox, parent: TaskRow, key: string
       allow_test_edits, checks, files, created_at, updated_at) VALUES (?,?,?,?,?,?,'pm',?,?,?,'ready',?,?,?,?,?,?,?,?,?)`);
   let { seq } = db.prepare('SELECT coalesce(max(seq), 0) + 1 AS seq FROM tasks WHERE project_id=?').get(parent.project_id) as { seq: number };
   const ids: string[] = [];
+  // Each part builds what the whole task was to build of the plan.
+  const samePlanItem = db.prepare('INSERT INTO task_plan_items (task_id, plan_item_id) SELECT ?, plan_item_id FROM task_plan_items WHERE task_id=?');
   for (const c of children) {
     const id = `${key}-${seq}`;
     insert.run(id, parent.project_id, seq, c.title, c.body, parent.kind, parent.id, String(parent.goal_id ?? '') || null, parent.id, now, String(parent.severity ?? '') || null, parent.priority, String(parent.risk ?? '') || null,
       Number(parent.allow_test_edits ?? 0), JSON.stringify(c.checks), JSON.stringify(c.files), now, now);
+    samePlanItem.run(id, parent.id);
     setPhase(db, { id, project_id: parent.project_id }, { phase: 'waiting_start', cause: { code: 'waiting_start', params: {} } }, now);
     record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: id, before: null, after: getTask(db, id) as Record<string, unknown> });
     ids.push(id);

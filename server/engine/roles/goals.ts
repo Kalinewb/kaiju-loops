@@ -28,18 +28,37 @@ const SHOWN_PLAN_ITEMS = 40;
 /** Every property is required and nothing else is allowed, as providers with strict structured output ask. */
 const object = (properties: Record<string, object>) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
 
-export const GOALS_SCHEMA = object({
+/** The answer's shape, with `more` as further fields of each task. */
+const schemaWith = (more: Record<string, object>) => object({
   new_tasks: {
     type: 'array', maxItems: MAX_TASKS, description: 'The next tasks. Empty when enough is planned.',
     items: object({
       title: { type: 'string', description: 'What the task does, in one short line.' },
       description: { type: 'string', description: `What to build and why, at most ${DESCRIPTION_MAX} characters.` },
       goal: { type: 'string', description: 'The id of the goal the task serves, copied from the list of goals. Never make an id up.' },
+      ...more,
     }),
   },
 });
 
+export const GOALS_SCHEMA = schemaWith({});
+
+/** The shape asked of a project whose plan has open parts: each task also says which part it builds. */
+export const GOALS_PARTS_SCHEMA = schemaWith({
+  part: { type: 'string', description: 'The id of the part in `parts_to_build_now` that the task builds, copied from that list. Empty when it serves none. Never make an id up.' },
+});
+
 const ENTRY_FIELDS = ['title', 'description', 'goal'];
+
+/** The ids of the open parts of the project's plan. */
+function openParts(db: DatabaseSync, projectId: string): Set<string> {
+  return new Set((db.prepare("SELECT id FROM plan_items WHERE project_id=? AND state='open' AND kind='part'").all(projectId) as { id: string }[]).map((p) => p.id));
+}
+
+/** The shape to ask the product manager of this project for, as its plan stands now. */
+export function goalsSchema(db: DatabaseSync, projectId: string): typeof GOALS_SCHEMA {
+  return openParts(db, projectId).size ? GOALS_PARTS_SCHEMA : GOALS_SCHEMA;
+}
 
 // ---------- the prompt ----------
 
@@ -58,15 +77,15 @@ const capped = (name: string, list: unknown[]) => ({
  */
 function openPlan(db: DatabaseSync, projectId: string): object | null {
   // The order of the Plan screen (server/routes/plan-items.ts).
-  const items = db.prepare(`SELECT kind, text, asked_by, slice FROM plan_items WHERE project_id=? AND state='open'
-    ORDER BY slice IS NULL, slice, rank, created_at, rowid`).all(projectId) as unknown as { kind: PlanItemKind; text: string; asked_by: AskedBy; slice: number | null }[];
+  const items = db.prepare(`SELECT id, kind, text, asked_by, slice FROM plan_items WHERE project_id=? AND state='open'
+    ORDER BY slice IS NULL, slice, rank, created_at, rowid`).all(projectId) as unknown as { id: string; kind: PlanItemKind; text: string; asked_by: AskedBy; slice: number | null }[];
   if (!items.length) return null;
   const of = (kind: PlanItemKind) => items.filter((i) => i.kind === kind);
   const said = ({ text, asked_by }: (typeof items)[number]) => ({ text, asked_by });
   const parts = of('part');
   const now = parts.filter((p) => p.slice === parts[0].slice);
   return {
-    ...capped('parts_to_build_now', now.map(said)),
+    ...capped('parts_to_build_now', now.map((p) => ({ id: p.id, ...said(p) }))),
     ...(parts.length > now.length ? { parts_for_later: parts.length - now.length } : {}),
     ...capped('promises_to_keep', of('promise').map(said)),
     ...capped('not_included', of('not_included').map((i) => i.text)),
@@ -135,27 +154,35 @@ export function buildGoalsPrompt(db: DatabaseSync, projectId: string): string | 
 
 // ---------- reading the answer ----------
 
-interface NewTask { title: string; description: string; goal: string }
+interface NewTask { title: string; description: string; goal: string; part: string }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** Two titles are the same task when they differ only in case and white space. */
 const sameAs = (title: string) => oneLine(title).toLowerCase();
 
-/** The entries of an answer, or what is wrong with its form. */
-function readAnswer(raw: unknown): { entries: NewTask[] } | { problem: string } {
+/** Did the schema a job was made with ask each task for its part? */
+function asksForPart(schema: unknown): boolean {
+  const fields = (schema as { properties?: { new_tasks?: { items?: { properties?: unknown } } } } | null | undefined)?.properties?.new_tasks?.items?.properties;
+  return isObject(fields) && 'part' in fields;
+}
+
+/** The entries of an answer, or what is wrong with its form. With `withPart` an entry may name a part, and need not. */
+function readAnswer(raw: unknown, withPart: boolean): { entries: NewTask[] } | { problem: string } {
   if (!isObject(raw) || !Array.isArray(raw.new_tasks) || Object.keys(raw).length !== 1) return { problem: 'the answer is not an object with only a new_tasks list' };
   if (raw.new_tasks.length > MAX_TASKS) return { problem: `more than ${MAX_TASKS} tasks` };
   const entries: NewTask[] = [];
+  const known = withPart ? [...ENTRY_FIELDS, 'part'] : ENTRY_FIELDS;
   for (const [i, e] of raw.new_tasks.entries()) {
     const at = `new_tasks[${i}]`;
-    if (!isObject(e) || Object.keys(e).some((k) => !ENTRY_FIELDS.includes(k))) return { problem: `${at} is not an object with only title, description and goal` };
-    const { title, description, goal } = e;
+    if (!isObject(e) || Object.keys(e).some((k) => !known.includes(k))) return { problem: `${at} is not an object with only ${withPart ? 'title, description, goal and part' : 'title, description and goal'}` };
+    const { title, description, goal, part = '' } = e;
     if (typeof title !== 'string' || !title.trim()) return { problem: `${at} has no title` };
     if (typeof description !== 'string' || !description.trim()) return { problem: `${at} has no description` };
     if (description.trim().length > DESCRIPTION_MAX) return { problem: `${at} has a description over ${DESCRIPTION_MAX} characters` };
     if (typeof goal !== 'string') return { problem: `${at} has no goal` };
-    entries.push({ title: oneLine(title), description: description.trim(), goal: goal.trim() });
+    if (typeof part !== 'string') return { problem: `${at} has a part that is not text` };
+    entries.push({ title: oneLine(title), description: description.trim(), goal: goal.trim(), part: part.trim() });
   }
   return { entries };
 }
@@ -170,8 +197,11 @@ export type GoalsResult =
  * Applies one answer about a project's goals, in one transaction. Each entry that names an open goal and is not a task
  * already becomes a task in triage, with its wait and a line in the undo log. A refused answer makes no task. Every
  * answer about a project that exists writes one event of the project.
+ *
+ * `by.schema` is the shape the job asked for. When it has `part`, a task that names an open part of this project's plan
+ * is linked to it; any other id, and an empty one, leaves the task without a link.
  */
-export function applyGoals(ctx: EngineContext, projectId: string, raw: unknown, by: { personId?: string } = {}): GoalsResult {
+export function applyGoals(ctx: EngineContext, projectId: string, raw: unknown, by: { personId?: string; schema?: unknown } = {}): GoalsResult {
   return inTransaction(ctx, (ob): GoalsResult => {
     const { db } = ctx;
     const project = db.prepare('SELECT key FROM projects WHERE id=?').get(projectId) as { key: string } | undefined;
@@ -186,11 +216,12 @@ export function applyGoals(ctx: EngineContext, projectId: string, raw: unknown, 
       return text;
     };
 
-    const read = readAnswer(raw);
+    const read = readAnswer(raw, asksForPart(by.schema));
     if ('problem' in read) return { ok: false, ...say('pm_goals_refused', { detail: read.problem }, {}) };
 
     const goals = new Set((db.prepare(`SELECT id FROM goals WHERE ${OPEN_GOAL}`).all(projectId) as { id: string }[]).map((g) => g.id));
     const taken = new Set((db.prepare('SELECT title FROM tasks WHERE project_id=?').all(projectId) as { title: string }[]).map((t) => sameAs(t.title)));
+    const parts = openParts(db, projectId);
     const ids: string[] = [];
     let leftOut = 0;
     for (const e of read.entries) {
@@ -202,6 +233,7 @@ export function applyGoals(ctx: EngineContext, projectId: string, raw: unknown, 
       const id = `${project.key}-${seq}`;
       db.prepare("INSERT INTO tasks (id, project_id, seq, title, body, source, goal_id, stage, stage_since, created_at, updated_at) VALUES (?,?,?,?,?,'pm',?,'triage',?,?,?)")
         .run(id, projectId, seq, title, e.description, e.goal, now, now, now);
+      if (parts.has(e.part)) db.prepare('INSERT INTO task_plan_items (task_id, plan_item_id) VALUES (?,?)').run(id, e.part);
       setPhase(db, { id, project_id: projectId }, WAITING_PM, now);
       const row = db.prepare('SELECT * FROM tasks WHERE id=?').get(id) as Record<string, unknown>;
       record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: id, before: null, after: row });

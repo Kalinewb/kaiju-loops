@@ -36,6 +36,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   14: '42adccc8d1d62bbf53f45cdff942c04bfad06095850d70ed3f6ed3cd53fa5edd',
   15: 'e37974cca70f6e09696d55267d8390f82e94f77953b968e22f9e22613f5bb34e',
   16: 'd6043fbd9d67dcfd03fa7186caad407f0e5c197ad6b3f685ee96f3056d14d32e',
+  17: '2812950577e1baf103aff9d906fd36ec8eb42318be13dbab0abe496082e31e62',
 };
 
 /** What the case for version 12 wrote, to compare with after the upgrade. */
@@ -481,6 +482,31 @@ const UPGRADES: Record<number, UpgradeCase> = {
           { id: 'c1', asked_at: 5000, asked_people: '["pe1"]' },
           { id: 'c2', asked_at: null, asked_people: null }]);
       assert.throws(() => db.exec("UPDATE loops SET asked_people = 'pe1' WHERE id='c1'"), /CHECK constraint failed/);
+    },
+  },
+  // Version 16: a task and a part of the plan. Version 17 adds which part a task builds: nothing is linked by itself.
+  16: {
+    seed(db) {
+      db.exec(`
+        INSERT INTO projects (id, key, name, created_at) VALUES ('p1', 'N', 'Notch', 1000);
+        INSERT INTO tasks (id, project_id, seq, title, stage, stage_since, created_at, updated_at) VALUES ('N-1', 'p1', 1, 'First task', 'triage', 1000, 1000, 1000);
+        INSERT INTO plan_items (id, project_id, kind, text, asked_by, slice, rank, created_at) VALUES ('i1', 'p1', 'part', 'See a recipe', 'owner', 1, 1, 1000);
+      `);
+    },
+    check(db) {
+      const count = () => db.prepare('SELECT count(*) AS n FROM task_plan_items').get()!.n;
+      assert.equal(db.prepare("SELECT title FROM tasks WHERE id='N-1'").get()!.title, 'First task');
+      assert.equal(db.prepare("SELECT text FROM plan_items WHERE id='i1'").get()!.text, 'See a recipe');
+      assert.equal(count(), 0);
+      assert.throws(() => db.exec("INSERT INTO task_plan_items VALUES ('N-9', 'i1')"), /FOREIGN KEY constraint failed/);
+      assert.throws(() => db.exec("INSERT INTO task_plan_items VALUES ('N-1', 'i9')"), /FOREIGN KEY constraint failed/);
+      db.exec("INSERT INTO task_plan_items VALUES ('N-1', 'i1')");
+      assert.equal(count(), 1);
+      db.exec("DELETE FROM tasks WHERE id='N-1'");
+      assert.equal(count(), 0, 'the link goes with its task');
+      db.exec(`INSERT INTO tasks (id, project_id, seq, title, stage, stage_since, created_at, updated_at) VALUES ('N-2', 'p1', 2, 'Second', 'triage', 1000, 1000, 1000);
+        INSERT INTO task_plan_items VALUES ('N-2', 'i1'); DELETE FROM plan_items WHERE id='i1'`);
+      assert.equal(count(), 0, 'the link goes with its item');
     },
   },
 };

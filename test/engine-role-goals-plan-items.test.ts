@@ -39,14 +39,14 @@ const dataOf = (prompt: string) => JSON.parse(prompt.slice(prompt.indexOf('\n{\n
 
 test('the plan names the parts to build now in order with who asked, counts later ones, and lists promises and what is not included', (t) => {
   const w = world(t);
-  const [second] = w.add([part('See a recipe', 1), part('Share a recipe', 2), part('Add a recipe', 1, 'owner'), part('Print a recipe', 2),
+  const [second, , third] = w.add([part('See a recipe', 1), part('Share a recipe', 2), part('Add a recipe', 1, 'owner'), part('Print a recipe', 2),
     promise('Nothing is lost', 'owner'), promise('It works on a phone'), without('No sign-in'), without('No shopping list')]);
   // The order is the plan's own, not the order of writing.
   w.s.db.prepare('UPDATE plan_items SET rank=100 WHERE id=?').run(second);
   w.add([part('Of another project', 1), promise('Another promise'), without('Another thing left out')], 'p2');
   const prompt = w.prompt();
   assert.deepEqual(dataOf(prompt).plan, {
-    parts_to_build_now: [{ text: 'Add a recipe', asked_by: 'owner' }, { text: 'See a recipe', asked_by: 'ai' }],
+    parts_to_build_now: [{ id: third, text: 'Add a recipe', asked_by: 'owner' }, { id: second, text: 'See a recipe', asked_by: 'ai' }],
     parts_for_later: 2,
     promises_to_keep: [{ text: 'Nothing is lost', asked_by: 'owner' }, { text: 'It works on a phone', asked_by: 'ai' }],
     not_included: ['No sign-in', 'No shopping list'],
@@ -57,23 +57,23 @@ test('the plan names the parts to build now in order with who asked, counts late
 
 test('done and dropped items stand nowhere in the prompt', (t) => {
   const w = world(t);
-  const [doneNow, droppedNow, , doneLater, droppedPromise, donePromise, droppedOut, doneOut] = w.add([part('GONE part done', 1), part('GONE part dropped', 1),
+  const [doneNow, droppedNow, stays, doneLater, droppedPromise, donePromise, droppedOut, doneOut] = w.add([part('GONE part done', 1), part('GONE part dropped', 1),
     part('Stays', 1), part('GONE later part', 2), promise('GONE promise dropped'), promise('GONE promise done'), without('GONE left out dropped'), without('GONE left out done')]);
   for (const id of [doneNow, doneLater, donePromise, doneOut]) w.set(id, 'done');
   for (const id of [droppedNow, droppedPromise, droppedOut]) w.set(id, 'dropped');
   const prompt = w.prompt();
   assert.ok(!prompt.includes('GONE'));
-  assert.deepEqual(dataOf(prompt).plan, { parts_to_build_now: [{ text: 'Stays', asked_by: 'ai' }], promises_to_keep: [], not_included: [] });
+  assert.deepEqual(dataOf(prompt).plan, { parts_to_build_now: [{ id: stays, text: 'Stays', asked_by: 'ai' }], promises_to_keep: [], not_included: [] });
 });
 
 test('when every part of part 1 is done or dropped, the parts of part 2 are built now', (t) => {
   const w = world(t);
-  const [a, b] = w.add([part('First', 1), part('Second', 1), part('Third', 2), part('Fourth', 3)]);
+  const [a, b, c] = w.add([part('First', 1), part('Second', 1), part('Third', 2), part('Fourth', 3)]);
   w.set(a, 'done');
-  assert.deepEqual(dataOf(w.prompt()).plan.parts_to_build_now, [{ text: 'Second', asked_by: 'ai' }], 'one open part keeps part 1');
+  assert.deepEqual(dataOf(w.prompt()).plan.parts_to_build_now, [{ id: b, text: 'Second', asked_by: 'ai' }], 'one open part keeps part 1');
   w.set(b, 'dropped');
   const { plan } = dataOf(w.prompt());
-  assert.deepEqual(plan.parts_to_build_now, [{ text: 'Third', asked_by: 'ai' }]);
+  assert.deepEqual(plan.parts_to_build_now, [{ id: c, text: 'Third', asked_by: 'ai' }]);
   assert.equal(plan.parts_for_later, 1);
 });
 

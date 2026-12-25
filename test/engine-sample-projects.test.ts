@@ -59,6 +59,7 @@ function addWork(db: DatabaseSync, project: string, machine: string, provider: s
   insert(db, 'feedback', { id: id('feedback'), polarity: 'good', about: 'task', task_id: id('task'), created_at: T0 });
   insert(db, 'lessons', { id: id('lesson'), project_id: project, text: 'A lesson', source: 'learned' });
   insert(db, 'plan_items', { id: id('item'), project_id: project, kind: 'promise', text: 'A promise', asked_by: 'owner', rank: 1, created_at: T0 });
+  insert(db, 'task_plan_items', { task_id: id('task'), plan_item_id: id('item') });
   insert(db, 'changes', { id: id('change'), at: T0, actor: 'owner', via: 'login', table_name: 'tasks', row_id: id('task') });
 }
 

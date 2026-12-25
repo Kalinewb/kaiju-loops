@@ -26,7 +26,7 @@ import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
 import type { JobRow } from './jobs.ts';
 import { openJobs } from './machine-failed.ts';
-import { GOALS_SCHEMA, OPEN_GOAL, applyGoals, buildGoalsPrompt } from './roles/goals.ts';
+import { OPEN_GOAL, applyGoals, buildGoalsPrompt, goalsSchema } from './roles/goals.ts';
 import { readSampleMarker } from './sample-projects.ts';
 import { scheduleFacts } from './schedule-facts.ts';
 import { insertEvent, systemEvent } from './system-event.ts';
@@ -211,7 +211,7 @@ export function startGoalsJob(ctx: EngineContext, ob: Outbox, projectId: string,
   const pm = pmPerson(db, projectId);
   const instructions = personInstructions(db, pm.id);
   const payload: GoalsPayload = {
-    kind: 'role', role_name: 'goals', person_id: pm.id, project, prompt, schema: GOALS_SCHEMA, role: pm.role, max_seconds: PM_MAX_SECONDS, max_usd: PM_MAX_USD,
+    kind: 'role', role_name: 'goals', person_id: pm.id, project, prompt, schema: goalsSchema(db, projectId), role: pm.role, max_seconds: PM_MAX_SECONDS, max_usd: PM_MAX_USD,
     ...askedNow(db, projectId),
     ...(instructions ? { instructions } : {}),
   };
@@ -258,13 +258,13 @@ export function finishGoals(ctx: EngineContext, ob: Outbox, job: JobRow, done: D
   const { result } = done;
   if (result.outcome === 'env_failed') return sayIfItRests(ctx, ob, job.project_id, result.detail);
   if (result.outcome !== 'ok' && result.outcome !== 'error') return;
-  const stamped = stored(job.payload).person_id;
+  const { person_id: stamped, schema } = stored(job.payload);
   const personId = typeof stamped === 'string' ? stamped : undefined;
   let made = 0;
   let refusal: { code: string; tech: string } | undefined;
   if (result.outcome === 'ok') {
     // The screens are told through the outbox of the whole finish, so only after it has committed.
-    const applied = applyGoals({ ...ctx, publish: (m) => ob.add(m.topic, m.project) }, job.project_id, result.answer, { personId });
+    const applied = applyGoals({ ...ctx, publish: (m) => ob.add(m.topic, m.project) }, job.project_id, result.answer, { personId, schema });
     if (applied.ok) made = applied.ids.length;
     else refusal = applied;
   } else {
