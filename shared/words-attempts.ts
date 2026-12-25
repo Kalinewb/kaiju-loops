@@ -117,7 +117,6 @@ export const ATTEMPTS_WORDS = {
     tech: (p) => `${attempt(p.n)} review hit the provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}: change kept, review queued again, not counted`,
     plain: (p) => `The AI plan's usage limit was reached during the review. The finished change is kept and will be reviewed ${p.until ? `after ${text(p.until, '')}` : 'when the limit resets'}. It does not count against the task.`,
   },
-  // A review run that did not finish: the change is kept and reviewed again. tech: n, detail.  plain: none.
   // Tests or a merge that did not finish: the change is kept and only that step runs again. tech: n, step, detail.  plain: step, cause.
   step_retry: {
     tech: (p) => `${attempt(p.n)} ${keptStep(p.step).tech} did not finish${p.detail ? `: ${text(p.detail, '')}` : ''}: change kept, ${keptStep(p.step).tech} queued again, not counted`,
@@ -128,10 +127,10 @@ export const ATTEMPTS_WORDS = {
     tech: (p) => `${attempt(p.n)} ${keptStep(p.step).tech} cut off because VibMngr on the computer was closing: change kept, ${keptStep(p.step).tech} queued again, not counted`,
     plain: (p) => `VibMngr on the computer was closed during ${keptStep(p.step).during}. The finished change is kept and only ${keptStep(p.step).runs} again. It does not count against the task.`,
   },
-  // A review run that did not finish: the change is kept and reviewed again. tech: n, detail.  plain: none.
+  // A review run that did not finish: the change is kept and reviewed again. tech: n, detail.  plain: cause.
   review_retry: {
     tech: (p) => `${attempt(p.n)} review did not finish${p.detail ? `: ${text(p.detail, '')}` : ''}: change kept, review queued again, not counted`,
-    plain: () => 'The review could not be finished. The finished change is kept and will be reviewed again. It does not count against the task.',
+    plain: (p) => `${notRun(p.cause) ?? 'The review could not be finished.'} The finished change is kept and will be reviewed again. It does not count against the task.`,
   },
   // tech: cmd.  plain: none.
   requeued_red: {

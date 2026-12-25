@@ -24,14 +24,13 @@
 // out, nothing is pushed, as it may have been taken out for breaking the tests. When nothing is left to add and it is all
 // there, the answer names the newest commit on the main line that makes the same change as one of the attempt's commits,
 // and the newest commit of all when none does.
-import { existsSync } from 'node:fs';
 import { posix } from 'node:path';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { installCause, runChecks } from './checks.ts';
 import type { CheckSandbox } from './checks.ts';
 import { hideInAddresses } from './console.ts';
 import { installPackages } from './install.ts';
-import { RunnerHome, branchFor, cleanWorktree, changedFiles, ensureClone, mergeMarkRef, ensureWorktree, forgetPushed, git, gitList, notePushed, pushedCommits, removeAttempt, removeKilledLocks, shownPath } from './git.ts';
+import { RunnerHome, branchFor, cleanWorktree, changedFiles, codeServerSilent, ensureClone, mergeMarkRef, ensureWorktree, forgetPushed, git, gitList, notePushed, pushedCommits, removeAttempt, removeKilledLocks, shownPath } from './git.ts';
 import type { Pushed } from './git.ts';
 import { redact, serial } from './process.ts';
 import { checkSandbox } from './run-sandbox.ts';
@@ -40,8 +39,6 @@ const PUSH_TRIES = 3;
 /** For a job that a server queued without the project's limit. */
 const CHECK_TIMEOUT_S = 600;
 const RERUNS = 2;
-/** How long the server the code is kept on has to answer, when it is asked whether it can be reached at all. */
-const LOOK_TIMEOUT_MS = 30_000;
 /** The longest detail a merge answers with. */
 const DETAIL_MAX = 4000;
 /** The longest list of clashing files that is read, the same as for git's other lists of names. */
@@ -184,19 +181,8 @@ export async function mergeAttempt(
   const main = p.project.main_branch;
   const remoteMain = `refs/remotes/origin/${main}`;
   let repo: string;
-  /**
-   * The cause when the clone could not be brought up to date: 'code_unreachable' when the server does not answer one more
-   * short question either. When it does, the fault is on this computer (a damaged clone, a full disk) and there is no
-   * cause. What git prints here may quote the address, so it is neither logged nor answered. A stopped job is not asked about.
-   */
-  const whyNotFetched = async (): Promise<Pick<MergeResult, 'cause'>> => {
-    const url = p.project.repo_url;
-    const clone = home.repoDir(p.project);
-    // Without an address only the clone knows one, and without a clone there is nobody to ask.
-    if (signal?.aborted || (!url && !existsSync(clone))) return {};
-    const look = await git(url ? undefined : clone, ['ls-remote', '--heads', '--', url || 'origin'], { allowFail: true, timeoutMs: LOOK_TIMEOUT_MS });
-    return look.code === 0 || signal?.aborted ? {} : { cause: 'code_unreachable' };
-  };
+  /** The cause when the clone could not be brought up to date: none unless the server the code is kept on is silent. */
+  const whyNotFetched = async (): Promise<Pick<MergeResult, 'cause'>> => ((await codeServerSilent(home, p.project, signal)) ? { cause: 'code_unreachable' } : {});
   try { repo = await ensureClone(home, p.project); } catch (e) { return { outcome: 'error', detail: hidden((e as Error).message, hide), ...(await whyNotFetched()) }; }
   const wt = await ensureWorktree(home, p.project, p.task.id, p.attempt.n, p.head_sha).catch((e: Error) => e);
   if (wt instanceof Error) return { outcome: 'error', detail: hidden(wt.message, hide) };

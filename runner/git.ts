@@ -238,6 +238,24 @@ async function followAddress(dir: string, url: string) {
   if (now.out !== address) await git(dir, ['remote', 'set-url', 'origin', '--', address]);
 }
 
+/** How long the server the code is kept on has to answer, when it is asked whether it can be reached at all. */
+export const LOOK_TIMEOUT_MS = 30_000;
+
+/**
+ * Asked after the clone could not be brought up to date: does the server the code is kept on fail to answer one more short
+ * question too, or refuse this computer? False when it answers: the fault is then on this computer (a damaged clone, a
+ * full disk). Also false after a stop, which is not asked about, and when there is nobody to ask. What git prints here may
+ * quote the address, so it is neither logged nor returned.
+ */
+export async function codeServerSilent(home: RunnerHome, p: ProjectRef, signal?: AbortSignal): Promise<boolean> {
+  const url = p.repo_url;
+  const clone = home.repoDir(p);
+  // Without an address only the clone knows one, and without a clone there is nobody to ask.
+  if (signal?.aborted || (!url && !existsSync(clone))) return false;
+  const look = await git(url ? undefined : clone, ['ls-remote', '--heads', '--', url || 'origin'], { allowFail: true, timeoutMs: LOOK_TIMEOUT_MS });
+  return look.code !== 0 && !signal?.aborted;
+}
+
 export interface Worktree { dir: string; branch: string; baseSha: string }
 
 /** A fresh worktree for attempt `n` of a task, on a new branch from the tip of the main line. A leftover of the same name is replaced. */

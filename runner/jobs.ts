@@ -10,7 +10,7 @@ import type { AdapterRegistry } from './adapters/index.ts';
 import type { ProviderAdapter, RoleResult, RoleRun } from './adapters/types.ts';
 import { installCause, runChecks } from './checks.ts';
 import { hideInAddresses, printError } from './console.ts';
-import { RunnerHome, changedFiles, cleanWorktree, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, openFolders, removeCheckout, removeKilledLocks, resumeWork, passOnKept, dropPassedOn, safeName, removeOpening, removeThrowaway, shownPath } from './git.ts';
+import { RunnerHome, changedFiles, cleanWorktree, codeServerSilent, discardAttempt, createWorktree, ensureClone, ensureWorktree, git, gitList, markBuilding, markBuilt, openFolders, removeCheckout, removeKilledLocks, resumeWork, passOnKept, dropPassedOn, safeName, removeOpening, removeThrowaway, shownPath } from './git.ts';
 import type { ProjectRef } from './git.ts';
 import { readGuardInput } from './guard-facts.ts';
 import { installAgain, installPackages } from './install.ts';
@@ -228,6 +228,17 @@ async function discard(env: JobEnv, ref: ProjectRef, p: BuildPayload | ChecksPay
   }
 }
 
+/**
+ * Answers a failure to make the attempt's files. When the server the code is kept on does not answer, that is the cause and
+ * git's reason is the detail. In every other case, also after a stop, the error is thrown on as it is.
+ */
+async function notFetched(env: JobEnv, ref: ProjectRef, e: unknown): Promise<{ cause: 'code_not_fetched'; detail: string }> {
+  if (!(await codeServerSilent(env.home, ref, env.signal))) throw e;
+  const detail = hiddenCut((e as Error).message, env.hide, 1000);
+  env.log(`the code could not be fetched: ${detail.replace(/[\r\n\u2028\u2029]+/g, ' ')}\n`);
+  return { cause: 'code_not_fetched', detail };
+}
+
 export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResult> {
   const ref = project(p);
   // First of all: whatever fails from here on, also reaching the repository, the next attempt still finds the work.
@@ -236,7 +247,10 @@ export async function runBuild(env: JobEnv, p: BuildPayload): Promise<BuildResul
   if (typeof chosen === 'string') return { outcome: 'env_failed', files_changed: [], detail: chosen };
   // A build changes files. A provider that cannot is this machine's set-up problem, so it must not use up an attempt.
   if (!chosen.adapter.capabilities.edits) return { outcome: 'env_failed', files_changed: [], detail: `The "${chosen.adapter.kind}" provider can only read, so it cannot build this task.` };
-  const wt = await createWorktree(env.home, ref, p.task.id, p.attempt.n);
+  let wt: Awaited<ReturnType<typeof createWorktree>>;
+  try { wt = await createWorktree(env.home, ref, p.task.id, p.attempt.n); } catch (e) {
+    return { outcome: 'env_failed', files_changed: [], ...(await notFetched(env, ref, e)) };
+  }
   try { return await buildIn(env, p, chosen, ref, wt); } catch (e) {
     // What the engineer had not committed is kept too; only a build that reached the engineer has any.
     await discard(env, ref, p, env.log);
@@ -378,7 +392,10 @@ async function putBack(dir: string, branch: string, head: string): Promise<void>
 /** Tests that fail or a broken change rule throw the change away. Tests that could not run keep it for another run. */
 export async function runChecksJob(env: JobEnv, p: ChecksPayload): Promise<ChecksResult> {
   const ref = project(p);
-  const wt = await ensureWorktree(env.home, ref, p.task.id, p.attempt.n, p.head_sha);
+  let wt: Awaited<ReturnType<typeof ensureWorktree>>;
+  try { wt = await ensureWorktree(env.home, ref, p.task.id, p.attempt.n, p.head_sha); } catch (e) {
+    return { outcome: 'could_not_run', ...(await notFetched(env, ref, e)) };
+  }
   if (p.again && p.head_sha) {
     try { await putBack(wt.dir, wt.branch, p.head_sha); } catch (e) {
       const detail = hiddenCut(`The files could not be put back to the change that was built, so the tests were not run: ${(e as Error).message}`, env.hide, 1000);
@@ -597,7 +614,10 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
   const chosen = pick(env, p.role);
   if (typeof chosen === 'string') return { outcome: 'env_failed', detail: chosen };
   const ref = project(p);
-  const wt = await ensureWorktree(env.home, ref, p.task.id, p.attempt.n, p.head_sha);
+  let wt: Awaited<ReturnType<typeof ensureWorktree>>;
+  try { wt = await ensureWorktree(env.home, ref, p.task.id, p.attempt.n, p.head_sha); } catch (e) {
+    return { outcome: 'env_failed', ...(await notFetched(env, ref, e)) };
+  }
   const base = p.base_sha || (await git(wt.dir, ['merge-base', p.head_sha, `refs/remotes/origin/${p.project.main_branch}`])).out;
   let diff = (await git(wt.dir, ['diff', `${base}`, p.head_sha], { maxBytes: READ_DIFF_BYTES })).out;
   let lockFiles: string[] = [];

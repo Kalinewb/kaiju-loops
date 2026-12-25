@@ -427,8 +427,11 @@ export interface ProviderConnection { base_url?: string; api_key?: string }
 export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayload | BisectPayload | DeployPayload | LeadPayload | GoalsPayload | LookPayload | StartPayload | LooksPayload | MockPayload | PromisesPayload | ReadPayload | PlainPayload>> { id: string; lease_until: number; payload: P; connection?: ProviderConnection }
 
 // ---------- results ----------
-/** Why the tests or the install could not run. The plain wording of the failure is chosen by it (shared/words-attempts.ts). */
-export const NOT_RUN_CAUSES = ['memory', 'shutdown', 'too_long', 'no_start', 'no_sandbox', 'packages'] as const;
+/**
+ * Why the tests or the install could not run, or why a build, a test run or a review could not get the code. The plain
+ * wording of the failure is chosen by it (shared/words-attempts.ts).
+ */
+export const NOT_RUN_CAUSES = ['memory', 'shutdown', 'too_long', 'no_start', 'no_sandbox', 'packages', 'code_not_fetched'] as const;
 export type NotRunCause = (typeof NOT_RUN_CAUSES)[number];
 /**
  * A merge can also fail because the server the code is pushed to refused it, with nobody else having changed the main line,
@@ -454,7 +457,7 @@ export interface BuildResult {
   resumed?: true;
   /** The server asked for that work, and the run started without it. */
   clean_start?: CleanStart;
-  /** env_failed: why the packages could not be installed. */
+  /** env_failed: why, when it is one of the known causes: the code could not be got, or the packages not installed. */
   cause?: NotRunCause;
 }
 /** One change rule the attempt broke. `tech` names the lines that were lost, when some were. */
@@ -482,6 +485,8 @@ export interface ReviewResult {
   detail?: string;
   /** error or env_failed: the runner was told to stop. */
   stopped?: true;
+  /** env_failed: why, when it is one of the known causes. */
+  cause?: NotRunCause;
 }
 export interface MergeResult {
   outcome: 'merged' | 'conflict' | 'error';
@@ -757,6 +762,7 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
     const value: ReviewResult = { outcome: raw.outcome };
     if (raw.detail !== undefined) value.detail = raw.detail as string;
     if (raw.stopped === true && (raw.outcome === 'error' || raw.outcome === 'env_failed')) value.stopped = true;
+    if (oneOf(raw.cause, NOT_RUN_CAUSES)) value.cause = raw.cause;
     if (limit) value.limit = limit;
     if (raw.outcome === 'ok') {
       const v = raw.verdict;

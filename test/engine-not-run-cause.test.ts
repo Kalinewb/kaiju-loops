@@ -31,6 +31,7 @@ const SENTENCE: Record<NotRunCause, string> = {
   no_start: 'The tests could not be started on the computer.',
   no_sandbox: 'The computer cannot keep the tests inside the project folder, so they were not run. Ask whoever looks after it to set that up.',
   packages: 'The project\'s packages could not be installed. Check how they are installed, under "How it is tested" on the Loop page.',
+  code_not_fetched: 'The place where the code is kept did not answer, or did not let this computer in, so this computer could not get the code.',
 };
 const attemptText = (c: NotRunCause) => `${SENTENCE[c]} This try does not count against the task. It starts again.`;
 const questionText = (c: NotRunCause) => `${SENTENCE[c]} This happened several times in a row, so the work has stopped and is not costing any more money. Fix the cause and try again, or drop the task.`;

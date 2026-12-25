@@ -272,10 +272,17 @@ function stepAgain(stage: KeptStage, a: FlowAttempt, phase: PhaseSpec, text: Cau
  */
 function stepFailed(stage: KeptStage, task: FlowTask, a: FlowAttempt, policy: FlowPolicy, detail: string, lost?: PhaseSpec, cause?: string): Transition {
   if ((task.stepFailedRuns ?? 0) > ENV_FAILED_CAP) return ended(task, a, policy, { outcome: 'env_failed', code: 'env_failed', params: { detail, cause }, counted: false, ...(lost ? { phase: lost } : {}) });
+  const named = cause ? { cause } : {};
   const text: Cause = stage === 'review'
-    ? { code: 'review_retry', params: { n: a.n, detail } }
-    : { code: 'step_retry', params: { n: a.n, step: KEPT_STEPS[stage].step, detail, ...(cause ? { cause } : {}) } };
-  return stepAgain(stage, a, lost ?? policy.retryWait ?? queuedPhase(stage), text, lost ? 'lost' : 'env_failed');
+    ? { code: 'review_retry', params: { n: a.n, detail, ...named } }
+    : { code: 'step_retry', params: { n: a.n, step: KEPT_STEPS[stage].step, detail, ...named } };
+  return stepAgain(stage, a, lost ?? naming(policy.retryWait ?? queuedPhase(stage), cause), text, lost ? 'lost' : 'env_failed');
+}
+
+/** The rest before a kept step runs again, naming what stopped the run that just ended: the caller's wait may not say it. */
+function naming(wait: PhaseSpec, cause?: string): PhaseSpec {
+  if (!cause || wait.cause?.code !== 'waiting_retry_kept') return wait;
+  return { ...wait, cause: { ...wait.cause, params: { ...wait.cause.params, cause } } };
 }
 
 /** A step the runner cut off because it was closing: queued again, and not one of the runs that count. */
@@ -390,7 +397,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
         const params = limitParams(r.limit);
         return stepAgain('review', attempt, { phase: 'waiting_limit', cause: { code: 'waiting_limit', params } }, { code: 'review_limit', params: { n: attempt.n, ...params } }, 'limit');
       }
-      if (r.outcome !== 'ok' || !r.verdict) return r.stopped ? stepStopped('review', attempt) : stepFailed('review', task, attempt, policy, r.detail ?? 'the review did not finish');
+      if (r.outcome !== 'ok' || !r.verdict) return r.stopped ? stepStopped('review', attempt) : stepFailed('review', task, attempt, policy, r.detail ?? 'the review did not finish', undefined, r.cause);
       if (r.verdict.pass) return { ...toMerge(attempt, policy), attemptSet: { reviewVerdict: r.verdict } };
       const t = ended(task, attempt, policy, { outcome: 'review_blocked', code: 'review_blocked', params: { blocking: r.verdict.blocking, summary: r.verdict.summary }, counted: true });
       t.attemptSet = { reviewVerdict: r.verdict };

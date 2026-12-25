@@ -35,7 +35,7 @@ export const keptStep = (v: unknown): { tech: string; during: string; runs: stri
   merge: { tech: 'merge', during: 'the merge', runs: 'the merge runs' },
 })[text(v, '') as 'tests'] ?? { tech: 'last step', during: 'the last step', runs: 'that step runs' };
 
-/** What stopped the tests, the install or the merge, by the cause the computer reported (MERGE_CAUSES in shared/runner-api.ts). */
+/** What stopped a step of the work, by the cause the computer reported (MERGE_CAUSES in shared/runner-api.ts). */
 const NOT_RUN: Record<MergeCause, string> = {
   memory: 'The computer stopped the tests, most likely because it ran out of memory.',
   shutdown: 'The tests were cut off, as happens when the computer shuts down.',
@@ -43,6 +43,7 @@ const NOT_RUN: Record<MergeCause, string> = {
   no_start: 'The tests could not be started on the computer.',
   no_sandbox: 'The computer cannot keep the tests inside the project folder, so they were not run. Ask whoever looks after it to set that up.',
   packages: 'The project\'s packages could not be installed. Check how they are installed, under "How it is tested" on the Loop page.',
+  code_not_fetched: 'The place where the code is kept did not answer, or did not let this computer in, so this computer could not get the code.',
   push_refused: 'The place where the code is kept did not accept the finished change, although nobody else had changed the main line. Its rules, or what this computer is allowed to do there, have to be changed first.',
   main_moving: 'Other changes kept reaching the main line while this finished change was being added, so it did not get in.',
   code_unreachable: 'The place where the code is kept did not answer, or did not let this computer in, so the finished change could not be added.',
