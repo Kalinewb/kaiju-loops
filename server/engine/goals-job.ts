@@ -13,7 +13,7 @@
 // or of the plan, or a merged task, between two failures.
 //
 // The owner is told in an event of the project why the planning waits: too many tasks could not be sorted, an answer could
-// not be used, or the runs keep failing.
+// not be used, or the runs keep failing. While it waits, goalsHeld gives that cause, for the line about who is at work.
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ENV_FAILED_CAP } from '../../shared/flow.ts';
@@ -21,6 +21,7 @@ import type { Runs } from '../../shared/presets.ts';
 import type { GoalsPayload, RoleJobResult } from '../../shared/runner-api.ts';
 import { scheduleDue } from '../../shared/schedule.ts';
 import { words } from '../../shared/words.ts';
+import type { WordCode, WordParams } from '../../shared/words.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
@@ -141,6 +142,12 @@ function failureRest(db: DatabaseSync, projectId: string, asked: Asked, now: num
   return row && row.n >= ENV_FAILED_CAP && stillStands(db, projectId, row.newest, asked, now) ? row : null;
 }
 
+/** The newest goals job of the project, whatever its state. */
+function lastGoalsJob(db: DatabaseSync, projectId: string): LastJob | undefined {
+  return db.prepare(`SELECT state, payload, result, created_at FROM jobs WHERE project_id=? AND ${GOALS_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+    .get(projectId) as LastJob | undefined;
+}
+
 interface Planner { runs: Runs; runs_arg: number | null }
 
 /**
@@ -179,12 +186,40 @@ export function goalsDue(db: DatabaseSync, projectId: string, now: number): bool
   if (!plan || openGoalsJobs(db, projectId) > 0) return false;
   const { all, givenUp } = unsortedTasks(db, projectId);
   if (givenUp.length < all.length || givenUp.length >= GAVE_UP_HOLDS_AT) return false;
-  const last = db.prepare(`SELECT state, payload, result, created_at FROM jobs WHERE project_id=? AND ${GOALS_JOBS} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
-    .get(projectId) as LastJob | undefined;
+  const last = lastGoalsJob(db, projectId);
   if (!scheduleDue(plan, scheduleFacts(db, projectId, now, last?.created_at ?? null))) return false;
   const asked = askedNow(db, projectId);
   if (failureRest(db, projectId, asked, now)) return false;
   return !last || !nothingNewToAsk(db, projectId, last, asked, now);
+}
+
+/**
+ * Why planning from the goals is held now, as a word code with its parameters; null when it is not held. It answers only when
+ * planning would otherwise be due: someone plans, no goals job is open and the person's schedule says it is time. Of several
+ * causes the first is named: tasks that could not be sorted, the rest after failures, a refused answer with nothing new to
+ * ask since. It only reads.
+ */
+export function goalsHeld(db: DatabaseSync, projectId: string, now: number): { code: WordCode; params: WordParams } | null {
+  const plan = planner(db, projectId);
+  if (!plan || openGoalsJobs(db, projectId) > 0) return null;
+  const last = lastGoalsJob(db, projectId);
+  if (!scheduleDue(plan, scheduleFacts(db, projectId, now, last?.created_at ?? null))) return null;
+  const asked = askedNow(db, projectId);
+  const from = plannedFrom(asked.goals.length);
+  const { givenUp } = unsortedTasks(db, projectId);
+  if (givenUp.length >= GAVE_UP_HOLDS_AT) return { code: 'pm_goals_unsorted', params: { n: givenUp.length, ...from } };
+  const rest = failureRest(db, projectId, asked, now);
+  if (rest) {
+    const { detail } = stored(rest.newest.result);
+    return { code: 'pm_goals_failed', params: { n: rest.n, detail: typeof detail === 'string' ? detail.slice(0, 500) : undefined, ...from } };
+  }
+  if (!last || !nothingNewToAsk(db, projectId, last, asked, now)) return null;
+  const { refused } = stored(last.result);
+  if (!refused) return null;
+  // The job keeps the whole technical wording of the refusal; its reason is what follows the first colon.
+  const tech = (refused as { tech?: unknown }).tech;
+  const detail = typeof tech === 'string' && tech.includes(': ') ? tech.slice(tech.indexOf(': ') + 2) : undefined;
+  return { code: 'pm_goals_refused', params: { detail, ...from } };
 }
 
 /**

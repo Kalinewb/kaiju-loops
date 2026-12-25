@@ -1,7 +1,9 @@
 // The line under "Who is in this loop" (docs/design/screens.md, "Agent assigning"): who is at work now. It only reads what
-// is stored; the engineers' figures are Now's own, so the two never differ.
+// is stored; the engineers' figures are Now's own, so the two never differ. While the Build loop runs and planning from the
+// goals is held, the last line says why.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Words } from '../../shared/api.ts';
+import { goalsHeld } from '../engine/goals-job.ts';
 import { boardTasks, figures, say } from './now.ts';
 
 /** The role jobs that take a place, in the order they are listed. 'start' and 'plain' jobs are left out. */
@@ -42,5 +44,9 @@ export function teamLoad(db: DatabaseSync, projectId: string, now: number): Word
   const waiting = tasks.filter((t) => t.stage === 'review' && t.cause_code === 'waiting_review' && !t.assignee_owner).length;
   if (waiting) load.push(say('load_review', { n: waiting }));
   if (!atWork && !roles) load.push(idle);
+  // Planning from the goals is new work, so only a running Build loop waits for it.
+  const building = db.prepare("SELECT 1 FROM loops WHERE project_id=? AND job='build' AND state='running'").get(projectId);
+  const held = building ? goalsHeld(db, projectId, now) : null;
+  if (held) load.push(say(held.code, held.params));
   return load;
 }
