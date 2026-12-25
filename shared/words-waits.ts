@@ -160,12 +160,17 @@ export const WAITS_WORDS_2 = {
   },
   // As waiting_deps, but at least one of those earlier tasks is on hold until the owner answers or decides.
   // tech: deps (all), owner (those that wait for the owner).  plain: count (all), n (those), title (of the first of those).
+  // further: those that wait for the owner are not among the direct earlier tasks but further down the chain.
   waiting_deps_owner: {
-    tech: (p) => `waiting for ${text(p.deps, 'earlier tasks')}; on hold for the owner: ${text(p.owner, 'at least one')}`,
+    tech: (p) => `waiting for ${text(p.deps, 'earlier tasks')}; ${p.further ? 'further down ' : ''}on hold for the owner: ${text(p.owner, 'at least one')}`,
     plain: (p) => {
       const all = count(p.count) ?? 1;
       const n = count(p.n) ?? 1;
       const title = text(p.title, '') ? `"${text(p.title, '')}"` : '';
+      if (p.further) {
+        const what = n > 1 ? `${n} other tasks, which wait for you.` : `${title || 'another task'}, which waits for you.`;
+        return all <= 1 ? `Waiting for an earlier task. It cannot be finished before ${what}` : `Waiting for ${all} earlier tasks. Not all of them can be finished before ${what}`;
+      }
       if (all <= 1) return `Waiting for ${title ? `${title},` : 'an earlier task,'} which waits for you.`;
       const who = n > 1 ? `${n} of them wait for you.` : `${title || 'One of them'} waits for you.`;
       return `Waiting for ${all} earlier tasks. ${who}`;
