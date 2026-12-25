@@ -11,8 +11,13 @@
 // or to the heading when that is on another E-ink page. A refused change keeps what was typed and gives the keyboard back to the pressed button.
 // After a saved or refused change, a keyboard the owner has put somewhere else in the meantime stays there.
 // While a change runs no other row can be opened and the typed text is locked, so its answer cannot lose anything typed.
-import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+// An item can stop being open while its form is (dropped elsewhere, marked done, taken back). If the text or the part had
+// been changed, a note under the heading says which and shows what was typed until "Close" (Zeigarnik; Postel: what was
+// written is kept). The form comes back when the item is open again. An unchanged form just goes. A keyboard that was in
+// the form goes to the note, else to the heading (to the heading after the owner's own "Drop"). "Change" on another item
+// leaves such notes and their texts alone. A read that failed or has not come takes nothing away.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ComponentProps, FormEvent } from 'react';
 import { PLAN_ITEM_TEXT_MAX } from '../../../../shared/plan.ts';
 import type { Changed, PlanItem, PlanItems as Answer } from '../../../../shared/plan.ts';
 import { Button } from '../../components/Button.tsx';
@@ -58,6 +63,32 @@ function groups(items: PlanItem[]): Group[] {
   return [...names].map((name) => ({ name, items: items.filter((i) => placeName(i) === name) }));
 }
 
+/** A form opened by "Change", with what the item said and where it was then. */
+interface Edit { id: string; text: string; part?: Part; blank?: boolean; was: string; slice: Part }
+
+const changed = (f: Edit) => f.text !== f.was || (f.part !== undefined && f.part !== f.slice);
+
+/** What became of an item that is no longer open, as its note says it. `now` is undefined when it is not in the plan. */
+function happened(name: string, now: PlanItem | undefined): string {
+  if (now?.state === 'dropped') return `"${name}" was dropped while you were changing it. Open it again under "Dropped" to go on.`;
+  if (now?.state === 'done') return `"${name}" was marked done while you were changing it, so it can no longer be changed.`;
+  return `"${name}" is no longer in the plan.`;
+}
+
+/** A box that tells when it leaves the page with the keyboard inside it. This runs while it is still on the page. */
+function Held({ onGone, place, ...rest }: ComponentProps<'div'> & { onGone: () => void; place?: (node: HTMLDivElement | null) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = box.current;
+    place?.(node);
+    return () => {
+      if (node?.contains(document.activeElement)) onGone();
+      place?.(null);
+    };
+  }, []);
+  return <div ref={box} {...rest} />;
+}
+
 /** A pressed button whose keyboard still has to be placed. */
 interface Pressed {
   key: 'up' | 'down' | 'drop' | 'keep' | 'open' | 'save' | 'part';
@@ -73,7 +104,13 @@ interface Pressed {
 export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
   const simple = useMode() === 'simple';
   const [busy, once] = useOnce();
-  const [edit, setEdit] = useState<{ id: string; text: string; part?: Part; blank?: boolean } | null>(null);
+  // One form is opened at a time. More are held only while some are set aside for items that are no longer open.
+  const [forms, setForms] = useState<Edit[]>([]);
+  const update = (id: string, more: Partial<Edit>) => setForms((all) => all.map((f) => (f.id === id ? { ...f, ...more } : f)));
+  const remove = (id: string) => setForms((all) => all.filter((f) => f.id !== id));
+  // The box that left the page with the keyboard in it, and the notes on the page.
+  const lost = useRef<{ id: string; box: 'form' | 'note' } | null>(null);
+  const notes = useRef(new Map<string, HTMLDivElement>());
   const [folded, setFolded] = useState(true);
   const heading = useRef<HTMLHeadingElement>(null);
   const pressed = useRef<Pressed | null>(null);
@@ -90,8 +127,12 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
   const dropped = read.data?.dropped ?? [];
   const all = groups(items);
   const { numbers, next } = partsOf([...items, ...dropped]);
-  /** The part the open form shows: the one picked, else the one the item is in. */
-  const partIn = (item: PlanItem): Part => (edit?.part !== undefined && offers(edit.part, item.kind, numbers) ? edit.part : item.slice ?? 'whole');
+  /** The part a form shows: the one picked, else the one the item is in. */
+  const partIn = (item: PlanItem, f: Edit): Part => (f.part !== undefined && offers(f.part, item.kind, numbers) ? f.part : item.slice ?? 'whole');
+  const listed = new Map([...items, ...dropped].map((i) => [i.id, i]));
+  /** Whether the lists, as last read, no longer have this item as open. */
+  const over = (id: string) => read.data !== null && listed.get(id)?.state !== 'open';
+  const aside = forms.filter((f) => over(f.id) && changed(f));
   const shown = all.filter((g) => g.items.some((i) => i.state === 'open'));
   const finished = all.filter((g) => !shown.includes(g));
   const [finishedFolded, setFinishedFolded] = useState(true);
@@ -117,6 +158,23 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     setEnded((n) => n + 1);
   });
 
+  useLayoutEffect(() => {
+    const from = lost.current;
+    lost.current = null;
+    // A form of an item that is still open was closed or moved by the owner, and has its keyboard placed below.
+    if (!from || (from.box === 'form' && !over(from.id))) return;
+    const here = document.activeElement;
+    if (here && here !== document.body && here.isConnected) return;
+    const ownDrop = pressed.current?.key === 'drop' && pressed.current.id === from.id;
+    const note = from.box === 'form' && !ownDrop ? notes.current.get(from.id) : undefined;
+    (note ?? heading.current)?.focus();
+  }, [read.data, forms]);
+
+  // An unchanged form of an item that is no longer open is not kept.
+  useEffect(() => {
+    if (forms.some((f) => over(f.id) && !changed(f))) setForms(forms.filter((f) => !over(f.id) || changed(f)));
+  }, [read.data, forms]);
+
   // The new list is read after the request has ended, so after a move this waits for the groups to show it.
   useEffect(() => {
     const p = pressed.current;
@@ -126,8 +184,8 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     const move = p.key === 'up' || p.key === 'down';
     if (p.made && move && at === p.from) return;
     // The row is still in its old place.
-    const listed = items.find((i) => i.id === p.id);
-    if (p.key === 'part' && listed && listed.slice !== p.slice) return;
+    const row = items.find((i) => i.id === p.id);
+    if (p.key === 'part' && row && row.slice !== p.slice) return;
     pressed.current = null;
     const here = document.activeElement;
     if (here && here !== document.body && here !== p.node) return;
@@ -148,16 +206,15 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     buttons.current.get(`change:${leftForm}`)?.focus();
     setLeftForm(null);
   }, [leftForm, busy]);
-  const close = (itemId: string) => { setEdit(null); setLeftForm(itemId); };
+  const close = (itemId: string) => { remove(itemId); setLeftForm(itemId); };
 
-  const save = (e: FormEvent, item: PlanItem) => {
+  const save = (e: FormEvent, item: PlanItem, edit: Edit) => {
     e.preventDefault();
-    if (!edit) return;
     const text = edit.text.trim();
-    if (!text) { setEdit({ ...edit, blank: true }); return; }
+    if (!text) { update(item.id, { blank: true }); return; }
     const body: { text?: string; slice?: number | null } = {};
     if (text !== item.text) body.text = text;
-    const slice = item.kind === 'not_included' ? item.slice : sliceOf(partIn(item), next);
+    const slice = item.kind === 'not_included' ? item.slice : sliceOf(partIn(item, edit), next);
     if (slice !== item.slice) body.slice = slice;
     if (Object.keys(body).length === 0) { close(item.id); return; }
     const form = e.currentTarget as HTMLFormElement;
@@ -168,10 +225,10 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
         // The keyboard follows only when the owner has not taken it elsewhere while the change was saved.
         const here = document.activeElement;
         const follows = !here || here === document.body || here === buttons.current.get(`change:${item.id}`) || form.contains(here);
-        if (!follows) { setEdit(null); return; }
+        if (!follows) { remove(item.id); return; }
         if (body.slice === undefined || !node) { close(item.id); return; }
         // The row moves once the list is read again, and the keyboard goes with it then.
-        setEdit(null);
+        remove(item.id);
         pressed.current = { key: 'part', id: item.id, from: 0, node: here ?? node, made: true, slice: body.slice };
         setEnded((n) => n + 1);
         return;
@@ -201,12 +258,15 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     <div key={group.name} className="space-y-2">
       <h3 className="font-medium">{group.name}</h3>
       <Paged items={group.items.map((item, i) => ({ item, i }))} pageSize={PAGE} label={group.name} keyOf={({ item }) => item.id}>
-        {({ item, i }) => (
+        {({ item, i }) => {
+          const edit = item.state === 'open' ? forms.find((f) => f.id === item.id) : undefined;
+          return (
           <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
             {words(item)}
             {item.state === 'open' && (
               <>
-                <Button ref={keep(`change:${item.id}`)} aria-label={`Change: ${item.text}`} aria-expanded={edit?.id === item.id} disabled={busy} onClick={() => setEdit({ id: item.id, text: item.text })}>Change</Button>
+                <Button ref={keep(`change:${item.id}`)} aria-label={`Change: ${item.text}`} aria-expanded={edit !== undefined} disabled={busy}
+                  onClick={() => setForms([...forms.filter((f) => f.id !== item.id && over(f.id)), { id: item.id, text: item.text, was: item.text, slice: item.slice ?? 'whole' }])}>Change</Button>
                 {(['up', 'down'] as const).map((dir) => (
                   <Button key={dir} ref={keep(`${dir}:${item.id}`)} disabled={busy || i === (dir === 'up' ? 0 : group.items.length - 1)} aria-label={`Move ${dir}: ${item.text}`}
                     onClick={(e) => change({ key: dir, id: item.id, from: i, node: e.currentTarget }, () => request('POST', `${address(item.id)}/move`, { dir }))}>Move {dir}</Button>
@@ -215,24 +275,27 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
             )}
             <Button ref={keep(`drop:${item.id}`)} disabled={busy} aria-label={`Drop: ${item.text}`}
               onClick={(e) => change({ key: 'drop', id: item.id, from: i, node: e.currentTarget }, () => request('POST', `${address(item.id)}/drop`, {}))}>Drop</Button>
-            {item.state === 'open' && edit?.id === item.id && (
-              <form className="flex basis-full flex-wrap items-end gap-3" onSubmit={(e) => save(e, item)}>
-                <div className="min-w-0 flex-1 basis-60">
-                  <Field label="What it should say" error={edit.blank ? 'Write what it should say.' : null}>
-                    {(c) => <input {...c} type="text" maxLength={PLAN_ITEM_TEXT_MAX} readOnly={busy} value={edit.text} onChange={(e) => setEdit({ id: item.id, text: e.target.value, part: edit.part })} />}
-                  </Field>
-                </div>
-                {item.kind !== 'not_included' && (
-                  <div className="basis-full">
-                    <PartField kind={item.kind} numbers={numbers} next={next} value={partIn(item)} disabled={busy} onChange={(part) => setEdit({ ...edit, part })} />
+            {edit && (
+              <Held className="contents" onGone={() => { lost.current = { id: item.id, box: 'form' }; }}>
+                <form className="flex basis-full flex-wrap items-end gap-3" onSubmit={(e) => save(e, item, edit)}>
+                  <div className="min-w-0 flex-1 basis-60">
+                    <Field label="What it should say" error={edit.blank ? 'Write what it should say.' : null}>
+                      {(c) => <input {...c} type="text" maxLength={PLAN_ITEM_TEXT_MAX} readOnly={busy} value={edit.text} onChange={(e) => update(item.id, { text: e.target.value, blank: false })} />}
+                    </Field>
                   </div>
-                )}
-                <Button ref={keep(`save:${item.id}`)} type="submit" disabled={busy}>Save</Button>
-                <Button type="button" disabled={busy} onClick={() => close(item.id)}>Cancel</Button>
-              </form>
+                  {item.kind !== 'not_included' && (
+                    <div className="basis-full">
+                      <PartField kind={item.kind} numbers={numbers} next={next} value={partIn(item, edit)} disabled={busy} onChange={(part) => update(item.id, { part })} />
+                    </div>
+                  )}
+                  <Button ref={keep(`save:${item.id}`)} type="submit" disabled={busy}>Save</Button>
+                  <Button type="button" disabled={busy} onClick={() => close(item.id)}>Cancel</Button>
+                </form>
+              </Held>
             )}
           </div>
-        )}
+          );
+        }}
       </Paged>
     </div>
   );
@@ -243,12 +306,26 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
       <Button onClick={read.reload}>Load again</Button>
     </div>
   );
-  // A project without items has no section.
-  if (items.length === 0 && dropped.length === 0) return failed || null;
+  // A project without items has no section, unless a note with typed text is still to be closed.
+  const empty = items.length === 0 && dropped.length === 0;
+  if (empty && aside.length === 0) return failed || null;
 
   return (
     <section aria-label="What the app must have" data-pick="what the app must have" className="box space-y-3 p-4">
       <h2 ref={heading} tabIndex={-1} className="text-lg">What the app must have</h2>
+      {aside.map((f) => {
+        const name = listed.get(f.id)?.text ?? f.was;
+        return (
+          <Held key={f.id} tabIndex={-1} className="box space-y-2 p-3 [overflow-wrap:anywhere]" onGone={() => { lost.current = { id: f.id, box: 'note' }; }}
+            place={(node) => { if (node) notes.current.set(f.id, node); else notes.current.delete(f.id); }}>
+            <div role="status" className="space-y-1">
+              <p>{happened(name, listed.get(f.id))}</p>
+              <p className="select-text whitespace-pre-wrap">What you wrote: {f.text}</p>
+            </div>
+            <Button aria-label={`Close: ${name}`} onClick={() => { heading.current?.focus(); remove(f.id); }}>Close</Button>
+          </Held>
+        );
+      })}
       {failed}
       {items.length > 0 && shown.length === 0 && <p className="text-mut">Everything in the plan is done.</p>}
       {shown.map(drawn)}
@@ -258,8 +335,10 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
           {!finishedFolded && finished.map(drawn)}
         </div>
       )}
-      <AddPlanItem items={[...items, ...dropped]} busy={busy} once={once}
-        add={(added) => send(() => request('POST', `/projects/${encodeURIComponent((items[0] ?? dropped[0]!).projectId)}/plan-items`, added))} />
+      {!empty && (
+        <AddPlanItem items={[...items, ...dropped]} busy={busy} once={once}
+          add={(added) => send(() => request('POST', `/projects/${encodeURIComponent((items[0] ?? dropped[0]!).projectId)}/plan-items`, added))} />
+      )}
       {dropped.length > 0 && (
         <div className="space-y-2">
           <Button variant="quiet" aria-expanded={!folded} onClick={() => setFolded(!folded)}>Dropped ({dropped.length})</Button>
