@@ -88,6 +88,16 @@ export const PLAN_WORDS_4 = {
     tech: (p) => `plan item ${String(p.id ?? '')} marked done: its linked tasks are merged and none is unfinished`,
     plain: (p) => `A part of your plan is done${text(p.part, '') ? `: "${text(p.part, '')}"` : ''}. The work planned for it has been merged.`,
   },
+  // ---------- the part of the plan a task builds, on its card (server/routes/tasks.ts) ----------
+  // tech: id, slice, text.  plain: text (the owner's plan line).
+  task_plan_part: {
+    tech: (p) => `builds plan item ${text(p.id, '(unknown)')}, part ${count(p.slice) ?? '?'} of the plan${text(p.text, '') ? `: "${text(p.text, '')}"` : ''}`,
+    plain: (p) => `This builds a part of your plan${text(p.text, '') ? `: "${text(p.text, '')}"` : ''}.`,
+  },
+  task_plan_part_dropped: {
+    tech: (p) => `planned for plan item ${text(p.id, '(unknown)')}, part ${count(p.slice) ?? '?'} of the plan, dropped since${text(p.text, '') ? `: "${text(p.text, '')}"` : ''}`,
+    plain: (p) => `This was planned for ${text(p.text, '') ? `"${text(p.text, '')}"` : 'a part of your plan'}, which was dropped from the plan.`,
+  },
   // ---------- what the people who look around report (server/engine/roles/findings.ts) ----------
   // tech: n, left_out, detail.  plain: who (the person's name), n. Nothing the model wrote is repeated.
   findings_tasks: {

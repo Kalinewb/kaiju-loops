@@ -3,6 +3,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import type { Stage } from '../../shared/flow.ts';
+import type { Words } from '../../shared/api.ts';
 import type { Priority } from '../../shared/pick.ts';
 import type { AssigneeChoice, AttemptLine, TaskDetail } from '../../shared/task-detail.ts';
 import { tierWord } from '../../shared/setup-schema.ts';
@@ -51,6 +52,14 @@ function assigneesOf(db: DatabaseSync, t: Row): AssigneeChoice[] {
   ];
 }
 
+/** The line about the part of its own project's plan that the task builds, as that part reads now; null without a link. */
+function partOf(db: DatabaseSync, t: Row): Words | null {
+  const item = db.prepare(`SELECT i.id, i.text, i.slice, i.state FROM task_plan_items l JOIN plan_items i ON i.id=l.plan_item_id
+    WHERE l.task_id=? AND i.project_id=?`).get(t.id, t.project_id) as { id: string; text: string; slice: number | null; state: string } | undefined;
+  if (!item) return null;
+  return say(item.state === 'dropped' ? 'task_plan_part_dropped' : 'task_plan_part', { id: item.id, text: item.text, slice: item.slice ?? undefined });
+}
+
 export function readTaskDetail(ctx: EngineContext, id: string): TaskDetail | null {
   const { db } = ctx;
   const t = db.prepare(`SELECT t.id, t.title, t.stage, t.priority, t.stage_since, t.project_id, p.name AS project_name, t.assignee_person_id, t.assignee_owner, t.assign_mode,
@@ -70,11 +79,13 @@ export function readTaskDetail(ctx: EngineContext, id: string): TaskDetail | nul
     : recorded(t.assign_code, t.assign_tech, t.assign_plain)
       ?? { tech: 'not assigned yet', plain: 'Nobody has this task yet. The lead picks someone when it is its turn.' };
   const logJob = (db.prepare('SELECT id FROM jobs WHERE task_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(id) as { id: string } | undefined)?.id;
+  const part = partOf(db, t);
   return {
     id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: taskStatus(db, id, ctx.now())!,
     ...(line && { line }), ...(problem && { problem }), ...(stuck && { stuck }), attempts, assignees: assigneesOf(db, t),
     assigned: t.assignee_owner ? 'owner' : t.assign_mode === 'manual' && t.assignee_person_id ? t.assignee_person_id : 'auto',
     reason,
+    ...(part && { part }),
     ...(logJob && { logJob }),
     ...(stoppedByOwner(db, id) && { canStart: true as const }),
   };
