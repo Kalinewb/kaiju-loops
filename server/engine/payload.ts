@@ -7,6 +7,7 @@ import { readProjectChecks, selectChecks } from '../../shared/check-layers.ts';
 import { refusal } from '../http/refusal.ts';
 import { attemptFailure } from './attempt-failure.ts';
 import { personInstructions } from './instructions.ts';
+import { planPartText } from './plan-part.ts';
 import { resumes } from './resume.ts';
 import { storedChecks, storedList } from './stored-list.ts';
 
@@ -256,16 +257,6 @@ function planLimits(db: DatabaseSync, projectId: string): { promises?: string[];
   return { ...(promises.length ? { promises } : {}), ...(notIncluded.length ? { not_included: notIncluded } : {}) };
 }
 
-/**
- * The `plan_part` key of a build or review: the text of the part of the plan the task was planned for, or no key. A part
- * that is done is still sent, since a late task for it may still run; a dropped one is not.
- */
-function planPart(db: DatabaseSync, taskId: string, projectId: string): { plan_part?: string } {
-  const part = db.prepare(`SELECT i.text FROM task_plan_items l JOIN plan_items i ON i.id=l.plan_item_id
-    WHERE l.task_id=? AND i.project_id=? AND i.kind='part' AND i.state<>'dropped'`).get(taskId, projectId) as { text: string } | undefined;
-  return part ? { plan_part: part.text } : {};
-}
-
 /** The payload of a job of this kind for this attempt, from the rows as they are now. */
 export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: string, attemptId: string): JobPayload {
   const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId) as TaskRow | undefined;
@@ -282,7 +273,8 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
   const lessons = kind === 'build' || kind === 'review' ? lessonsFor(db, project.id) : [];
   const withLessons = lessons.length ? { lessons } : {};
   const limits = kind === 'build' || kind === 'review' ? planLimits(db, project.id) : {};
-  const part = kind === 'build' || kind === 'review' ? planPart(db, task.id, project.id) : {};
+  const partText = kind === 'build' || kind === 'review' ? planPartText(db, task.id, project.id) : null;
+  const part = partText === null ? {} : { plan_part: partText };
   if (kind === 'build') {
     const p: BuildPayload = { kind, ...base, role: role(assignee(db, task), task, tier), last_failure: lastFailure(db, task.id), max_seconds: BUILD_MAX_SECONDS, max_usd: BUILD_MAX_USD, ...withLessons, ...part, ...limits, ...withInstructions(db, task.assignee_person_id), ...(resumes(db, task.id, attempt.n) ? { resume: true as const } : {}) };
     return p;
