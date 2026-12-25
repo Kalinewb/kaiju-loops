@@ -9,11 +9,13 @@
 // Times (limit.resetsAt) are epoch milliseconds, as everywhere in the data.
 
 import type { ProviderConnection } from '../../shared/runner-api.ts';
+import { patientFetch } from './patient-fetch.ts';
 import type { ModelInfo, ProviderAdapter, RoleResult, RoleRun, RunState, Usage } from './types.ts';
 
 export interface OpenAiCompatOptions {
   /** The models the owner configured for this provider, each with a tier. */
   models: ModelInfo[];
+  /** Used for both the check and a run in place of the usual ways of asking. */
   fetch?: typeof fetch;
 }
 
@@ -134,6 +136,8 @@ export function connectionEnvironment(connection: ProviderConnection): Record<st
 
 export function createOpenAiCompatAdapter(options: OpenAiCompatOptions): ProviderAdapter {
   const send: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
+  // A run may take longer than fetch waits for a silent server. The check has its own short limit and keeps fetch.
+  const sendRun = options.fetch ?? patientFetch;
 
   async function check(env: Record<string, string>): Promise<{ ok: boolean; tech: string; plain: string }> {
     const server = connect(env);
@@ -180,7 +184,7 @@ export function createOpenAiCompatAdapter(options: OpenAiCompatOptions): Provide
     const system = r.output ? `${r.system}\n\n${answerForm(r.output.schema)}` : r.system;
     const messages = [{ role: 'system', content: system }, { role: 'user', content: r.prompt }];
     const ask = async (format?: object) => {
-      const response = await send(server.url('/chat/completions'), {
+      const response = await sendRun(server.url('/chat/completions'), {
         method: 'POST',
         headers: { ...server.headers, 'content-type': 'application/json' },
         body: JSON.stringify({ model: r.model, messages, ...(format && { response_format: format }) }),
@@ -205,7 +209,8 @@ export function createOpenAiCompatAdapter(options: OpenAiCompatOptions): Provide
       if (r.signal.aborted) return finish('aborted', 'The run was stopped before the answer arrived.');
       if (timeout.aborted) return finish('timeout', `No answer from ${server.host} within ${r.budget.maxSeconds} seconds.`);
       const code = failureCode(error);
-      // Node's fetch has its own limit on a silent server (5 minutes), which can be shorter than the run's budget.
+      // A fetch that was passed in can have its own limit on a silent server (Node's is 5 minutes), which can be
+      // shorter than the run's budget. patientFetch has none.
       if (code === 'UND_ERR_HEADERS_TIMEOUT' || code === 'UND_ERR_BODY_TIMEOUT') return finish('timeout', `${server.host} stayed silent for too long (${code}).`);
       return finish('env_failed', `Could not reach ${server.host} (${code}).`);
     }
@@ -226,6 +231,8 @@ export function createOpenAiCompatAdapter(options: OpenAiCompatOptions): Provide
         const tech = `${spent ? 'Quota used up' : 'Rate limit'} at ${server.host} (${sent})${when}: ${said || 'no message'}`;
         return finish('limit', tech, { limit: { window, resetsAt, tech } });
       }
+      // A redirect is not followed: the address is the owner's to change, and the new one is not repeated here.
+      if (status !== undefined && status >= 300 && status <= 399) return finish('env_failed', `The address has moved (${sent} from ${server.host}).`);
       if (status === 401 || status === 403) return finish('env_failed', `The key was refused (${sent} from ${server.host}): ${said || 'no message'}`);
       // A server that is overloaded, too slow or broken, or a model or address it does not have, is not a bad answer:
       // only what is left, such as a request that is too long, is the work's own fault.
