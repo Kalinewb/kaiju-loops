@@ -5,6 +5,7 @@ import type { Area, Assessment, Risk } from '../../shared/risk.ts';
 import type { BuildPayload, CheckSpec, ChecksPayload, Effort, InstallSpec, JobKind, JobPayload, MergePayload, ProjectStage, ReviewPayload, RoleInfo, Tier } from '../../shared/runner-api.ts';
 import { readProjectChecks, selectChecks } from '../../shared/check-layers.ts';
 import { refusal } from '../http/refusal.ts';
+import { secondPerson } from './assign.ts';
 import { attemptFailure } from './attempt-failure.ts';
 import { personInstructions } from './instructions.ts';
 import { planPartText } from './plan-part.ts';
@@ -177,32 +178,40 @@ function role(person: PersonRow | undefined, task: TaskRow, tier: Tier, strong =
 const firstReviewer = (db: DatabaseSync, projectId: string): PersonRow | undefined =>
   db.prepare(`SELECT ${PERSON_COLUMNS} FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.project_id=? AND p.template='reviewer' AND p.working=1 ORDER BY p.sort, p.rowid LIMIT 1`).get(projectId) as PersonRow | undefined;
 
+/** The person who checks in place of the Reviewer because a rule names them second, with whether they may change code. */
+function ruleReviewer(db: DatabaseSync, attemptId: string): (PersonRow & { may: string }) | undefined {
+  const id = secondPerson(db, attemptId);
+  return id ? db.prepare(`SELECT ${PERSON_COLUMNS}, p.may FROM people p LEFT JOIN providers v ON v.id = p.provider_id WHERE p.id=?`).get(id) as unknown as PersonRow & { may: string } : undefined;
+}
+
 /**
- * The role of a review: the project's first working Reviewer (their provider, model, strength and effort), the tier raised
- * to strong when the risk rules ask. With no working Reviewer the review is run as the task's assignee, as a build is.
- * `person_id` names whose settings these are, or null for nobody. `instructions` are the Reviewer's alone: what the owner
- * wrote for an engineer is wrong for a review, so a review run as the assignee carries none.
+ * The role of a review: the second person of the task's rule under "Who gets what" (`secondPerson`), else the project's first
+ * working Reviewer (their provider, model, strength and effort), the tier raised to strong when the risk rules ask. With
+ * neither, the review is run as the task's assignee, as a build is. `person_id` names whose settings these are, or null for
+ * nobody. `instructions` are that second person's or Reviewer's own: what the owner wrote for an engineer is wrong for a
+ * review, so a review run as the assignee carries none, and neither does one by a second person who may change code.
  */
-function reviewRole(db: DatabaseSync, task: TaskRow, tier: Tier, strong: boolean): { person_id: string | null; role: RoleInfo; instructions?: string } {
-  const reviewer = firstReviewer(db, task.project_id);
+function reviewRole(db: DatabaseSync, task: TaskRow, attemptId: string, tier: Tier, strong: boolean): { person_id: string | null; role: RoleInfo; instructions?: string } {
+  const second = ruleReviewer(db, attemptId);
+  const reviewer = second ?? firstReviewer(db, task.project_id);
   if (!reviewer) {
     const person = assignee(db, task);
     return { person_id: person?.id ?? null, role: role(person, task, tier, strong) };
   }
   const used: Tier = strong ? 'strong' : reviewer.model_tier;
   const fixed = !strong || reviewer.model_tier === 'strong' ? reviewer.model_id : null;
-  return { person_id: reviewer.id, role: { provider_kind: reviewer.kind ?? null, model: fixed ?? modelFor(reviewer.kind, reviewer.models, used) ?? null, tier: used, effort: reviewer.effort }, ...withInstructions(db, reviewer.id) };
+  return { person_id: reviewer.id, role: { provider_kind: reviewer.kind ?? null, model: fixed ?? modelFor(reviewer.kind, reviewer.models, used) ?? null, tier: used, effort: reviewer.effort }, ...(second?.may === 'code' ? {} : withInstructions(db, reviewer.id)) };
 }
 
 /** The review role of this attempt from the rows as they are now: the risk rules go by the files it really changed. */
 function reviewOf(db: DatabaseSync, task: TaskRow, attempt: AttemptRow) {
   const tier = attempt.tier ?? task.model_tier ?? 'standard';
-  return reviewRole(db, task, tier, assessAttempt(db, task.id, storedList(attempt.files_changed)).rules.reviewTier === 'strong');
+  return reviewRole(db, task, attempt.id, tier, assessAttempt(db, task.id, storedList(attempt.files_changed)).rules.reviewTier === 'strong');
 }
 
 /**
  * `reviewRole` for a review that is already queued: who reviews and how, as it is now, since the owner may have changed the
- * Reviewer or their AI provider while it waited. Undefined when the task or the attempt is gone.
+ * rules, the person or their AI provider while it waited. Undefined when the task or the attempt is gone.
  */
 export function reviewRoleNow(db: DatabaseSync, taskId: string, attemptId: string): ReturnType<typeof reviewRole> | undefined {
   const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId) as TaskRow | undefined;

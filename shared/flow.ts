@@ -5,7 +5,8 @@
 // Covered: ready -> building -> tests -> review -> merging -> merged, every way back to ready (failed checks, broken
 // change rules, blocked review, conflict, lost lease, limit, environment failure), building -> held on a question, and
 // the step after `maxAttempts` counted failures: held with the product manager's split under way when the policy allows
-// one (`canSplit`, see server/engine/split.ts), else held with a question. Prototype projects skip the review.
+// one (`canSplit`, see server/engine/split.ts), else held with a question. Prototype projects skip the review, unless a rule
+// names a second person to check the change (`secondReview`).
 //
 // A step of a built change that did not finish throws nothing away: after tests that could not run, a failed review run or
 // merge, the runner's own failure or a lost lease the task stays in its stage, its attempt stays open and the same step is
@@ -59,6 +60,11 @@ export interface FlowPolicy {
    * parent that was never split, in a project with a working product manager; every other task asks the owner at once.
    */
   canSplit?: boolean;
+  /**
+   * A rule under "Who gets what" names a second person who checks this change (server/engine/assign.ts `secondPerson`), so it is
+   * reviewed in every stage, Prototype too. Absent means no.
+   */
+  secondReview?: boolean;
   /**
    * The kind of approval this change needs before it merges (shared/approvals.ts `needsApproval`). Absent means it needs none,
    * so a caller that knows nothing about approvals merges as before.
@@ -372,8 +378,8 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
       if (task.stage !== 'tests') return null;
       const r = event.result;
       if (r.outcome === 'passed') {
-        // Prototype skips the review.
-        return policy.projectStage === 'prototype'
+        // Prototype skips the review, unless somebody was named to check this change.
+        return policy.projectStage === 'prototype' && !policy.secondReview
           ? toMerge(attempt, policy)
           : { stage: 'review', jobs: [{ kind: 'review' }], phase: { phase: 'review' }, events: [], task: {} };
       }

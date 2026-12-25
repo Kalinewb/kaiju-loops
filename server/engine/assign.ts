@@ -1,6 +1,7 @@
-// Who takes a ready task, when a runner claims it (docs/design/screens.md, "Who gets what"). The project's rules are read
-// in order and shared/assign.ts says which one holds; this file finds the person and the setting that rule names and the
-// reason to record. Nothing is written here: claim.ts hands the result to the claim event, which stores it.
+// Who takes a ready task, when a runner claims it, and who checks the built change (docs/design/screens.md, "Who gets
+// what"). The project's rules are read in order and shared/assign.ts says which one holds; this file finds the people and
+// the setting that rule names and the reason to record. Nothing is written here: claim.ts hands the first person to the
+// claim event, which stores it, and payload.ts gives the review to the second.
 import type { DatabaseSync } from 'node:sqlite';
 import { DEFAULT_RULES, assignTask } from '../../shared/assign.ts';
 import type { AssignMatch, AssignRule } from '../../shared/assign.ts';
@@ -86,11 +87,25 @@ function storedRules(db: DatabaseSync, projectId: string, loopId: string | null)
   return { rules, any: rows.length > 0 };
 }
 
-/** The names, in lower case, of the project's sensitive areas that the task's planned files hit. */
-function areasOf(db: DatabaseSync, task: AssignableTask): string[] {
-  const areas: Area[] = (db.prepare('SELECT name, globs FROM sensitive_areas WHERE project_id=? ORDER BY sort, rowid').all(task.project_id) as { name: string; globs: string }[])
+/** The names, in lower case, of the project's sensitive areas that these files (a stored list) hit. */
+function areasOf(db: DatabaseSync, projectId: string, files: unknown): string[] {
+  const areas: Area[] = (db.prepare('SELECT name, globs FROM sensitive_areas WHERE project_id=? ORDER BY sort, rowid').all(projectId) as { name: string; globs: string }[])
     .map((a) => ({ name: a.name, globs: storedList(a.globs) }));
-  return sensitiveHits(storedList(typeof task.files === 'string' ? task.files : undefined), areas).map((h) => h.name.toLowerCase());
+  return sensitiveHits(storedList(typeof files === 'string' ? files : undefined), areas).map((h) => h.name.toLowerCase());
+}
+
+/**
+ * The first rule that holds for the task, among those the loop goes by (null: all of them), with areas judged by `files`.
+ * With no stored rules the default ones are tried, and `fromDefaults` says that the people they name are templates.
+ */
+function holdingRule(db: DatabaseSync, task: AssignableTask, loopId: string | null, files: unknown) {
+  const stored = storedRules(db, task.project_id, loopId);
+  const fromDefaults = !stored.any;
+  const assignment = assignTask({
+    id: task.id, kind: task.kind, size: SIZES.includes(String(task.size)) ? task.size as 'S' | 'M' | 'L' : undefined, failedAttempts: task.attempts_count,
+    title: task.title, body: typeof task.body === 'string' ? task.body : undefined, areas: areasOf(db, task.project_id, files),
+  }, fromDefaults ? DEFAULT_RULES : stored.rules);
+  return { assignment, fromDefaults };
 }
 
 // ?1 is the project and ?2 the loop whose people are asked (null asks them all). A person with no loop is the Build loop's.
@@ -112,7 +127,8 @@ const dropStop = (text: string) => text.replace(/[.!?]+$/, '');
  * A task the owner gave to a person keeps them (`assign_manual`). Otherwise the project's rules are tried in order and the
  * first that holds decides (`assign_rule`); with no rules at all the default ones are used, each naming a template, and a
  * rule whose person is missing or not working falls back to the first working engineer. When no rule holds, the task keeps
- * its person, or goes to the first working engineer (`assign_free`). A rule's second reviewer is left to the review.
+ * its person, or goes to the first working engineer (`assign_free`). A rule's second person takes no part in this: they
+ * check the built change (`secondPerson`).
  *
  * With `loopId`, only the people of that loop are given work; the owner's own choice still stands.
  */
@@ -122,12 +138,7 @@ export function chooseAssignee(db: DatabaseSync, task: AssignableTask, loopId: s
     ? db.prepare('SELECT id, name, model_tier FROM people WHERE id=?').get(task.assignee_person_id) as Assignee | undefined : undefined;
   if (chosen) return { person: chosen, reason: { code: 'assign_manual', params: { person: chosen.name } } };
 
-  const stored = storedRules(db, task.project_id, loopId);
-  const fromDefaults = !stored.any;
-  const assignment = assignTask({
-    id: task.id, kind: task.kind, size: SIZES.includes(String(task.size)) ? task.size as 'S' | 'M' | 'L' : undefined, failedAttempts: task.attempts_count,
-    title: task.title, body: typeof task.body === 'string' ? task.body : undefined, areas: areasOf(db, task),
-  }, fromDefaults ? DEFAULT_RULES : stored.rules);
+  const { assignment, fromDefaults } = holdingRule(db, task, loopId, task.files);
 
   const engineer = () => byTemplate(db, task, loopId, 'engineer');
   if (!assignment.rule) {
@@ -140,4 +151,23 @@ export function chooseAssignee(db: DatabaseSync, task: AssignableTask, loopId: s
     person, ...(assignment.tier ? { ruleTier: assignment.tier } : {}),
     reason: { code: assignment.reason.code, params: { person: person.name, rule: assignment.reason.tech, label: dropStop(assignment.reason.plain) } },
   };
+}
+
+/**
+ * The id of the person who checks a built change in place of the usual Reviewer: the second person of the first rule that
+ * holds for its task, or undefined when the usual Reviewer checks. The rules are those the loop that built it goes by, areas
+ * are judged by the files the attempt really changed, and it counts for a task the owner gave to somebody by hand too.
+ * The person must be working, may be in any loop of the project, and is never the attempt's own builder.
+ */
+export function secondPerson(db: DatabaseSync, attemptId: string): string | undefined {
+  const built = db.prepare('SELECT task_id, loop_id, person_id, files_changed FROM attempts WHERE id=?').get(attemptId) as
+    { task_id: string; loop_id: string | null; person_id: string | null; files_changed: string } | undefined;
+  const task = built && db.prepare('SELECT * FROM tasks WHERE id=?').get(built.task_id) as AssignableTask | undefined;
+  if (!task) return undefined;
+  // An attempt with no loop is the Build loop's.
+  const { assignment, fromDefaults } = holdingRule(db, task, built.loop_id ?? task.project_id, built.files_changed);
+  if (!assignment.thenPersonId) return undefined;
+  const found = db.prepare(`SELECT id FROM people WHERE project_id=?1 AND working=1 AND ${fromDefaults ? 'template' : 'id'}=?2 AND id IS NOT ?3 ORDER BY sort, rowid LIMIT 1`)
+    .get(task.project_id, assignment.thenPersonId, built.person_id) as { id: string } | undefined;
+  return found?.id;
 }

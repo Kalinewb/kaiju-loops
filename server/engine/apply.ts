@@ -19,6 +19,7 @@ import { neededWhileRed } from './red-line.ts';
 import { WORK_JOBS, builtBySql } from './project-loops.ts';
 import { createFollowUpTasks } from './review-followups.ts';
 import { assessAttempt, buildPayload, countLessonsUsed, jobPriority } from './payload.ts';
+import { secondPerson } from './assign.ts';
 import { keptHold, stepRunsFailed } from './hold.ts';
 import { engineerRan, foundBefore } from './resume.ts';
 import { refreshTestWaits } from './queue.ts';
@@ -198,10 +199,12 @@ export function applyEvent(ctx: EngineContext, ob: Outbox, taskId: string, event
   // The wait names the cause this run reported, so that it reads as the one stepRetryHold works out from the stored result.
   const cause = event.type === 'checks_done' || event.type === 'merge_done' ? event.result.cause : undefined;
   const keeping = attempt !== null && isKeptStage(before.stage) ? { failed: stepRunsFailed(db, attempt.id), wait: keptHold(now, KEPT_STEPS[before.stage].step, cause).phase } : undefined;
+  // A rule that names a second person has the change checked, also where the stage asks for no review.
+  const secondReview = event.type === 'checks_done' && attempt !== null && secondPerson(db, attempt.id) !== undefined;
   const t = next(
     { id: before.id, stage: before.stage, priority: before.priority, kind: before.kind, attemptsCount: before.attempts_count, solo: before.solo === 1, envFailedInRow: attempt ? envFailedInRow(db, taskId) : 0,
       ...(event.type === 'owner_approve' ? { heldForOk: heldForOk(db, taskId) } : {}), ...(keeping ? { stepFailedRuns: keeping.failed } : {}) },
-    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3, canSplit: canSplit(db, before), ...(needsOk ? { needsOk } : {}), ...(red ? { redMain: red } : {}), ...(keeping ? { retryWait: keeping.wait } : {}) },
+    attempt ? { id: attempt.id, n: attempt.n } : null, event, { projectStage: stage, maxAttempts: loop?.max_attempts ?? 3, canSplit: canSplit(db, before), ...(needsOk ? { needsOk } : {}), ...(red ? { redMain: red } : {}), ...(keeping ? { retryWait: keeping.wait } : {}), ...(secondReview ? { secondReview } : {}) },
   );
   if (!t) return null;
 
