@@ -15,7 +15,7 @@ import { detectStuck } from '../../shared/stuck.ts';
 import type { StuckLimits } from '../../shared/stuck.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
-import { redMainWords, suiteStandingStill } from '../engine/batch.ts';
+import { redMainWords, suiteRunState, suiteStandingStill } from '../engine/batch.ts';
 import { bisectStanding } from '../engine/bisect-job.ts';
 import { localTime } from '../engine/claim.ts';
 import type { EngineContext } from '../engine/context.ts';
@@ -329,7 +329,8 @@ function redLines(db: DatabaseSync, now: number, project: string | null = null):
 
 /**
  * The projects with a running loop that takes tasks whose full test run stands still (suiteStandingStill). Why is what
- * the history recorded since it began; a run of lost ones may have recorded nothing yet.
+ * the history recorded since it began; a run of lost ones may have recorded nothing yet. That text promises a try every
+ * 30 minutes, so without a rest the plain one says instead what happens next; the technical one keeps the detail.
  */
 function untestedLines(db: DatabaseSync, now: number, project: string | null): RedMain[] {
   const rows = db.prepare(`SELECT p.id, p.name FROM projects p WHERE (? IS NULL OR p.id=?) AND ${hasWorkLoop('p.id')} ORDER BY p.key`)
@@ -340,10 +341,12 @@ function untestedLines(db: DatabaseSync, now: number, project: string | null): R
     const still = suiteStandingStill(db, p.id);
     if (!still) return [];
     const e = reason.get(p.id, still.since) as { text_code: string; text_tech: string | null; text_plain: string | null } | undefined;
+    const last = (e && recorded(e.text_code, e.text_tech, e.text_plain)) ?? say('batch_not_run', { project: p.name });
+    const state = suiteRunState(db, p.id, now);
     return [{
       projectName: p.name,
-      status: say('suite_standing_still', { project: p.name, since: localTime(still.since, now) }),
-      why: (e && recorded(e.text_code, e.text_tech, e.text_plain)) ?? say('batch_not_run', { project: p.name }),
+      status: say('suite_standing_still', { project: p.name, since: localTime(still.since, now), cause: still.cause }),
+      why: state === 'resting' ? last : { tech: last.tech, plain: say('suite_next_try', { project: p.name, going: state === 'going' }).plain },
     }];
   });
 }

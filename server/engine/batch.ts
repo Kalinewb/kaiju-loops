@@ -109,9 +109,10 @@ export function lostRunsInRow(db: DatabaseSync, projectId: string): number {
  * (all of them when none has one). It does when one of them could not run (as in newestEndedRun), or when
  * LOST_RUNS_IN_ROW or more in a row among them were lost (as in lostRunsInRow). Only a run with a result ends that: a
  * later lost run, a run with no job or a run still going changes nothing. `since` is the end of the first of those runs.
+ * `cause` says what is among them: runs that could not run ('not_run'), runs that were lost ('lost'), or 'both'.
  * Null when it does not stand still.
  */
-export function suiteStandingStill(db: DatabaseSync, projectId: string): { since: number } | null {
+export function suiteStandingStill(db: DatabaseSync, projectId: string): { since: number; cause: 'not_run' | 'lost' | 'both' } | null {
   const job = (states: string) => `EXISTS (SELECT 1 FROM jobs j WHERE j.kind='batch' AND j.project_id=b.project_id AND j.state IN (${states})
       AND json_extract(j.payload, '$.batch_id') = b.id)`;
   const runs = db.prepare(`SELECT b.ended_at, ${job("'done','failed'")} AS could_not_run, ${job("'lost'")} AS lost
@@ -123,19 +124,30 @@ export function suiteStandingStill(db: DatabaseSync, projectId: string): { since
     lost = r.lost ? lost + 1 : 0;
     return r.could_not_run || lost >= LOST_RUNS_IN_ROW;
   });
-  return stands ? { since: runs[0]!.ended_at } : null;
+  if (!stands) return null;
+  const anyLost = runs.some((r) => r.lost);
+  const cause = !anyLost ? 'not_run' : runs.some((r) => r.could_not_run) ? 'both' : 'lost';
+  return { since: runs[0]!.ended_at, cause };
 }
 
 /**
- * Is it time to run the whole suite on this project's main line? Never while a run is going. Not for NOT_RUN_REST_MS
- * after a run that could not run, or after the LOST_RUNS_IN_ROW-th or a later lost run in a row, whatever merged since
- * and even while the main line is red. Fewer lost runs do not rest.
+ * Where the project's full test run stands: 'going' while one is open; 'resting' for NOT_RUN_REST_MS after a run that
+ * could not run, or after the LOST_RUNS_IN_ROW-th or a later lost run in a row; null when neither. Only reads.
+ */
+export function suiteRunState(db: DatabaseSync, projectId: string, now: number): 'going' | 'resting' | null {
+  if (running(db, projectId)) return 'going';
+  const newest = newestEndedRun(db, projectId);
+  const rests = newest !== undefined && now - newest.endedAt < NOT_RUN_REST_MS && (newest.couldNotRun || lostRunsInRow(db, projectId) >= LOST_RUNS_IN_ROW);
+  return rests ? 'resting' : null;
+}
+
+/**
+ * Is it time to run the whole suite on this project's main line? Never while a run is going, nor during the rest (see
+ * suiteRunState), whatever merged since and even while the main line is red. Fewer lost runs do not rest.
  */
 export function isBatchDue(db: DatabaseSync, projectId: string, now: number): boolean {
   const project = projectRow(db, projectId);
-  if (!project || running(db, projectId)) return false;
-  const newest = newestEndedRun(db, projectId);
-  if (newest && now - newest.endedAt < NOT_RUN_REST_MS && (newest.couldNotRun || lostRunsInRow(db, projectId) >= LOST_RUNS_IN_ROW)) return false;
+  if (!project || suiteRunState(db, projectId, now) !== null) return false;
   const red = project.red_since !== null;
   // A run that could not run or was lost has no result, so it does not count: the one before it still does.
   const last = db.prepare('SELECT sha, started_at, ended_at FROM batches WHERE project_id=? AND result IS NOT NULL ORDER BY ended_at DESC, started_at DESC LIMIT 1').get(projectId) as

@@ -72,10 +72,16 @@ export const MAIN_LINE_WORDS_2 = {
     plain: (p) => `${project(p.project)}: the computer stopped answering during the full test run on the main line, 3 times in a row. It is tried again every 30 minutes.`,
   },
   // Now's line while the full test run stands still (suiteStandingStill in server/engine/batch.ts). since (already
-  // formatted).  plain: project, since.
+  // formatted), cause ('lost': runs were only lost; 'both': some were lost and some could not run).  plain: project, since.
   suite_standing_still: {
-    tech: (p) => `main line not tested${since(p.since)}: the full test run could not be run`,
+    tech: (p) => `main line not tested${since(p.since)}: ${p.cause === 'lost' ? 'the machine stopped answering during the full test runs' : p.cause === 'both' ? 'the full test run could not be run, or the machine stopped answering during it' : 'the full test run could not be run'}`,
     plain: (p) => `${project(p.project)}: the full test run on the main line has not worked${since(p.since)}, so nobody knows whether everything still works together.`,
+  },
+  // Behind that line when no rest is on (suiteRunState in server/engine/batch.ts). tech, plain: going (a run is open).
+  // plain: project.
+  suite_next_try: {
+    tech: (p) => p.going ? 'a full test run on the main line is open' : 'the next full test run on the main line is due, without a rest',
+    plain: (p) => `${project(p.project)}: the last full test runs gave no result, which says nothing about the code. ${p.going ? 'The tests are being tried again now.' : 'The next try starts as soon as the computer has room for it.'}`,
   },
   repair_task: {
     tech: () => 'repair: the full test run on the main line failed; this task\'s checks are the failing commands',
