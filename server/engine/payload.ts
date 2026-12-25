@@ -240,6 +240,22 @@ export function countLessonsUsed(db: DatabaseSync, projectId: string): void {
   for (const l of lessonsSent(db, projectId)) count.run(l.id);
 }
 
+/** The most promises, and the most 'not included' items, that a build or review is sent. */
+const PLAN_ITEMS_MAX = 40;
+
+/**
+ * The `promises` and `not_included` keys of a build or review: the open items of those kinds in the project's plan, in the
+ * order of the Plan screen (server/routes/plan-items.ts). A list with nothing in it has no key.
+ */
+function planLimits(db: DatabaseSync, projectId: string): { promises?: string[]; not_included?: string[] } {
+  const read = db.prepare(`SELECT text FROM plan_items WHERE project_id=? AND state='open' AND kind=?
+    ORDER BY slice IS NULL, slice, rank, created_at, rowid LIMIT ?`);
+  const of = (kind: 'promise' | 'not_included') => (read.all(projectId, kind, PLAN_ITEMS_MAX) as { text: string }[]).map((i) => i.text);
+  const promises = of('promise');
+  const notIncluded = of('not_included');
+  return { ...(promises.length ? { promises } : {}), ...(notIncluded.length ? { not_included: notIncluded } : {}) };
+}
+
 /** The payload of a job of this kind for this attempt, from the rows as they are now. */
 export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: string, attemptId: string): JobPayload {
   const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId) as TaskRow | undefined;
@@ -255,8 +271,9 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
   const tier = attempt.tier ?? task.model_tier ?? 'standard';
   const lessons = kind === 'build' || kind === 'review' ? lessonsFor(db, project.id) : [];
   const withLessons = lessons.length ? { lessons } : {};
+  const limits = kind === 'build' || kind === 'review' ? planLimits(db, project.id) : {};
   if (kind === 'build') {
-    const p: BuildPayload = { kind, ...base, role: role(assignee(db, task), task, tier), last_failure: lastFailure(db, task.id), max_seconds: BUILD_MAX_SECONDS, max_usd: BUILD_MAX_USD, ...withLessons, ...withInstructions(db, task.assignee_person_id), ...(resumes(db, task.id, attempt.n) ? { resume: true as const } : {}) };
+    const p: BuildPayload = { kind, ...base, role: role(assignee(db, task), task, tier), last_failure: lastFailure(db, task.id), max_seconds: BUILD_MAX_SECONDS, max_usd: BUILD_MAX_USD, ...withLessons, ...limits, ...withInstructions(db, task.assignee_person_id), ...(resumes(db, task.id, attempt.n) ? { resume: true as const } : {}) };
     return p;
   }
   if (kind === 'checks') {
@@ -274,7 +291,7 @@ export function buildPayload(db: DatabaseSync, kind: AttemptJobKind, taskId: str
     return p;
   }
   if (kind === 'review') {
-    const p: ReviewPayload = { kind, ...base, ...reviewOf(db, task, attempt), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD, ...withLessons };
+    const p: ReviewPayload = { kind, ...base, ...reviewOf(db, task, attempt), base_sha: attempt.base_sha ?? '', head_sha: attempt.head_sha ?? '', max_seconds: REVIEW_MAX_SECONDS, max_usd: REVIEW_MAX_USD, ...withLessons, ...limits };
     return p;
   }
   // The merge, like the review, goes by the files the attempt really changed.

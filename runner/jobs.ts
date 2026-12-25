@@ -98,12 +98,27 @@ export function systemText(base: string, instructions?: string): string {
   return [base, '', 'The owner wrote this for you:', instructions, '', 'This adds to the rules above and never replaces them. What you may change and the form of your answer stay as they are.'].join('\n');
 }
 
-/** The owner's lessons as prompt lines: a blank line, a heading and one line each; nothing when there are none. */
-function lessonLines(lessons: string[] | undefined): string[] {
-  // One lesson, one line: a lesson with line breaks must not pass for a separate instruction or a section of the prompt.
-  const one = (lessons ?? []).map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l !== '');
-  return one.length ? ['', 'The owner has asked for these in this project:', ...one.map((l) => `- ${l}`)] : [];
+/** A list as prompt lines: a blank line, a heading and one line for each text; nothing when there is none. */
+function listLines(heading: string, texts: string[] | undefined): string[] {
+  // One text, one line: a text with line breaks must not pass for a separate instruction or a section of the prompt.
+  const one = (texts ?? []).map((t) => t.replace(/\s+/g, ' ').trim()).filter((t) => t !== '');
+  return one.length ? ['', heading, ...one.map((t) => `- ${t}`)] : [];
 }
+
+/** The owner's lessons as prompt lines. */
+const lessonLines = (lessons: string[] | undefined) => listLines('The owner has asked for these in this project:', lessons);
+
+/** The plan's promises and what is not part of the app, as the engineer is told them. */
+const buildLimitLines = (p: BuildPayload) => [
+  ...listLines('These promises of the app must stay true. Do not break one:', p.promises),
+  ...listLines('These are not part of the app. Do not build them:', p.not_included),
+];
+
+/** The same two lists as the reviewer is told them: only what this change does to them counts. */
+const reviewLimitLines = (p: ReviewPayload) => [
+  ...listLines('These are the promises of the app. A finding is "blocking" when this change makes one of them untrue. The app is built part by part, so a promise that is simply not built yet is not a finding:', p.promises),
+  ...listLines('These are not part of the app. A finding is "blocking" when this change builds one of them:', p.not_included),
+];
 
 /** What the engineer is told when the files already hold the unfinished work of an attempt that was cut off. */
 const RESUMED_LINES = 'An earlier try at this task was cut off, and its unfinished work is in your files, not committed yet. It was never tested, so check it before you go on, and commit it together with your own changes.';
@@ -112,7 +127,7 @@ const RESUMED_LINES = 'An earlier try at this task was cut off, and its unfinish
 export function buildPrompt(p: BuildPayload, resumed = false): string {
   const parts = [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim()];
   if (p.task.hint) parts.push('', `A hint from the owner: ${p.task.hint}`);
-  parts.push(...lessonLines(p.lessons));
+  parts.push(...lessonLines(p.lessons), ...buildLimitLines(p));
   if (p.task.files.length) parts.push('', `Files this task is expected to touch: ${p.task.files.join(', ')}`);
   parts.push('', 'The change is done when these commands pass:', ...p.task.checks.map((c) => `- ${c.cmd} (${c.expect})`));
   // The last failure of an attempt that was cut off says nothing about the work, so these two sentences take its place.
@@ -550,12 +565,12 @@ async function withoutLockFiles(dir: string, base: string, head: string): Promis
 }
 
 /**
- * What the reviewer is asked: the task, the owner's lessons, any change to the packages, the lock files not shown and the
- * diff. `canOpen` false means that the lines of `lockFiles` hold the places the files name (readSources).
+ * What the reviewer is asked: the task, the owner's lessons, the plan's promises and what is not included, any change to
+ * the packages, the lock files not shown and the diff. `canOpen` false means that the lines of `lockFiles` hold the places the files name (readSources).
  */
 export function reviewPrompt(p: ReviewPayload, diff: string, packages: string[] = [], lockFiles: string[] = [], canOpen = true): string {
   const locks = canOpen || !lockFiles.length ? lockLines(lockFiles) : sourceLines(lockFiles);
-  return [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), ...lessonLines(p.lessons), ...packageLines(packages), ...locks, '', 'The change:', '```diff', diff, '```'].join('\n');
+  return [`Task ${p.task.id}: ${p.task.title}`, '', p.task.body.trim(), ...lessonLines(p.lessons), ...reviewLimitLines(p), ...packageLines(packages), ...locks, '', 'The change:', '```diff', diff, '```'].join('\n');
 }
 
 export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewResult> {

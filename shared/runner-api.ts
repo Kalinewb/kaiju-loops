@@ -122,6 +122,10 @@ interface PayloadBase { project: ProjectInfo; task: TaskInfo; attempt: AttemptIn
 export interface BuildPayload extends PayloadBase { kind: 'build'; role: RoleInfo; last_failure: string | null; max_seconds: number; max_usd: number | null;
   /** The texts of the project's active lessons, newest first. */
   lessons?: string[];
+  /** The open promises of the project's plan, in the order of the Plan screen. Left out when there are none. */
+  promises?: string[];
+  /** What the plan says is not part of the app, in the same order. Left out when there is nothing. */
+  not_included?: string[];
   /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
   instructions?: string;
   /** The attempt before this one was cut off: go on from the work it kept, when there is some on this machine. */
@@ -146,6 +150,10 @@ export interface ReviewPayload extends PayloadBase {
   role: RoleInfo; base_sha: string; head_sha: string; max_seconds: number; max_usd: number | null;
   /** The texts of the project's active lessons, newest first. */
   lessons?: string[];
+  /** The open promises of the project's plan, in the order of the Plan screen. Left out when there are none. */
+  promises?: string[];
+  /** What the plan says is not part of the app, in the same order. Left out when there is nothing. */
+  not_included?: string[];
   /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
   instructions?: string;
 }
