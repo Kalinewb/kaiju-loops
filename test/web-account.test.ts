@@ -75,7 +75,7 @@ test('a right change sends one request, however often it is pressed, empties the
   const submit = () => props(find(m.box, (n) => n.nodeName === 'FORM')).onSubmit({ preventDefault() {} });
   await act(async () => { submit(); submit(); });
   await act(async () => { submit(); });
-  assert.ok(props(byText(m.box, 'button', 'Save the new password')!).disabled);
+  assert.equal(props(byText(m.box, 'button', 'Save the new password')!)['aria-disabled'], true);
   await act(async () => { answer({ ok: true }); });
   await m.settle();
   assert.deepEqual(changes(m).map((s) => s.body), [{ current: 'the old password', next: 'a much newer password' }]);

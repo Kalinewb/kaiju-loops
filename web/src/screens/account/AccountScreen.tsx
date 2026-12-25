@@ -1,6 +1,7 @@
 // Account, opened from the View panel: change the password, and log out. Not one of the four places.
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Button } from '../../components/Button.tsx';
+import { Saving, offWhile } from '../../components/Saving.tsx';
 import { Said } from '../../components/Words.tsx';
 import { api, bothWords, rereadIfUnanswered } from '../../lib/api.ts';
 import { useOnce } from '../../lib/ui.ts';
@@ -13,6 +14,7 @@ import { SafetyCopies } from './SafetyCopies.tsx';
 function LogOut() {
   const [failed, setFailed] = useState<ReturnType<typeof bothWords> | null>(null);
   const [busy, once] = useOnce();
+  const savingId = useId();
   const logOut = () => once(async () => {
     setFailed(null);
     // Without an answer the login may have ended: reading again then brings the login page.
@@ -23,7 +25,8 @@ function LogOut() {
       <h2 id="account-log-out" className="text-xl">Log out</h2>
       <p>You need your password to come back. The loops keep working.</p>
       {failed && <p role="alert" className="text-bad"><Said {...failed} /></p>}
-      <Button disabled={busy} onClick={() => void logOut()}>Log out</Button>
+      {busy && <Saving id={savingId} />}
+      <Button {...offWhile(busy, savingId)} onClick={() => void logOut()}>Log out</Button>
     </section>
   );
 }

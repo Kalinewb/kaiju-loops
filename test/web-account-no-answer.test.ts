@@ -119,7 +119,7 @@ test('removing a token without an answer says the sentence, reads the list again
   await a.tick(1);
   assert.deepEqual(a.alerts(), [PLAIN]);
   assert.equal(a.sent('GET', '/api/tokens'), reads + 1);
-  assert.equal(props(a.button('Remove')!).disabled, false);
+  assert.equal(props(a.button('Remove')!)['aria-disabled'], undefined);
   await a.tap(a.button('Remove'));
   assert.equal(a.sent('DELETE', '/api/tokens/t1'), 2);
 });

@@ -10,6 +10,7 @@ import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
+import { Saving, offWhile } from '../../components/Saving.tsx';
 import { SelectCard } from '../../components/SelectCard.tsx';
 import { Said } from '../../components/Words.tsx';
 import { TOKENS_URL, api, bothWords, rereadIfUnanswered } from '../../lib/api.ts';
@@ -39,6 +40,7 @@ function Unfolded({ onRemoved }: { onRemoved: () => void }) {
   const [made, setMade] = useState<{ id: string; token: string } | null>(null);
   const [refused, setRefused] = useState<ReturnType<typeof bothWords> | null>(null);
   const [removing, once] = useOnce();
+  const removingId = useId();
   const now = Date.now();
   // Nothing says when a token was used, so a list kept from an earlier look is read again.
   useEffect(() => { if (data) reload(); }, []);
@@ -58,18 +60,19 @@ function Unfolded({ onRemoved }: { onRemoved: () => void }) {
       <p>A removed token stops working at once and cannot be brought back.</p>
       {(!data || error) && <LoadState error={error} problem={problem} onRetry={reload} />}
       {data && (data.length === 0 ? <p className="text-mut">No access tokens yet.</p> : (
-        <Paged items={data} label="Access tokens">
+        <Paged items={data} label="Access tokens" keyOf={(t) => t.id}>
           {(t) => (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="break-words font-medium">{t.name}</p>
                 <p className="figures text-mut">{levelName(t.scope)} · Made {dayMonthYear(t.created_at, now)} · {t.last_used === null ? 'Never used' : `Last used ${dayMonthYear(t.last_used, now)}`}</p>
               </div>
-              <Button aria-label={`Remove ${t.name}`} disabled={removing} onClick={() => void remove(t.id)}>Remove</Button>
+              <Button aria-label={`Remove ${t.name}`} {...offWhile(removing, removingId)} onClick={() => void remove(t.id)}>Remove</Button>
             </div>
           )}
         </Paged>
       ))}
+      {removing && <Saving id={removingId} />}
       {refused && <p role="alert" className="text-bad"><Said {...refused} /></p>}
       {/* Only a newly made token replaces the one shown: a refused or failed attempt must not lose it. */}
       <MakeToken onMade={setMade} />
@@ -84,6 +87,7 @@ function MakeToken({ onMade }: { onMade: (made: { id: string; token: string }) =
   const [refused, setRefused] = useState<ReturnType<typeof bothWords> | null>(null);
   const [busy, once] = useOnce();
   const group = useId();
+  const savingId = useId();
 
   function make(e: FormEvent) {
     e.preventDefault();
@@ -109,7 +113,8 @@ function MakeToken({ onMade }: { onMade: (made: { id: string; token: string }) =
         ))}
       </fieldset>
       {refused && <p role="alert" className="text-bad"><Said {...refused} /></p>}
-      <Button type="submit" variant="filled" disabled={busy}>Make a token</Button>
+      {busy && <Saving id={savingId} />}
+      <Button type="submit" variant="filled" {...offWhile(busy, savingId)}>Make a token</Button>
     </form>
   );
 }

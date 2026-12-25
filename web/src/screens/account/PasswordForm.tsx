@@ -1,9 +1,10 @@
 // Account, "Password": the current one and the new one twice. It works like any password form (Jakob's Law). Each refusal
 // is said at its field and what was typed stays; a password is only ever in these fields and in the request.
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
+import { Saving, offWhile } from '../../components/Saving.tsx';
 import { Said } from '../../components/Words.tsx';
 import { ApiError, api, bothWords } from '../../lib/api.ts';
 import { useOnce } from '../../lib/ui.ts';
@@ -22,7 +23,10 @@ export function PasswordForm() {
   const [problems, setProblems] = useState<Problems>({});
   const [saved, setSaved] = useState(false);
   const [min, setMin] = useState<number | null>(null);
-  const [busy, once] = useOnce();
+  const [, once] = useOnce();
+  // Only while the request is out: a form with something missing sends nothing, so it says nothing is being saved.
+  const [sending, setSending] = useState(false);
+  const savingId = useId();
   // Only for the hint: without it the form still works, and the server still says when a password is too short.
   useEffect(() => { api.authStatus().then((s) => setMin(s.minPassword), () => {}); }, []);
 
@@ -37,6 +41,7 @@ export function PasswordForm() {
       };
       setProblems(missing);
       if (missing.current || missing.next || missing.again) return;
+      setSending(true);
       try {
         await api.changePassword(current, next);
         setCurrent(''); setNext(''); setAgain('');
@@ -44,6 +49,8 @@ export function PasswordForm() {
       } catch (x) {
         const status = x instanceof ApiError ? x.status : 0;
         setProblems({ [status === 401 ? 'current' : status === 400 ? 'next' : 'other']: bothWords(x) });
+      } finally {
+        setSending(false);
       }
     });
   }
@@ -60,7 +67,8 @@ export function PasswordForm() {
         {(c) => <input {...c} type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />}
       </Field>
       {problems.other && <p role="alert" className="text-bad">{said(problems.other)}</p>}
-      <Button type="submit" variant="filled" disabled={busy}>Save the new password</Button>
+      {sending && <Saving id={savingId} />}
+      <Button type="submit" variant="filled" {...offWhile(sending, savingId)}>Save the new password</Button>
       <p role="status">{saved && SAVED}</p>
     </form>
   );
