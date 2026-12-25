@@ -36,14 +36,30 @@ export const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '_').replac
 /**
  * Runs git and returns its output; a non-zero exit throws a GitError with git's own words. `out` has no white space at its
  * ends; `raw` is the output as it came, for a list whose names must stay as they are.
+ *
+ * Of an output longer than the limit (`maxBytes`, else GIT_KEPT) only the end is kept. An error output that fills the limit
+ * therefore loses its first line too: the cut may have gone through a key, and the rest of a key is no longer recognised by
+ * the callers that hide keys. LEFT_OUT stands where it was, in the message, `stderr` and `err`. `out` and `raw` are data and
+ * stay as they are.
  */
 export async function git(cwd: string | undefined, args: string[], o: { env?: Record<string, string>; timeoutMs?: number; allowFail?: boolean; maxBytes?: number } = {}): Promise<{ out: string; raw: string; code: number | null; err: string }> {
   // While `worktree add` works, the new record is locked with a text git translates. removeLeftoverCheckouts looks for the
   // English one.
   const language: Record<string, string> = args[0] === 'worktree' && args[1] === 'add' ? { LC_ALL: 'C' } : {};
-  const r = await exec('git', args, { cwd, env: gitEnv({ ...o.env, ...language }), timeoutMs: o.timeoutMs ?? 5 * 60_000, maxBytes: o.maxBytes });
-  if (!o.allowFail && r.code !== 0) throw new GitError(`git ${args[0]} failed: ${(r.error ?? r.stderr.trim()) || `exit ${r.code}`}`, args, r.stderr);
-  return { out: r.stdout.trim(), raw: r.stdout, code: r.code, err: r.stderr };
+  const limit = o.maxBytes ?? GIT_KEPT;
+  const r = await exec('git', args, { cwd, env: gitEnv({ ...o.env, ...language }), timeoutMs: o.timeoutMs ?? 5 * 60_000, maxBytes: limit });
+  const stderr = r.stderr.length < limit ? r.stderr : afterCutLine(r.stderr);
+  if (!o.allowFail && r.code !== 0) throw new GitError(`git ${args[0]} failed: ${(r.error ?? stderr.trim()) || `exit ${r.code}`}`, args, stderr);
+  return { out: r.stdout.trim(), raw: r.stdout, code: r.code, err: stderr };
+}
+
+const GIT_KEPT = 256 * 1024;
+const LEFT_OUT = "The start of git's output was left out because it was too long.";
+
+/** A cut error output without its first line, which ends at \n or at \r (git's progress). */
+function afterCutLine(kept: string): string {
+  const end = kept.search(/[\r\n]/);
+  return end < 0 ? LEFT_OUT : `${LEFT_OUT}\n${kept.slice(end + 1)}`;
 }
 
 const MANY_BYTES = 64 * 1024 * 1024;
