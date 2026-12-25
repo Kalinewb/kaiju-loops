@@ -106,6 +106,11 @@ export const PLAN_WORDS_4 = {
     tech: (p) => `plan item ${String(p.id ?? '')} marked done: its linked tasks are merged and none is unfinished`,
     plain: (p) => `A part of your plan is done${text(p.part, '') ? `: "${text(p.part, '')}"` : ''}. The work planned for it has been merged.`,
   },
+  // A part named as finished and kept open only because its text changed while the job ran. tech: id.  plain: part.
+  pm_part_changed: {
+    tech: (p) => `plan item ${text(p.id, '(unknown)')} not marked done: its text differs from the one in the job`,
+    plain: (p) => `A part of your plan was changed while the product manager was looking at it${text(p.part, '') ? `: "${text(p.part, '')}"` : ''}. It stays open and is looked at again.`,
+  },
   // A done part opened again, as a task of it was taken back out (server/engine/bisect-finish.ts). tech: id, task.  plain: part.
   plan_part_reopened: {
     tech: (p) => `plan item ${text(p.id, '(unknown)')} opened again: task ${text(p.task, '(unknown)')} was taken back out of the main line`,

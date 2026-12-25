@@ -254,28 +254,40 @@ function shownTexts(parts: unknown): Map<string, string> | null {
 }
 
 /**
- * Marks as done each named id that is an open part of this project with at least one merged task and no unfinished one, with
- * a line in the undo log, and returns the parts marked. Any other id is passed over. A part that was opened again (by the
- * owner, or by taking a change back) is marked only when a task of it was merged after that. With `shown`, the texts the
- * product manager judged, a part that was not among them or says something else now is passed over too.
+ * Was this part shown to the run with the text it has now? Work planned from another wording does not count for it. Without
+ * a list of the shown texts, every part counts as shown.
  */
-function finishParts(db: DatabaseSync, projectId: string, named: readonly string[], shown: ReadonlyMap<string, string> | null): { id: string; text: string }[] {
+function shownAsNow(db: DatabaseSync, shown: ReadonlyMap<string, string> | null, id: string): boolean {
+  return !shown || shown.get(id) === (db.prepare('SELECT text FROM plan_items WHERE id=?').get(id) as { text: string } | undefined)?.text;
+}
+
+/**
+ * Marks as done each named id that is an open part of this project with at least one merged task and no unfinished one, with
+ * a line in the undo log, and returns the parts marked as `done`. Any other id is passed over. A part that was opened again
+ * (by the owner, or by taking a change back) is marked only when a task of it was merged after that. With `shown`, the texts
+ * the product manager judged, a part that was not among them or says something else now is passed over too. Those passed over
+ * only because their text changed are returned as `changed`.
+ */
+function finishParts(db: DatabaseSync, projectId: string, named: readonly string[], shown: ReadonlyMap<string, string> | null) {
   const done: { id: string; text: string }[] = [];
+  const changed: { id: string; text: string }[] = [];
   for (const id of new Set(named)) {
     const item = db.prepare("SELECT text FROM plan_items WHERE id=? AND project_id=? AND state='open' AND kind='part'").get(id, projectId) as { text: string } | undefined;
-    if (!item || (shown && shown.get(id) !== item.text)) continue;
+    if (!item || (shown && !shown.has(id))) continue;
     const work = linkedWork(db, id);
     if (!work.merged || work.unfinished) continue;
     // Every way of opening it again leaves such a line: the route, and the Undo of a done or a drop.
     const { opened } = db.prepare("SELECT max(at) AS opened FROM changes WHERE table_name='plan_item_state' AND row_id=? AND json_extract(after, '$.state')='open'")
       .get(id) as { opened: number | null };
     if (opened !== null && !(work.newest !== null && work.newest > opened)) continue;
+    // Asked last, so that `changed` holds only parts that would have been marked done.
+    if (!shownAsNow(db, shown, id)) { changed.push({ id, text: item.text }); continue; }
     const before = readColumns(db, id, ['state'])!;
     writeColumns(db, id, { state: 'done' });
     record(db, { actor: 'system', via: 'engine', table: 'plan_item_state', rowId: id, before, after: { state: 'done' } });
     done.push({ id, text: item.text });
   }
-  return done;
+  return { done, changed };
 }
 
 export type GoalsResult =
@@ -291,7 +303,9 @@ export type GoalsResult =
  * `by.schema` is the shape the job asked for. When it has `part`, a task that names an open part of this project's plan
  * is linked to it; any other id, and an empty one, leaves the task without a link. The parts it names as finished are then
  * checked and marked done (finishParts), each with an event of the project; the tasks made here count as unfinished.
- * `by.parts` is the list of parts the job was shown, as it kept it; without such a list their texts are not compared.
+ * `by.parts` is the list of parts the job was shown, as it kept it. With it, a part that was not shown or reads differently
+ * now gets no link and is not marked done, and one kept open only by its new text has an event of the project too. Without
+ * such a list the texts are not compared.
  */
 export function applyGoals(ctx: EngineContext, projectId: string, raw: unknown, by: { personId?: string; schema?: unknown; parts?: unknown } = {}): GoalsResult {
   return inTransaction(ctx, (ob): GoalsResult => {
@@ -314,19 +328,21 @@ export function applyGoals(ctx: EngineContext, projectId: string, raw: unknown, 
 
     const taken = new Set((db.prepare('SELECT title FROM tasks WHERE project_id=?').all(projectId) as { title: string }[]).map((t) => sameAs(t.title)));
     const parts = openParts(db, projectId);
+    const shown = shownTexts(by.parts);
     const ids: string[] = [];
     let leftOut = 0;
     for (const e of read.entries) {
       // Cut by character, so that none is split in half.
       const title = Array.from(e.title).slice(0, TITLE_MAX).join('').trimEnd();
-      const forPart = !goals.size && !e.goal && parts.has(e.part);
+      const link = parts.has(e.part) && shownAsNow(db, shown, e.part);
+      const forPart = !goals.size && !e.goal && link;
       if (!(goals.has(e.goal) || forPart) || taken.has(sameAs(e.title)) || taken.has(sameAs(title))) { leftOut += 1; continue; }
       taken.add(sameAs(e.title)).add(sameAs(title));
       const { seq } = db.prepare('SELECT coalesce(max(seq), 0) + 1 AS seq FROM tasks WHERE project_id=?').get(projectId) as { seq: number };
       const id = `${project.key}-${seq}`;
       db.prepare("INSERT INTO tasks (id, project_id, seq, title, body, source, goal_id, stage, stage_since, created_at, updated_at) VALUES (?,?,?,?,?,'pm',?,'triage',?,?,?)")
         .run(id, projectId, seq, title, e.description, e.goal || null, now, now, now);
-      if (parts.has(e.part)) db.prepare('INSERT INTO task_plan_items (task_id, plan_item_id) VALUES (?,?)').run(id, e.part);
+      if (link) db.prepare('INSERT INTO task_plan_items (task_id, plan_item_id) VALUES (?,?)').run(id, e.part);
       setPhase(db, { id, project_id: projectId }, WAITING_PM, now);
       const row = db.prepare('SELECT * FROM tasks WHERE id=?').get(id) as Record<string, unknown>;
       record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: id, before: null, after: row });
@@ -335,9 +351,10 @@ export function applyGoals(ctx: EngineContext, projectId: string, raw: unknown, 
 
     say(ids.length ? 'pm_goals_made' : 'pm_goals_none', { n: ids.length, left_out: leftOut }, { ids, left_out: leftOut });
     // After the tasks are made, so that a part they build is not finished.
-    const finished = finishParts(db, projectId, read.finished, shownTexts(by.parts));
-    for (const p of finished) say('pm_part_done', { id: p.id, part: p.text }, { item: p.id });
-    if (finished.length) ob.add('plan', project.key);
+    const { done, changed } = finishParts(db, projectId, read.finished, shown);
+    for (const p of done) say('pm_part_done', { id: p.id, part: p.text }, { item: p.id });
+    for (const p of changed) say('pm_part_changed', { id: p.id, part: p.text }, { item: p.id });
+    if (done.length) ob.add('plan', project.key);
     if (ids.length) {
       ob.add('tasks', project.key);
       ob.add('plan', project.key);

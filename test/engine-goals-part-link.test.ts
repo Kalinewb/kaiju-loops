@@ -65,7 +65,7 @@ test('with open parts the job asks each task for its part, and a named part is l
   assert.ok((job.payload as unknown as GoalsPayload).prompt.includes(now), 'the prompt gives the id to copy');
 
   w.finish(job, { new_tasks: [entry('Show a recipe', now), entry('Send a recipe', ` ${later} `)] });
-  assert.deepEqual(w.links(), { 'Show a recipe': now, 'Send a recipe': later });
+  assert.deepEqual(w.links(), { 'Show a recipe': now, 'Send a recipe': null });
   assert.deepEqual(w.refusals(), []);
 });
 

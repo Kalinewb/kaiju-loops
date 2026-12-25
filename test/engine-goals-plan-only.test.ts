@@ -96,7 +96,7 @@ test('an answer with an empty goal and an open part makes a task with no goal, l
   const [now, later] = w.add([part('See a recipe'), part('Share a recipe', 2)]);
   const job = must(w.claim());
   w.finish(job, ok({ new_tasks: [entry('Show the list', now), entry('Send a link', later)] }));
-  assert.deepEqual(w.planned(), [{ title: 'Show the list', goal_id: null, item: now }, { title: 'Send a link', goal_id: null, item: later }]);
+  assert.deepEqual(w.planned(), [{ title: 'Show the list', goal_id: null, item: now }]);
   assert.equal(one<{ stage: string }>(w.s.db, "SELECT stage FROM tasks WHERE title='Show the list'")!.stage, 'triage');
 });
 
