@@ -8,6 +8,7 @@ import type { AssignMatch } from '../../shared/assign.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
+import { ruleLoop } from '../engine/assign.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { jsonObject } from '../http/errors.ts';
@@ -22,6 +23,8 @@ export interface RuleView {
   tier: string | null;
   thenPersonId: string | null; thenPerson: string | null;
   labelTech: string; labelPlain: string;
+  /** Said only when the Build loop does not go by this rule. */
+  note?: { code: string } & Words;
 }
 export interface RuleChanged { changeId: string | null; note: { code: string } & Words }
 
@@ -73,7 +76,15 @@ function list(db: DatabaseSync, project: string): RuleView[] {
   return rows.map((r) => ({
     id: r.id, sort: r.sort, match: JSON.parse(r.match) as AssignMatch, personId: r.person_id, person: r.person, tier: r.tier,
     thenPersonId: r.then_person_id, thenPerson: r.then_person, labelTech: r.label_tech, labelPlain: r.label_plain,
+    ...loopNote(db, r.person_id, r.person),
   }));
+}
+
+function loopNote(db: DatabaseSync, personId: string | null, person: string): Pick<RuleView, 'note'> {
+  if (!personId) return {};
+  const by = ruleLoop(db, personId);
+  if (by.loop === 'build') return {};
+  return { note: by.loop === 'none' ? words('rule_no_loop', { person }) : words('rule_other_loop', { person, loop: by.name }) };
 }
 
 function parseMatch(v: unknown): AssignMatch {

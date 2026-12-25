@@ -51,11 +51,28 @@ interface StoredRule {
   id: string; sort: number; match: string; person_id: string | null; tier: Tier | null; then_person_id: string | null; label_tech: string; label_plain: string;
 }
 
+// The loop a person works in. One with no loop is the Build loop's, whose id is the project's.
+const LOOP_OF = 'coalesce(loop_id, project_id)';
+
+/** Which loop goes by a rule that names this person first: the Build loop, another loop that takes work, or none. */
+export type RuleLoop = { loop: 'build' } | { loop: 'other'; name: string } | { loop: 'none' };
+
+/**
+ * The loop that goes by a rule whose first person is this one. A rule is passed over by every loop but that person's, and a
+ * loop that checks takes no tasks, so nothing goes by a rule for somebody there. A person who is not there says nothing.
+ */
+export function ruleLoop(db: DatabaseSync, personId: string): RuleLoop {
+  const row = db.prepare(`SELECT p.project_id, p.loop, l.name, l.job FROM (SELECT project_id, ${LOOP_OF} AS loop FROM people WHERE id=?) p
+    LEFT JOIN loops l ON l.id=p.loop`).get(personId) as { project_id: string; loop: string; name: string | null; job: string | null } | undefined;
+  if (row?.job === 'check') return { loop: 'none' };
+  return row && row.loop !== row.project_id ? { loop: 'other', name: row.name ?? '' } : { loop: 'build' };
+}
+
 /** The project's rules in their order, without those whose match cannot be read. */
 function storedRules(db: DatabaseSync, projectId: string, loopId: string | null): { rules: AssignRule[]; any: boolean } {
   const rows = db.prepare('SELECT id, sort, match, person_id, tier, then_person_id, label_tech, label_plain FROM assign_rules WHERE project_id=? ORDER BY sort, rowid')
     .all(projectId) as unknown as StoredRule[];
-  const elsewhere = db.prepare('SELECT 1 FROM people WHERE id=? AND coalesce(loop_id, project_id)<>?');
+  const elsewhere = db.prepare(`SELECT 1 FROM people WHERE id=? AND ${LOOP_OF}<>?`);
   const rules: AssignRule[] = [];
   for (const r of rows) {
     const match = readMatch(r.match);
@@ -77,7 +94,7 @@ function areasOf(db: DatabaseSync, task: AssignableTask): string[] {
 }
 
 // ?1 is the project and ?2 the loop whose people are asked (null asks them all). A person with no loop is the Build loop's.
-const PERSON = 'SELECT id, name, model_tier FROM people WHERE project_id=?1 AND working=1 AND (?2 IS NULL OR coalesce(loop_id, project_id)=?2)';
+const PERSON = `SELECT id, name, model_tier FROM people WHERE project_id=?1 AND working=1 AND (?2 IS NULL OR ${LOOP_OF}=?2)`;
 /** A working person of the loop by id, or by template. The task's own person comes first when it fits. */
 const byId = (db: DatabaseSync, projectId: string, loopId: string | null, id: string | null): Assignee | undefined =>
   id ? db.prepare(`${PERSON} AND id=?3`).get(projectId, loopId, id) as Assignee | undefined : undefined;

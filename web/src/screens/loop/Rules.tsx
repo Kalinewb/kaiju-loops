@@ -2,10 +2,12 @@
 // rows and reports what was pressed; it fetches nothing. UX: order matters, so each row can move up and down by button
 // (keyboard order, no dragging); Remove acts at once and the caller offers Undo, never a dialog.
 import { useId } from 'react';
+import type { Words as Wording } from '../../../../shared/api.ts';
 import { Button } from '../../components/Button.tsx';
+import { Said } from '../../components/Words.tsx';
 import { useMode } from '../../lib/mode.ts';
 
-export interface RuleRow { id: string; labelPlain: string; labelTech: string }
+export interface RuleRow { id: string; labelPlain: string; labelTech: string; note?: Wording }
 
 export const RULES_FALLBACK = 'Everything else → the next free engineer';
 
@@ -32,8 +34,9 @@ export function Rules({ rows, onEdit, onRemove, onAdd, onMove }: {
             {rows.map((row, i) => (
               <li key={row.id} className="box flex flex-wrap items-center gap-2 p-3">
                 <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                  {row.labelPlain}
+                  <span id={`${heading}-${row.id}`}>{row.labelPlain}</span>
                   {advanced && <span className="mono ml-2 text-sm text-mut">{row.labelTech}</span>}
+                  {row.note && <span className="block text-sm text-mut"><Said tech={row.note.tech} plain={row.note.plain} about={`${heading}-${row.id}`} /></span>}
                 </span>
                 <Button onClick={() => onMove(row.id, i - 1)} disabled={i === 0} aria-label={`Move up: ${row.labelPlain}`}>Move up</Button>
                 <Button onClick={() => onMove(row.id, i + 1)} disabled={i === rows.length - 1} aria-label={`Move down: ${row.labelPlain}`}>Move down</Button>

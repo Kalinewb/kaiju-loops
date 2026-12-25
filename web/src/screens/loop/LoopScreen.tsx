@@ -56,7 +56,7 @@ export function LoopScreen() {
   const [asking, setAsking] = useState<string | null>(null);
   if (asking !== null && asking !== project) setAsking(null);
   const noMachine = entry?.setup_state === 'ready' && entry.machine === null;
-  const rows = rules.data?.rules.map(({ id, labelPlain, labelTech }) => ({ id, labelPlain, labelTech }));
+  const rows = rules.data?.rules.map(({ id, labelPlain, labelTech, note }) => ({ id, labelPlain, labelTech, note }));
 
   const people = useResource<{ people: PersonRow[]; choices?: Choices; load?: Words[] }>(`/api/projects/${encodeURIComponent(project)}/people`, PEOPLE_TOPICS);
 
