@@ -52,7 +52,7 @@ const LOOKUP = /@([^\s@/"“”(（]*)["“”]?[ \t]*[(（][\p{L}\p{M}]+[ \t](\
 /** The port git takes when the address names none, which is what it says when a password stands in front of the host. */
 const GIT_PORT = '9418';
 /** How far in front of the '@' a sign-in is looked for. git's own messages are no longer than this. */
-const LOOKUP_REACH = 4096;
+export const LOOKUP_REACH = 4096;
 /** A name and its ':' at the start of a word, with something right behind: 'fatal: ' is not one. */
 const NAME_COLON = /(?<![^\s"'“”„«»‘’])[^\s:"'“”„«»‘’]*:(?=\S)/g;
 /** The same for a time of day, such as '10:' or '[10:'. */
@@ -71,11 +71,18 @@ function signInSecrets(signIn: string): string[] {
 }
 
 /**
- * The secrets in git's lookup messages. A password with a '/' is not found: git cuts the host there and quotes only the
- * start of the password, with no '@' behind it.
+ * Whether a line that is not finished can still become git's lookup message: it holds a name and ':' with something right
+ * behind it. A password may hold spaces, so such a line must not be sent in parts before its '@' has arrived.
  */
-function inLookups(text: string): string[] {
-  const secrets: string[] = [];
+export const mayBecomeLookup = (line: string): boolean => line.search(NAME_COLON) >= 0;
+
+/**
+ * git's lookup messages in a text, in their order and never over one another: where each begins, with its sign-in, and
+ * ends, behind its port, and what in it was taken as a sign-in. A password with a '/' is not found: git cuts the host
+ * there and quotes only the start of the password, with no '@' behind it.
+ */
+export function lookupMessages(text: string): { start: number; end: number; signIns: string[] }[] {
+  const messages: { start: number; end: number; signIns: string[] }[] = [];
   let from = 0;
   for (const found of text.matchAll(LOOKUP)) {
     // git's host and sign-in hold no '/' and no new line. Never back into the message before, so the search stays fast.
@@ -84,16 +91,23 @@ function inLookups(text: string): string[] {
     const [, host, port] = found;
     // A name alone, which is hidden only when it is a token. git says it with any port.
     const word = before.split(/[\s"'“”„«»‘’]/).at(-1)!;
-    if (!word.includes(':')) secrets.push(...signInSecrets(word));
+    const signIns = word && !word.includes(':') ? [word] : [];
     const names = [...before.matchAll(NAME_COLON)];
     // With another port this is not git's message about a password, unless the host is an IPv6 address.
-    if (!names.length || (port !== GIT_PORT && !/:.*:/.test(host!))) continue;
-    // A password may hold what looks like another name, and a time may stand in front: the first and the last are taken.
-    const first = names.find((name) => !TIME.test(name[0])) ?? names[0]!;
-    for (const name of new Set([first, names.at(-1)!])) secrets.push(...signInSecrets(before.slice(name.index)));
+    if (names.length && (port === GIT_PORT || /:.*:/.test(host!))) {
+      // A password may hold what looks like another name, and a time may stand in front: the first and the last are taken.
+      const first = names.find((name) => !TIME.test(name[0])) ?? names[0]!;
+      for (const name of new Set([first, names.at(-1)!])) signIns.push(before.slice(name.index));
+    }
+    // Each sign-in ends at the '@', so the longest one says where the message begins.
+    const longest = signIns.reduce((n, signIn) => Math.max(n, signIn.length), 0);
+    if (longest) messages.push({ start: found.index - longest, end: from, signIns });
   }
-  return secrets;
+  return messages;
 }
+
+/** The secrets in git's lookup messages. */
+const inLookups = (text: string): string[] => lookupMessages(text).flatMap((message) => message.signIns).flatMap(signInSecrets);
 
 /**
  * A text with the sign-ins, tokens and keys of the addresses in it hidden, and nothing else: a known secret is for the

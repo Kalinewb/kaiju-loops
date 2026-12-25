@@ -12,7 +12,7 @@ import type { AdapterRegistry } from './adapters/index.ts';
 import { connectionEnvFor, defaultAdapters, machineSecrets } from './adapters/index.ts';
 import { ApiError, RunnerClient, Unreachable } from './client.ts';
 import { codeMark } from './code-mark.ts';
-import { hideForConsole, hideInAddresses, hideOnConsole, printError } from './console.ts';
+import { LOOKUP_REACH, hideForConsole, hideInAddresses, hideOnConsole, lookupMessages, mayBecomeLookup, printError } from './console.ts';
 import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs, removeLeftoverCheckouts, safeName } from './git.ts';
 import { cutOff, removeLeftoverRuns, removeLeftoverTalks, runJob } from './jobs.ts';
 import type { JobEnv } from './jobs.ts';
@@ -196,12 +196,45 @@ function hideInPiece(piece: string, keys: readonly string[]): string {
 
 /** The most of an unfinished word, or line, of a job's log that is held back to be hidden with what follows it. */
 const MAX_HELD_LOG = 16 * 1024;
+/**
+ * How much of the end of an unfinished line longer than that stays held. A sign-in is looked for LOOKUP_REACH in front of
+ * its '@', and as much again is room for what follows the '@': so git's message that begins in front of this is whole.
+ */
+const KEPT_OF_LONG_LINE = 2 * LOOKUP_REACH;
+
+/**
+ * Where an unfinished line too long to hold whole is cut: what stands in front is sent now, what follows stays held.
+ * Never inside git's lookup message or a word: the cut moves to where that begins. Where this would hold more than
+ * MAX_HELD_LOG, it moves to where that ends, so that it is sent whole. `word`: where the last word begins.
+ */
+function cutLongLine(text: string, word: number): number {
+  const messages = lookupMessages(text);
+  // A word is not followed back into a message: what stands behind one is taken as a word of its own.
+  const ends = new Set(messages.map((message) => message.end));
+  let cut = Math.min(word, text.length - KEPT_OF_LONG_LINE);
+  for (;;) {
+    let covering: { start: number; end: number } | undefined = messages.find((m) => m.start < cut && cut < m.end);
+    if (!covering) {
+      // Between two words, or right behind a message: nothing is cut apart here.
+      if (ends.has(cut) || !/^\S\S$/.test(text.slice(cut - 1, cut + 1))) return cut;
+      let start = cut;
+      while (start > 0 && !/\s/.test(text[start - 1]!) && !ends.has(start)) start--;
+      const space = cut + text.slice(cut).search(/\s/);
+      covering = { start, end: Math.min(space, messages.find((m) => m.start >= cut)?.start ?? space) };
+    }
+    if (text.length - covering.start > MAX_HELD_LOG) return covering.end;
+    cut = covering.start;
+  }
+}
 
 /**
  * A job's log arrives in pieces cut anywhere, and an address is recognised only whole. So the last word, which may go on
  * in the next piece, is held back until white space ends it or the job ends. So is the whole of an unfinished line with an
- * '@', since git's message about a password holds spaces. Neither is held beyond MAX_HELD_LOG: a longer word goes out as
- * it comes, and one with '://' is hidden from there to its end.
+ * '@', or with a name and ':' that may still get one, since git's message about a password holds spaces.
+ *
+ * Never more than MAX_HELD_LOG is held after a piece, however long a line grows, so each piece costs no more than a look
+ * through that much and itself. A longer word goes out as it comes, and one with '://' is hidden from there to its end.
+ * Of a longer line that may hold such a message the beginning goes out (cutLongLine) and its end stays.
  */
 function joinSplitAddresses(keys: readonly string[]): { push(piece: string): string; flush(): string } {
   let held = '';
@@ -239,7 +272,11 @@ function joinSplitAddresses(keys: readonly string[]): { push(piece: string): str
         return out + (at < 0 ? hideInPiece(text, keys) : `${hideInPiece(text.slice(0, at + 3), keys)}***`);
       }
       const line = text.lastIndexOf('\n') + 1;
-      const cut = text.length - line <= MAX_HELD_LOG && text.includes('@', line) ? line : word;
+      const unfinished = text.slice(line);
+      let cut = word;
+      if (unfinished.includes('@') || mayBecomeLookup(unfinished)) {
+        cut = unfinished.length <= MAX_HELD_LOG ? line : cutLongLine(text, word);
+      }
       held = text.slice(cut);
       return out + hideInPiece(text.slice(0, cut), keys);
     },
