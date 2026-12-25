@@ -180,10 +180,11 @@ const attemptName = (taskId: string, n: number) => `${taskId}-a${n}`;
 const reasonOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? (e as Error).message;
 
 /**
- * One piece of a job's log with the sign-ins in its addresses hidden, before the hider of known keys sees it. An address
- * that arrives split over two pieces is not covered. A piece can end with the start of a known key, and the rest of that
- * key comes with the next one. Where hiding the addresses would change that start, it is left for the hider of keys: once
- * changed, the hider would not know the key again and would let the rest of it through.
+ * A stretch of a job's log with the sign-ins in its addresses hidden, before the hider of known keys sees it. It finds an
+ * address only when the whole of it stands in the stretch: joinSplitAddresses sees to that. A stretch can end with the
+ * start of a known key, and the rest of that key comes with the next one. Where hiding the addresses would change that
+ * start, it is left for the hider of keys: once changed, the hider would not know the key again and would let the rest of
+ * it through.
  */
 function hideInPiece(piece: string, keys: readonly string[]): string {
   const hidden = hideInAddresses(piece);
@@ -191,6 +192,64 @@ function hideInPiece(piece: string, keys: readonly string[]): string {
   let at = Math.max(0, piece.length - longest + 1);
   while (at < piece.length && !keys.some((key) => key.length > piece.length - at && key.startsWith(piece.slice(at)))) at++;
   return hidden.endsWith(piece.slice(at)) ? hidden : hideInAddresses(piece.slice(0, at)) + piece.slice(at);
+}
+
+/** The most of an unfinished word, or line, of a job's log that is held back to be hidden with what follows it. */
+const MAX_HELD_LOG = 16 * 1024;
+
+/**
+ * A job's log arrives in pieces cut anywhere, and an address is recognised only whole. So the last word, which may go on
+ * in the next piece, is held back until white space ends it or the job ends. So is the whole of an unfinished line with an
+ * '@', since git's message about a password holds spaces. Neither is held beyond MAX_HELD_LOG: a longer word goes out as
+ * it comes, and one with '://' is hidden from there to its end.
+ */
+function joinSplitAddresses(keys: readonly string[]): { push(piece: string): string; flush(): string } {
+  let held = '';
+  // Set while a word that was too long to hold goes on. `end`: its last two characters, where a '://' may have begun.
+  let long: { end: string; hidden: boolean } | undefined;
+  /** More of the long word, as it may be sent. */
+  const more = (text: string): string => {
+    if (long!.hidden) return '';
+    const joined = long!.end + text;
+    const at = joined.indexOf('://');
+    if (at < 0) {
+      long!.end = joined.slice(-2);
+      return hideInPiece(text, keys);
+    }
+    long!.hidden = true;
+    return `${text.slice(0, at + 3 - long!.end.length)}***`;
+  };
+  return {
+    push(piece) {
+      let out = '', rest = piece;
+      if (long) {
+        const space = rest.search(/\s/);
+        if (space < 0) return more(rest);
+        out = more(rest.slice(0, space));
+        rest = rest.slice(space);
+        long = undefined;
+      }
+      const text = held + rest;
+      let word = text.length;
+      while (word > 0 && !/\s/.test(text[word - 1]!)) word--;
+      if (text.length - word > MAX_HELD_LOG) {
+        held = '';
+        const at = text.indexOf('://', word);
+        long = { end: text.slice(-2), hidden: at >= 0 };
+        return out + (at < 0 ? hideInPiece(text, keys) : `${hideInPiece(text.slice(0, at + 3), keys)}***`);
+      }
+      const line = text.lastIndexOf('\n') + 1;
+      const cut = text.length - line <= MAX_HELD_LOG && text.includes('@', line) ? line : word;
+      held = text.slice(cut);
+      return out + hideInPiece(text.slice(0, cut), keys);
+    },
+    flush() {
+      const last = hideInPiece(held, keys);
+      held = '';
+      long = undefined;
+      return last;
+    },
+  };
 }
 
 /** What the log says where the server refused a piece for good. */
@@ -520,6 +579,8 @@ export class Runner {
     const events: RunnerEvent[] = [];
     // One hider for the whole job: a key that arrives split across two log pieces is held until it can be told from other text.
     const hider = makeLogHider(secrets);
+    // Before it, one holder for the addresses in them, which no list of keys knows.
+    const joiner = joinSplitAddresses([...secrets]);
     let logged = 0, buffer = '';
     const flushLog = async () => {
       if (!buffer) return;
@@ -539,7 +600,7 @@ export class Runner {
       home: this.home, adapters: this.adapters, defaultAdapter: this.config.adapter, secrets: kind ? connectionEnvFor(kind, job.connection) : {},
       hide: [...secrets],
       emit: (e) => { events.push(e); }, log: (t) => {
-        buffer += hider.push(hideInPiece(t, [...secrets]));
+        buffer += hider.push(joiner.push(t));
         if (buffer.length >= MAX_LOG_CHUNK) flushing = flushing.then(flushLog);
       }, signal: abort.signal, now: this.now,
       sandbox: this.config.sandbox, secretFiles: [this.config.tokenFile], serverData: this.serverData,
@@ -570,7 +631,8 @@ export class Runner {
       const outcome = job.payload.kind === 'checks' ? 'could_not_run' : job.payload.kind === 'review' || job.payload.kind === 'merge' ? 'error' : undefined;
       body = closing() && outcome ? { result: cutOff(job.payload.kind, { outcome, detail: error.slice(0, 4000) } as JobResult) } : { error };
     }
-    buffer += hider.flush(); // what the hider still held is text too, and goes out before the job ends
+    // What the two still held is text too, and goes out before the job ends.
+    buffer += hider.push(joiner.flush()) + hider.flush();
     // The log and the events go before the finish, so the server has them when the job ends. Events that cannot be
     // reported (refused for good, or neither sent nor kept) do not hold the finish back: then the server has a finished
     // job with a gap. Nothing here throws: in the loop nobody waits for this job, so a throw would end the whole runner.
