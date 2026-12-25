@@ -1,6 +1,8 @@
 // "Who is in this loop" on the Loop page: one card per person (Law of Common Region), with a "Working" box and a "Change"
 // button that opens that person's settings. It is given its rows and reports what was pressed; it fetches nothing.
 // Resting keeps the person: nothing is deleted, so there is no Remove and no dialog; the caller offers Undo.
+// A card starts with who the person is and what they do (Hick's Law, Chunking). Model, runs and share are one press away
+// under "Details", which the browser keeps open or closed. A model row that needs the owner (provider removed) stays in sight.
 import { useEffect, useId, useState } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import { SETUP, tierWord } from '../../../../shared/setup-schema.ts';
@@ -9,14 +11,16 @@ import { Button } from '../../components/Button.tsx';
 import { useMode } from '../../lib/mode.ts';
 import { SettingsForm } from '../../setup/SettingsForm.tsx';
 
-/** The Model line: "Claude · Standard" when the person's provider is among the choices, the tier word alone otherwise. */
-function modelLine(providerId: string | null | undefined, tier: string, choices?: Choices): string {
+/**
+ * The Model line: "Claude · Standard" when the person's provider is among the choices, the tier word alone otherwise.
+ * `removed` is a provider that is set but no longer listed: the line says so, and never shows its id.
+ */
+function modelLine(providerId: string | null | undefined, tier: string, choices?: Choices): { line: string; removed: boolean } {
   const word = tierWord(tier) ?? String(tier);
   const provider = providerId ? choices?.providers?.find((o) => o.value === providerId) : undefined;
-  if (provider) return `${provider.label} · ${word}`;
-  // A provider that is set but no longer listed: say so, never show its id.
-  if (providerId && Array.isArray(choices?.providers)) return `${word} · ${PROVIDER_REMOVED}`;
-  return word;
+  if (provider) return { line: `${provider.label} · ${word}`, removed: false };
+  if (providerId && Array.isArray(choices?.providers)) return { line: `${word} · ${PROVIDER_REMOVED}`, removed: true };
+  return { line: word, removed: false };
 }
 
 /** One person as GET /api/projects/:project/people gives them. */
@@ -111,17 +115,24 @@ export function People({ rows, choices, load, onChange, heading, loopName }: {
               const working = sent[p.id] ?? p.working;
               const isOpen = open === p.id;
               const who = loopName === undefined ? p.name : `${p.name} in "${loopName}"`;
+              const model = modelLine(p.providerId, p.modelTier, choices);
+              const modelRow = <><dt>Model</dt><dd>{model.line}{advanced && p.modelId && <span className="mono ml-2">{p.modelId}</span>}</dd></>;
+              const facts = 'grid grid-cols-[auto_1fr] gap-x-3 text-sm text-mut';
               return (
                 <li key={p.id} className="box space-y-2 p-3">
                   <Name className="font-medium [overflow-wrap:anywhere]">{p.name}{p.count > 1 && <span className="ml-2 text-mut">x{p.count}</span>}</Name>
                   <p className="[overflow-wrap:anywhere]">{p.jobLine}</p>
                   {p.checkLoop !== undefined && <p className="text-sm [overflow-wrap:anywhere]">{`Looks around in "${p.checkLoop}".`}</p>}
-                  <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm text-mut">
-                    <dt>Model</dt>
-                    <dd>{modelLine(p.providerId, p.modelTier, choices)}{advanced && p.modelId && <span className="mono ml-2">{p.modelId}</span>}</dd>
-                    {OWN_WAY.includes(p.template) && <><dt>Runs</dt><dd>{runsWords(p.runs, p.runsArg)}</dd></>}
-                    <dt>Share of the spend</dt><dd>{wordOf('spend_share', p.spendShare)}</dd>
-                  </dl>
+                  <details>
+                    {/* Not a flex box: that would take away the browser's own open and closed marker. */}
+                    <summary aria-label={`Details: ${who}`} className="min-h-target cursor-pointer select-none py-2.5">Details</summary>
+                    <dl className={facts}>
+                      {!model.removed && modelRow}
+                      {OWN_WAY.includes(p.template) && <><dt>Runs</dt><dd>{runsWords(p.runs, p.runsArg)}</dd></>}
+                      <dt>Share of the spend</dt><dd>{wordOf('spend_share', p.spendShare)}</dd>
+                    </dl>
+                  </details>
+                  {model.removed && <dl className={facts}>{modelRow}</dl>}
                   {!working && <p><span className="box px-2 py-1 text-sm font-medium">Resting</span></p>}
                   <label className="flex min-h-target cursor-pointer items-center gap-2 font-medium">
                     <input type="checkbox" aria-label={`Working: ${who}`} checked={working} onChange={(e) => { void setWorking(p.id, e.target.checked); }} />
