@@ -2,10 +2,13 @@
 // (docs/ARCHITECTURE.md section 6). Answers the server can act on are `retry` (a held task goes back in the queue),
 // `drop` (the task is dropped), `approve` (a task held for the owner's OK starts its merge) and `dismiss`; any other choice
 // is recorded on the question for whoever asked.
+// A question the engineers wait on for words (`takesAnswer`) also takes a `text` with `retry`: it is stored as the task's
+// hint, which the next build is sent. For an engineer's own question the hint also says what was asked.
 // On a sample project that stands still nothing follows an answer, so the reply to one also says that, as `note`.
 // Each change is one line in the undo log, and Undo puts back the question and, when it moved, its task. A task held for an
 // OK still has its attempt open: `retry` and `drop` end it (stopped, not counted) and Undo opens it again, so the line's row
-// id carries the attempt's id. `approve` leaves no Undo line: the merge starts, and the owner can still press Stop on the card.
+// id carries the attempt's id. The task's hint is part of the row only when the answer stored a text. `approve` leaves no
+// Undo line: the merge starts, and the owner can still press Stop on the card.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
@@ -17,6 +20,7 @@ import { hasWorkLoop } from '../engine/project-loops.ts';
 import { standsStill } from '../engine/sample-projects.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { words } from '../../shared/words.ts';
+import { HINT_MAX } from '../../shared/task-detail.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
@@ -43,6 +47,15 @@ const choicesOf = (q: QuestionRow) => JSON.parse(q.choices) as QuestionChoice[];
 /** The task is on hold, and one of this question's answers is what releases it. */
 const holdsTask = (q: QuestionRow) => q.task_stage === 'held' && choicesOf(q).some((c) => c.action === 'retry' || c.action === 'drop' || c.action === 'approve');
 
+/** The questions an engineer asked, the second code for those stored before the first one existed. */
+const ENGINEER_ASKED = ['question_engineer_asks', 'needs_you'];
+/** The questions whose answer is words for the next engineer: what was asked, or what to try next. */
+const ANSWERED_IN_WORDS = [...ENGINEER_ASKED, 'question_attempts_cap', 'question_cannot_split'];
+const takesAnswer = (q: QuestionRow) => holdsTask(q) && choicesOf(q).some((c) => c.action === 'retry') && ANSWERED_IN_WORDS.includes(q.body_code ?? '');
+
+/** The task's hint for a text the owner answered with. A build that goes on from kept work is not told what was asked, so the hint says it. */
+const hintFor = (q: QuestionRow, text: string) => (ENGINEER_ASKED.includes(q.body_code ?? '') ? `The question was: ${q.body_tech ?? q.body_code}\nThe owner answered: ${text}` : text);
+
 /**
  * How many different tasks are on hold until the owner answers an open question (holdsTask), in projects where a loop that
  * takes tasks runs; with a project id, only that project's. Reads only.
@@ -57,7 +70,7 @@ function view(q: QuestionRow): OpenQuestion {
   return {
     id: q.id, kind: q.kind, project: q.project_name, projectId: q.project_id, taskId: q.task_id, taskTitle: q.task_title, blocks: q.blocks_text,
     body: { tech: q.body_tech ?? q.body_code ?? 'question without a recorded text', plain: q.body_plain ?? 'Something is waiting for your answer.' },
-    choices: choicesOf(q), canDismiss: !holdsTask(q),
+    choices: choicesOf(q), canDismiss: !holdsTask(q), ...(takesAnswer(q) ? { takesAnswer: true as const } : {}),
   };
 }
 
@@ -68,12 +81,12 @@ function view(q: QuestionRow): OpenQuestion {
 
 const ATTEMPT_END = 'ended_at, outcome, counted, fail_code, fail_tech, fail_plain, fail_plain_by';
 
-function readRow(db: DatabaseSync, rowId: string): Row | null {
+function readRow(db: DatabaseSync, rowId: string, withHint: boolean): Row | null {
   const [id, taskId, attemptId] = rowId.split('/');
   const q = db.prepare('SELECT state, answer, answered_at FROM questions WHERE id=?').get(id);
   if (!q) return null;
   if (!taskId) return { ...q };
-  const row: Row = { ...q, task: { ...db.prepare('SELECT stage, stage_since FROM tasks WHERE id=?').get(taskId) } };
+  const row: Row = { ...q, task: { ...db.prepare(`SELECT stage, stage_since${withHint ? ', hint' : ''} FROM tasks WHERE id=?`).get(taskId) } };
   if (attemptId) row.attempt = { ...db.prepare(`SELECT ${ATTEMPT_END} FROM attempts WHERE id=?`).get(attemptId) };
   return row;
 }
@@ -100,13 +113,17 @@ function moveTask(db: DatabaseSync, taskId: string, stage: string, stageSince: n
 
 registerUndoable('questions', {
   topic: 'questions',
-  read: readRow,
+  // The hint is read only for a line that recorded one, so a later hint never stands in the way of the others.
+  read: (db, rowId, recorded) => readRow(db, rowId, 'hint' in ((recorded?.task ?? {}) as Row)),
   write(db, rowId, row) {
     const [id, taskId, attemptId] = rowId.split('/');
     // A question is never made or removed here, so there is always a row to put back.
-    const r = row as { state: string; answer: string | null; answered_at: number | null; task?: { stage: string; stage_since: number }; attempt?: Record<string, number | string | null> };
+    const r = row as { state: string; answer: string | null; answered_at: number | null; task?: { stage: string; stage_since: number; hint?: string | null }; attempt?: Record<string, number | string | null> };
     db.prepare('UPDATE questions SET state=?, answer=?, answered_at=? WHERE id=?').run(r.state, r.answer, r.answered_at, id);
-    if (taskId && r.task) moveTask(db, taskId, r.task.stage, r.task.stage_since, Date.now());
+    if (taskId && r.task) {
+      moveTask(db, taskId, r.task.stage, r.task.stage_since, Date.now());
+      if (r.task.hint !== undefined) db.prepare('UPDATE tasks SET hint=? WHERE id=?').run(r.task.hint, taskId);
+    }
     if (attemptId && r.attempt) {
       const a = r.attempt;
       db.prepare(`UPDATE attempts SET ended_at=?, outcome=?, counted=?, fail_code=?, fail_tech=?, fail_plain=?, fail_plain_by=? WHERE id=?`)
@@ -126,23 +143,25 @@ function openQuestion(db: DatabaseSync, id: string): QuestionRow {
 
 /**
  * Closes a question and, for `retry` or `drop` on a held task, moves the task (and ends its open attempt: stopped, not counted);
- * for `approve` on a task held for an OK, starts its merge. Returns the id of the undo line, or null when there is none.
+ * for `approve` on a task held for an OK, starts its merge. A `hint` that `pick` gives (only with `retry` on a held task)
+ * replaces the task's hint. Returns the id of the undo line, or null when there is none.
  */
-function close(ctx: EngineContext, by: { actor: string; via: string }, id: string, pick: (q: QuestionRow) => { action: string; answer: string | null }): string | null {
+function close(ctx: EngineContext, by: { actor: string; via: string }, id: string, pick: (q: QuestionRow) => { action: string; answer: string | null; hint?: string }): string | null {
   return inTransaction(ctx, (ob) => {
     const { db } = ctx;
     const now = ctx.now();
     const q = openQuestion(db, id);
-    const { action, answer } = pick(q);
+    const { action, answer, hint } = pick(q);
     if (action === 'dismiss' && holdsTask(q)) throw refusal(409, 'question_holds_task');
     // A task that has since moved on is left where it is.
     const stage = q.task_stage === 'held' ? action === 'retry' ? 'ready' : action === 'drop' ? 'dropped' : null : null;
     // A task held for an OK still has the attempt that passed open; sent back or dropped, it ends there.
     const open = stage ? db.prepare('SELECT id, n FROM attempts WHERE task_id=? AND ended_at IS NULL ORDER BY n DESC LIMIT 1').get(q.task_id) as { id: string; n: number } | undefined : undefined;
     const rowId = stage ? `${q.id}/${q.task_id}${open ? `/${open.id}` : ''}` : q.id;
-    const before = readRow(db, rowId);
+    const before = readRow(db, rowId, hint !== undefined);
     db.prepare('UPDATE questions SET state=?, answer=?, answered_at=? WHERE id=?').run(action === 'dismiss' ? 'dismissed' : 'answered', answer, now, q.id);
     if (stage) moveTask(db, q.task_id!, stage, now, now);
+    if (hint !== undefined) db.prepare('UPDATE tasks SET hint=? WHERE id=?').run(hint, q.task_id);
     if (open) {
       const w = words('stopped', { n: open.n, by: 'the owner' });
       db.prepare("UPDATE attempts SET ended_at=?, outcome='stopped', counted=0, fail_code=?, fail_tech=?, fail_plain=?, fail_plain_by='template' WHERE id=?").run(now, w.code, w.tech, w.plain, open.id);
@@ -152,7 +171,7 @@ function close(ctx: EngineContext, by: { actor: string; via: string }, id: strin
       ob.add('questions', q.project_key ?? undefined);
       return null;
     }
-    const changeId = record(db, { ...by, table: 'questions', rowId, before, after: readRow(db, rowId) });
+    const changeId = record(db, { ...by, table: 'questions', rowId, before, after: readRow(db, rowId, hint !== undefined) });
     ob.add('questions', q.project_key ?? undefined);
     if (stage) ob.add('tasks', q.project_key ?? undefined);
     return changeId;
@@ -167,7 +186,7 @@ export function questionRoutes(app: Hono<Env>, ctx: EngineContext) {
 
   // Both answer with `{ ok, changeId }` and name the line in the undo log in X-Change-Id (null, and no header, when the answer has none).
   app.post('/api/questions/:id/answer', async (c) => {
-    const { choice } = await jsonObject(c) as { choice?: unknown };
+    const { choice, text } = await jsonObject(c) as { choice?: unknown; text?: unknown };
     // Set when the answer is one that a project's team would act on, and there is none.
     let note: { tech: string; plain: string } | undefined;
     const changeId = close(ctx, { actor: c.get('actor'), via: c.get('via') }, c.req.param('id'), (q) => {
@@ -178,7 +197,9 @@ export function questionRoutes(app: Hono<Env>, ctx: EngineContext) {
         const { tech, plain } = words('sample_answer_ends');
         note = { tech, plain };
       }
-      return { action: picked.action, answer: picked.label };
+      const said = picked.action === 'retry' && takesAnswer(q) && typeof text === 'string' ? text.trim() : '';
+      if (said.length > HINT_MAX) throw refusal(400, 'hint_too_long');
+      return { action: picked.action, answer: picked.label, ...(said ? { hint: hintFor(q, said) } : {}) };
     });
     if (changeId) c.header('X-Change-Id', changeId);
     return c.json({ ok: true, changeId, ...(note ? { note } : {}) });

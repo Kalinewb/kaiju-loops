@@ -21,6 +21,8 @@ export interface OpenQuestion {
   choices: QuestionChoice[];
   /** False while a task is on hold for this question: without the question nothing could release it. */
   canDismiss: boolean;
+  /** Set when words can go with the answer: sent as `text` with a `retry` choice, the next engineer is told them. */
+  takesAnswer?: true;
 }
 
 /**
