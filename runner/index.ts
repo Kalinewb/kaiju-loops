@@ -788,7 +788,10 @@ async function main() {
   ensureWritableFolder(config.home, 'so the runner has not started', 'start it again');
   const runner = new Runner(config);
   runner.begin();
-  const quit = () => { void runner.stop().then(() => process.exit(0)); };
+  // The heartbeat and the wait between claims do not hold the process open (so tests and stop() end at once). With no
+  // job running nothing else does, and Node would end the runner a moment after it starts. This holds it until a stop.
+  const stayAlive = setInterval(() => {}, 1 << 30);
+  const quit = () => { void runner.stop().then(() => { clearInterval(stayAlive); process.exit(0); }); };
   process.on('SIGINT', quit); process.on('SIGTERM', quit);
   console.log(hideForConsole(`VibMngr runner "${config.name}" is running against ${config.server}`));
 }
