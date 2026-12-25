@@ -12,7 +12,7 @@
 // Every change is one line in the undo log. Each row shape holds only what its change wrote, so undoing one thing never
 // takes back a newer, unrelated one. The text is typed by a person or written by a model: it is data, never markup.
 //
-// The engine depends on no route, so what both need lives here.
+// The engine depends on no route, so what both need lives here, the count of the tasks linked to an item too.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { PLAN_ITEMS_OPEN_MAX, PLAN_ITEM_TEXT_MAX } from '../../shared/plan.ts';
@@ -63,6 +63,18 @@ export function roomFor(db: DatabaseSync, projectId: string, more: number): void
 /** The place after every item the project has. */
 export const nextPlace = (db: DatabaseSync, projectId: string): number =>
   (db.prepare('SELECT coalesce(max(rank), 0) + 1 AS n FROM plan_items WHERE project_id=?').get(projectId) as { n: number }).n;
+
+// ---------- the work on an item ----------
+
+/**
+ * What the tasks linked to an item of the plan have come to: how many are linked, how many of them are merged and how many
+ * are not finished (a dropped one is neither), and when the newest merged one was merged.
+ */
+export function linkedWork(db: DatabaseSync, itemId: string) {
+  return db.prepare(`SELECT count(*) AS linked, count(*) FILTER (WHERE t.stage='merged') AS merged,
+      count(*) FILTER (WHERE t.stage NOT IN ('merged','dropped')) AS unfinished, max(t.merged_at) FILTER (WHERE t.stage='merged') AS newest
+    FROM task_plan_items l JOIN tasks t ON t.id=l.task_id WHERE l.plan_item_id=?`).get(itemId) as { linked: number; merged: number; unfinished: number; newest: number | null };
+}
 
 // ---------- Undo ----------
 

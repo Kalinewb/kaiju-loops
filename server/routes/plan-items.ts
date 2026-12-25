@@ -1,5 +1,6 @@
 // The routes of a project's plan items: list, add, change the text or the slice, move, drop, keep and open again. Every change
-// is one line in the undo log, so one Undo takes it back, and the open screens are told ('plan').
+// is one line in the undo log, so one Undo takes it back, and the open screens are told ('plan'). The list also says, for
+// each open part with tasks, how many of them are merged; reading it writes nothing.
 //
 // ONLY THE OWNER DROPS AN ITEM OR CHANGES WHAT IT SAYS: the drop route below is the one place that sets 'dropped', and
 // PATCH the one that changes a text. Both answer only a login or a full access token (PATCH without a text, so a change
@@ -15,17 +16,27 @@ import { record } from '../changes.ts';
 import { transaction } from '../db.ts';
 import type { EngineContext } from '../engine/context.ts';
 // Loading this also registers the Undo of every change made here.
-import { addPlanItems, itemSlice, itemText, nextPlace, readColumns, readPlaces, roomFor, writeColumns, writePlaces } from '../engine/plan-items.ts';
+import { addPlanItems, itemSlice, itemText, linkedWork, nextPlace, readColumns, readPlaces, roomFor, writeColumns, writePlaces } from '../engine/plan-items.ts';
 import type { Env } from '../http/guard.ts';
 import { jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
 import { projectOf } from './project-of.ts';
 
+/** How far an open part has got, from its tasks; nothing for any other item, or with no task that counts. */
+function progressOf(db: DatabaseSync, item: PlanItem): Pick<PlanItem, 'progress'> {
+  if (item.state !== 'open' || item.kind !== 'part') return {};
+  const { merged, unfinished } = linkedWork(db, item.id);
+  const total = merged + unfinished;
+  if (total === 0) return {};
+  const { tech, plain } = words(unfinished ? 'tasks_progress' : 'plan_part_all_merged', { merged, total });
+  return { progress: { tech, plain } };
+}
+
 /** Whole-app promises and what is not included come after the slices. */
 function list(db: DatabaseSync, projectId: string): PlanItems {
   const all = db.prepare(`SELECT id, project_id AS projectId, kind, text, asked_by AS askedBy, slice, state, drop_suggested AS dropSuggested, created_at AS createdAt
     FROM plan_items WHERE project_id=? ORDER BY slice IS NULL, slice, rank, created_at, rowid`).all(projectId) as unknown as PlanItem[];
-  const items = all.map((i) => ({ ...i }));
+  const items = all.map((i): PlanItem => ({ ...i, ...progressOf(db, i) }));
   return { items: items.filter((i) => i.state !== 'dropped'), dropped: items.filter((i) => i.state === 'dropped') };
 }
 

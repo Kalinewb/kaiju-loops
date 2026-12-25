@@ -1,5 +1,6 @@
 // Plan: what the app must have, the plan items of one project, grouped by part (Chunking, Common Region). Each says who
-// asked for it, because only the owner can drop one. A row is reworded in place, moved within its group or dropped, and
+// asked for it, because only the owner can drop one. An open part with tasks also says how many of them are merged, so
+// that it shows how near the end is; the list is read again when the tasks change. A row is reworded in place, moved within its group or dropped, and
 // a dropped one is folded away until wanted. A part with everything done is folded under "Finished", so it stays in sight
 // (Zeigarnik); a done row can only be dropped. Where an AI suggested dropping one, "Keep" says no to that. The owner adds a
 // line with "Add to the plan" (AddPlanItem.tsx). "Change" also moves an item to another part, with the same select as
@@ -42,7 +43,8 @@ import { AddPlanItem } from './AddPlanItem.tsx';
 import { PartField, offers, partsOf, sliceOf } from './PartField.tsx';
 import type { Part } from './PartField.tsx';
 
-const TOPICS = ['plan'] as const;
+// A merge changes how far a part has got and announces only 'tasks'.
+const TOPICS = ['plan', 'tasks'] as const;
 const PAGE = 5;
 const ASKED = { owner: 'You asked for this', ai: 'The AI added this' } as const;
 const address = (itemId: string) => `/plan-items/${encodeURIComponent(itemId)}`;
@@ -274,6 +276,7 @@ export function PlanItems({ read, headingWhenGone }: {
     <div className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
       <p className="font-medium">{item.text}</p>
       <p className="text-sm text-mut">{ASKED[item.askedBy]}</p>
+      {item.progress && <p className="text-sm text-mut">{simple ? item.progress.plain : item.progress.tech}</p>}
       {item.state === 'dropped' && <p className="text-sm text-mut">{placeName(item)}</p>}
       {item.state === 'done' && <p className="text-sm text-mut">Done</p>}
       {item.state !== 'dropped' && item.dropSuggested !== null && (

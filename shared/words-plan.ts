@@ -63,6 +63,9 @@ const planned = (p: WordParams) => (p.from === 'plan' ? 'plan' : 'goals');
 /** What the owner can change to have the product manager asked again. */
 const changed = (p: WordParams) => (p.from === 'plan' ? 'your plan' : 'your goals or your plan');
 
+/** Whether both figures of a count of merged tasks were given. */
+const counted = (p: WordParams) => count(p.merged) !== undefined && count(p.total) !== undefined;
+
 export const PLAN_WORDS_4 = {
   // ---------- tasks planned from the goals (server/engine/roles/goals.ts) ----------
   // tech: n, left_out, detail, from.  plain: n (how many tasks were made), from. Nothing the model wrote is repeated.
@@ -87,6 +90,16 @@ export const PLAN_WORDS_4 = {
   pm_goals_failed: {
     tech: (p) => `planning from the ${planned(p)} failed ${count(p.n) ?? 'several'} time(s) in a row, resting: ${text(p.detail, 'no detail given')}`,
     plain: (p) => `Planning from ${p.from === 'plan' ? 'your plan' : 'the goals'} failed ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} in a row, so it rests. It is tried again when you change ${changed(p)}, when a task is merged, or after a day.`,
+  },
+  // How far a goal or an open part of the plan has got, from its tasks. tech and plain: merged, total.
+  tasks_progress: {
+    tech: (p) => (counted(p) ? `${count(p.merged)}/${count(p.total)} tasks merged` : 'tasks merged: not counted'),
+    plain: (p) => (counted(p) ? `${count(p.merged)} of ${plural(count(p.total)!, 'task', 'tasks')} merged` : 'Some of its tasks are merged.'),
+  },
+  // An open part whose tasks are all merged. tech and plain: merged, total.
+  plan_part_all_merged: {
+    tech: (p) => `${counted(p) ? `${count(p.merged)}/${count(p.total)}` : 'all'} tasks merged. Marked done once the product manager finds nothing missing`,
+    plain: (p) => `${counted(p) ? `${count(p.merged)} of ${plural(count(p.total)!, 'task', 'tasks')} merged` : 'All of its tasks are merged'}. It is marked done once the product manager finds nothing missing.`,
   },
   // A part of the plan whose work has all merged. tech: id.  plain: part (the owner's plan line).
   pm_part_done: {

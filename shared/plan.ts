@@ -59,6 +59,8 @@ export interface PlanItem {
   /** Why an agent suggests dropping it, or null. A model's words: show them as text. */
   dropSuggested: string | null;
   createdAt: number;
+  /** How many of its tasks are merged. Only on an open part with a linked task that was not dropped. */
+  progress?: Words;
 }
 /** What a new item needs. A part needs its slice; 'not_included' takes none. */
 export interface NewPlanItem { kind: PlanItemKind; text: string; askedBy: AskedBy; slice?: number | null }

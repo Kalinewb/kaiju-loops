@@ -79,7 +79,8 @@ function closedGoals(db: DatabaseSync, scope: string | null): ClosedGoal[] {
 function progressOf(g: GoalRow): Words {
   if (g.progress_plain) return { tech: g.progress_tech ?? g.progress_plain, plain: g.progress_plain };
   if (g.total === 0) return { tech: 'no tasks serve this goal', plain: 'Not started' };
-  return { tech: `${g.merged}/${g.total} tasks merged`, plain: `${g.merged} of ${g.total} ${g.total === 1 ? 'task' : 'tasks'} merged` };
+  const { tech, plain } = words('tasks_progress', { merged: g.merged, total: g.total });
+  return { tech, plain };
 }
 
 interface TriageTask { assignee_owner: number; cause_code: string | null; cause_tech: string | null; cause_plain: string | null }

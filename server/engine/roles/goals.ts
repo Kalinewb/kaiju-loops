@@ -13,7 +13,7 @@ import { record } from '../../changes.ts';
 import { inTransaction, setPhase } from '../apply.ts';
 import type { EngineContext } from '../context.ts';
 // Loading this also registers the Undo of a part marked done here.
-import { readColumns, writeColumns } from '../plan-items.ts';
+import { linkedWork, readColumns, writeColumns } from '../plan-items.ts';
 import { startTalk } from '../start-job.ts';
 import { insertEvent } from '../system-event.ts';
 import { WAITING_PM } from '../waiting.ts';
@@ -72,16 +72,6 @@ export function goalsSchema(db: DatabaseSync, projectId: string): typeof GOALS_S
 
 /** What the wordings of the planning take: with no open goal they speak of the plan instead of the goals. */
 export const plannedFrom = (openGoalCount: number): WordParams => (openGoalCount ? {} : { from: 'plan' });
-
-/**
- * What the tasks linked to an item of the plan have come to: how many are linked, how many of them are merged and how many
- * are not finished (a dropped one is neither), and when the newest merged one was merged.
- */
-function linkedWork(db: DatabaseSync, itemId: string) {
-  return db.prepare(`SELECT count(*) AS linked, count(*) FILTER (WHERE t.stage='merged') AS merged,
-      count(*) FILTER (WHERE t.stage NOT IN ('merged','dropped')) AS unfinished, max(t.merged_at) FILTER (WHERE t.stage='merged') AS newest
-    FROM task_plan_items l JOIN tasks t ON t.id=l.task_id WHERE l.plan_item_id=?`).get(itemId) as { linked: number; merged: number; unfinished: number; newest: number | null };
-}
 
 // ---------- the prompt ----------
 
