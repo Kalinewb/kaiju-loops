@@ -248,7 +248,7 @@ const minutesSince = (at: number, now: number) => Math.max(0, Math.floor((now - 
 /**
  * That a usage limit holds the shaping of a task (shapingLimit), in the words of that wait; null when none does. Only for a
  * task of a running loop whose computer answers, that the owner does not keep and that has no other reason recorded.
- * Worked out when read, never stored. The task's detail and the answer to Ask use this one rule.
+ * Worked out when read, never stored. Now's idle line (shapingWhy), the task's detail and the answer to Ask use this one rule.
  */
 export function limitWhy(db: DatabaseSync, t: LoopFields & { id: string; project_id: string; stage: string; assignee_owner: number; cause_code: string | null }, now: number): Words | null {
   if (t.stage !== 'triage' || t.assignee_owner || t.loop_state !== 'running' || (t.cause_code ?? 'waiting_pm') !== 'waiting_pm' || awayWhy(t, now)) return null;
@@ -487,7 +487,8 @@ const heldUpWhy = (held: { t: TaskRow; why: Words | null }[]): Idle | null => {
  *
  * A task the product manager is shaping now, on a computer that answers, comes first: work goes on. Then why the others
  * stand still, when every one of them is held up by a computer that is away or not chosen (what splitWhy, awayWhy and
- * noMachineWhy say of it) or by a recorded wait of HELD_UP: that of one whose computer answers, else of the one that has waited longest. A task whose
+ * noMachineWhy say of it), by a recorded wait of HELD_UP, or by a usage limit that no wait records yet (limitWhy): that of
+ * one whose computer answers, else of the one that has waited longest. A task whose
  * shaping has stopped (NOT_WAITING_FOR_MACHINE) is not among those; it is named only when there is no other. A held task
  * that does not wait to be split, such as one whose split has stopped and asked the owner, is not looked at (idleWhy).
  */
@@ -502,7 +503,8 @@ function shapingWhy(db: DatabaseSync, now: number, project: string | null): Idle
   const stopped = (t: TaskRow) => t.stage === 'triage' && !leased.has(t.id) && NOT_WAITING_FOR_MACHINE.includes(t.cause_code ?? '');
   const reasons = open.filter((t) => !stopped(t)).map((t) => ({
     t,
-    why: (t.stage === 'triage' ? awayWhy(t, now) ?? noMachineWhy(t) : splitWhy(db, t, now)) ?? (HELD_UP.includes(t.cause_code ?? '') ? causeOf(t) : null),
+    why: (t.stage === 'triage' ? awayWhy(t, now) ?? noMachineWhy(t) : splitWhy(db, t, now))
+      ?? (HELD_UP.includes(t.cause_code ?? '') ? causeOf(t) : null) ?? limitWhy(db, t, now),
   }));
   if (reasons.length) return heldUpWhy(reasons);
   const first = open.find(stopped);
