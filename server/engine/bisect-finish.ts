@@ -1,9 +1,10 @@
 // What a finished bisect job leaves behind (KL-019 / KL-018). The runner looked for the task that broke the main line
 // and, when it was sure, took its change back out. Here that becomes records: the red run learns its culprit and its
 // revert, the project's story gets one line saying how it ended, and a reverted task goes back to ready and its event keeps what failed,
-// so its next attempt can do better. A job that only looked for an earlier revert (`only_look`) ends the same way; what
-// failed then comes from the earlier job of that red commit. Every ending, good or bad, says so in words. Written in the
-// style of finishBatch: direct writes inside finishWork's transaction.
+// so its next attempt can do better. A done part of the plan that the task builds is open again. A job that only looked
+// for an earlier revert (`only_look`) ends the same way; what failed then comes from the earlier job of that red commit.
+// Every ending, good or bad, says so in words. Written in the style of finishBatch: direct writes inside finishWork's
+// transaction.
 import type { DatabaseSync } from 'node:sqlite';
 import type { BisectJobResult } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
@@ -13,6 +14,8 @@ import { MAX_BISECT_JOBS, endingOf, gotNowhere, searchesOf } from './bisect-job.
 import type { PastJob } from './bisect-job.ts';
 import type { EngineContext, Outbox } from './context.ts';
 import type { JobRow } from './jobs.ts';
+// Loading this also registers the Undo of a part opened again here.
+import { readColumns, writeColumns } from './plan-items.ts';
 import { systemEvent } from './system-event.ts';
 
 /** The most of the failing command and its output that a reverted task's event carries. */
@@ -69,10 +72,26 @@ function pushedAt(db: DatabaseSync, projectId: string, red: string): number | un
 }
 
 /**
+ * Opens again the part of the plan this task builds, when that part is done, with a line in the undo log, and returns it:
+ * the task's work is no longer in the main line. The limit on open items is one on adding, so it is not asked here. The
+ * line is also why the part is marked done again only after a task of it was merged later (roles/goals.ts).
+ */
+function reopenPart(db: DatabaseSync, projectId: string, taskId: string): { id: string; text: string } | undefined {
+  const part = db.prepare(`SELECT i.id, i.text FROM task_plan_items l JOIN plan_items i ON i.id=l.plan_item_id
+    WHERE l.task_id=? AND i.project_id=? AND i.kind='part' AND i.state='done'`).get(taskId, projectId) as { id: string; text: string } | undefined;
+  if (!part) return undefined;
+  const before = readColumns(db, part.id, ['state'])!;
+  writeColumns(db, part.id, { state: 'open' });
+  record(db, { actor: 'system', via: 'engine', table: 'plan_item_state', rowId: part.id, before, after: { state: 'open' } });
+  return part;
+}
+
+/**
  * A bisect job ended: the runner's result, or an error (the runner itself failed). Writes one project event saying how it
  * ended, notes the culprit and its revert on the red run, and, only when the culprit's change was really taken back out
- * of the main line, puts that merged task back to ready. Every other ending changes no task, and so does a look that finds
- * the revert of a task merged again since that red run. A search that got no further after one that ended
+ * of the main line, puts that merged task back to ready and opens the done part of the plan it builds, with an event of the
+ * project. Every other ending changes no task and no part, and so does a look that finds the revert of a task merged
+ * again since that red run. A search that got no further after one that ended
  * 'revert_unknown' says what that one said: it is not known whether the change is out. Texts always come from
  * shared/words.ts; the runner's own text is only the technical detail.
  */
@@ -110,6 +129,7 @@ export function finishBisect(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
   const placedAt = onlyLook !== undefined && red !== undefined ? pushedAt(db, job.project_id, red) : undefined;
   const placed = placedAt === undefined ? {} : { placed_at: placedAt };
   let taskChanged = false;
+  let reopened: { id: string; text: string } | undefined;
   if (end.code === 'reverted' && known && known.stage === 'merged' && end.revertSha && !mergedAgain) {
     const failed = end.failed ?? (onlyLook !== undefined && red !== undefined ? earlierFailed(db, job, red, known.id) : undefined);
     // The owner's hint stays the owner's. What the machine learned goes on the 'reverted' event, and shows as what happened.
@@ -124,10 +144,16 @@ export function finishBisect(ctx: EngineContext, ob: Outbox, job: JobRow, done: 
     });
     record(db, { actor: 'system', via: 'engine', table: 'tasks', rowId: known.id, before: known as Record<string, unknown>, after: getTask(db, known.id) as Record<string, unknown> });
     taskChanged = true;
+    reopened = reopenPart(db, known.project_id, known.id);
   }
 
   systemEvent(db, { at: now, projectId: job.project_id, taskId: null, kind: end.code === 'reverted' ? 'reverted' : 'red', text,
     data: { job_id: job.id, batch_id: batch?.id ?? null, culprit: end.culprit, revert_sha: end.revertSha, suspects: end.suspects, ...(end.code === 'reverted' ? placed : {}) } });
+  // After the line that says how the search ended, which is why the part is open.
+  if (reopened) {
+    systemEvent(db, { at: now, projectId: job.project_id, taskId: null, kind: 'moved', text: words('plan_part_reopened', { id: reopened.id, task: end.culprit!, part: reopened.text }), data: { item: reopened.id } });
+    ob.add('plan', key);
+  }
   if (taskChanged) ob.add('tasks', key);
   ob.add('events', key);
 }

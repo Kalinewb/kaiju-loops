@@ -93,6 +93,11 @@ export const PLAN_WORDS_4 = {
     tech: (p) => `plan item ${String(p.id ?? '')} marked done: its linked tasks are merged and none is unfinished`,
     plain: (p) => `A part of your plan is done${text(p.part, '') ? `: "${text(p.part, '')}"` : ''}. The work planned for it has been merged.`,
   },
+  // A done part opened again, as a task of it was taken back out (server/engine/bisect-finish.ts). tech: id, task.  plain: part.
+  plan_part_reopened: {
+    tech: (p) => `plan item ${text(p.id, '(unknown)')} opened again: task ${text(p.task, '(unknown)')} was taken back out of the main line`,
+    plain: (p) => `A part of your plan is open again${text(p.part, '') ? `: "${text(p.part, '')}"` : ''}. Work for it was taken back out, because the tests failed afterwards.`,
+  },
   // ---------- the part of the plan a task builds, on its card (server/routes/tasks.ts) ----------
   // tech: id, slice, text.  plain: text (the owner's plan line).
   task_plan_part: {
