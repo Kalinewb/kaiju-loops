@@ -84,6 +84,13 @@ for (const advanced of [false, true]) {
     assert.equal(m.labelled('Move down: Sign in')!.attributes.disabled, undefined);
     assert.equal(m.labelled('Move down: Reports')!.attributes.disabled, '');
     assert.equal(dialogs(m.box).length, 0);
+    m.answers('PATCH /api/plan-items/a%2F1', ITEMS);
+    await m.click(m.labelled('Change: Sign in'));
+    await m.type('Log in');
+    await m.submit();
+    const [said, unsaid] = advanced ? ['plan item changed (tech)', 'The plan is changed.'] : ['The plan is changed.', 'plan item changed (tech)'];
+    assert.ok(m.view().includes(said), said);
+    assert.equal(m.view().includes(unsaid), false, unsaid);
   });
 }
 

@@ -110,7 +110,8 @@ export const choose = (n: Node_ | undefined) => { if (!n) throw new Error('nothi
 
 export interface Mounted { box: Node_; net: Net; settle: () => Promise<void>; view: () => string }
 
-/** Draws an element on a fresh page, against a fake server. `net.me` is what GET /api/me says (null: 401). */
+/** Draws an element on a fresh page, against a fake server. `net.me` is what GET /api/me says (null: 401). A `me` that
+ *  is passed is also signed in before the first draw, since a screen drawn without App never asks who it is. */
 export async function mount(t: TestContext, element: () => ReactElement, opts: { me?: Me | null; width?: number; saved?: Record<string, string> } = {}): Promise<Mounted> {
   const { resetAppearance } = await import('../../web/src/lib/appearance.ts');
   const { setMe } = await import('../../web/src/lib/me.ts');
@@ -126,6 +127,7 @@ export async function mount(t: TestContext, element: () => ReactElement, opts: {
   clearSaveQueues();
 
   const me: Me | null = opts.me === undefined ? { user: { id: 'u1', name: 'Owner' }, mode: 'simple', setup: 'guided' } : opts.me;
+  if (opts.me) setMe(opts.me);
   const net = { sent: [], me, routes: new Map(), on(key: string, answer: (b: any) => Response | object) { net.routes.set(key, answer); } } as unknown as Net & { me: Me | null };
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
