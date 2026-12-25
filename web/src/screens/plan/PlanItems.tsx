@@ -21,6 +21,10 @@
 // again. An unchanged form just goes. A keyboard that was in the form goes to the note, else to the heading (to the heading
 // after the owner's own "Drop"). The same holds for a refused or unanswered "Save" whose item is no longer open. "Change"
 // on another item leaves such notes and their texts alone. A read that failed or has not come takes nothing away.
+// A form with a changed text or part is also kept on this device, per project (kept-forms.ts), so it is open in its row
+// again after another screen, another project or a page load, and the keyboard is not moved for it (Zeigarnik; Postel).
+// "Cancel", "Close" and a "Save" the server made forget that one form, also when the answer comes after the screen was left.
+// A form that was changed further in the meantime stays.
 // When the plan is empty the section leaves the page. A keyboard that was in it, its heading too, goes to the heading
 // `headingWhenGone` gives (Flow: nobody has to find their place again). Elsewhere it stays. When the whole component goes,
 // with another project or another page, nothing is focused.
@@ -42,6 +46,8 @@ import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { AddPlanItem } from './AddPlanItem.tsx';
 import { PartField, offers, partName, partsOf, sliceOf } from './PartField.tsx';
 import type { Part } from './PartField.tsx';
+import { changed, holds, moved, onSaved, readForms, saved, writeForms } from './kept-forms.ts';
+import type { Edit } from './kept-forms.ts';
 
 // A merge changes how far a part has got and announces only 'tasks'.
 const TOPICS = ['plan', 'tasks'] as const;
@@ -50,7 +56,8 @@ const ASKED = { owner: 'You asked for this', ai: 'The AI added this' } as const;
 const address = (itemId: string) => `/plan-items/${encodeURIComponent(itemId)}`;
 
 /** The items of one project. `project` null: not asked for. */
-export const usePlanItems = (project: string | null) => useResource<Answer>(project ? `/api/projects/${encodeURIComponent(project)}/plan-items` : null, TOPICS);
+export const usePlanItems = (project: string | null) =>
+  ({ ...useResource<Answer>(project ? `/api/projects/${encodeURIComponent(project)}/plan-items` : null, TOPICS), project });
 
 /** A change to one item. With no answer in time it ends with a plain reason. */
 const request = (method: 'POST' | 'PATCH', path: string, body: unknown) => req<Changed>(method, path, body, 'action_no_answer');
@@ -71,13 +78,6 @@ function groups(items: PlanItem[]): Group[] {
   const names = new Set([...parts, ...rest.flatMap((i) => (i ? [i] : []))].map(placeName));
   return [...names].map((name) => ({ name, items: items.filter((i) => placeName(i) === name) }));
 }
-
-/** A form opened by "Change", with what the item said and where it was then. */
-interface Edit { id: string; text: string; part?: Part; blank?: boolean; was: string; slice: Part }
-
-/** Another part was chosen than the one the item was in. */
-const moved = (f: Edit): f is Edit & { part: Part } => f.part !== undefined && f.part !== f.slice;
-const changed = (f: Edit) => f.text !== f.was || moved(f);
 
 /** What became of an item that is no longer open, as its note says it. `now` is undefined when it is not in the plan. */
 function happened(name: string, now: PlanItem | undefined): string {
@@ -120,7 +120,10 @@ export function PlanItems({ read, headingWhenGone }: {
   const simple = useMode() === 'simple';
   const [busy, once] = useOnce();
   // More than one is held while several have something changed, open in their rows or set aside as notes.
-  const [forms, setForms] = useState<Edit[]>([]);
+  const { project } = read;
+  const [forms, setForms] = useState<Edit[]>(() => readForms(project));
+  // In the same step as the drawing, so nothing typed is missed when the screen is left right after.
+  useLayoutEffect(() => writeForms(project, forms), [forms]);
   const update = (id: string, more: Partial<Edit>) => setForms((all) => all.map((f) => (f.id === id ? { ...f, ...more } : f)));
   const remove = (id: string) => setForms((all) => all.filter((f) => f.id !== id));
   // The box that left the page with the keyboard in it, and the notes on the page.
@@ -244,6 +247,17 @@ export function PlanItems({ read, headingWhenGone }: {
   }, [leftForm, busy]);
   const close = (itemId: string) => { remove(itemId); setLeftForm(itemId); };
 
+  // A "Save" sent before the screen was left and answered after the return takes its form away here too.
+  const openForms = useRef(forms);
+  openForms.current = forms;
+  // The forms this drawing sent itself; `save` sees to those.
+  const mine = useRef(new WeakSet<Edit>());
+  useLayoutEffect(() => onSaved(project, (sent) => {
+    if (mine.current.has(sent) || !openForms.current.some((f) => holds(f, sent))) return;
+    if (buttons.current.get(`save:${sent.id}`)?.closest('form')?.contains(document.activeElement)) setLeftForm(sent.id);
+    setForms((all) => all.filter((f) => !holds(f, sent)));
+  }), []);
+
   const save = (e: FormEvent, item: PlanItem, edit: Edit) => {
     e.preventDefault();
     const text = edit.text.trim();
@@ -256,11 +270,13 @@ export function PlanItems({ read, headingWhenGone }: {
     const form = e.currentTarget as HTMLFormElement;
     // Taken now: "Save" is switched off while the change is saved, which drops the keyboard.
     const node = buttons.current.get(`save:${item.id}`);
+    mine.current.add(edit);
     void once(async () => {
       if (await send(() => request('PATCH', address(item.id), body))) {
         // The keyboard follows only when the owner has not taken it elsewhere while the change was saved.
         const here = document.activeElement;
         const follows = !here || here === document.body || here === buttons.current.get(`change:${item.id}`) || form.contains(here);
+        saved(project, edit);
         if (!follows) { remove(item.id); return; }
         if (body.slice === undefined || !node) { close(item.id); return; }
         // The row moves once the list is read again, and the keyboard goes with it then.
