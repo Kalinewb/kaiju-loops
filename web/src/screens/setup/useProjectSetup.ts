@@ -1,9 +1,10 @@
 // The data side of "Add a project": finds the draft to resume (or makes one only when something is first entered),
-// lets the owner take up another one or start from nothing, saves each change, and finishes. A link that stands on one
-// project names it in the address ('/setup?project=<id>'), and that one is taken up (Jakob's Law).
+// lets the owner take up another one or start from nothing, saves each change, and finishes. The address names the
+// project ('/setup?project=<id>', or 'project=new' for one not made yet): a link can stand on one, and it follows the
+// owner's choice, so that a reload shows the same page again (Jakob's Law).
 // The server's routes: GET/POST /api/projects, PATCH /api/projects/:id, POST /api/projects/:id/finish.
-import { useEffect, useRef, useState } from 'react';
-import { useInRouterContext, useLocation } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import type { Words } from '../../../../shared/api.ts';
 import type { SettingsChange } from '../../../../shared/setup-schema.ts';
 import { words } from '../../../../shared/words.ts';
@@ -26,16 +27,40 @@ async function ask<T>(method: string, path: string, body: unknown) {
 /** Whether a change ended without an answer, so that it may or may not have been done. */
 const unanswered = (x: unknown) => x instanceof ApiError && (x.body as { code?: unknown } | undefined)?.code === 'action_no_answer';
 
-/** The project the page's address named when the page opened. A later change of the address is not followed. */
-function useNamedProject(): string | null {
+/** In the address: no project is taken up, the form is for one not made yet. Never an id: those are random UUIDs. */
+const NEW = 'new';
+
+/**
+ * `named` is what the page's address named when the page opened; a later change of the address is not followed.
+ * `name` makes the address name the project now chosen, so that a reload opens it. It adds nothing to the history.
+ */
+function useAddress(): { named: string | null; name: (project: string) => void } {
   // The hook is also used on its own, where there is no address. That does not change while it is in use.
-  const search = useInRouterContext() ? useLocation().search : '';
-  const [named] = useState(() => new URLSearchParams(search).get('project'));
-  return named;
+  const routed = useInRouterContext();
+  const at = routed ? useLocation() : null;
+  const navigate = routed ? useNavigate() : null;
+  const [named] = useState(() => new URLSearchParams(at?.search).get('project'));
+  const now = useRef(at); // what runs after a wait may be of an earlier draw
+  now.current = at;
+  // An answer can come after the owner has left the setup. It must not bring them back.
+  const open = useRef(true);
+  useLayoutEffect(() => {
+    open.current = true;
+    return () => { open.current = false; };
+  }, []);
+  const name = (project: string) => {
+    if (!navigate || !now.current || !open.current) return;
+    const { pathname, search, hash, state } = now.current;
+    const query = new URLSearchParams(search);
+    if (query.get('project') === project) return;
+    query.set('project', project);
+    void navigate({ pathname, search: `?${query}`, hash }, { replace: true, state });
+  };
+  return { named, name };
 }
 
 export function useProjectSetup() {
-  const named = useNamedProject();
+  const address = useAddress();
   const list = useResource<Answer>('/api/projects', ['loops', 'machines']);
   const [error, setError] = useState<Words | null>(null);
   // The draft in use. Set when the first change makes one, or when the owner picks one with "Continue".
@@ -60,8 +85,8 @@ export function useProjectSetup() {
   const all = useRef(projects); // for what runs after a wait, which may be of an earlier draw
   all.current = projects;
   const settingUp = projects.filter((p) => p.setup_state === 'setting_up'); // the list is newest first
-  // The one the address names, while it is unfinished; else the newest.
-  const resumed = form === 0 ? settingUp.find((p) => p.id === named) ?? settingUp[0] : undefined;
+  // The one the address names, while it is unfinished; else the newest. None when it asks for a new one.
+  const resumed = form === 0 && address.named !== NEW ? settingUp.find((p) => p.id === address.named) ?? settingUp[0] : undefined;
   const listed = made.current ? projects.find((p) => p.id === made.current!.id) : undefined;
   // Once the list has shown the draft, a later list without it means Undo removed it: start again from nothing.
   if (listed) seen.current = true;
@@ -79,6 +104,7 @@ export function useProjectSetup() {
     if (!unsure.current || !projects.some((p) => p.id === unsure.current && p.setup_state === 'ready')) return;
     unsure.current = null; made.current = null; seen.current = false; draftId.current = null;
     setForm((n) => n + 1);
+    address.name(NEW); // a reload does not open another one by itself either
   });
 
   /** Goes on with one unfinished project, or with null starts from nothing. The one left behind is kept. */
@@ -88,6 +114,7 @@ export function useProjectSetup() {
     lost.current = null; unsure.current = null; // the owner has said which project is meant
     made.current = to && { id: to.id, values: to.values }; // picked, so a newer one does not take its place
     seen.current = false;
+    address.name(to?.id ?? NEW);
     if (same) return; // open already: what is typed stays
     draftId.current = to?.id ?? null;
     setError(null);
@@ -134,6 +161,7 @@ export function useProjectSetup() {
       made.current = { id, values };
       lost.current = null;
       ours.current.push(id);
+      address.name(id);
       if (sent) saved(changeId, 'Started a new project.');
       return { id, sent };
     } finally { making.current = null; }
@@ -157,6 +185,8 @@ export function useProjectSetup() {
         if (!reply) throw new Error(BAD_ANSWER);
         if (made.current?.id === id) made.current = { id, values: reply.values ?? made.current.values };
         saved(changeId, 'Project details saved.');
+        // Found again after a lost answer, when the list handed it to the form before `make` could.
+        if (lost.current && !lost.current.has(id)) address.name(id);
       }
       return true;
     } catch (x) {
