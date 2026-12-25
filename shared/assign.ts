@@ -4,7 +4,7 @@
 // The reason is made here, in both wordings. The plain one never repeats ids, areas or words taken from the task or
 // the rule's match, so only the owner's own rule label can put anything technical in it.
 
-import type { Tier } from '../runner/adapters/types.ts';
+import type { Tier } from './runner-api.ts';
 
 type Size = 'S' | 'M' | 'L';
 

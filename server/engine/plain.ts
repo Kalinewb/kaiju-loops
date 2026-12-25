@@ -2,7 +2,10 @@
 // text, but only after its answer is checked in full; when it fails or the answer is refused, the template text stays
 // exactly as it was and is marked 'fallback'. plain-job.ts makes and finishes the model job, and claim.ts hands it out.
 import type { DatabaseSync } from 'node:sqlite';
+import { MAX_PLAIN, readPlain } from '../../shared/plain-sentence.ts';
 import { first } from './cut.ts';
+
+export { MAX_PLAIN, readPlain };
 
 /** Same form as PM_SCHEMA: every property required, nothing else allowed. */
 export const PLAIN_SCHEMA = {
@@ -10,7 +13,6 @@ export const PLAIN_SCHEMA = {
   properties: { plain: { type: 'string', description: 'One or two short sentences a person with no technical knowledge understands.' } },
 } as const;
 
-export const MAX_PLAIN = 300;
 /** How much of a technical text the model is given, in characters: the job has little time and money. */
 export const PLAIN_TECH_MAX = 4000;
 
@@ -26,37 +28,6 @@ export function buildPlainPrompt(tech: string, templatePlain: string): string {
     `Technical text: ${JSON.stringify(head === whole ? whole : `${head}…`)}`,
     `Current plain text: ${JSON.stringify(String(templatePlain))}`,
   ].join('\n');
-}
-
-const REFUSED: RegExp[] = [
-  /`/,
-  /\b[A-Za-z]+-\d+\b/, // a task id: N-12, V-099
-  /\b[0-9a-f]{7,}\b/i, // a commit hash
-  /\//, // a path
-  /npm /i,
-  /\.sh/i,
-  /\b(?:Sonnet|Opus|Haiku|Fable)\b/, // a model name written as a name
-  /\b(?:sonnet|opus|haiku|fable)[\s-]?\d/i, // a model name with its number, in any case
-  /\bgpt[\s-]?\d/i, // a GPT model: GPT 5, gpt-4o
-  /\b(?:claude|gemini|codex|llama|mistral|qwen|deepseek|grok)[\s-]?\d/i, // a model family with its number; the name alone is allowed
-  /\bclaude-[a-z0-9]/i, // a model's full name: claude-…
-  /\bgit\s+(?:add|apply|checkout|cherry-pick|clone|commit|diff|fetch|log|merge|pull|push|rebase|reset|revert|stash|status|switch|worktree)\b/i, // a git command
-  /\b(?:npx|pnpm|pytest|tsc|eslint)\b/i, // a tool's command
-  /\b(?:yarn|cargo|pip|docker)\s+(?:add|build|check|install|run|test)\b/i, // a command; the word alone can be ordinary English
-  /(?:^|\s)--[a-z]/i, // a flag: --force
-  /\w\.(?:ts|tsx|js|jsx|mjs|cjs|json|py|rb|rs|go|java|php|css|html|md|yml|yaml|toml|lock|sql|db)\b/i, // a file name
-  /\bexit(?:ed)?(?:\s+(?:with\s+)?code)?\s+\d/i, // an exit code
-];
-
-/** The plain text in a model's answer, or null when the answer is not exactly the schema's shape or the text is not plain. */
-export function readPlain(raw: unknown): string | null {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
-  const keys = Object.keys(raw);
-  if (keys.length !== 1 || keys[0] !== 'plain') return null;
-  const value = (raw as { plain: unknown }).plain;
-  if (typeof value !== 'string') return null;
-  if (value !== value.trim() || value === '' || value.length > MAX_PLAIN) return null;
-  return REFUSED.some((re) => re.test(value)) ? null : value;
 }
 
 /** The only places a plain text lives. Fixed, so no model or caller text reaches SQL. */
