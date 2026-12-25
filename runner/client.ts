@@ -1,11 +1,12 @@
-// The runner's way to the server: HTTPS and JSON, always runner to server. When the server cannot be reached, turns the
-// runner away for a while or fails on a report, what a job reports (events, log, finish) is kept in `spool/<job>.jsonl`
-// and sent again, in order, before anything newer from that job. How long the server has failed on each report, and how
-// far a job's log was shifted, are kept in `spool/state.json`, so that a restart of the runner does not forget them. A kept
-// file that cannot be written again (no space left) stays as it was, and never stops a live report. A kept file that cannot
-// be read is skipped and left as it is, and fails for itself only: the other reports are sent, and the runner can still
-// say hello. New log text of its job waits behind such a file, so that the log stays whole. Log text that must wait and
-// cannot be added to its job's file (a full disk, say) is held in memory, up to the size a job's log may have.
+// The runner's way to the server: HTTPS and JSON, always runner to server. When the server cannot be reached (or something
+// else answers in its place), turns the runner away for a while or fails on a report, what a job reports (events, log,
+// finish) is kept in `spool/<job>.jsonl` and sent again, in order, before anything newer from that job. How long the server
+// has failed on each report, and how far a job's log was shifted, are kept in `spool/state.json`, so that a restart of the
+// runner does not forget them. A kept file that cannot be written again (no space left) stays as it was, and never stops a
+// live report. A kept file that cannot be read is skipped and left as it is, and fails for itself only: the other reports
+// are sent, and the runner can still say hello. New log text of its job waits behind such a file, so that the log stays
+// whole. Log text that must wait and cannot be added to its job's file (a full disk, say) is held in memory, up to the size
+// a job's log may have.
 // A job's events are sent in batches the server takes.
 // The token is only ever sent as a header; it is never written to the spool or to a log.
 import { createHash } from 'node:crypto';
@@ -20,6 +21,11 @@ import type {
 
 /** The server did not answer (offline, asleep, restarting). Nothing is wrong with the request. */
 export class Unreachable extends Error {}
+/**
+ * Something answered as if all went well, but not VibMngr: a network's sign-in page, a proxy's page, another web service.
+ * The server heard nothing, so it counts as away. The message never holds what that answer said.
+ */
+export class NotAnAnswer extends Unreachable {}
 /** The server answered and refused. `message` is its plain-words reason. */
 export class ApiError extends Error {
   status: number;
@@ -210,6 +216,11 @@ export class RunnerClient {
     if (!res.ok) {
       const j = (json ?? {}) as Record<string, unknown>;
       throw new ApiError(res.status, typeof j.error === 'string' ? j.error : `The server refused the request (${res.status}).`, j);
+    }
+    // Every runner route answers with an object. Anything else must not count as a report that was taken.
+    if (!isObject(json)) {
+      const address = this.base.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/i, '$1'); // without a sign-in in it
+      throw new NotAnAnswer(`Something other than VibMngr answered at ${address}.`);
     }
     return json as T;
   }
