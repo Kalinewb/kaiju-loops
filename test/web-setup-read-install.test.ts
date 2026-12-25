@@ -14,9 +14,9 @@ const { markStale } = await import('../web/src/lib/resource.ts');
 const { ToastHost } = await import('../web/src/components/Toast.tsx');
 
 const INSTALL = 'npm ci';
-const LINE = 'How its packages are installed: 1 command';
+const LINE = 'Its packages are installed before the work starts.';
 const NOTE = 'It runs with internet. The tests then run without.';
-const BUTTON = 'Use this command';
+const BUTTON = 'Install them this way';
 const FOUND = {
   tools: 'TypeScript', how_to_test: 'One command.', release: 'A script.', activity: 'Daily.',
   checks: [{ cmd: 'npm test', expect: 'exit0' }], stage: 'maintained', sensitive_areas: [],

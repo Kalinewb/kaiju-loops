@@ -5,10 +5,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { READ_MAX_SECONDS } from '../../../../shared/project-read.ts';
 import type { ProjectFound, ProjectRead } from '../../../../shared/project-read.ts';
+import { isPlainSentence } from '../../../../shared/plain-sentence.ts';
 import { unheldPaths } from '../../../../shared/risk.ts';
 import type { CheckSpec } from '../../../../shared/runner-api.ts';
 import { SETUP } from '../../../../shared/setup-schema.ts';
 import type { Option, SettingsChange } from '../../../../shared/setup-schema.ts';
+import { words } from '../../../../shared/words.ts';
 import { Button } from '../../components/Button.tsx';
 import { Said, Words } from '../../components/Words.tsx';
 import { BAD_ANSWER, bothWords, recorded, req } from '../../lib/api.ts';
@@ -127,13 +129,20 @@ function Suggestions({ draftId, found, stage, onChange }: { draftId: string; fou
   const useTests = () => store({ full: found.checks }, 'The project now uses these tests.', 'The project already uses these tests.', setRefused);
   const { install } = found;
   const count = found.checks.length;
+  const noun = advanced ? 'command' : 'check';
+  const stageSaid = `Stage: ${STAGE_NAMES.get(found.stage) ?? found.stage}`;
+  const stageFull = found.stage_why ? `${stageSaid}. ${found.stage_why}` : stageSaid;
+  // In Simple mode a technical reason is left out of the sentence and kept one press away.
+  const stageText = advanced || !found.stage_why || isPlainSentence(found.stage_why)
+    ? stageFull
+    : <Words plain={stageSaid} tech={stageFull} explains="Stage" />;
   return (
     <div className="space-y-3">
       <h3 className="font-medium">What I suggest</h3>
-      <Suggestion text={`Stage: ${STAGE_NAMES.get(found.stage) ?? found.stage}${found.stage_why ? `. ${found.stage_why}` : ''}`} label="Use this stage" inUse={stage === found.stage}
+      <Suggestion text={stageText} label="Use this stage" inUse={stage === found.stage}
         onUse={async () => { await onChange({ stage: found.stage }); }} />
       {found.preset && <Team draftId={draftId} preset={found.preset} />}
-      <Suggestion text={`How it is tested: ${count} ${count === 1 ? 'command' : 'commands'}`} label="Use these tests"
+      <Suggestion text={`How it is tested: ${count} ${count === 1 ? noun : `${noun}s`}`} label="Use these tests"
         inUse={!!checks.data?.full && sameChecks(checks.data.full, found.checks)} onUse={useTests} />
       {refused && <p role="alert" className="text-bad"><Said {...refused} /></p>}
       {advanced && (
@@ -145,8 +154,8 @@ function Suggestions({ draftId, found, stage, onChange }: { draftId: string; fou
       )}
       {install && (
         <div className="space-y-1">
-          <Suggestion text={<Words plain="How its packages are installed: 1 command" tech={`How its packages are installed: ${install}`} />}
-            label="Use this command" inUse={checks.data?.install === install}
+          <Suggestion text={<Words plain="Its packages are installed before the work starts." tech={`How its packages are installed: ${install}`} />}
+            label="Install them this way" inUse={checks.data?.install === install}
             onUse={() => store({ install }, 'The project now installs its packages this way.', 'The project already installs its packages this way.', setInstallRefused)} />
           <p className="text-sm text-mut">It runs with internet. The tests then run without.</p>
           {installRefused && <p role="alert" className="text-bad"><Said {...installRefused} /></p>}
@@ -176,6 +185,7 @@ function Suggestions({ draftId, found, stage, onChange }: { draftId: string; fou
 export function ReadProject({ draftId, stage, onChange }: { draftId: string; stage: unknown; onChange: (c: SettingsChange) => Promise<boolean> }) {
   const url = `/api/projects/${encodeURIComponent(draftId)}/read`;
   const read = useResource<ProjectRead>(url, ['loops', 'machines']);
+  const advanced = useMode() === 'advanced';
   const [busy, once] = useOnce();
   const [refused, setRefused] = useState<Both | null>(null);
   // What the last press was answered with, shown until the reading has been read again.
@@ -252,7 +262,16 @@ export function ReadProject({ draftId, stage, onChange }: { draftId: string; sta
       {state === 'done' && now?.found && (
         <>
           <ul className="space-y-1 [overflow-wrap:anywhere]">
-            {LINES.map(([key, name]) => <li key={key}><span className="font-medium">{name}:</span> {now.found![key]}</li>)}
+            {LINES.map(([key, name]) => {
+              const line = now.found![key];
+              // Names of tools are the content of "Language and tools", so that line is never judged.
+              const asGiven = advanced || key === 'tools' || isPlainSentence(line);
+              return (
+                <li key={key}>
+                  <span className="font-medium">{name}:</span> {asGiven ? line : <Words t={words('read_line_technical', { line })} explains={name} />}
+                </li>
+              );
+            })}
           </ul>
           <p className="text-mut">{costWords(now.cost_usd, now.cost_partial)}</p>
           <CoversAll cost={now.cost_usd} partial={now.cost_partial} className="text-mut" />

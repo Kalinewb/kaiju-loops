@@ -23,13 +23,17 @@ const REFUSED: RegExp[] = [
   /\bexit(?:ed)?(?:\s+(?:with\s+)?code)?\s+\d/i, // an exit code
 ];
 
+/** Whether a person may read this text as it is: not empty or padded, not too long, and free of everything refused above. */
+export function isPlainSentence(value: string): boolean {
+  if (value !== value.trim() || value === '' || value.length > MAX_PLAIN) return false;
+  return !REFUSED.some((re) => re.test(value));
+}
+
 /** The plain text in a model's answer, or null when the answer is not exactly the schema's shape or the text is not plain. */
 export function readPlain(raw: unknown): string | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const keys = Object.keys(raw);
   if (keys.length !== 1 || keys[0] !== 'plain') return null;
   const value = (raw as { plain: unknown }).plain;
-  if (typeof value !== 'string') return null;
-  if (value !== value.trim() || value === '' || value.length > MAX_PLAIN) return null;
-  return REFUSED.some((re) => re.test(value)) ? null : value;
+  return typeof value === 'string' && isPlainSentence(value) ? value : null;
 }

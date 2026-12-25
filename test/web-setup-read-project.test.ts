@@ -157,7 +157,7 @@ for (const view of ['guided', 'all'] as const) {
     const m = await page(t, { view, read: { state: 'done', found: FOUND, cost_usd: 0.03 } });
     for (const words of [
       `Language and tools: ${FOUND.tools}`, `How to test it: ${FOUND.how_to_test}`, `How it is released: ${FOUND.release}`,
-      `How active it is: ${FOUND.activity}`, 'Cost: $0.03.', 'What I suggest', 'Stage: Maintained', 'How it is tested: 2 commands',
+      `How active it is: ${FOUND.activity}`, 'Cost: $0.03.', 'What I suggest', 'Stage: Maintained', 'How it is tested: 2 checks',
       'These need extra care: 1 file or folder', 'You can change them under "Sensitive areas" on the Loop page.',
     ]) assert.ok(said(m).includes(words), words);
     assert.ok(button(m, 'Read again'));

@@ -14,6 +14,8 @@ export const READ_WORDS = {
   read_areas: { tech: () => 'setup read refused: sensitive_areas is not at most 20 safe paths inside the repository', plain: () => 'The reading of the project listed sensitive files or folders that could not be used, so nothing was filled in.' },
   read_install: { tech: () => 'setup read refused: install is not a string of at most 300 characters on one line without control characters', plain: () => 'The reading of the project had a way to install its packages that could not be used, so nothing was filled in.' },
   read_team: { tech: () => 'setup read refused: preset is not the id of a built-in team', plain: () => 'The reading of the project suggested a team that does not exist, so nothing was filled in.' },
+  // A line of the reading that Simple mode does not show as it is (web/src/screens/setup/ReadProject.tsx). tech: line.
+  read_line_technical: { tech: (p) => text(p.line, 'no line given'), plain: () => 'This was only described in technical words.' },
   // ---------- reading a project's code for its setup (server/engine/read-job.ts, server/routes/project-read.ts) ----------
   // Why it was not asked for. No params.
   read_project_ready: { tech: () => 'project read refused: the project setup is already finished', plain: () => 'This project is already set up, so its code is not read for the setup. Nothing was changed.' },
@@ -24,7 +26,7 @@ export const READ_WORDS = {
   // Using the sensitive files it found (server/engine/found-areas.ts). found_areas_added: count (how many areas were added, more than one when the usual ones came too).
   read_no_areas: { tech: () => 'areas refused: no finished reading of this address names a sensitive path', plain: () => 'No files that need extra care were found in this project. Nothing was changed.' },
   found_areas_added: { tech: (p) => `areas added from the reading: ${count(p.count) ?? 1}`, plain: (p) => `Added. These files now get extra care.${(count(p.count) ?? 1) > 1 ? ' The usual areas were added as well.' : ''}` },
-  found_areas_there: { tech: () => 'areas unchanged: one area already holds every found path', plain: () => 'These files already get extra care.' },
+  found_areas_there: { tech: () => 'areas unchanged: the project\'s areas already hold every found path', plain: () => 'These files already get extra care.' },
   found_areas_more: { tech: () => 'found paths added to the area made from an earlier reading', plain: () => 'Added. The new files now get extra care too.' },
   found_areas_full: { tech: () => 'areas unchanged: that area would hold more than 20 paths', plain: () => 'The area for these files is full, so nothing was added. Add the new files as another area under Sensitive areas on the Loop page.' },
   // Why it gave nothing. tech: detail, window.  plain: until (the time of day the limit lifts). No error text is ever plain.
