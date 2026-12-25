@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Navigate, Route, RouterProvider, Routes, createBrowserRouter, useBlocker } from 'react-router-dom';
 import { holdBack, takeBack } from '../lib/layers.ts';
+import { useStartAtTop } from './start-at-top.ts';
 import { LinkButton } from '../components/Button.tsx';
 import { EmptyState } from '../components/EmptyState.tsx';
 import { Page } from '../screens/Page.tsx';
@@ -27,6 +28,7 @@ function NotFound() {
 }
 
 export function AppRoutes() {
+  useStartAtTop();
   return (
     <Routes>
       <Route index element={<Navigate to="/now" replace />} />

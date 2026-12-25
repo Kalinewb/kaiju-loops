@@ -61,8 +61,6 @@ export function AccountScreen() {
 
 /** One of the three pages behind Account: the way back and one section. */
 function SubPage({ children }: { children: ReactNode }) {
-  // The link that led here may have been far down its page; this one starts at its heading.
-  useEffect(() => { window.scrollTo(0, 0); }, []);
   return (
     <Page title="Account">
       <Link to="/account" className="inline-flex min-h-target items-center underline">Back to Account</Link>

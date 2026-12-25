@@ -6,7 +6,7 @@
 import type { Words } from '../../../../shared/api.ts';
 import type { LoopsAnswer } from '../../../../shared/loops.ts';
 import type { SettingsChange, Choices } from '../../../../shared/setup-schema.ts';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { LoadState } from '../../components/LoadState.tsx';
@@ -80,8 +80,6 @@ function SubPage({ project, page, children }: { project: string; page: keyof typ
   // The page is titled with the project's name, never its id: just the page's own name until that is known.
   const name = useEntry(project)?.name;
   const { title } = PAGES[page];
-  // The link that led here may have been far down its page; this one starts at its heading.
-  useEffect(() => { window.scrollTo(0, 0); }, []);
   return (
     <Page title={name ? `${name} · ${title.toLowerCase()}` : title}>
       <SampleNote project={project} />
