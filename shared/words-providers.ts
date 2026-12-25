@@ -73,7 +73,7 @@ export const PROVIDERS_WORDS = {
     plain: (p) => {
       const n = count(p.count) ?? 0;
       return n > 0
-        ? `${text(p.name, 'This AI provider')} is used by ${plural(n, 'person', 'people')}, so it was not removed. Give them another AI provider on the Loop page first.`
+        ? `${text(p.name, 'This AI provider')} is used by ${plural(n, 'person', 'people')}, so it was not removed. Give them another AI provider on the project's Team page first.`
         : `${text(p.name, 'This AI provider')} is being used right now, so it was not removed. Try again when that work is done.`;
     },
   },

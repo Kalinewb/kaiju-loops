@@ -27,10 +27,10 @@ const scripted = { skip: process.platform === 'win32' && 'the stand-ins are scri
 const SENTENCE: Record<NotRunCause, string> = {
   memory: 'The computer stopped the tests, most likely because it ran out of memory.',
   shutdown: 'The tests were cut off, as happens when the computer shuts down.',
-  too_long: 'The tests took longer than this project allows, so they were stopped. The limit is under "How it is tested" on the Loop page.',
+  too_long: 'The tests took longer than this project allows, so they were stopped. The limit is under "How it is tested" on the Checks and approvals page.',
   no_start: 'The tests could not be started on the computer.',
   no_sandbox: 'The computer cannot keep the tests inside the project folder, so they were not run. Ask whoever looks after it to set that up.',
-  packages: 'The project\'s packages could not be installed. Check how they are installed, under "How it is tested" on the Loop page.',
+  packages: 'The project\'s packages could not be installed. Check how they are installed, under "How it is tested" on the Checks and approvals page.',
   code_not_fetched: 'The place where the code is kept did not answer, or did not let this computer in, so this computer could not get the code.',
 };
 const attemptText = (c: NotRunCause) => `${SENTENCE[c]} This try does not count against the task. It starts again.`;

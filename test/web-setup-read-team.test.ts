@@ -58,7 +58,7 @@ test('the reason, the team with its people and the goal are shown, and nothing i
   assert.ok(said(m).includes(`Stage: In development. ${WHY}`));
   assert.ok(said(m).includes(`Team: Library. ${HELP}`));
   assert.ok(said(m).includes('Goal: Stay steady'));
-  assert.ok(said(m).includes('You can change the team and the goal on the Loop page.'));
+  assert.ok(said(m).includes('You can change the team and the goal on the project\'s Settings page.'));
   assert.ok(button(m, 'Use this team'));
   assert.deepEqual(patches(m), []);
   assert.equal(dialogs(m.box).length, 0);

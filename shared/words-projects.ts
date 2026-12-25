@@ -102,7 +102,7 @@ export const PROJECTS_WORDS_6 = {
   project_move_busy: { tech: () => 'project change refused: machine_id, repo_url or main_branch while an attempt is open', plain: () => 'A task of this project is being worked on, or waits for your OK. Stop the loop on Loops, let the started tasks finish and answer any question, then change this. Nothing was changed.' },
   project_move_testing: { tech: () => 'project change refused: machine_id, repo_url or main_branch while a batch, bisect or deploy job is leased', plain: () => 'The tests of this project are running, or it is being deployed. Wait until that is done, then change this. Nothing was changed.' },
   project_key_taken: { tech: () => 'project undo refused: another project holds the key of the row to write back', plain: () => 'Another project now uses the short name that this one had, so this cannot be undone. Nothing was changed.' },
-  project_sample_machine: { tech: () => 'project change refused: machine_id is a sample machine and the project is not a sample project', plain: () => 'This is a sample machine. It only does made-up work, so your project cannot run on it. Choose a computer of your own, or add one on Loops. Nothing was changed.' },
+  project_sample_machine: { tech: () => 'project change refused: machine_id is a sample machine and the project is not a sample project', plain: () => 'This is a sample machine. It only does made-up work, so your project cannot run on it. Choose a computer of your own, or add one on the Machines page. Nothing was changed.' },
 } satisfies Record<string, Template>;
 
 /** The six reasons the Needs you routes refuse a change. */

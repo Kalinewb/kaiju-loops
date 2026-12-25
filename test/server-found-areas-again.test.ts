@@ -93,7 +93,7 @@ test('more than twenty paths change nothing and say so in both wordings', async 
   const r = await w.use();
   assert.equal(r.status, 200);
   assert.deepEqual(r.json, { changeId: null, note: words('found_areas_full') });
-  assert.equal(r.json.note.plain, 'The area for these files is full, so nothing was added. Add the new files as another area under Sensitive areas on the Loop page.');
+  assert.equal(r.json.note.plain, 'The area for these files is full, so nothing was added. Add the new files as another area under Sensitive areas on the Checks and approvals page.');
   assert.notEqual(r.json.note.tech, r.json.note.plain);
   assert.equal(r.headers.get('x-change-id'), null);
   assert.equal(w.stored(), before);

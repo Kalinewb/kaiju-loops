@@ -5,7 +5,7 @@ import { text, count, attempt } from './words-parts.ts';
 
 export const RUNNER_WORDS = {
   // What the runner prints in its computer's journal when the server refuses its token.
-  runner_token_refused: { tech: () => "the server refused the runner's token (401); the runner keeps asking", plain: () => 'VibMngr does not accept the key of this computer any more, so it gets no work. Open Loops in VibMngr, press "Add a machine" and run the new line on this computer.' },
+  runner_token_refused: { tech: () => "the server refused the runner's token (401); the runner keeps asking", plain: () => 'VibMngr does not accept the key of this computer any more, so it gets no work. Open Loops in VibMngr, then Machines, press "Add a machine" and run the new line on this computer.' },
   // What the runner prints when the server has not answered for a long time, and when it does again. `address` (plain) is
   // the server's address as the computer was given it, without any sign-in.
   runner_server_away: { tech: (p) => `no request to ${text(p.address, 'the server')} has been answered for 5 min (no connection, or 502, 503 or 504); the runner keeps trying`, plain: (p) => `VibMngr has not answered at ${text(p.address, 'the address it was given')} for 5 minutes. Check that this address is right, that VibMngr is running, and that this computer can reach it over the network. This computer keeps trying.` },

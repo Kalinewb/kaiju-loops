@@ -36,7 +36,7 @@ Other settings, all optional: `PORT` (default 3210), `HOST`, `VIBMNGR_SESSION_DA
 Loops only do their work on a machine that has joined VibMngr. Until one has, nothing runs. The computer you started
 VibMngr on can be that machine, or you can use another one.
 
-1. Open VibMngr, go to the Loops tab and press "Add a machine".
+1. Open VibMngr, go to the Loops tab, open Machines and press "Add a machine".
 2. VibMngr shows one line. It looks like this, with your own address in place of `<server>` and its own code:
    `curl -fsSL https://<server>/install-runner.sh | bash -s -- --join CODE --server ...`
 3. Paste that line into a terminal on the computer that will do the work, and press Enter. The code works once and for

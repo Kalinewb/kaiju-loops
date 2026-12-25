@@ -88,7 +88,7 @@ function Team({ draftId, preset }: { draftId: string; preset: string }) {
       <Suggestion text={`Team: ${team.label}. ${team.help ?? ''}`} label="Use this team" inUse={values.preset_id === preset} onUse={use} />
       {refused && <p role="alert" className="text-bad"><Said {...refused} /></p>}
       <p>Goal: {GOAL_NAMES.get(values.goal) ?? values.goal}</p>
-      <p className="text-sm text-mut">You can change the team and the goal on the Loop page.</p>
+      <p className="text-sm text-mut">You can change the team and the goal on the project&apos;s Settings page.</p>
     </div>
   );
 }
@@ -175,7 +175,7 @@ function Suggestions({ draftId, found, stage, onChange }: { draftId: string; fou
           <Suggestion label="Use these areas" onUse={useAreas}
             inUse={!!areas.data?.areas && unheldPaths(areas.data.areas, paths).length === 0} />
           {areasRefused && <p role="alert" className="text-bad"><Said {...areasRefused} /></p>}
-          <p className="text-sm text-mut">You can change them under "Sensitive areas" on the Loop page.</p>
+          <p className="text-sm text-mut">You can change them under "Sensitive areas" on the Checks and approvals page.</p>
         </div>
       )}
     </div>

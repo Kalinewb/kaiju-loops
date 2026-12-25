@@ -28,7 +28,7 @@ export const READ_WORDS = {
   found_areas_added: { tech: (p) => `areas added from the reading: ${count(p.count) ?? 1}`, plain: (p) => `Added. These files now get extra care.${(count(p.count) ?? 1) > 1 ? ' The usual areas were added as well.' : ''}` },
   found_areas_there: { tech: () => 'areas unchanged: the project\'s areas already hold every found path', plain: () => 'These files already get extra care.' },
   found_areas_more: { tech: () => 'found paths added to the area made from an earlier reading', plain: () => 'Added. The new files now get extra care too.' },
-  found_areas_full: { tech: () => 'areas unchanged: that area would hold more than 20 paths', plain: () => 'The area for these files is full, so nothing was added. Add the new files as another area under Sensitive areas on the Loop page.' },
+  found_areas_full: { tech: () => 'areas unchanged: that area would hold more than 20 paths', plain: () => 'The area for these files is full, so nothing was added. Add the new files as another area under Sensitive areas on the Checks and approvals page.' },
   // Why it gave nothing. tech: detail, window.  plain: until (the time of day the limit lifts). No error text is ever plain.
   read_no_code: { tech: (p) => `project read job failed: ${text(p.detail, 'no detail given')}`, plain: () => 'The code could not be read on the computer. Check that the address is right and that the computer may open it, then try again.' },
   read_failed: READ_GONE.failed,

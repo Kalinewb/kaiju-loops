@@ -39,7 +39,7 @@ const shownPaths = (m: { box: Node_ }) => PATHS.filter((p) => m.box.textContent.
 /** What every mode shows under the sentence or the list. */
 function sameBelow(m: { box: Node_ }) {
   assert.ok(byText(m.box, 'button', 'Use these areas'));
-  assert.ok(m.box.textContent.includes('You can change them under "Sensitive areas" on the Loop page.'));
+  assert.ok(m.box.textContent.includes('You can change them under "Sensitive areas" on the Checks and approvals page.'));
   assert.equal(dialogs(m.box).length, 0);
 }
 

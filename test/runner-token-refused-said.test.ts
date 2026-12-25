@@ -57,7 +57,7 @@ async function until(what: string, cond: () => boolean) {
 const times = (n: number, status: number) => Array<number>(n).fill(status);
 
 test('the sentence says what is wrong and what to do, in both wordings', () => {
-  assert.equal(SAID, 'VibMngr does not accept the key of this computer any more, so it gets no work. Open Loops in VibMngr, press "Add a machine" and run the new line on this computer.');
+  assert.equal(SAID, 'VibMngr does not accept the key of this computer any more, so it gets no work. Open Loops in VibMngr, then Machines, press "Add a machine" and run the new line on this computer.');
   assert.match(words('runner_token_refused').tech, /401.*keeps asking/);
 });
 

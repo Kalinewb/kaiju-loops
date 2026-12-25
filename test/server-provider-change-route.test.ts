@@ -226,7 +226,7 @@ test('it is not removed while a person uses it', async (t) => {
   await changesNothing(w, () => w.remove(), 409, 'provider_in_use', { name: 'Acme', count: 1 });
   addPerson(w, 'q2');
   const r = await w.remove();
-  assert.equal(r.json.error, 'Acme is used by 2 people, so it was not removed. Give them another AI provider on the Loop page first.');
+  assert.equal(r.json.error, 'Acme is used by 2 people, so it was not removed. Give them another AI provider on the project\'s Team page first.');
   assert.equal(providerKey(w.s.dir, w.id), KEY);
   w.noKeyShown();
 });
