@@ -90,19 +90,36 @@ const capped = (name: string, list: unknown[]) => ({
   ...(list.length > SHOWN_PLAN_ITEMS ? { [`${name}_not_shown`]: list.length - SHOWN_PLAN_ITEMS } : {}),
 });
 
+interface OpenItem { id: string; kind: PlanItemKind; text: string; asked_by: AskedBy; slice: number | null }
+
+/** The open items of the project's plan, in the order of the Plan screen (server/routes/plan-items.ts). */
+function openItems(db: DatabaseSync, projectId: string): OpenItem[] {
+  return db.prepare(`SELECT id, kind, text, asked_by, slice FROM plan_items WHERE project_id=? AND state='open'
+    ORDER BY slice IS NULL, slice, rank, created_at, rowid`).all(projectId) as unknown as OpenItem[];
+}
+
+/** The parts to build now among these items: those of the lowest part number still open. */
+function lowestParts(items: readonly OpenItem[]): OpenItem[] {
+  const parts = items.filter((i) => i.kind === 'part');
+  return parts.filter((p) => p.slice === parts[0].slice);
+}
+
+/** The parts the prompt names under `parts_to_build_now`, as a job keeps them to compare when its answer comes. */
+export function partsToBuildNow(db: DatabaseSync, projectId: string): { id: string; text: string }[] {
+  return lowestParts(openItems(db, projectId)).slice(0, SHOWN_PLAN_ITEMS).map(({ id, text }) => ({ id, text }));
+}
+
 /**
  * The open items of the project's plan, or null when it has none. Done and dropped items are never read. Of the parts,
  * only those of the lowest part number still open are named; later ones are counted.
  */
 function openPlan(db: DatabaseSync, projectId: string): object | null {
-  // The order of the Plan screen (server/routes/plan-items.ts).
-  const items = db.prepare(`SELECT id, kind, text, asked_by, slice FROM plan_items WHERE project_id=? AND state='open'
-    ORDER BY slice IS NULL, slice, rank, created_at, rowid`).all(projectId) as unknown as { id: string; kind: PlanItemKind; text: string; asked_by: AskedBy; slice: number | null }[];
+  const items = openItems(db, projectId);
   if (!items.length) return null;
   const of = (kind: PlanItemKind) => items.filter((i) => i.kind === kind);
-  const said = ({ text, asked_by }: (typeof items)[number]) => ({ text, asked_by });
+  const said = ({ text, asked_by }: OpenItem) => ({ text, asked_by });
   const parts = of('part');
-  const now = parts.filter((p) => p.slice === parts[0].slice);
+  const now = lowestParts(items);
   const progress = (id: string) => {
     const { linked, merged, unfinished } = linkedWork(db, id);
     return linked ? { tasks_merged: merged, tasks_not_finished: unfinished } : {};
@@ -221,16 +238,23 @@ function readAnswer(raw: unknown, withPart: boolean): { entries: NewTask[]; fini
 
 // ---------- applying the answer ----------
 
+/** The text of each part a job was shown, by id, or null when what it kept is not such a list. */
+function shownTexts(parts: unknown): Map<string, string> | null {
+  if (!Array.isArray(parts) || !parts.every((p) => isObject(p) && typeof p.id === 'string' && typeof p.text === 'string')) return null;
+  return new Map((parts as { id: string; text: string }[]).map((p) => [p.id, p.text]));
+}
+
 /**
  * Marks as done each named id that is an open part of this project with at least one merged task and no unfinished one, with
  * a line in the undo log, and returns the parts marked. Any other id is passed over. A part that was opened again (by the
- * owner, or by taking a change back) is marked only when a task of it was merged after that.
+ * owner, or by taking a change back) is marked only when a task of it was merged after that. With `shown`, the texts the
+ * product manager judged, a part that was not among them or says something else now is passed over too.
  */
-function finishParts(db: DatabaseSync, projectId: string, named: readonly string[]): { id: string; text: string }[] {
+function finishParts(db: DatabaseSync, projectId: string, named: readonly string[], shown: ReadonlyMap<string, string> | null): { id: string; text: string }[] {
   const done: { id: string; text: string }[] = [];
   for (const id of new Set(named)) {
     const item = db.prepare("SELECT text FROM plan_items WHERE id=? AND project_id=? AND state='open' AND kind='part'").get(id, projectId) as { text: string } | undefined;
-    if (!item) continue;
+    if (!item || (shown && shown.get(id) !== item.text)) continue;
     const work = linkedWork(db, id);
     if (!work.merged || work.unfinished) continue;
     // Every way of opening it again leaves such a line: the route, and the Undo of a done or a drop.
@@ -257,8 +281,9 @@ export type GoalsResult =
  * `by.schema` is the shape the job asked for. When it has `part`, a task that names an open part of this project's plan
  * is linked to it; any other id, and an empty one, leaves the task without a link. The parts it names as finished are then
  * checked and marked done (finishParts), each with an event of the project; the tasks made here count as unfinished.
+ * `by.parts` is the list of parts the job was shown, as it kept it; without such a list their texts are not compared.
  */
-export function applyGoals(ctx: EngineContext, projectId: string, raw: unknown, by: { personId?: string; schema?: unknown } = {}): GoalsResult {
+export function applyGoals(ctx: EngineContext, projectId: string, raw: unknown, by: { personId?: string; schema?: unknown; parts?: unknown } = {}): GoalsResult {
   return inTransaction(ctx, (ob): GoalsResult => {
     const { db } = ctx;
     const project = db.prepare('SELECT key FROM projects WHERE id=?').get(projectId) as { key: string } | undefined;
@@ -299,7 +324,7 @@ export function applyGoals(ctx: EngineContext, projectId: string, raw: unknown, 
 
     say(ids.length ? 'pm_goals_made' : 'pm_goals_none', { n: ids.length, left_out: leftOut }, { ids, left_out: leftOut });
     // After the tasks are made, so that a part they build is not finished.
-    const finished = finishParts(db, projectId, read.finished);
+    const finished = finishParts(db, projectId, read.finished, shownTexts(by.parts));
     for (const p of finished) say('pm_part_done', { id: p.id, part: p.text }, { item: p.id });
     if (finished.length) ob.add('plan', project.key);
     if (ids.length) {
