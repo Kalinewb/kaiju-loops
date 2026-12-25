@@ -37,6 +37,7 @@ const SCHEMA_HASHES: Record<number, string> = {
   15: 'e37974cca70f6e09696d55267d8390f82e94f77953b968e22f9e22613f5bb34e',
   16: 'd6043fbd9d67dcfd03fa7186caad407f0e5c197ad6b3f685ee96f3056d14d32e',
   17: '2812950577e1baf103aff9d906fd36ec8eb42318be13dbab0abe496082e31e62',
+  18: '2812950577e1baf103aff9d906fd36ec8eb42318be13dbab0abe496082e31e62',
 };
 
 /** What the case for version 12 wrote, to compare with after the upgrade. */
@@ -507,6 +508,29 @@ const UPGRADES: Record<number, UpgradeCase> = {
       db.exec(`INSERT INTO tasks (id, project_id, seq, title, stage, stage_since, created_at, updated_at) VALUES ('N-2', 'p1', 2, 'Second', 'triage', 1000, 1000, 1000);
         INSERT INTO task_plan_items VALUES ('N-2', 'i1'); DELETE FROM plan_items WHERE id='i1'`);
       assert.equal(count(), 0, 'the link goes with its item');
+    },
+  },
+  // Version 17: people made from ready-made jobs. Version 18 gives the QA tester's old ready-made texts their new ones,
+  // the job line and the instructions each alone, and leaves an owner's words and every other job as they were.
+  17: {
+    seed(db) {
+      db.exec("INSERT INTO projects (id, key, name, created_at) VALUES ('p1', 'N', 'Notch', 1000)");
+      const add = db.prepare("INSERT INTO people (id, project_id, template, name, job_line, instructions) VALUES (?, 'p1', ?, ?, ?, ?)");
+      const line = 'Use the app like a person would and report the bugs you find.';
+      const full = 'Start the app and use it the way a new person would. Try the main paths and the odd ones. For each problem, open a task that says what you did, what you expected and what happened.';
+      add.run('pe1', 'qa-tester', 'Ada', line, full);
+      add.run('pe2', 'qa-tester', 'Bo', 'Try the checkout on a small phone.', full);
+      add.run('pe3', 'polish-auditor', 'Cy', line, full);
+    },
+    check(db) {
+      const line = 'Read the app the way a person would use it, and report the bugs you find.';
+      const full = 'Read the code and the texts of the screens, above all what changed lately. Follow the main paths and the odd ones. For each problem, open a task that says what the person does, what should happen and what happens instead. You cannot start the app, so report only what the code shows.';
+      assert.deepEqual(db.prepare('SELECT id, job_line, instructions FROM people ORDER BY id').all().map((r) => ({ ...r })), [
+        { id: 'pe1', job_line: line, instructions: full },
+        { id: 'pe2', job_line: 'Try the checkout on a small phone.', instructions: full },
+        { id: 'pe3', job_line: 'Use the app like a person would and report the bugs you find.',
+          instructions: 'Start the app and use it the way a new person would. Try the main paths and the odd ones. For each problem, open a task that says what you did, what you expected and what happened.' },
+      ]);
     },
   },
 };
