@@ -2,6 +2,8 @@
 // UX: the context stays on screen (Working Memory), the strip shows progress towards the end, few actions with
 // the dangerous one apart at the far end (Hick, Fitts), and who has the task comes with the reason. Props only; no
 // confirmation dialogs: whoever mounts this offers Undo.
+// A half-written hint is unfinished work and is kept on this device by task id (Zeigarnik, `kept-texts.ts`): closing the
+// panel, another card, another screen or a page load loses nothing. It goes once the server has taken it.
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { PRIORITY_LETTER } from '../../../../shared/board.ts';
@@ -18,6 +20,11 @@ import { SidePanel } from '../../components/SidePanel.tsx';
 import { Words } from '../../components/Words.tsx';
 import { useMode } from '../../lib/mode.ts';
 import { cx } from '../../lib/ui.ts';
+import { keptTexts, withText } from './kept-texts.ts';
+
+const hints = keptTexts('vibmngr-draft-hints');
+// Read again right before the write, so a hint of another task kept meanwhile is not lost.
+const keepHint = (id: string, text: string) => hints.write(withText(hints.read(), id, text));
 
 /** Closing is always there. Every other action is given only when something answers it: a control that is not given is not drawn. */
 export interface DetailActions {
@@ -51,7 +58,7 @@ function Strip({ stage }: { stage: Stage }) {
   );
 }
 
-/** The text is held by Body, so closing the form does not throw it away. While the answer is awaited it cannot be changed or sent again. */
+/** The text is held by Body and kept on this device, so closing the form or the panel does not throw it away. While the answer is awaited it cannot be changed or sent again. */
 function Hint({ text, sending, onText, onSend }: { text: string; sending: boolean; onText: (text: string) => void; onSend: (hint: string) => void }) {
   const simple = useMode() === 'simple';
   const hint = text.trim();
@@ -70,12 +77,19 @@ function Hint({ text, sending, onText, onSend }: { text: string; sending: boolea
 function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, log, onFeedback }: { task: TaskDetail } & Omit<DetailActions, 'onClose'>) {
   const simple = useMode() === 'simple';
   const say = (w: Wording) => (simple ? w.plain : w.tech);
-  const [hinting, setHinting] = useState(false);
-  const [hintText, setHintText] = useState('');
+  const [hintText, setHintText] = useState(() => hints.read().get(task.id) ?? '');
+  // Open when there is a kept text, so that it is seen. The keyboard is not moved into it.
+  const [hinting, setHinting] = useState(hintText !== '');
   const [sending, setSending] = useState(false);
   // Only an answer of false keeps the form: what was written is thrown away only once it has been taken.
   const sendHint = (text: string) => {
-    const settle = (taken: boolean) => { if (taken) { setHinting(false); setHintText(''); } };
+    const settle = (taken: boolean) => {
+      if (!taken) return;
+      // This also runs when the panel was closed before the answer. Something typed since, in a panel opened again, stays.
+      if (hints.read().get(task.id)?.trim() === text) keepHint(task.id, '');
+      setHinting(false);
+      setHintText('');
+    };
     const answer = onHint?.(text);
     if (!(answer instanceof Promise)) { settle(true); return; }
     setSending(true);
@@ -138,7 +152,7 @@ function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, log, onFe
       )}
       {log}
       {/* Whoever mounts this says why a hint was not taken. */}
-      {onHint && hinting && <Hint text={hintText} sending={sending} onText={setHintText} onSend={sendHint} />}
+      {onHint && hinting && <Hint text={hintText} sending={sending} onText={(t) => { setHintText(t); keepHint(task.id, t); }} onSend={sendHint} />}
     </div>
   );
 }
@@ -148,7 +162,7 @@ export function Detail({ task, title, onClose, ...actions }: ({ task: TaskDetail
   return (
     // One panel before and after the read, so the keyboard is moved into it only once and goes back to what was pressed.
     <SidePanel title={task?.title ?? title!} onClose={onClose}>
-      {/* Keyed, so a half-written hint or an opened detail never carries over to another task. */}
+      {/* Keyed, so a half-written hint or an opened detail never carries over to another task (each has its own kept hint). */}
       {task ? <Body key={task.id} task={task} {...actions} /> : <LoadState error={null} what="this task" />}
     </SidePanel>
   );
