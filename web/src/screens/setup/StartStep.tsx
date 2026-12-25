@@ -1,11 +1,14 @@
-// The last step of "Add a project": starts the new project's loop, offers Undo, and goes to Now.
+// The last step of "Add a project": starts the new project's loop, offers Undo, and goes to Now. When the server's answer
+// says nothing will work yet (the computer is away, a sample), the message gives that reason instead.
 // A refusal (for example no machine chosen) is shown in the server's words, both wordings when they differ, and the button
 // can be pressed again. A start that gets no answer within the time limit ends the same way.
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/Button.tsx';
 import { Words } from '../../components/Words.tsx';
 import type { Words as Wording } from '../../../../shared/api.ts';
+import type { LoopEntry } from '../../../../shared/loops.ts';
 import { bothWords, recorded, rereadIfUnanswered } from '../../lib/api.ts';
+import { loopSaid } from '../../lib/loop-said.ts';
 import { toast } from '../../lib/toast.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { useOnce } from '../../lib/ui.ts';
@@ -22,8 +25,9 @@ export function StartStep({ projectId, name, note, onStarted }: { projectId: str
   const start = () => once(async () => {
     setError(null);
     try {
-      const { changeId } = await recorded('POST', `/loops/${encodeURIComponent(projectId)}/start`, {}, 'action_no_answer');
-      const said = `${name} is running.`;
+      const { reply, changeId } = await recorded<Partial<LoopEntry> | null>('POST', `/loops/${encodeURIComponent(projectId)}/start`, {}, 'action_no_answer');
+      // An answer may hold no reason; then the usual sentence stands.
+      const said = loopSaid(name, reply?.reason ? { reason: reply.reason } : undefined, `${name} is running.`);
       if (changeId) offerUndo(said, () => undoChange(changeId));
       else toast(said);
       onStarted();
