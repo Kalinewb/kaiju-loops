@@ -54,6 +54,17 @@ export const okPlain = (v: unknown) => `This change is ready. It waits for your 
 /** "a sensitive area: login and tokens". `areas` is the names already listed, `count` how many there are. */
 export const sensitive = (p: WordParams) => `${(count(p.count) ?? 1) === 1 ? 'a sensitive area' : 'sensitive areas'}${text(p.areas, '') ? `: ${text(p.areas, '')}` : ''}`;
 
+/** How the last counted try ended, by its code: one plain sentence for the questions to the owner. Any other code has none. */
+const LAST_TRY: Record<string, string> = {
+  checks_failed: 'In the last try the change was built, but the tests did not pass.',
+  build_failed: 'The last try produced no usable change.',
+  review_blocked: 'In the last try the reviewer found problems that had to be fixed first.',
+  guard_blocked: 'The last try broke one of the project\'s rules for changes.',
+  // True for a clash, for tests that failed together with newer work, and for a change that was taken back out.
+  conflict: 'The change from the last try could not be added to the main line.',
+};
+export const lastTry = (v: unknown) => (Object.hasOwn(LAST_TRY, text(v, '')) ? ` ${LAST_TRY[text(v, '')]}` : '');
+
 // ---------- a job that waits or did not come (looks, mock, promises, reading the project, start talk) ----------
 // `job` is how the technical text names it. The other arguments are the plain text's own words.
 

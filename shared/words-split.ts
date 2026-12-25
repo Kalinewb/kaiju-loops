@@ -1,6 +1,6 @@
 // Wordings: the product manager's split of a task.
 import type { Template } from './words-parts.ts';
-import { text, count, plural, attempt, project } from './words-parts.ts';
+import { text, count, plural, attempt, project, lastTry } from './words-parts.ts';
 
 /** "The product manager's part 2", or the same without a number. */
 const partOf = (v: unknown) => (count(v) === undefined ? 'One of the product manager\'s parts' : `The product manager's part ${count(v)}`);
@@ -17,17 +17,6 @@ const PART_FILES: Record<string, [string, string]> = {
   none: ['no files', 'names no files'], unreadable: ['a file is not text', 'has a file that could not be read'],
   outside: ['a file is outside the repository or covers all of it', 'has a file that is not inside the project, or that covers the whole project'],
 };
-
-/** How the last counted try ended, by its code: one plain sentence for the question below. Any other code has none. */
-const LAST_TRY: Record<string, string> = {
-  checks_failed: 'In the last try the change was built, but the tests did not pass.',
-  build_failed: 'The last try produced no usable change.',
-  review_blocked: 'In the last try the reviewer found problems that had to be fixed first.',
-  guard_blocked: 'The last try broke one of the project\'s rules for changes.',
-  // True for a clash, for tests that failed together with newer work, and for a change that was taken back out.
-  conflict: 'The change from the last try could not be added to the main line.',
-};
-const lastTry = (v: unknown) => (Object.hasOwn(LAST_TRY, text(v, '')) ? ` ${LAST_TRY[text(v, '')]}` : '');
 
 export const SPLIT_WORDS_1 = {
   // ---------- the product manager's split of a task that used up its tries (docs/ARCHITECTURE.md "Retries and escalation") ----------

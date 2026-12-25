@@ -1,7 +1,7 @@
 // Wordings: why an attempt ended, the questions about it, and what the team did.
 import type { NotRunCause } from './runner-api.ts';
 import type { Template } from './words-parts.ts';
-import { text, count, plural, attempt, who, project, okTech, okPlain, keptStep } from './words-parts.ts';
+import { text, count, plural, attempt, who, project, okTech, okPlain, keptStep, lastTry } from './words-parts.ts';
 
 /** What stopped the tests or the install, by the cause the computer reported (NOT_RUN_CAUSES in shared/runner-api.ts). */
 const NOT_RUN: Record<NotRunCause, string> = {
@@ -151,10 +151,10 @@ export const ATTEMPTS_WORDS = {
     tech: (p) => `merged${p.sha ? ` ${text(p.sha, '').slice(0, 12)}` : ''} on attempt ${count(p.n) ?? '?'}`,
     plain: (p) => `${attempt(p.n)} passed its tests${p.reviewed === false ? '' : ' and the review'}, and the change is now part of the project.`,
   },
-  // The question asked when a task used up its tries. tech: n, last.  plain: n.
+  // The question asked when a task used up its tries. tech: n, last.  plain: n, last_code (the code the last counted try ended with).
   question_attempts_cap: {
     tech: (p) => `attempt cap reached after ${count(p.n) ?? '?'} counted attempts${p.last ? `; last: ${text(p.last, '')}` : ''}`,
-    plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working. Tell them what to try next, or drop the task.`,
+    plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working.${lastTry(p.last_code)} Tell them what to try next, or drop the task.`,
   },
 
   // The question asked when the machine failed several times in a row. tech: n, last.  plain: cause.

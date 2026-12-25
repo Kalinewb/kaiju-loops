@@ -198,7 +198,7 @@ function ended(task: FlowTask, a: FlowAttempt, policy: FlowPolicy, o: Ended): Tr
     } else {
       // A conflict's `why` is a fixed word that picks its wording (shared/words-attempts.ts), not a reason to quote.
       const last = typeof o.params.cmd === 'string' ? o.params.cmd : o.code !== 'conflict' && typeof o.params.why === 'string' ? o.params.why : undefined;
-      ask({ code: 'question_attempts_cap', params: { n: attemptsCount, last } }, 'attempts used up', { attempts: attemptsCount });
+      ask({ code: 'question_attempts_cap', params: { n: attemptsCount, last, last_code: o.code } }, 'attempts used up', { attempts: attemptsCount });
     }
   } else if (o.outcome === 'env_failed') {
     // Not counted, so the attempt cap never sees it: a broken setting or machine would start a paid build for good.
