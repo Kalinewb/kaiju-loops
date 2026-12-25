@@ -44,7 +44,7 @@ export function PlanScreen() {
   const queue = useResource<{ tasks: QueueTask[] }>(`/api/queue${ask}`, TOPICS);
   const error = plan.error ?? queue.error;
   const problem = plan.error ? plan.problem : queue.problem;
-  const reload = () => { plan.reload(); queue.reload(); };
+  const reload = () => Promise.all([plan.reload(), queue.reload()]);
   const data = plan.data && queue.data ? { ...plan.data, queue: queue.data.tasks } : null;
   const bare = data !== null && data.goals.length === 0 && data.queue.length === 0 && data.ideas.length === 0;
   // Held here: a goal that was added without an answer replaces the empty state, and the typed text must stay.

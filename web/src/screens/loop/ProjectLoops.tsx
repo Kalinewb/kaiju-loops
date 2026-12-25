@@ -14,6 +14,7 @@ import { Button, LinkButton } from '../../components/Button.tsx';
 import { Chip } from '../../components/Chip.tsx';
 import type { Tone } from '../../components/Chip.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
+import { ReadAgain } from '../../components/ReadAgain.tsx';
 import { SelectCard } from '../../components/SelectCard.tsx';
 import { Words } from '../../components/Words.tsx';
 import { recorded } from '../../lib/api.ts';
@@ -61,7 +62,7 @@ function RowPeople({ loop }: { loop: ProjectLoopEntry }) {
       {(people.error || !people.data) && (
         <LoadState what="the people" error={people.error} problem={people.problem}>
           {/* Its own words: the list of the Build loop's people offers "Try again". */}
-          <Button className="mt-3" onClick={people.reload}>Read the people again</Button>
+          <ReadAgain className="mt-3" onRead={people.reload}>Read the people again</ReadAgain>
         </LoadState>
       )}
       {people.data && <People heading={`Who is in "${loop.name}"`} loopName={loop.name} rows={people.data.people} choices={people.data.choices}
@@ -292,7 +293,7 @@ export function ProjectLoops({ project, ready, startNote, onChooseMachine }: { p
       {(answer.error || !loops) && (
         <LoadState what="the loops" error={answer.error} problem={answer.problem}>
           {/* Its own words: this section is above others that offer "Try again" too. */}
-          <Button className="mt-3" onClick={answer.reload}>Read the loops again</Button>
+          <ReadAgain className="mt-3" onRead={answer.reload}>Read the loops again</ReadAgain>
         </LoadState>
       )}
       {loops && (

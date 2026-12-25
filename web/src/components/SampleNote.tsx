@@ -2,7 +2,7 @@
 // removal button is on Now. UX: the state of the system is always visible. Plain text, no link.
 import type { SampleAnswer } from '../../../shared/sample.ts';
 import { useResource } from '../lib/resource.ts';
-import { Button } from './Button.tsx';
+import { ReadAgain } from './ReadAgain.tsx';
 
 const TOPICS = ['tasks', 'loops'] as const;
 
@@ -20,7 +20,7 @@ export function SampleNote({ project }: {
     return (
       <div className={`${box} flex flex-wrap items-center justify-between gap-2`}>
         <p>It is not known whether this is sample data, because the check failed.</p>
-        <Button className="max-[47.5rem]:w-full" onClick={reload}>Check again</Button>
+        <ReadAgain className="max-[47.5rem]:w-full" onRead={reload}>Check again</ReadAgain>
       </div>
     );
   }

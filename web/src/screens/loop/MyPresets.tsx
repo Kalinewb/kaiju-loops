@@ -7,6 +7,7 @@ import { PRESET_FILE_MAX } from '../../../../shared/preset-file.ts';
 import { SETUP, validateChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
+import { ReadAgain } from '../../components/ReadAgain.tsx';
 import { Saving, offWhile } from '../../components/Saving.tsx';
 import { Said } from '../../components/Words.tsx';
 import { bothWords, req } from '../../lib/api.ts';
@@ -168,7 +169,7 @@ export function MyPresets({ project }: { project: string }) {
         <div className="space-y-2">
           <p>Your presets cannot be read.</p>
           {saved.problem && <p><Said {...saved.problem} /></p>}
-          <Button onClick={saved.reload}>Check again</Button>
+          <ReadAgain onRead={saved.reload}>Check again</ReadAgain>
         </div>
       )}
       {rows?.length === 0 && <p className="text-mut">None yet.</p>}

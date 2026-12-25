@@ -3,6 +3,7 @@
 // empty home (forgiveness). When it cannot be read whether there is sample data, it says so, so made-up work never looks real.
 import { useEffect, useState } from 'react';
 import { Button } from '../../components/Button.tsx';
+import { ReadAgain } from '../../components/ReadAgain.tsx';
 import { bothWords, req } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
@@ -41,7 +42,7 @@ export function SampleBar({ onAccepted }: {
       <div className={box}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p>VibMngr could not check whether this is sample data.</p>
-          <Button className="max-[47.5rem]:w-full" onClick={reload}>Check again</Button>
+          <ReadAgain className="max-[47.5rem]:w-full" onRead={reload}>Check again</ReadAgain>
         </div>
       </div>
     );
