@@ -14,6 +14,7 @@ import { useResource } from '../../lib/resource.ts';
 import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { Page } from '../Page.tsx';
 import { AddPerson } from './AddPerson.tsx';
+import type { AddEnd } from './AddPerson.tsx';
 import { Approvals } from './Approvals.tsx';
 import { Checks } from './Checks.tsx';
 import { Areas } from './Areas.tsx';
@@ -64,15 +65,14 @@ export function LoopScreen() {
   const change = (id: string, what: SettingsChange) => changePerson(people.data?.people.find((p) => p.id === id), id, what);
 
   // Adding records one change, so Undo removes the person again; a refusal keeps the form and says why.
-  const add = async (values: SettingsChange): Promise<boolean> => {
+  const add = async (values: SettingsChange): Promise<AddEnd> => {
     try {
       const { reply, changeId } = await recorded<{ name?: string }>('POST', `/projects/${encodeURIComponent(project)}/people`, values, 'action_no_answer');
       tellChange(changeId, `Added ${reply?.name ?? String(values.name ?? 'the person')}.`);
-      return true;
+      return 'added';
     } catch (x) {
       tellRefusal(x);
-      rereadIfUnanswered(x);
-      return false;
+      return rereadIfUnanswered(x) ? 'unanswered' : 'failed';
     }
   };
 

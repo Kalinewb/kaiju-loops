@@ -75,7 +75,7 @@ async function toName(m: M, view: View) {
   return control(m, 'Name');
 }
 
-const KEPT = 'This person was not added. What you filled in is kept.';
+const KEPT = 'Night watch was not added. What you filled in is kept.';
 const AGAIN = 'Open the form again';
 const REFUSED = 'Not this one.';
 const CLOSED = 'Closed. This person was not added.';

@@ -7,6 +7,8 @@
 // that was filled in offers Undo, so unfinished work can be taken up again and no question interrupts (Flow). An add that
 // fails after its form was closed offers to open that same form again, in a message that stays until it is closed, so
 // nothing written is lost (Zeigarnik effect, Postel's law). A form that is open then is closed first, as "Close" does it.
+// That message names its person, and says "was not added" only when that is known: without an answer the person may have
+// been added, so it says to look at the list first (Mental Model).
 import { useEffect, useReducer, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { PERSON_TEMPLATES, personFromTemplate } from '../../../../shared/presets.ts';
@@ -48,6 +50,9 @@ function Jobs({ chosen, heading, onPick }: { chosen: unknown; heading: Heading; 
 }
 
 const ADDING = 'Adding this person…';
+
+/** How an add ended. 'unanswered': no answer came in time, so the person may have been added. */
+export type AddEnd = 'added' | 'failed' | 'unanswered';
 
 /** One opening of the form. The answer to an add touches only the opening it was sent from. */
 interface Opening {
@@ -151,8 +156,8 @@ function Steps({ draft, typed, adding, choices, heading, onTemplate, onSend, onC
 
 export function AddPerson({ choices, onAdd }: {
   choices?: Choices;
-  /** Resolves to false when the person was not added: the form and its values stay. */
-  onAdd: (values: SettingsChange) => Promise<boolean> | boolean;
+  /** Unless it resolves to 'added', the form and its values stay. */
+  onAdd: (values: SettingsChange) => Promise<AddEnd> | AddEnd;
 }) {
   const [opening, setOpening] = useState<Opening | null>(null);
   // A new key makes the form start again from the draft, so no half-typed text or old save outlives a template.
@@ -219,14 +224,16 @@ export function AddPerson({ choices, onAdd }: {
     if (from.adding) return;
     from.adding = true;
     redraw();
-    let ok = false;
-    try { ok = (await onAdd(values)) !== false; } catch { ok = false; }
+    let end: AddEnd = 'failed';
+    try { end = await onAdd(values); } catch { end = 'failed'; }
     from.adding = false;
-    if (ok) { close(from); return; }
+    if (end === 'added') { close(from); return; }
     redraw();
     // With the form on screen the page's reason is enough. Without it, this is the way back to what was written.
     if (!here.current || shown.current === from) return;
-    failed.current.add(toast('This person was not added. What you filled in is kept.',
+    // The name that was sent: a person cannot be sent without one.
+    const what = end === 'unanswered' ? 'may have been added. Look at the list of people before you add them again.' : 'was not added.';
+    failed.current.add(toast(`${String(values.name)} ${what} What you filled in is kept.`,
       { tone: 'bad', action: { label: 'Open the form again', run: () => bringBack(from) } }));
   }
 
