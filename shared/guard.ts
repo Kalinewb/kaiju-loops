@@ -64,12 +64,17 @@ const JS_CALL = String.raw`(?<![\w$])(?:test|it|describe|suite)(?:\s*\.\s*\w+)*?
 const BEFORE_VALUE = /^$|[(,?:|&.=]$/;
 /** A test call up to its arguments. `it.each` may take its rows as a template. */
 const JS_ARGUMENTS = new RegExp(String.raw`${JS_CALL}\s*(?:${'``'}\s*)?\(`, 'g');
+/** An object that is spread in begins after these: `...`, brackets, a choice or `&&`. After a name, `(` is a call. */
+const SPREAD_VALUE = /(?:\.\.\.|[(?:|&])$/;
 /** `}, …`: what follows a test's body. */
 const AFTER_BODY = /^\s*\}\s*,\s*/;
 /** A line of an object's own. */
 const OWN_OBJECT = /^\s*\{/;
 /** The `?` of a choice, not of `?.` or `??`. */
 const CHOICE = /(?<!\?)\?(?![?.])/y;
+
+/** A line that begins with a branch of a choice that is an object, also in brackets: `? { …`, `: ({ …`. */
+const BRANCH_OBJECT = /^\s*[?:](?:\s*\()*\s*\{/;
 
 /** A line that goes on with an object's keys: `timeout: 5, …`. */
 const OWN_KEYS = /^\s*['"]?[\w$]*['"]?\s*:/;
@@ -83,23 +88,41 @@ function closing(code: string, open: number): number {
   return -1;
 }
 
+/** Where a type that begins at `at` ends: at a `,`, a `;` or a closing bracket that is not the type's own. */
+function typeEnd(code: string, at: number): number {
+  for (let i = at, depth = 0; i < code.length; i++) {
+    if ('([{<'.includes(code[i])) depth++;
+    // The `>` of `=>` closes nothing.
+    else if (')]}>'.includes(code[i]) && !(code[i] === '>' && code[i - 1] === '=')) {
+      if (depth-- === 0) return i;
+    } else if (depth === 0 && ',;'.includes(code[i])) return i;
+  }
+  return code.length;
+}
+
 /**
  * Can the call's options start at `at`, after a test's body? In a choice, or in an object that closes the call, ends the
- * line, or goes on over the next lines.
+ * line, or goes on over the next lines. The object may be followed by the name of its type.
  */
 function optionsAfterBody(code: string, at: number): boolean {
   if (code[at] !== '{') return /^[^{}]*\?/.test(code.slice(at));
   const end = closing(code, at);
-  return end < 0 || /^\s*,?\s*$/.test(code.slice(end + 1)) || /^\{.*\}\s*\)/.test(code.slice(at));
+  if (end < 0 || /^\{.*\}\s*\)/.test(code.slice(at))) return true;
+  let rest = code.slice(end + 1);
+  const type = /^\s*(?:as|satisfies)\b/.exec(rest);
+  if (type) rest = rest.slice(typeEnd(rest, type[0].length));
+  return /^\s*(?:,\s*)?(?:\)|$)/.test(rest);
 }
 
 /**
- * Is one of the keys set (not to false), or in short form, in an object that is itself an argument? Reads from `from`:
- * the arguments of a call, or with `inside` the keys of an object. Deeper calls, arrays, objects and bodies do not count.
+ * Is one of the keys set (not to false), or in short form, in an object that is itself an argument, or that is spread
+ * into one? Reads from `from`: the arguments of a call, or with `inside` the keys of an object. Deeper calls, arrays,
+ * objects and bodies do not count.
  */
 function keyInArguments(code: string, from: number, key: RegExp, inside: boolean): boolean {
-  // What is open: an argument object, brackets that only group an argument, or anything deeper.
-  const open: ('object' | 'group' | 'other')[] = inside ? ['object'] : [];
+  // What is open: an argument object ('spreading' while it takes in a `...`), brackets that only group an argument or
+  // what is spread, or anything deeper.
+  const open: ('object' | 'spreading' | 'group' | 'spread' | 'other')[] = inside ? ['object'] : [];
   const keyAt = (at: number) => { key.lastIndex = at; return key.test(code); };
   if (inside && keyAt(from)) return true;
   // The choices among the arguments that still wait for their `:`.
@@ -108,29 +131,43 @@ function keyInArguments(code: string, from: number, key: RegExp, inside: boolean
     const c = code[i];
     const among = open.every((o) => o === 'group');
     if ('([{'.includes(c)) {
-      const argument = among && BEFORE_VALUE.test(code.slice(0, i).trimEnd());
-      // Brackets followed by a body or a type hold parameters, such as `({ skip }) => …`. In a choice, a `:` is no type.
+      const spread = open.at(-1) === 'spreading' || open.at(-1) === 'spread';
+      const argument = (among || spread) && (spread ? SPREAD_VALUE : BEFORE_VALUE).test(code.slice(0, i).trimEnd());
+      // Brackets followed by a body or a type hold parameters, such as `({ skip }) => …`. In a choice, a `:` is no type,
+      // and what is spread is most often in a choice.
       const end = argument && c === '(' ? closing(code, i) : -1;
-      const parameters = end >= 0 && (choices ? /^\s*(?:=>|\{)/ : /^\s*(?:=>|\{|:)/).test(code.slice(end + 1));
-      open.push(argument && c === '{' ? 'object' : argument && c === '(' && !parameters ? 'group' : 'other');
+      const parameters = end >= 0 && (choices || spread ? /^\s*(?:=>|\{)/ : /^\s*(?:=>|\{|:)/).test(code.slice(end + 1));
+      open.push(argument && c === '{' ? 'object' : argument && c === '(' && !parameters ? (spread ? 'spread' : 'group') : 'other');
     } else if (')]}'.includes(c)) {
       if (!open.length) return false;
       open.pop();
       continue;
     } else if (c !== ',') {
+      if (open.at(-1) === 'object' && code.startsWith('...', i)) {
+        open[open.length - 1] = 'spreading';
+        i += 2;
+        continue;
+      }
       CHOICE.lastIndex = i;
       if (among && CHOICE.test(code)) choices++;
       else if (among && c === ':' && choices) choices--;
       continue;
-    }
+    } else if (open.at(-1) === 'spreading') open[open.length - 1] = 'object';
     if (open.at(-1) === 'object' && keyAt(i + 1)) return true;
   }
   return false;
 }
 
-/** skip, only or todo as an option: in the arguments of a test call, after its body, or in an object on a line of its own. */
+/**
+ * skip, only or todo as an option: in the arguments of a test call, after its body, or in an object on a line of its own
+ * or after the `?` or `:` that begins one.
+ */
 function jsOptions(names: string): Switch['form'] {
-  const key = new RegExp(String.raw`\s*['"]?(?:${names})['"]?\s*(?::(?!\s*false\b)|(?=[,}]|$))`, 'y');
+  // `off` is what may follow the `:` of a key that switches nothing off.
+  const keyUnless = (off: string) => new RegExp(String.raw`\s*['"]?(?:${names})['"]?\s*(?::(?!\s*(?:${off}))|(?=[,}]|$))`, 'y');
+  const key = keyUnless(String.raw`false\b`);
+  // Pages of a list are often written as the two branches of a choice, so there a plain number is data.
+  const branchKey = keyUnless(String.raw`false\b|-?\d[\w.]*\s*(?:[,}]|$)`);
   return {
     test(code) {
       for (const call of code.matchAll(JS_ARGUMENTS)) {
@@ -147,6 +184,8 @@ function jsOptions(names: string): Switch['form'] {
       if (after && optionsAfterBody(code, after[0].length)) return keyInArguments(code, after[0].length, key, false);
       const object = OWN_OBJECT.exec(code);
       if (object) return keyInArguments(code, object[0].length, key, true);
+      // Read from the start of the line, so that its `?` is known to be a choice.
+      if (BRANCH_OBJECT.test(code) && keyInArguments(code, 0, branchKey, false)) return true;
       // Without braces only a key that is set starts such a line: a lone `skip,` could be anything.
       return OWN_KEYS.test(code) && keyInArguments(code, 0, key, true);
     },
