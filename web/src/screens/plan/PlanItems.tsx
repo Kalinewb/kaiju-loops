@@ -11,11 +11,15 @@
 // or to the heading when that is on another E-ink page. A refused change keeps what was typed and gives the keyboard back to the pressed button.
 // After a saved or refused change, a keyboard the owner has put somewhere else in the meantime stays there.
 // While a change runs no other row can be opened and the typed text is locked, so its answer cannot lose anything typed.
+// "Change" never throws typed work away (Zeigarnik; Postel). A form with a changed text or part stays open in its row, with
+// its own "Save" and "Cancel", when another one is opened, and "Change" on its own row leaves it as it is. A form in which
+// nothing was changed closes. Each form is named after its item, so several are told apart.
 // An item can stop being open while its form is (dropped elsewhere, marked done, taken back). If the text or the part had
 // been changed, a note under the heading says which and shows what was typed until "Close" (Zeigarnik; Postel: what was
 // written is kept). The form comes back when the item is open again. An unchanged form just goes. A keyboard that was in
-// the form goes to the note, else to the heading (to the heading after the owner's own "Drop"). "Change" on another item
-// leaves such notes and their texts alone. A read that failed or has not come takes nothing away.
+// the form goes to the note, else to the heading (to the heading after the owner's own "Drop"). The same holds for a
+// refused or unanswered "Save" whose item is no longer open. "Change" on another item leaves such notes and their texts
+// alone. A read that failed or has not come takes nothing away.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ComponentProps, FormEvent } from 'react';
 import { PLAN_ITEM_TEXT_MAX } from '../../../../shared/plan.ts';
@@ -104,7 +108,7 @@ interface Pressed {
 export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
   const simple = useMode() === 'simple';
   const [busy, once] = useOnce();
-  // One form is opened at a time. More are held only while some are set aside for items that are no longer open.
+  // More than one is held while several have something changed, open in their rows or set aside as notes.
   const [forms, setForms] = useState<Edit[]>([]);
   const update = (id: string, more: Partial<Edit>) => setForms((all) => all.map((f) => (f.id === id ? { ...f, ...more } : f)));
   const remove = (id: string) => setForms((all) => all.filter((f) => f.id !== id));
@@ -152,6 +156,13 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     }
   };
 
+  /** "Change": every form with something changed is kept, this row's own too. The unchanged ones close. */
+  const openForm = (item: PlanItem) => {
+    const kept = forms.filter(changed);
+    if (kept.some((f) => f.id === item.id)) setForms(kept);
+    else setForms([...kept, { id: item.id, text: item.text, was: item.text, slice: item.slice ?? 'whole' }]);
+  };
+
   const change = (p: Pressed, job: () => Promise<Changed>) => once(async () => {
     pressed.current = p;
     p.made = await send(job);
@@ -189,7 +200,12 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
     pressed.current = null;
     const here = document.activeElement;
     if (here && here !== document.body && here !== p.node) return;
-    if (!p.made) { buttons.current.get(`${p.key}:${p.id}`)?.focus(); return; }
+    if (!p.made) {
+      // The form of an item that is no longer open is gone, with its "Save". Its note has what was typed.
+      if (p.key === 'save' && over(p.id)) (notes.current.get(p.id) ?? heading.current)?.focus();
+      else buttons.current.get(`${p.key}:${p.id}`)?.focus();
+      return;
+    }
     if (p.key === 'keep' || p.key === 'part') { (buttons.current.get(`change:${p.id}`) ?? heading.current)?.focus(); return; }
     if (!move) { heading.current?.focus(); return; }
     let key = p.key;
@@ -266,7 +282,7 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
             {item.state === 'open' && (
               <>
                 <Button ref={keep(`change:${item.id}`)} aria-label={`Change: ${item.text}`} aria-expanded={edit !== undefined} disabled={busy}
-                  onClick={() => setForms([...forms.filter((f) => f.id !== item.id && over(f.id)), { id: item.id, text: item.text, was: item.text, slice: item.slice ?? 'whole' }])}>Change</Button>
+                  onClick={() => openForm(item)}>Change</Button>
                 {(['up', 'down'] as const).map((dir) => (
                   <Button key={dir} ref={keep(`${dir}:${item.id}`)} disabled={busy || i === (dir === 'up' ? 0 : group.items.length - 1)} aria-label={`Move ${dir}: ${item.text}`}
                     onClick={(e) => change({ key: dir, id: item.id, from: i, node: e.currentTarget }, () => request('POST', `${address(item.id)}/move`, { dir }))}>Move {dir}</Button>
@@ -277,7 +293,7 @@ export function PlanItems({ read }: { read: ReturnType<typeof usePlanItems> }) {
               onClick={(e) => change({ key: 'drop', id: item.id, from: i, node: e.currentTarget }, () => request('POST', `${address(item.id)}/drop`, {}))}>Drop</Button>
             {edit && (
               <Held className="contents" onGone={() => { lost.current = { id: item.id, box: 'form' }; }}>
-                <form className="flex basis-full flex-wrap items-end gap-3" onSubmit={(e) => save(e, item, edit)}>
+                <form aria-label={`Rewording: ${item.text}`} className="flex basis-full flex-wrap items-end gap-3" onSubmit={(e) => save(e, item, edit)}>
                   <div className="min-w-0 flex-1 basis-60">
                     <Field label="What it should say" error={edit.blank ? 'Write what it should say.' : null}>
                       {(c) => <input {...c} type="text" maxLength={PLAN_ITEM_TEXT_MAX} readOnly={busy} value={edit.text} onChange={(e) => update(item.id, { text: e.target.value, blank: false })} />}
