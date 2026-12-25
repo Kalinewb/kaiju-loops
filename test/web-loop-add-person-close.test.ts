@@ -43,10 +43,10 @@ const inForm = (m: M, what: (n: Node_) => boolean) => find(form(m), what);
 const open = async (m: M) => { await press(button(m, 'Add a person')); await tick(); };
 // Guided draws "Close" under the steps, outside their form.
 const close = (m: M) => press(button(m, 'Close'));
-const step = (m: M) => /Step (\d) of 5/.exec(form(m).textContent)?.[1];
+const step = (m: M) => /Step (\d) of 4/.exec(form(m).textContent)?.[1];
 const submit = (m: M) => act(async () => { props(form(m)).onSubmit({ preventDefault() {} }); });
 const next = async (m: M) => { await submit(m); await tick(); };
-const toEnd = async (m: M) => { while (step(m) !== '5') { const was = step(m); await next(m); assert.notEqual(step(m), was, `stuck at step ${was}`); } };
+const toEnd = async (m: M) => { while (step(m) !== '4') { const was = step(m); await next(m); assert.notEqual(step(m), was, `stuck at step ${was}`); } };
 const control = (m: M, label: string) => {
   const l = inForm(m, (n) => n.nodeName === 'LABEL' && n.textContent === label)!;
   return inForm(m, (n) => n.attributes.id === l.attributes.for)!;

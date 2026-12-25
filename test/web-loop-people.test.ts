@@ -47,7 +47,7 @@ test('the cards come in the server order with name, job line and the schema labe
   const at = PEOPLE.map((p) => v.indexOf(p.jobLine));
   assert.ok(at.every((x) => x >= 0) && at[0] < at[1] && at[1] < at[2], 'in order');
   assert.ok(v.includes('Reads every change before it merges.'));
-  for (const word of ['Stronger', 'Lighter', 'Standard', 'On every change', 'Every few minutes', '10%', '2%', '5%', 'Who is in this loop']) assert.ok(v.includes(word), word);
+  for (const word of ['Stronger', 'Lighter', 'Standard', 'On every change', 'Every few minutes', 'Who is in this loop']) assert.ok(v.includes(word), word);
   assert.ok(v.includes('Who gets what'));
   // When the engineer works is their loop's to say: only the reviewer's and the lead's cards say when they run.
   assert.equal(v.includes('After every 5 merges'), false);

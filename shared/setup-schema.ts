@@ -60,6 +60,8 @@ export interface SetupField {
   scale?: number;
   /** Written after a number that is not one of the options. */
   unit?: string;
+  /** Stored and checked, but never shown: nothing in the engine acts on it yet. */
+  hidden?: true;
 }
 
 export interface Group { id: string; title: string }
@@ -149,9 +151,9 @@ const loop: KindSchema = {
 const person: KindSchema = {
   steps: [
     { id: 'job', title: 'The job' }, { id: 'name', title: 'The name' }, { id: 'may', title: 'What they may do' },
-    { id: 'model', title: 'Their model' }, { id: 'spend', title: 'Their share' },
+    { id: 'model', title: 'Their model' },
   ],
-  sections: [{ id: 'job', title: 'Job' }, { id: 'work', title: 'What they may do' }, { id: 'model', title: 'Model and spend' }],
+  sections: [{ id: 'job', title: 'Job' }, { id: 'work', title: 'What they may do' }, { id: 'model', title: 'Model' }],
   fields: [
     field('template', 'select', 'Start from', 'A ready-made job you can then change.', 'custom', 'job', 'job', { options: TEMPLATES }),
     field('job_line', 'textarea', 'What should this person do?', 'One or two sentences in your own words.', '', 'job', 'job',
@@ -175,8 +177,8 @@ const person: KindSchema = {
     field('effort', 'select', 'Effort', 'How long this person thinks before acting.', 'medium', 'model', 'model', {
       advanced: true, options: options([['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['max', 'Highest']]),
     }),
-    field('spend_share', 'select', 'Share of the spend', 'The most this person may use of what the loop spends.', 5, 'spend', 'model',
-      { options: options([[2, '2%'], [5, '5%'], [10, '10%']]), unit: '%' }),
+    field('spend_share', 'select', 'Share of the spend', 'The most this person may use of what the loop spends.', 5, 'model', 'model',
+      { options: options([[2, '2%'], [5, '5%'], [10, '10%']]), unit: '%', hidden: true }),
   ],
 };
 
@@ -213,6 +215,7 @@ export function valueOf(f: SetupField, values: Readonly<Record<string, unknown>>
 }
 
 export function isShown(kind: SetupKind, f: SetupField, values: Readonly<Record<string, unknown>>): boolean {
+  if (f.hidden) return false;
   if (!f.showIf) return true;
   const other = SETUP[kind].fields.find((x) => x.key === f.showIf!.key)!;
   return f.showIf.in.includes(valueOf(other, values) as string);

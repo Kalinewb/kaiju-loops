@@ -38,11 +38,11 @@ const chip = (m: M, name: string) => press(button(m, name));
 /** The add form; the page's own settings have a wizard too. */
 const form = (m: M) => find(m.box, (n) => n.nodeName === 'FORM' && n.attributes['aria-label'] === 'Add a person')!;
 const inForm = (m: M, what: (n: Node_) => boolean) => find(form(m), what);
-const step = (m: M) => /Step (\d) of 5/.exec(form(m).textContent)?.[1];
+const step = (m: M) => /Step (\d) of 4/.exec(form(m).textContent)?.[1];
 const submit = (m: M) => act(async () => { props(form(m)).onSubmit({ preventDefault() {} }); });
 const next = async (m: M) => { await submit(m); await m.settle(); };
 const back = (m: M) => press(byText(form(m), 'button', 'Back'));
-const toEnd = async (m: M) => { while (step(m) !== '5') { const was = step(m); await next(m); assert.notEqual(step(m), was, `stuck at step ${was}`); } };
+const toEnd = async (m: M) => { while (step(m) !== '4') { const was = step(m); await next(m); assert.notEqual(step(m), was, `stuck at step ${was}`); } };
 const input = (m: M, value: string) => inForm(m, (n) => n.nodeName === 'INPUT' && props(n).value === value);
 const textarea = (m: M, value: string) => inForm(m, (n) => n.nodeName === 'TEXTAREA' && props(n).value === value);
 const control = (m: M, label: string) => {
@@ -142,7 +142,7 @@ test('(6) a refusal keeps the last step and its values, and pressing again sends
   m.net.on(`POST ${PEOPLE_URL}`, () => json(400, { error: why }));
   await toEnd(m);
   await next(m);
-  assert.equal(step(m), '5');
+  assert.equal(step(m), '4');
   assert.ok(m.view().includes(why));
   assert.equal(button(m, 'Undo'), undefined);
   await next(m);
@@ -187,10 +187,10 @@ test('(9) "Close" stands under every step, and opening again starts empty at ste
   const m = await loop(t);
   await open(m);
   await chip(m, 'Docs writer');
-  for (const n of ['1', '2', '3', '4', '5']) {
+  for (const n of ['1', '2', '3', '4']) {
     assert.equal(step(m), n);
     assert.ok(button(m, 'Close'), `step ${n}`);
-    if (n !== '5') await next(m);
+    if (n !== '4') await next(m);
   }
   await press(button(m, 'Close'));
   assert.equal(form(m), undefined);
@@ -207,7 +207,7 @@ test('(10) every button is at least 44 px and nothing holds a raw colour, on eve
     const all = m.box.all() as Node_[];
     for (const b of all.filter((n) => n.nodeName === 'BUTTON')) assert.match(b.attributes.class, /\bmin-h-target\b/, b.textContent);
     for (const n of all) assert.equal(/#[0-9a-f]{3,6}\b|rgb\(|\[#/i.test(n.attributes.class ?? ''), false);
-    if (step(m) === '5') break;
+    if (step(m) === '4') break;
     await next(m);
   }
 });

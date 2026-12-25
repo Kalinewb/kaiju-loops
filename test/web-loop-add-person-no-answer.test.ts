@@ -49,7 +49,7 @@ async function page(t: TestContext, view: View) {
     return find(form()!, (n) => n.attributes.id === l.attributes.for)!;
   };
   const type = async (n: Node_, value: string) => { await act(async () => { props(n).onChange({ target: { value }, currentTarget: { value } }); }); await flush(); };
-  const step = () => /Step (\d) of 5/.exec(form()!.textContent)?.[1];
+  const step = () => /Step (\d) of 4/.exec(form()!.textContent)?.[1];
   const next = async () => { await act(async () => { props(form()!).onSubmit({ preventDefault() {} }); }); await flush(); };
   /** The name field: it is on the second step when guided. */
   const nameField = async () => { if (view === 'guided' && step() === '1') await next(); return control('Name'); };
@@ -62,7 +62,7 @@ async function page(t: TestContext, view: View) {
     await type(await nameField(), name);
     if (view === 'all') await tap(byText(form()!, 'button', 'Add this person'));
     else {
-      while (step() !== '5') { const was = step(); await next(); assert.notEqual(step(), was, `stuck at step ${was}`); }
+      while (step() !== '4') { const was = step(); await next(); assert.notEqual(step(), was, `stuck at step ${was}`); }
       await next();
     }
   }

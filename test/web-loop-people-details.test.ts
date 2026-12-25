@@ -1,4 +1,4 @@
-// A person's card in "Who is in this loop": who they are and what they do in sight, Model, Runs and share under "Details".
+// A person's card in "Who is in this loop": who they are and what they do in sight, Model and Runs under "Details".
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Fragment, act, useState } from 'react';
@@ -49,7 +49,7 @@ async function loop(t: TestContext, mode: 'simple' | 'advanced' = 'simple') {
   return { ...m, stored };
 }
 
-test('each card has one closed "Details" that holds Model, Runs and the share', async (t) => {
+test('each card has one closed "Details" that holds Model and Runs', async (t) => {
   const m = await loop(t);
   for (const name of ['Reviewer', 'Lead', 'Product manager']) {
     const [d, ...more] = folds(card(m.box, name));
@@ -59,10 +59,10 @@ test('each card has one closed "Details" that holds Model, Runs and the share', 
     assert.equal(s.textContent, 'Details');
     assert.equal(s.attributes['aria-label'], `Details: ${name}`);
     assert.ok(String(s.attributes.class).split(' ').includes('min-h-target'));
-    assert.deepEqual(terms(d), ['Model', 'Runs', 'Share of the spend']);
+    assert.deepEqual(terms(d), ['Model', 'Runs']);
     assert.deepEqual(terms(card(m.box, name)), terms(d), 'no row outside');
   }
-  assert.ok(folds(card(m.box, 'Reviewer'))[0].textContent.includes('10%'));
+  assert.doesNotMatch(m.view(), /Share of the spend|10%/, 'no share is shown');
 });
 
 test('who the person is and what can be done stays in sight', async (t) => {
@@ -79,11 +79,9 @@ test('who the person is and what can be done stays in sight', async (t) => {
 test('a removed provider is said once, outside "Details"; everyone else has the Model row inside', async (t) => {
   const m = await loop(t);
   const c = card(m.box, 'Engineer');
-  const [d] = folds(c);
+  assert.equal(folds(c).length, 0, 'an engineer has no Runs, so there is nothing to put under "Details"');
   assert.equal(times(c.textContent, PROVIDER_REMOVED), 1);
-  assert.equal(d.textContent.includes(PROVIDER_REMOVED), false);
-  assert.deepEqual(terms(d), ['Share of the spend'], 'no Model row inside, and an engineer has no Runs');
-  assert.deepEqual(terms(c), ['Share of the spend', 'Model']);
+  assert.deepEqual(terms(c), ['Model']);
   assert.ok(inSight(find(c, (n) => n.nodeName === 'DD' && n.textContent.includes(PROVIDER_REMOVED))!));
   for (const name of ['Reviewer', 'Lead', 'Product manager']) assert.ok(terms(folds(card(m.box, name))[0]).includes('Model'), name);
 });
@@ -95,7 +93,7 @@ test('an opened "Details" stays open through "Working", "Change" and a new read'
   const same = () => {
     assert.ok(folds(card(m.box, 'Reviewer'))[0] === opened, 'the same element');
     assert.ok('open' in opened.attributes);
-    for (const name of ['Engineer', 'Lead', 'Product manager']) assert.equal('open' in folds(card(m.box, name))[0].attributes, false, name);
+    for (const name of ['Lead', 'Product manager']) assert.equal('open' in folds(card(m.box, name))[0].attributes, false, name);
   };
   m.net.on('PATCH /api/people/a1', () => json(200, person({ ...PEOPLE[0], working: false })));
   const box = find(m.box, (n) => n.attributes['aria-label'] === 'Working: Reviewer')!;

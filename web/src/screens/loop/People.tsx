@@ -1,12 +1,12 @@
 // "Who is in this loop" on the Loop page: one card per person (Law of Common Region), with a "Working" box and a "Change"
 // button that opens that person's settings. It is given its rows and reports what was pressed; it fetches nothing.
 // Resting keeps the person: nothing is deleted, so there is no Remove and no dialog; the caller offers Undo.
-// A card starts with who the person is and what they do (Hick's Law, Chunking). Model, runs and share are one press away
-// under "Details", which the browser keeps open or closed. A model row that needs the owner (provider removed) stays in sight.
+// A card starts with who the person is and what they do (Hick's Law, Chunking). Model and runs are one press away under
+// "Details", which the browser keeps open or closed. A model row that needs the owner (provider removed) stays in sight.
 import { useEffect, useId, useState } from 'react';
 import type { Words } from '../../../../shared/api.ts';
-import { SETUP, tierWord } from '../../../../shared/setup-schema.ts';
-import type { Choices, Option, SettingsChange } from '../../../../shared/setup-schema.ts';
+import { tierWord } from '../../../../shared/setup-schema.ts';
+import type { Choices, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { useMode } from '../../lib/mode.ts';
 import { SettingsForm } from '../../setup/SettingsForm.tsx';
@@ -36,15 +36,6 @@ export interface PersonRow {
 export const NOBODY = 'Nobody is in this loop yet.';
 export const PROVIDER_REMOVED = 'its AI provider was removed. Press Change to pick another.';
 export const RESTING_NOTE = 'Resting. Nothing is lost; turn Working on to bring them back.';
-
-const FIELDS = SETUP.person.fields;
-/** The words of one choice come from the schema, so they live in one place. */
-function wordOf(key: string, value: unknown): string {
-  const options: readonly Option[] = FIELDS.find((f) => f.key === key)?.options ?? [];
-  const label = options.find((o) => o.value === value)?.label;
-  if (label === undefined) return key === 'spend_share' ? `${value}%` : String(value);
-  return label;
-}
 
 /**
  * The lead, the reviewer and the product manager have their own ways to get work, and their cards say when they run. When
@@ -117,21 +108,23 @@ export function People({ rows, choices, load, onChange, heading, loopName }: {
               const who = loopName === undefined ? p.name : `${p.name} in "${loopName}"`;
               const model = modelLine(p.providerId, p.modelTier, choices);
               const modelRow = <><dt>Model</dt><dd>{model.line}{advanced && p.modelId && <span className="mono ml-2">{p.modelId}</span>}</dd></>;
+              const runs = OWN_WAY.includes(p.template);
               const facts = 'grid grid-cols-[auto_1fr] gap-x-3 text-sm text-mut';
               return (
                 <li key={p.id} className="box space-y-2 p-3">
                   <Name className="font-medium [overflow-wrap:anywhere]">{p.name}{p.count > 1 && <span className="ml-2 text-mut">x{p.count}</span>}</Name>
                   <p className="[overflow-wrap:anywhere]">{p.jobLine}</p>
                   {p.checkLoop !== undefined && <p className="text-sm [overflow-wrap:anywhere]">{`Looks around in "${p.checkLoop}".`}</p>}
-                  <details>
-                    {/* Not a flex box: that would take away the browser's own open and closed marker. */}
-                    <summary aria-label={`Details: ${who}`} className="min-h-target cursor-pointer select-none py-2.5">Details</summary>
-                    <dl className={facts}>
-                      {!model.removed && modelRow}
-                      {OWN_WAY.includes(p.template) && <><dt>Runs</dt><dd>{runsWords(p.runs, p.runsArg)}</dd></>}
-                      <dt>Share of the spend</dt><dd>{wordOf('spend_share', p.spendShare)}</dd>
-                    </dl>
-                  </details>
+                  {(!model.removed || runs) && (
+                    <details>
+                      {/* Not a flex box: that would take away the browser's own open and closed marker. */}
+                      <summary aria-label={`Details: ${who}`} className="min-h-target cursor-pointer select-none py-2.5">Details</summary>
+                      <dl className={facts}>
+                        {!model.removed && modelRow}
+                        {runs && <><dt>Runs</dt><dd>{runsWords(p.runs, p.runsArg)}</dd></>}
+                      </dl>
+                    </details>
+                  )}
                   {model.removed && <dl className={facts}>{modelRow}</dl>}
                   {!working && <p><span className="box px-2 py-1 text-sm font-medium">Resting</span></p>}
                   <label className="flex min-h-target cursor-pointer items-center gap-2 font-medium">

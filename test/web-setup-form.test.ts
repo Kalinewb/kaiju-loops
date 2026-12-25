@@ -96,11 +96,11 @@ const SCRIPTS: Record<SetupKind, { run: (m: Screen, step: () => Promise<void>) =
       await fill(m, 'Name', 'Sec'); await step();
       await radio(m, 'May', 'tasks'); await step();
       await type(m, 'How strong a model', 'strong'); await type(m, 'AI provider', 'p1'); await step();
-      await type(m, 'Share of the spend', '10'); await step();
+      assert.equal(m.view().includes('Share of the spend'), false);
     },
     expected: [
       { template: 'security-auditor' }, { job_line: 'Check every change.' }, { name: 'Sec' }, { may: 'tasks' },
-      { model_tier: 'strong' }, { provider_id: 'p1' }, { spend_share: 10 },
+      { model_tier: 'strong' }, { provider_id: 'p1' },
     ],
   },
   preset: {

@@ -168,7 +168,7 @@ test('(5) "Add a person" keeps its step and values through All settings, and add
   await view(m, 'guided');
   assert.equal(step(at()), '3');
   assert.deepEqual(chosen(), before);
-  await goTo(m, at, '5');
+  await goTo(m, at, '4');
   await next(m, at);
   assert.equal(m.posts().length, 1);
   assert.equal(m.posts()[0].body.name, 'Night watch');
