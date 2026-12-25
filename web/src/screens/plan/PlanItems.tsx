@@ -6,6 +6,9 @@
 // line with "Add to the plan" (AddPlanItem.tsx). "Change" also moves an item to another part, with the same select as
 // adding (PartField.tsx; not for what is not included), and a dropped row says which part it was in. Every change is made at once and offers Undo (UX: Flow, no confirmation
 // dialogs). E-ink has pages.
+// The section is folded away under its title, which says how many items there are and how many wait for the owner: a
+// suggestion to drop one, or a change not yet saved, in its row or in a note, so a form kept from an earlier visit is not
+// hidden. A failed read is said above the title, where a closed section cannot hide it.
 // The keyboard: after "Drop" and "Open again" it goes to the section's heading, after "Save", "Cancel" or "Keep" to that row's
 // "Change" (to the heading on a row that is done and has none), and after a move it follows the item (to its other move button at the end of its group, to the heading when
 // it is on another E-ink page). After "Save" moved an item to another part it goes to the row's "Change" in its new place,
@@ -34,6 +37,7 @@ import { PLAN_ITEM_TEXT_MAX } from '../../../../shared/plan.ts';
 import type { Changed, PlanItem, PlanItems as Answer } from '../../../../shared/plan.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
+import { Fold, takeKeyboard } from '../../components/Fold.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { Said } from '../../components/Words.tsx';
 import { req, rereadIfUnanswered } from '../../lib/api.ts';
@@ -194,7 +198,7 @@ export function PlanItems({ read, headingWhenGone }: {
     if (here && here !== document.body && here.isConnected) return;
     const ownDrop = pressed.current?.key === 'drop' && pressed.current.id === from.id;
     const note = from.box === 'form' && !ownDrop ? notes.current.get(from.id) : undefined;
-    (note ?? heading.current)?.focus();
+    takeKeyboard(note ?? heading.current);
   }, [read.data, forms]);
 
   // The section has gone and the component has not, so the plan is empty. When both go, this does not run.
@@ -225,16 +229,16 @@ export function PlanItems({ read, headingWhenGone }: {
     if (here && here !== document.body && here !== p.node) return;
     if (!p.made) {
       // The form of an item that is no longer open is gone, with its "Save". Its note has what was typed.
-      if (p.key === 'save' && over(p.id)) (notes.current.get(p.id) ?? heading.current)?.focus();
+      if (p.key === 'save' && over(p.id)) takeKeyboard(notes.current.get(p.id) ?? heading.current);
       else buttons.current.get(`${p.key}:${p.id}`)?.focus();
       return;
     }
-    if (p.key === 'keep' || p.key === 'part') { (buttons.current.get(`change:${p.id}`) ?? heading.current)?.focus(); return; }
-    if (!move) { heading.current?.focus(); return; }
+    if (p.key === 'keep' || p.key === 'part') { takeKeyboard(buttons.current.get(`change:${p.id}`) ?? heading.current); return; }
+    if (!move) { takeKeyboard(heading.current); return; }
     let key = p.key;
     if (key === 'up' && at === 0) key = 'down';
     else if (key === 'down' && at === group.length - 1) key = 'up';
-    (buttons.current.get(`${key}:${p.id}`) ?? heading.current)?.focus();
+    takeKeyboard(buttons.current.get(`${key}:${p.id}`) ?? heading.current);
   }, [read.data, busy, ended]);
 
   // "Save" and "Cancel" take the form away, so the keyboard goes back to the row's "Change".
@@ -362,55 +366,60 @@ export function PlanItems({ read, headingWhenGone }: {
   // A project without items has no section, unless a note with typed text is still to be closed.
   const empty = items.length === 0 && dropped.length === 0;
   if (empty && aside.length === 0) return failed || null;
+  // A suggestion to drop an item waits for the owner's "Keep" or "Drop"; a dropped item has nothing left to decide.
+  const suggested = items.filter((i) => i.dropSuggested !== null).length;
 
   return (
-    <Held onGone={() => { sectionLost.current = true; }}>
-      <section aria-label="What the app must have" data-pick="what the app must have" className="box space-y-3 p-4">
-        <h2 ref={heading} tabIndex={-1} className="text-lg">What the app must have</h2>
-        {aside.map((f) => {
-          const name = listed.get(f.id)?.text ?? f.was;
-          return (
-            <Held key={f.id} tabIndex={-1} className="box space-y-2 p-3 [overflow-wrap:anywhere]" onGone={() => { lost.current = { id: f.id, box: 'note' }; }}
-              place={(node) => { if (node) notes.current.set(f.id, node); else notes.current.delete(f.id); }}>
-              <div role="status" className="space-y-1">
-                <p>{happened(name, listed.get(f.id))}</p>
-                {moved(f) && <p>Which part you chose: {partName(f.part, next)}</p>}
-                {f.text !== f.was && <p className="select-text whitespace-pre-wrap">What you wrote: {f.text}</p>}
-              </div>
-              <Button aria-label={`Close: ${name}`} onClick={() => { heading.current?.focus(); remove(f.id); }}>Close</Button>
-            </Held>
-          );
-        })}
-        {failed}
-        {items.length > 0 && shown.length === 0 && <p className="text-mut">Everything in the plan is done.</p>}
-        {shown.map(drawn)}
-        {finished.length > 0 && (
-          <div className="space-y-2">
-            <Button variant="quiet" aria-expanded={!finishedFolded} onClick={() => setFinishedFolded(!finishedFolded)}>Finished ({finished.length})</Button>
-            {!finishedFolded && finished.map(drawn)}
-          </div>
-        )}
-        {!empty && (
-          <AddPlanItem items={[...items, ...dropped]} busy={busy} once={once}
-            add={(added) => send(() => request('POST', `/projects/${encodeURIComponent((items[0] ?? dropped[0]!).projectId)}/plan-items`, added))} />
-        )}
-        {dropped.length > 0 && (
-          <div className="space-y-2">
-            <Button variant="quiet" aria-expanded={!folded} onClick={() => setFolded(!folded)}>Dropped ({dropped.length})</Button>
-            {!folded && (
-              <Paged items={dropped} pageSize={PAGE} label="Dropped" keyOf={(item) => item.id}>
-                {(item) => (
-                  <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
-                    {words(item)}
-                    <Button ref={keep(`open:${item.id}`)} disabled={busy} aria-label={`Open again: ${item.text}`}
-                      onClick={(e) => change({ key: 'open', id: item.id, from: 0, node: e.currentTarget }, () => request('POST', `${address(item.id)}/open`, {}))}>Open again</Button>
+    <Held className="space-y-3" onGone={() => { sectionLost.current = true; }}>
+      {failed}
+      <div data-pick="what the app must have">
+        <Fold title="What the app must have" count={items.length} waiting={suggested + forms.filter(changed).length} headingRef={heading}>
+          <div className="box space-y-3 p-4">
+            {aside.map((f) => {
+              const name = listed.get(f.id)?.text ?? f.was;
+              return (
+                <Held key={f.id} tabIndex={-1} className="box space-y-2 p-3 [overflow-wrap:anywhere]" onGone={() => { lost.current = { id: f.id, box: 'note' }; }}
+                  place={(node) => { if (node) notes.current.set(f.id, node); else notes.current.delete(f.id); }}>
+                  <div role="status" className="space-y-1">
+                    <p>{happened(name, listed.get(f.id))}</p>
+                    {moved(f) && <p>Which part you chose: {partName(f.part, next)}</p>}
+                    {f.text !== f.was && <p className="select-text whitespace-pre-wrap">What you wrote: {f.text}</p>}
                   </div>
+                  <Button aria-label={`Close: ${name}`} onClick={() => { takeKeyboard(heading.current); remove(f.id); }}>Close</Button>
+                </Held>
+              );
+            })}
+            {items.length > 0 && shown.length === 0 && <p className="text-mut">Everything in the plan is done.</p>}
+            {shown.map(drawn)}
+            {finished.length > 0 && (
+              <div className="space-y-2">
+                <Button variant="quiet" aria-expanded={!finishedFolded} onClick={() => setFinishedFolded(!finishedFolded)}>Finished ({finished.length})</Button>
+                {!finishedFolded && finished.map(drawn)}
+              </div>
+            )}
+            {!empty && (
+              <AddPlanItem items={[...items, ...dropped]} busy={busy} once={once}
+                add={(added) => send(() => request('POST', `/projects/${encodeURIComponent((items[0] ?? dropped[0]!).projectId)}/plan-items`, added))} />
+            )}
+            {dropped.length > 0 && (
+              <div className="space-y-2">
+                <Button variant="quiet" aria-expanded={!folded} onClick={() => setFolded(!folded)}>Dropped ({dropped.length})</Button>
+                {!folded && (
+                  <Paged items={dropped} pageSize={PAGE} label="Dropped" keyOf={(item) => item.id}>
+                    {(item) => (
+                      <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
+                        {words(item)}
+                        <Button ref={keep(`open:${item.id}`)} disabled={busy} aria-label={`Open again: ${item.text}`}
+                          onClick={(e) => change({ key: 'open', id: item.id, from: 0, node: e.currentTarget }, () => request('POST', `${address(item.id)}/open`, {}))}>Open again</Button>
+                      </div>
+                    )}
+                  </Paged>
                 )}
-              </Paged>
+              </div>
             )}
           </div>
-        )}
-      </section>
+        </Fold>
+      </div>
     </Held>
   );
 }

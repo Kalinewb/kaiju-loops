@@ -77,7 +77,7 @@ const active = () => (globalThis as any).document.activeElement as Node_ | null;
 for (const advanced of [false, true]) {
   test(`the items stand in groups, in order, with who asked (${advanced ? 'Advanced' : 'Simple'})`, async (t) => {
     const m = await screen(t, { advanced, items: { items: [A, { ...B, state: 'done' }, C, D, E], dropped: [] } });
-    assert.match(m.view(), /What the app must havePart 1Sign inYou asked for thisChange.*Sign outThe AI added thisDoneDropPart 2Reports.*The whole appNever lose data.*Not includedNo phone app/);
+    assert.match(m.view(), /What the app must have 5Part 1Sign inYou asked for thisChange.*Sign outThe AI added thisDoneDropPart 2Reports.*The whole appNever lose data.*Not includedNo phone app/);
     assert.equal(m.labelled('Change: Sign out'), undefined);
     for (const name of ['Change', 'Move up', 'Move down', 'Drop']) assert.match(m.labelled(`${name}: Sign in`)!.attributes.class, /\bmin-h-target\b/);
     assert.equal(m.labelled('Move up: Sign in')!.attributes.disabled, '');

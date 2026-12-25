@@ -1,6 +1,7 @@
-// The Plan's three lists: goals in order, the queue of next tasks and the ideas the owner typed. Data and changes come
-// in as props; every change is made at once and offers Undo (UX: Flow, no confirmation dialogs). The queue shows a
-// handful with "Show all" (Miller, Chunking), each list is one region (Common Region), a goal shows how far it is
+// The Plan's three lists: goals in order, the queue of next tasks and the ideas the owner typed. Goals and the queue stay
+// open; the ideas are folded away under their title, which says how many there are and how many wait for the owner
+// (Chunking, Choice Overload). Data and changes come in as props; every change is made at once and offers Undo (UX: Flow,
+// no confirmation dialogs). The queue shows a handful with "Show all" (Miller, Chunking), each list is one region (Common Region), a goal shows how far it is
 // (show progress towards an end) and only an idea's "Shape it" is filled (Von Restorff). E-ink has pages instead of
 // scrolling. A closed goal, or a dropped or shaped idea, takes its button with it, so the keyboard moves to that list's
 // heading (Working Memory: keep the context on screen).
@@ -22,6 +23,7 @@ import { Button } from '../../components/Button.tsx';
 import { Chip } from '../../components/Chip.tsx';
 import type { Tone } from '../../components/Chip.tsx';
 import { Field } from '../../components/Field.tsx';
+import { Fold, takeKeyboard } from '../../components/Fold.tsx';
 import { Meter } from '../../components/Meter.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { offWhile, Saving } from '../../components/Saving.tsx';
@@ -77,14 +79,23 @@ interface RegionProps {
   title: string; empty: string; count: number; children: ReactNode; after?: ReactNode;
   /** To move the keyboard to the heading. It is not a tab stop. */
   headingRef?: RefObject<HTMLHeadingElement | null>;
+  /** Set for a list that is folded away until wanted: how many in it wait for the owner. */
+  folded?: { waiting: number };
 }
 
-function Region({ title, empty, count, children, after, headingRef }: RegionProps) {
+function Region({ title, empty, count, children, after, headingRef, folded }: RegionProps) {
+  const body = <>{count === 0 ? <p className="text-mut">{empty}</p> : children}{after}</>;
+  if (folded) return (
+    <div data-pick={`the ${title} list`}>
+      <Fold title={title} count={count} waiting={folded.waiting} headingRef={headingRef}>
+        <div className="box space-y-3 p-4">{body}</div>
+      </Fold>
+    </div>
+  );
   return (
     <section aria-label={title} data-pick={`the ${title} list`} className="box space-y-3 p-4">
       <h2 ref={headingRef} tabIndex={-1} className="text-lg">{title}</h2>
-      {count === 0 ? <p className="text-mut">{empty}</p> : children}
-      {after}
+      {body}
     </section>
   );
 }
@@ -164,7 +175,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
       const text = simple ? note.plain : note.tech;
       if (changeId) offerUndo(text, () => onUndo(changeId));
       else toast(text);
-      focus?.current?.focus();
+      takeKeyboard(focus?.current);
       if (from) from.made = true;
     } catch (x) {
       tellFailed(x);
@@ -192,7 +203,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
     if (key === 'up' && at === 0) key = 'down';
     else if (key === 'down' && at === list.length - 1) key = 'up';
     const button = p.key === 'top' && at === 0 ? undefined : buttons.current.get(`${key}:${p.id}`);
-    (button ?? heading.current)?.focus();
+    takeKeyboard(button ?? heading.current);
   }, [goals, queue, ideas, busy, ended]);
 
   return (
@@ -241,7 +252,9 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
         )}
       </Region>
 
-      <Region title="Ideas" empty="No ideas yet. Use “+ Idea” to add one." count={ideas.length} headingRef={ideasHeading}>
+      {/* A new idea waits for the owner to shape or drop it. */}
+      <Region title="Ideas" empty="No ideas yet. Use “+ Idea” to add one." count={ideas.length} headingRef={ideasHeading}
+        folded={{ waiting: ideas.filter((i) => i.state === 'new').length }}>
         <Paged items={ideas} pageSize={4} label="Ideas" keyOf={(idea) => idea.id}>
           {(idea) => {
             const ask = !idea.projectId && projects.length > 1;
