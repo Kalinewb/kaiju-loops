@@ -12,6 +12,7 @@ import { compareTasks } from '../../shared/pick.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import type { ProjectStage } from '../../shared/runner-api.ts';
 import { detectStuck } from '../../shared/stuck.ts';
+import { stuckAttemptsReader } from '../engine/stuck-attempts.ts';
 import type { StuckLimits } from '../../shared/stuck.ts';
 import { words } from '../../shared/words.ts';
 import type { WordCode, WordParams } from '../../shared/words.ts';
@@ -654,7 +655,7 @@ export function nowRoutes(app: Hono<Env>, ctx: EngineContext) {
     const project = projectId(db, c.req.query('project'));
     const tasks = boardTasks(db, since, project);
     const ahead = placesAhead(tasks);
-    const attempts = db.prepare('SELECT n, outcome, counted, fail_code FROM attempts WHERE task_id=? ORDER BY n');
+    const attempts = stuckAttemptsReader(db);
     const limits = taskStuckLimitsReader(db);
     const answer: NowAnswer = {
       projects: (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n,

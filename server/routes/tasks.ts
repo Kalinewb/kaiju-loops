@@ -10,6 +10,7 @@ import { isWordCode, words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
 import { refusal } from '../http/refusal.ts';
 import type { Env } from '../http/guard.ts';
+import { stuckAttemptsReader } from '../engine/stuck-attempts.ts';
 import { taskStuckLimitsReader } from '../engine/stuck-limits.ts';
 import { stoppedByOwner } from './task-start.ts';
 import { recorded, say, stuckOf, taskLine, taskStatus } from './now.ts';
@@ -63,7 +64,7 @@ export function readTaskDetail(ctx: EngineContext, id: string): TaskDetail | nul
   if (!t) return null;
   const attempts = (db.prepare('SELECT n, started_at, ended_at, outcome, fail_code, fail_tech, fail_plain FROM attempts WHERE task_id=? ORDER BY n').all(id) as unknown as AttemptRow[]).map(attemptLine);
   const problem = t.stage === 'merged' ? null : recorded(t.fail_code, t.fail_tech, t.fail_plain);
-  const stuck = stuckOf(db, db.prepare('SELECT n, outcome, counted, fail_code FROM attempts WHERE task_id=? ORDER BY n'), t, ctx.now(), taskStuckLimitsReader(db)(t.id));
+  const stuck = stuckOf(db, stuckAttemptsReader(db), t, ctx.now(), taskStuckLimitsReader(db)(t.id));
   const line = taskLine(db, id, ctx.now(), problem);
   const reason = t.assignee_owner ? say('assign_owner')
     : recorded(t.assign_code, t.assign_tech, t.assign_plain)

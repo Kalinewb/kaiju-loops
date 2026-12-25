@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { words } from '../../../shared/words.ts';
 import { SETTABLE } from './lead.ts';
 import { detectStuck, type StuckAttempt } from '../../../shared/stuck.ts';
+import { stuckAttemptsReader } from '../stuck-attempts.ts';
 import { limitWait, taskStuckLimitsReader } from '../stuck-limits.ts';
 
 const SHOWN_TASKS = 100;
@@ -39,7 +40,7 @@ export function buildLeadPrompt(db: DatabaseSync, projectId: string, now = Date.
   // Stuck: the pure rule of shared/stuck.ts over the task's attempts, with the limits stored on the loop that built the
   // task's newest attempt (NULL or out of range gives the default; with no loop the defaults apply).
   const limitsOf = taskStuckLimitsReader(db);
-  const attemptsOf = db.prepare('SELECT n, outcome, counted, fail_code FROM attempts WHERE task_id=? ORDER BY n');
+  const attemptsOf = stuckAttemptsReader(db);
   const stuckOf = (t: TaskLine) => {
     const attempts: StuckAttempt[] = (attemptsOf.all(t.id) as { n: number; outcome: string | null; counted: number; fail_code: string | null }[])
       .map((a) => ({ n: a.n, outcome: a.outcome, counted: a.counted === 1, failCode: a.fail_code }));
