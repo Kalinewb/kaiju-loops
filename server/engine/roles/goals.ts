@@ -26,6 +26,10 @@ const DESCRIPTION_MAX = 4000;
 const SHOWN_FINISHED = 40;
 /** How many unfinished tasks the prompt names at most. Every one is still compared with what the answer proposes. */
 const SHOWN_UNFINISHED = 60;
+/** How many more finished tasks of the parts to build now the prompt names, beyond the SHOWN_FINISHED newest. */
+const EXTRA_FINISHED_OF_PARTS = 100;
+/** How many more unfinished tasks of the parts to build now the prompt names, beyond the SHOWN_UNFINISHED chosen. */
+const EXTRA_UNFINISHED_OF_PARTS = 100;
 /** How many entries each list of the plan holds in the prompt at most. */
 const SHOWN_PLAN_ITEMS = 40;
 
@@ -130,11 +134,29 @@ function openPlan(db: DatabaseSync, projectId: string): object | null {
  * A task as the prompt names it: with the id of the part it builds only when that id is in `named`, the parts the prompt
  * names, so that no other id stands there.
  */
-const taskEntry = (named: ReadonlySet<string>) => ({ part, ...task }: { title: string; stage: string; part: string | null }) =>
+const taskEntry = (named: ReadonlySet<string>) => ({ part, seq, ...task }: TaskRow) =>
   (part !== null && named.has(part) ? { ...task, part } : task);
+
+interface TaskRow { title: string; stage: string; seq: number; part: string | null }
+
+const isFinished = (task: TaskRow) => task.stage === 'merged' || task.stage === 'dropped';
 
 /** The part a task of the table `tasks` is linked to, or null. */
 const LINKED_PART = '(SELECT plan_item_id FROM task_plan_items l WHERE l.task_id=tasks.id) AS part';
+
+/** Every task of the project that is linked to one of these parts, the newest first. */
+function tasksOfParts(db: DatabaseSync, projectId: string, parts: ReadonlySet<string>): TaskRow[] {
+  return db.prepare(`SELECT t.title, t.stage, t.seq, l.plan_item_id AS part FROM task_plan_items l JOIN tasks t ON t.id=l.task_id
+    WHERE t.project_id=? AND l.plan_item_id IN (SELECT value FROM json_each(?)) ORDER BY t.seq DESC`)
+    .all(projectId, JSON.stringify([...parts])) as unknown as TaskRow[];
+}
+
+/** `chosen` and, after them, at most `max` of `wanted` that are not among them, in the order of `wanted`; `cut` counts the rest. */
+function withMore(chosen: readonly TaskRow[], wanted: readonly TaskRow[], max: number): { tasks: TaskRow[]; cut: number } {
+  const have = new Set(chosen.map((t) => t.seq));
+  const more = wanted.filter((t) => !have.has(t.seq));
+  return { tasks: [...chosen, ...more.slice(0, max)], cut: Math.max(0, more.length - max) };
+}
 
 /**
  * What the product manager is asked about a project's goals, and about its plan when that has open items. null when there
@@ -150,14 +172,26 @@ export function buildGoalsPrompt(db: DatabaseSync, projectId: string): string | 
     FROM goals WHERE ${OPEN_GOAL} ORDER BY rank, created_at, id`).all(projectId) as { id: string; title: string; merged: number; total: number }[];
   const parts = openParts(db, projectId);
   if (!goals.length && !parts.size) return null;
+  const named = new Set(partsToBuildNow(db, projectId).map((p) => p.id));
+  const withPart = taskEntry(named);
+  // A part to build now is planned from all its tasks, so those past the limits are named too.
+  const ofParts = tasksOfParts(db, projectId, named);
   // Over the limit, held tasks are left out first, then the oldest; those chosen are still shown in their own order.
   const unfinished = "FROM tasks WHERE project_id=? AND stage NOT IN ('merged','dropped')";
-  const withPart = taskEntry(new Set(partsToBuildNow(db, projectId).map((p) => p.id)));
-  const open = (db.prepare(`SELECT title, stage, part FROM (SELECT title, stage, seq, ${LINKED_PART} ${unfinished} ORDER BY stage='held', seq DESC LIMIT ?) ORDER BY seq`)
-    .all(projectId, SHOWN_UNFINISHED) as Parameters<typeof withPart>[0][]).map(withPart);
+  const open = withMore(
+    db.prepare(`SELECT title, stage, seq, ${LINKED_PART} ${unfinished} ORDER BY stage='held', seq DESC LIMIT ?`).all(projectId, SHOWN_UNFINISHED) as unknown as TaskRow[],
+    ofParts.filter((t) => !isFinished(t)),
+    EXTRA_UNFINISHED_OF_PARTS,
+  ).tasks.sort((a, b) => a.seq - b.seq).map(withPart);
   const notShown = (db.prepare(`SELECT count(*) AS n ${unfinished}`).get(projectId) as { n: number }).n - open.length;
-  const finished = (db.prepare(`SELECT title, stage, ${LINKED_PART} FROM tasks WHERE project_id=? AND stage IN ('merged','dropped') ORDER BY seq DESC LIMIT ?`)
-    .all(projectId, SHOWN_FINISHED) as Parameters<typeof withPart>[0][]).map(withPart);
+  // Over the bound, merged tasks of a part go before dropped ones: what was built must not be planned again.
+  const done = withMore(
+    db.prepare(`SELECT title, stage, seq, ${LINKED_PART} FROM tasks WHERE project_id=? AND stage IN ('merged','dropped') ORDER BY seq DESC LIMIT ?`)
+      .all(projectId, SHOWN_FINISHED) as unknown as TaskRow[],
+    ofParts.filter(isFinished).sort((a, b) => Number(a.stage === 'dropped') - Number(b.stage === 'dropped')),
+    EXTRA_FINISHED_OF_PARTS,
+  );
+  const finished = done.tasks.sort((a, b) => b.seq - a.seq).map(withPart);
   const talk = startTalk(db, projectId);
   const summary = talk.state === 'summary' ? talk.summary : null;
   const assumed = summary?.assumptions ?? [];
@@ -170,6 +204,7 @@ export function buildGoalsPrompt(db: DatabaseSync, projectId: string): string | 
     unfinished_tasks: open,
     ...(notShown > 0 ? { unfinished_tasks_not_shown: notShown } : {}),
     finished_tasks: finished,
+    ...(done.cut ? { finished_tasks_of_parts_not_shown: done.cut } : {}),
     ...(summary ? { what_the_owner_said_they_want: { summary: summary.text, answered_questions: answeredData(talk.answered) } } : {}),
     ...(assumed.length ? { assumed_by_the_app: assumed } : {}),
   };
@@ -189,6 +224,7 @@ export function buildGoalsPrompt(db: DatabaseSync, projectId: string): string | 
     ...(plan ? [
       '- `plan` is what the app is to be. Plan tasks for what stands in `parts_to_build_now` before anything else.',
       ...(parts.size ? ['- A task with a `part` already builds that part. Before you plan more for a part, read its tasks, and plan only what they leave out.'] : []),
+      ...(parts.size ? ['- A task whose stage is `dropped` was never built, so it does not count as part of what is there. Do not propose the same task again. If the part is not whole without it, plan that piece in another way.'] : []),
       '- Plan nothing for later parts. `parts_for_later` only says how many there are.',
       '- Plan nothing that stands under `not_included`.',
       '- No task may break a promise in `promises_to_keep`.',
