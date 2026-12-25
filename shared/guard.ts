@@ -41,6 +41,15 @@ export interface GuardInput {
 
 export interface Block { rule: GuardRule; path?: string; tech: string }
 
+/** How much a broken rule matters, lowest first. A rule without a rank comes after these. */
+const RANK: Record<string, number> = { test_switched_off: 0, test_deleted: 1, test_lines_removed: 1 };
+const rankOf = (rule: string) => (Object.hasOwn(RANK, rule) ? RANK[rule]! : 2);
+
+/** A new list with the most important broken rules first: the test rules, then the rest. Equal ones keep their order. */
+export function byImportance<T extends { rule: string }>(blocks: readonly T[]): T[] {
+  return [...blocks].sort((a, b) => rankOf(a.rule) - rankOf(b.rule));
+}
+
 const LEDGER = 'UPSTREAM-LEDGER.md';
 /** Home dotfiles a tool can drop into a worktree. Only at the top of the repository. */
 const HOME_DOTFILES = ['.bashrc', '.bash_profile', '.profile', '.gitconfig', '.mcp.json', '.npmrc', '.claude/*', '.cache/*', '.npm/*', '.local/*'];

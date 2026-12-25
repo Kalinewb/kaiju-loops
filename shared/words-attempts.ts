@@ -6,6 +6,8 @@ import { text, count, plural, attempt, who, project, okTech, okPlain, keptStep, 
 const TESTS_REMOVED = 'it removed existing tests or parts of them, so it was stopped. It goes back to be redone with the tests kept.';
 const LINES_REMOVED = 'it removed lines from a file that may only grow, so it was stopped. It goes back to be redone with those lines kept.';
 const BROKE: Record<string, string> = {
+  owner_only_path: 'it changed a file that only you may change, so it was stopped. It goes back to be redone with that file left alone.',
+  protected_path: 'it changed a protected file, so it was stopped. It goes back to be redone with that file left alone.',
   test_deleted: TESTS_REMOVED,
   test_lines_removed: TESTS_REMOVED,
   test_switched_off: 'it switched tests off or let only some of them run, so it was stopped. It goes back to be redone with all tests running.',

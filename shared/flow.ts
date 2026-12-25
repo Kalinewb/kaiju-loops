@@ -29,6 +29,7 @@ import { shownPath } from './shown-path.ts';
 import { timeOfDay } from './time-of-day.ts';
 import type { WordParams } from './words.ts';
 import type { BuildResult, ChecksResult, JobKind, MergeResult, ProjectStage, ReviewResult, ReviewVerdict, Tier } from './runner-api.ts';
+import { byImportance } from './guard.ts';
 
 export type Stage = 'triage' | 'ready' | 'building' | 'tests' | 'review' | 'merging' | 'merged' | 'held' | 'dropped';
 export type PhaseName = 'waiting_start' | 'building' | 'waiting_tests' | 'tests' | 'waiting_review' | 'review' | 'merging' | 'waiting_red' | 'waiting_slot' | 'waiting_overlap' | 'waiting_limit' | 'waiting_deps' | 'asleep' | 'held';
@@ -375,9 +376,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
       }
       if (r.outcome === 'blocked') {
         // One sentence is said about a refused change: tests switched off matter most, then tests removed.
-        const block = r.blocks?.find((b) => b.rule === 'test_switched_off')
-          ?? r.blocks?.find((b) => b.rule === 'test_deleted' || b.rule === 'test_lines_removed')
-          ?? r.blocks?.[0];
+        const block = byImportance(r.blocks ?? [])[0];
         return ended(task, attempt, policy, { outcome: 'guard_blocked', code: 'guard_blocked', params: { rule: block?.rule, path: block?.path }, counted: true });
       }
       return r.stopped ? stepStopped('tests', attempt) : stepFailed('tests', task, attempt, policy, r.detail ?? 'the checks could not run', undefined, r.cause);

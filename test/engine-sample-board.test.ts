@@ -97,7 +97,7 @@ test('attempts end in every outcome the data allows, counted as the engine count
     if (a.outcome === 'merged') continue;
     assert.ok(isWordCode(a.fail_code!) && a.fail_tech, where);
     // The plain words of these need more than the attempt's number: the computer's name, or the time a limit lifts.
-    if (!['lost', 'limit'].includes(a.fail_code!)) assert.equal(a.fail_plain, words(a.fail_code!, { n: a.n }).plain, where);
+    if (!['lost', 'limit'].includes(a.fail_code!)) assert.equal(a.fail_plain, words(a.fail_code!, { n: a.n, ...(a.fail_code === 'guard_blocked' ? { rule: 'protected_path' } : {}) }).plain, where);
     else assert.ok(a.fail_plain, where);
   }
   for (const t of tasksOf(db)) {

@@ -12,7 +12,7 @@ import { setup } from './helpers/server.ts';
 const BEGINS = "Attempt 1 broke one of the project's rules for changes";
 const KEPT = `${BEGINS}: it removed existing tests or parts of them, so it was stopped. It goes back to be redone with the tests kept.`;
 const OFF = `${BEGINS}: it switched tests off or let only some of them run, so it was stopped. It goes back to be redone with all tests running.`;
-const OTHER = `${BEGINS}, such as touching something it may not touch, so it was stopped. It goes back to be redone within the rules.`;
+const OTHER = `${BEGINS}: it changed a protected file, so it was stopped. It goes back to be redone with that file left alone.`;
 
 const block = (rule: GuardRule, path: string) => ({ rule, path, tech: `${rule}: ${path}` });
 

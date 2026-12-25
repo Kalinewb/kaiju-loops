@@ -24,7 +24,7 @@ import type { RunSandbox } from './run-sandbox.ts';
 import { SandboxError, spawnerWithStatus } from './sandbox.ts';
 import type { SandboxOptions } from './sandbox.ts';
 import { layersToRun } from '../shared/check-layers.ts';
-import { checkGuard } from '../shared/guard.ts';
+import { byImportance, checkGuard } from '../shared/guard.ts';
 import { lockSources } from '../shared/lock-sources.ts';
 import { isLockFile, isPackageFile } from '../shared/package-files.ts';
 import { BLOCK_LIMITS, MAX_LIMITS_PER_RUN } from '../shared/runner-api.ts';
@@ -312,7 +312,8 @@ async function refuseByRules(env: JobEnv, p: ChecksPayload, dir: string, head: s
   }
   if (!blocks.length) return null;
   const { count, path: maxPath, tech: maxTech } = BLOCK_LIMITS;
-  const shown = blocks.slice(0, count).map((b) => ({ rule: b.rule, ...(b.path !== undefined ? { path: hiddenCut(b.path, env.hide, maxPath) } : {}), tech: hiddenCut(b.tech, env.hide, maxTech) }));
+  // Over the limit, the cut must not lose the most serious break; within it, the order of the diff stays.
+  const shown = (blocks.length > count ? byImportance(blocks) : blocks).slice(0, count).map((b) => ({ rule: b.rule, ...(b.path !== undefined ? { path: hiddenCut(b.path, env.hide, maxPath) } : {}), tech: hiddenCut(b.tech, env.hide, maxTech) }));
   const more = blocks.length - shown.length;
   const result: ChecksResult = { outcome: 'blocked', blocks: shown, ...(more > 0 ? { detail: `${more} more broken rule(s) are not listed.` } : {}) };
   env.log(`The change broke the project's rules for changes, so the tests were not run:\n${shown.map((b) => `- ${b.tech}\n`).join('')}${result.detail ? `${result.detail}\n` : ''}`);

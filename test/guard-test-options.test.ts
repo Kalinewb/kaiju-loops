@@ -84,7 +84,7 @@ const OTHER = `${BEGINS}, such as touching something it may not touch, so it was
 
 test('the plain text says what happened for the test rules, without a file or a rule name', () => {
   const cases: [string | undefined, string][] = [
-    ['test_deleted', KEPT], ['test_lines_removed', KEPT], ['test_switched_off', OFF], ['protected_path', OTHER], [undefined, OTHER], ['something_new', OTHER],
+    ['test_deleted', KEPT], ['test_lines_removed', KEPT], ['test_switched_off', OFF], ['protected_path', `${BEGINS}: it changed a protected file, so it was stopped. It goes back to be redone with that file left alone.`], [undefined, OTHER], ['something_new', OTHER],
   ];
   for (const [rule, plain] of cases) {
     const said = words('guard_blocked', { n: 1, rule, path: PATH });
