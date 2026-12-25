@@ -112,14 +112,19 @@ function listLines(heading: string, texts: string[] | undefined): string[] {
 /** The owner's lessons as prompt lines. */
 const lessonLines = (lessons: string[] | undefined) => listLines('The owner has asked for these in this project:', lessons);
 
-/** The plan's promises and what is not part of the app, as the engineer is told them. */
+/** The part of the plan the task was planned for, on one line like every text of a list; nothing when there is none. */
+const partLines = (heading: string, part: string | undefined) => listLines(heading, part ? [part] : undefined);
+
+/** The task's part, the plan's promises and what is not part of the app, as the engineer is told them. */
 const buildLimitLines = (p: BuildPayload) => [
+  ...partLines("This is the part of the owner's plan that the task belongs to. Build what the task asks in the way this part means it, and do not build the rest of the part:", p.plan_part),
   ...listLines('These promises of the app must stay true. Do not break one:', p.promises),
   ...listLines('These are not part of the app. Do not build them:', p.not_included),
 ];
 
-/** The same two lists as the reviewer is told them: only what this change does to them counts. */
+/** The same as the reviewer is told it: only what this change does to the part and the two lists counts. */
 const reviewLimitLines = (p: ReviewPayload) => [
+  ...partLines('This is the part of the owner\'s plan that the task belongs to. A finding is "blocking" when this change goes against this part. That the part is not finished by this one task is not a finding, because several tasks may build it:', p.plan_part),
   ...listLines('These are the promises of the app. A finding is "blocking" when this change makes one of them untrue. The app is built part by part, so a promise that is simply not built yet is not a finding:', p.promises),
   ...listLines('These are not part of the app. A finding is "blocking" when this change builds one of them:', p.not_included),
 ];
@@ -569,8 +574,9 @@ async function withoutLockFiles(dir: string, base: string, head: string): Promis
 }
 
 /**
- * What the reviewer is asked: the task, the owner's lessons, the plan's promises and what is not included, any change to
- * the packages, the lock files not shown and the diff. `canOpen` false means that the lines of `lockFiles` hold the places the files name (readSources).
+ * What the reviewer is asked: the task, the owner's lessons, the task's part of the plan, the plan's promises and what is
+ * not included, any change to the packages, the lock files not shown and the diff. `canOpen` false means that the lines of
+ * `lockFiles` hold the places the files name (readSources).
  */
 export function reviewPrompt(p: ReviewPayload, diff: string, packages: string[] = [], lockFiles: string[] = [], canOpen = true): string {
   const locks = canOpen || !lockFiles.length ? lockLines(lockFiles) : sourceLines(lockFiles);

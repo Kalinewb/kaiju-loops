@@ -126,6 +126,8 @@ export interface BuildPayload extends PayloadBase { kind: 'build'; role: RoleInf
   promises?: string[];
   /** What the plan says is not part of the app, in the same order. Left out when there is nothing. */
   not_included?: string[];
+  /** The text of the part of the plan that the task was planned for. Left out when there is none or it was dropped. */
+  plan_part?: string;
   /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
   instructions?: string;
   /** The attempt before this one was cut off: go on from the work it kept, when there is some on this machine. */
@@ -154,6 +156,8 @@ export interface ReviewPayload extends PayloadBase {
   promises?: string[];
   /** What the plan says is not part of the app, in the same order. Left out when there is nothing. */
   not_included?: string[];
+  /** The text of the part of the plan that the task was planned for. Left out when there is none or it was dropped. */
+  plan_part?: string;
   /** What the owner wrote for the person the job is for. Left out when there is nothing to say. */
   instructions?: string;
 }
