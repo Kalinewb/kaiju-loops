@@ -74,7 +74,11 @@ export const REVIEW_SCHEMA = {
   title: 'review', type: 'object', additionalProperties: false, required: ['pass', 'summary', 'findings'],
   properties: {
     pass: { type: 'boolean' }, summary: { type: 'string' },
-    findings: { type: 'array', items: { type: 'object', required: ['severity', 'text'], properties: { severity: { enum: ['blocking', 'follow_up'] }, text: { type: 'string' }, path: { type: 'string' } } } },
+    // The strict form of an answer schema: no other keys, every key required (null where there is nothing to say), every key typed.
+    findings: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['severity', 'text', 'path'], properties: {
+      severity: { type: 'string', enum: ['blocking', 'follow_up'] }, text: { type: 'string' },
+      path: { type: ['string', 'null'], description: 'The file the finding is about, or null when it is about none.' },
+    } } },
   },
 };
 
@@ -618,7 +622,8 @@ export async function runReview(env: JobEnv, p: ReviewPayload): Promise<ReviewRe
     else {
       // Copies: nothing is written into what the adapter gave.
       const findings = v.findings.filter((f) => f && typeof f.text === 'string' && (f.severity === 'blocking' || f.severity === 'follow_up'))
-        .map((f) => ({ ...f, text: hiddenInReview(f.text, FINDING_TEXT_MAX), ...(typeof f.path === 'string' ? { path: hiddenInReview(f.path, FINDING_PATH_MAX) } : {}) }));
+        // A finding about no file has no path at all: the server refuses a path that is not a text.
+        .map(({ path, ...f }) => ({ ...f, text: hiddenInReview(f.text, FINDING_TEXT_MAX), ...(typeof path === 'string' && path !== '' ? { path: hiddenInReview(path, FINDING_PATH_MAX) } : {}) }));
       const blocking = findings.filter((f) => f.severity === 'blocking').length;
       const said = typeof v.summary === 'string' ? v.summary : '';
       // With lock files left out, the summary is hidden and cut together with the sentence put in front of it.
