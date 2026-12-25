@@ -14,7 +14,7 @@ import type { WordCode, WordParams } from '../../shared/words.ts';
 // Loading this also registers the Undo of "Shape it".
 import { readShape, shapeIntoTask } from '../engine/idea-shape.ts';
 import { depsWait } from '../engine/open-deps.ts';
-import { PAUSED_SHAPINGS_MAX, shapedTomorrow, shapesWhilePaused } from '../engine/triage.ts';
+import { PAUSED_SHAPINGS_MAX, shapedTomorrow, shapesWhilePaused, shapingLimit } from '../engine/triage.ts';
 import { readPin, writePin } from '../engine/pin.ts';
 import { localTime } from '../engine/claim.ts';
 import { record, registerUndoable } from '../changes.ts';
@@ -97,7 +97,8 @@ function triageTask(db: DatabaseSync, taskId: string): TriageTask {
  * A loop that was never started, a project still being set up and one of the sample data: nobody shapes it, so the words
  * for `code`, followed by the loop's own reason. A paused loop's idea is still shaped (shapesWhilePaused), and the words
  * say that its task is built once the loop runs, or that the day's limit puts it off. For a computer that is away: the
- * matching words that name it. A recorded reason of a paused project's task gives null, so that Plan shows that reason.
+ * matching words that name it. A recorded reason of the task gives null, so that Plan shows that reason. An idea held by a
+ * usage limit (shapingLimit), in a running or a paused loop, says so with the time.
  */
 export function loopWaitNote(db: DatabaseSync, code: 'idea_saved_waiting' | 'idea_shape_waiting', project: string, params: { id: string; taskId?: string }, now: number): (Words & { code: string }) | null {
   // The loop whose limits shaping runs under: the maintenance loop when only that runs, else the Build loop.
@@ -121,9 +122,11 @@ export function loopWaitNote(db: DatabaseSync, code: 'idea_saved_waiting' | 'ide
       machineName: loop.machine_name ?? undefined, since: loop.machine_seen_at === null ? undefined : localTime(loop.machine_seen_at, now), paused,
     });
   }
-  if (!paused) return null;
-  if (shapedTomorrow(db, project, params.taskId!, now)) return say(saved ? 'idea_saved_tomorrow' : 'idea_shape_tomorrow', { max: PAUSED_SHAPINGS_MAX });
+  if (paused && shapedTomorrow(db, project, params.taskId!, now)) return say(saved ? 'idea_saved_tomorrow' : 'idea_shape_tomorrow', { max: PAUSED_SHAPINGS_MAX });
   if (task.cause_code && task.cause_code !== 'waiting_pm') return null;
+  const limit = shapingLimit(db, { id: params.taskId!, project_id: project }, now);
+  if (limit) return say(saved ? 'idea_saved_limit' : 'idea_shape_limit', { ...limit.phase.cause!.params, paused });
+  if (!paused) return null;
   return say(saved ? 'idea_saved_paused' : 'idea_shape_paused');
 }
 

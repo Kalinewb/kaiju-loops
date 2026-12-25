@@ -22,7 +22,7 @@ import { record } from '../changes.ts';
 import { getTask, setPhase } from './apply.ts';
 import type { TaskRow } from './apply.ts';
 import type { EngineContext, Outbox } from './context.ts';
-import { limitHold, limitedJobHold, providerHold, providerOfWork, retryHold } from './hold.ts';
+import { limitHold, limitedJobHold, providerHold, providerHolds, providerOfWork, retryHold } from './hold.ts';
 import type { EndedLimitedJob, Hold } from './hold.ts';
 import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
@@ -129,6 +129,23 @@ export function triageHold(db: DatabaseSync, task: { id: string; project_id: str
     if (rest.until > now && (!hold || rest.until > hold.until)) hold = rest;
   }
   return hold;
+}
+
+/**
+ * The usage limit that holds the shaping of this task at `now`, or null: the longer of triageHold, when that is a limit, and
+ * the limit of the product manager's provider on the project's machine, whatever work hit it (as takeTriage asks). The rest
+ * after a failure of the machine and the pace are no part of it. Null while the product manager has this task's job, and for
+ * a project with no computer chosen, where the reset would start nothing. Reads only.
+ */
+export function shapingLimit(db: DatabaseSync, task: { id: string; project_id: string }, now: number): Hold | null {
+  if (db.prepare(`SELECT 1 FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS} AND state IN ('queued','leased')`).get(task.id)) return null;
+  const { machine_id } = db.prepare('SELECT machine_id FROM projects WHERE id=?').get(task.project_id) as { machine_id: string | null };
+  if (machine_id === null) return null;
+  const own = triageHold(db, task, now);
+  const triage = own?.phase.cause?.code === 'waiting_limit' ? own : undefined;
+  const pm = pmPerson(db, task.project_id);
+  const provider = providerHold(providerHolds(db, machine_id, now), providerOfWork(db, pm.id, pm.role.provider_kind));
+  return (provider && (!triage || provider.until > triage.until) ? provider : triage) ?? null;
 }
 
 /** The project's tasks in triage that the owner does not keep, the oldest first; with `ideasOnly`, those made from an idea the owner sent or shaped. */

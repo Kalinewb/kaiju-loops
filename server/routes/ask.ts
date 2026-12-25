@@ -14,7 +14,7 @@ import { words } from '../../shared/words.ts';
 import type { Env } from '../http/guard.ts';
 import { projectId } from './plan.ts';
 import { namedIdle } from '../../shared/now-status.ts';
-import { LOOP_FIELDS, MERGE_QUEUED, atWorkOf, awayWhy, boardTasks, idleNamed, loopWhy, noMachineWhy, recorded, sampleStillWhy, say, splitWhy, startOfDay } from './now.ts';
+import { LOOP_FIELDS, MERGE_QUEUED, atWorkOf, awayWhy, boardTasks, idleNamed, limitWhy, loopWhy, noMachineWhy, recorded, sampleStillWhy, say, splitWhy, startOfDay } from './now.ts';
 import type { LoopFields } from './now.ts';
 
 /** The plain text of `ask_bad_question`. */
@@ -42,9 +42,10 @@ const causeOf = (t: Row) => recorded(t.cause_code, t.cause_tech, t.cause_plain);
 
 /**
  * A ready task and a held one always wait. Work under way, or a task still being shaped, waits when a cause was recorded or
- * its computer is away (awayWhy), and a task being shaped also when no computer is chosen (noMachineWhy).
+ * its computer is away (awayWhy), and a task being shaped also when no computer is chosen (noMachineWhy) or a usage limit
+ * holds its shaping (limitWhy).
  */
-const waits = (t: Row, now: number) => t.stage === 'ready' || t.stage === 'held' || causeOf(t) !== null || awayWhy(t, now) !== null || noMachineWhy(t) !== null;
+const waits = (db: DatabaseSync, t: Row, now: number) => t.stage === 'ready' || t.stage === 'held' || causeOf(t) !== null || awayWhy(t, now) !== null || noMachineWhy(t) !== null || limitWhy(db, t, now) !== null;
 
 /** The group a waiting task belongs to, and what the group says. First match wins. */
 function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: Words; several?: (n: number) => Words; projectName: string | null } {
@@ -62,7 +63,10 @@ function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: 
   // 4. A ready task of a sample project that no team works on: one group per project.
   const still = sampleStillWhy(db, t);
   if (still) return { key: `${t.project_id}|sample`, text: still, several: (n: number) => say('waiting_sample', { n }), projectName: t.project_name };
-  // 5. What was recorded. A ready task with no open phase waits for its turn, a held one with no cause is held.
+  // 5. A task being shaped that a usage limit holds: the group of those whose recorded wait is that limit.
+  const limit = limitWhy(db, t, now);
+  if (limit) return { key: `${t.project_id}|waiting_limit|${limit.plain}`, text: limit, projectName: t.project_name };
+  // 6. What was recorded. A ready task with no open phase waits for its turn, a held one with no cause is held.
   const cause = causeOf(t);
   const code = t.cause_code ?? (t.stage === 'held' ? 'held' : t.stage === 'ready' ? 'waiting_start' : '');
   if ((QUEUE_CODES as readonly string[]).includes(code)) return { key: `${t.project_id}|${code}`, text: say(code as (typeof QUEUE_CODES)[number]), projectName: t.project_name };
@@ -73,7 +77,7 @@ function reasonFor(db: DatabaseSync, t: Row, now: number): { key: string; text: 
 /** The waiting tasks in groups: largest first, then the longest waiting. Each group lists its longest waits first. */
 function waitingGroups(db: DatabaseSync, now: number, project: string | null): AskGroup[] {
   const by = new Map<string, { text: Words; several?: (n: number) => Words; projectName: string | null; tasks: AskTask[] }>();
-  for (const t of candidates(db, project).filter((t) => waits(t, now))) {
+  for (const t of candidates(db, project).filter((t) => waits(db, t, now))) {
     const r = reasonFor(db, t, now);
     const g = by.get(r.key) ?? { text: r.text, several: r.several, projectName: r.projectName, tasks: [] };
     g.tasks.push({ id: t.id, title: t.title, projectName: t.project_name, at: t.phase_since ?? t.stage_since });

@@ -27,7 +27,7 @@ import { standsStill } from '../engine/sample-projects.ts';
 import { splitNotBegun } from '../engine/split.ts';
 import { SHOWN_LOOP } from '../engine/team.ts';
 import { limitWait, taskStuckLimitsReader } from '../engine/stuck-limits.ts';
-import { TRIAGE_JOBS, gaveUp } from '../engine/triage.ts';
+import { TRIAGE_JOBS, gaveUp, shapingLimit } from '../engine/triage.ts';
 import type { Env } from '../http/guard.ts';
 import { refusal } from '../http/refusal.ts';
 import { reasonOf, startedHeld } from './loops.ts';
@@ -118,10 +118,10 @@ export function boardTasks(db: DatabaseSync, since: number, project: string | nu
 export function taskStatus(db: DatabaseSync, id: string, now: number): Words | null {
   const t = db.prepare(`${TASK_COLUMNS} WHERE t.id=?`).get(id) as unknown as TaskRow | undefined;
   if (!t) return null;
-  if (t.stage === 'triage') return statusOf(t, now, 0, !!db.prepare(`SELECT 1 FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS} AND state='leased'`).get(t.id));
-  if (t.stage !== 'ready') return statusOf(t, now, 0, false, splitWhy(db, t, now));
+  if (t.stage === 'triage') return triageStatus(t, now, !!db.prepare(`SELECT 1 FROM jobs WHERE task_id=? AND ${TRIAGE_JOBS} AND state='leased'`).get(t.id), limitWhy(db, t, now));
+  if (t.stage !== 'ready') return statusOf(t, now, 0, splitWhy(db, t, now));
   const queue = db.prepare(`${TASK_COLUMNS} WHERE t.stage='ready' AND t.project_id=? ORDER BY t.stage_since, t.id`).all(t.project_id) as unknown as TaskRow[];
-  return statusOf(t, now, placesAhead(readyInOrder(queue)).get(t.id), false, null, sampleStillWhy(db, t));
+  return statusOf(t, now, placesAhead(readyInOrder(queue)).get(t.id), null, sampleStillWhy(db, t));
 }
 
 /**
@@ -244,10 +244,24 @@ function placesAhead(tasks: TaskRow[]): Map<string, number> {
 }
 const minutesSince = (at: number, now: number) => Math.max(0, Math.floor((now - at) / 60_000));
 
-/** Why a task being shaped waits, the first that fits, as Ask orders it; `shaping` says the product manager has its job now. */
-function triageStatus(t: TaskRow, now: number, shaping: boolean): Words {
+/**
+ * That a usage limit holds the shaping of a task (shapingLimit), in the words of that wait; null when none does. Only for a
+ * task of a running loop whose computer answers, that the owner does not keep and that has no other reason recorded.
+ * Worked out when read, never stored. The task's detail and the answer to Ask use this one rule.
+ */
+export function limitWhy(db: DatabaseSync, t: LoopFields & { id: string; project_id: string; stage: string; assignee_owner: number; cause_code: string | null }, now: number): Words | null {
+  if (t.stage !== 'triage' || t.assignee_owner || t.loop_state !== 'running' || (t.cause_code ?? 'waiting_pm') !== 'waiting_pm' || awayWhy(t, now)) return null;
+  const hold = shapingLimit(db, t, now);
+  return hold && say('waiting_limit', hold.phase.cause!.params);
+}
+
+/**
+ * Why a task being shaped waits, the first that fits, as Ask orders it; `shaping` says the product manager has its job now
+ * and `limit` is the usage limit that holds it (limitWhy).
+ */
+function triageStatus(t: TaskRow, now: number, shaping: boolean, limit: Words | null = null): Words {
   if (t.assignee_owner) return say('assign_owner');
-  return awayWhy(t, now) ?? noMachineWhy(t) ?? (shaping ? say('status_triage') : loopWhy(t) ?? causeOf(t) ?? say('waiting_pm'));
+  return awayWhy(t, now) ?? noMachineWhy(t) ?? (shaping ? say('status_triage') : loopWhy(t) ?? limit ?? causeOf(t) ?? say('waiting_pm'));
 }
 
 /**
@@ -255,10 +269,10 @@ function triageStatus(t: TaskRow, now: number, shaping: boolean): Words {
  * why a held task's split cannot begin (splitWhy), which goes before what was recorded. `still` is why a ready task of a
  * sample project gets no turn (sampleStillWhy).
  */
-function statusOf(t: TaskRow, now: number, ahead = 0, shaping = false, unsplit: Words | null = null, still: Words | null = null): Words {
+function statusOf(t: TaskRow, now: number, ahead = 0, unsplit: Words | null = null, still: Words | null = null): Words {
   // These are not on the board, but the task's detail says them.
   if (t.stage === 'held') return unsplit ?? causeOf(t) ?? say('held');
-  if (t.stage === 'triage') return triageStatus(t, now, shaping);
+  if (t.stage === 'triage') return triageStatus(t, now, false);
   if (t.stage === 'dropped') return say('status_dropped');
   if (t.stage === 'merged') return say('status_merged', { sha: t.merged_sha ?? undefined });
   if (t.stage === 'ready' && t.assignee_owner) return say('assign_owner');
@@ -309,7 +323,7 @@ function card(t: TaskRow, now: number, ahead = 0, stuck: Words | null = null, st
   const person = t.stage === 'merged' || t.assignee_owner ? null : t.person_name;
   const line = lineOf(t, now, problem);
   return {
-    id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, now, ahead, false, null, still),
+    id: t.id, stage: t.stage, priority: t.priority, title: t.title, projectName: t.project_name, status: statusOf(t, now, ahead, null, still),
     ...(line && { line }),
     ...(assignee && { assignee }), ...(person && { person }), ...(problem && { problem }), ...(stuck && { stuck }), ...(t.stage === 'merged' && { mergedAt: t.merged_at! }),
   };

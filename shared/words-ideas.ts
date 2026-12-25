@@ -1,6 +1,7 @@
 // Wordings: ideas and feedback.
 import type { Template, WordParams } from './words-parts.ts';
 import { text, count, plural, project, since } from './words-parts.ts';
+import { PROVIDER_KINDS } from './words-waits.ts';
 
 /** What is said about an idea while the project's computer is away; reads without a name and without a time. */
 const ideaAway = (p: WordParams) => {
@@ -9,6 +10,16 @@ const ideaAway = (p: WordParams) => {
 };
 /** A paused loop's idea is shaped, but nothing is built until the loop runs. */
 const IDEA_BUILT_LATER = 'The task is built once this project\'s loop runs.';
+/**
+ * A usage limit holds the shaping; reads without a time. An OpenAI-compatible provider is named, as in `waiting_limit`,
+ * since it has no "AI plan".
+ */
+const ideaLimit = (p: WordParams) => {
+  const name = text(p.provider, '');
+  return `The product manager shapes it when ${name && !PROVIDER_KINDS.includes(name) ? `${name}'s` : "the AI plan's"} usage limit resets${p.until ? ` at ${text(p.until, '')}` : ''}.${p.paused ? ` ${IDEA_BUILT_LATER}` : ''}`;
+};
+const ideaLimitTech = (p: WordParams) =>
+  `(triage): provider limit${p.window ? ` (${text(p.window, '')})` : ''}${p.until ? ` until ${text(p.until, '')}` : ''}${p.provider ? ` · provider ${text(p.provider, '')}` : ''}${p.paused ? '; the loop is paused' : ''}`;
 /** The limit on shaping while a loop is paused, as a person reads it. */
 const ideaTomorrow = (p: WordParams) =>
   `While the loop is paused, the product manager shapes ideas at most ${count(p.max) === undefined ? 'a few times' : plural(count(p.max)!, 'time', 'times')} a day. This one is shaped tomorrow, or when the loop runs.`;
@@ -68,10 +79,19 @@ export const IDEAS_WORDS_2 = {
     tech: (p) => `idea ${String(p.id ?? '')} waiting as ${String(p.taskId ?? '')} (triage): the loop is paused and the limit of ${count(p.max) ?? 'its'} shaping runs in 24 hours is reached`,
     plain: (p) => ideaTomorrow(p),
   },
+  // A usage limit holds the shaping. tech: id, taskId, window, until, provider, paused.  plain: until, provider, paused.
+  idea_saved_limit: {
+    tech: (p) => `idea ${String(p.id ?? '')} saved and waiting as ${String(p.taskId ?? '')} ${ideaLimitTech(p)}`,
+    plain: (p) => `Saved. ${ideaLimit(p)}`,
+  },
+  idea_shape_limit: {
+    tech: (p) => `idea ${String(p.id ?? '')} waiting as ${String(p.taskId ?? '')} ${ideaLimitTech(p)}`,
+    plain: (p) => ideaLimit(p),
+  },
   idea_dropped: { tech: (p) => `idea ${String(p.id ?? '')} dropped`, plain: () => 'Idea dropped.' },
 } satisfies Record<string, Template>;
 
 /** The eleven reasons the idea and feedback routes refuse what was sent. */
 export const FEEDBACK_REFUSAL_CODES = ['feedback_no_idea', 'feedback_idea_too_long', 'feedback_project_gone', 'feedback_no_verdict', 'feedback_no_about', 'feedback_no_task', 'feedback_no_task_picked', 'feedback_no_pick', 'feedback_name_too_long', 'feedback_note_not_text', 'feedback_note_too_long'] as const satisfies readonly (keyof typeof IDEAS_WORDS_1 | keyof typeof IDEAS_WORDS_2)[];
-/** The answers for a sent or shaped idea whose project's loop is not running, or whose computer is away. */
-export const IDEA_WAIT_CODES = ['idea_saved_waiting', 'idea_shape_waiting', 'idea_saved_away', 'idea_shape_away', 'idea_saved_paused', 'idea_shape_paused', 'idea_saved_tomorrow', 'idea_shape_tomorrow'] as const satisfies readonly (keyof typeof IDEAS_WORDS_1 | keyof typeof IDEAS_WORDS_2)[];
+/** The answers for a sent or shaped idea whose project's loop is not running, or whose computer is away, or that a usage limit holds. */
+export const IDEA_WAIT_CODES = ['idea_saved_waiting', 'idea_shape_waiting', 'idea_saved_away', 'idea_shape_away', 'idea_saved_paused', 'idea_shape_paused', 'idea_saved_tomorrow', 'idea_shape_tomorrow', 'idea_saved_limit', 'idea_shape_limit'] as const satisfies readonly (keyof typeof IDEAS_WORDS_1 | keyof typeof IDEAS_WORDS_2)[];
