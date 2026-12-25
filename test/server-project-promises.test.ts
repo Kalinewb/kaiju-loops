@@ -477,7 +477,7 @@ test('the end and the loss of a job each tell the screens', async (t) => {
 test('Undo of the draft removes the jobs and keeps the money spent, and is refused while one is being written', async (t) => {
   const busy = await tried(t);
   await busy.taken();
-  assertRefused(await busy.undo(busy.addChange), 409, 'project_has_work');
+  assertRefused(await busy.undo(busy.addChange), 409, 'project_has_work', { kept: 'setup' });
   assert.equal(busy.jobs().length, 1);
 
   const w = await tried(t);

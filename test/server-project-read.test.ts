@@ -319,7 +319,7 @@ test('Undo of the draft takes its readings and keeps the cost, and is refused wh
   w.spend(job, 0.02);
   const state = () => JSON.stringify([w.jobs(), all(w.s.db, 'SELECT * FROM model_runs'), count(w, 'projects'), count(w, 'changes')]);
   const before = state();
-  assertRefused(await w.s.call('POST', `/api/undo/${w.addChange}`), 409, 'project_has_work');
+  assertRefused(await w.s.call('POST', `/api/undo/${w.addChange}`), 409, 'project_has_work', { kept: 'setup' });
   assert.equal(state(), before);
 
   w.finish(job, GOOD);

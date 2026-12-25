@@ -439,7 +439,7 @@ test('the end and the loss of a mock job each tell the screens', async (t) => {
 test('Undo of the draft takes the mock with it and keeps what it cost, and is refused while one is being made', async (t) => {
   const busy = await world(t);
   await busy.taken();
-  assertRefused(await busy.undo(busy.addChange), 409, 'project_has_work');
+  assertRefused(await busy.undo(busy.addChange), 409, 'project_has_work', { kept: 'setup' });
   assert.equal(busy.jobs().length, 1);
 
   const w = await world(t);

@@ -347,7 +347,7 @@ test('Undo of the draft is refused while screens are being drawn', async (t) => 
   await w.taken();
   const state = () => JSON.stringify([w.jobs(), w.changes()]);
   const before = state();
-  assertRefused(await w.undo(w.addChange), 409, 'project_has_work');
+  assertRefused(await w.undo(w.addChange), 409, 'project_has_work', { kept: 'setup' });
   assert.equal(state(), before);
 });
 

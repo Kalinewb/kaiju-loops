@@ -2,6 +2,18 @@
 import type { Template } from './words-parts.ts';
 import { attempt, count, project, since, sensitive, text } from './words-parts.ts';
 
+/** What keeps a new project from being undone, beside goals, ideas and tasks. */
+const KEPT_PROJECT = {
+  plan: { tech: 'project refused: kept=plan, it has rows in plan_items', plain: 'This project already has a plan, so it was kept. Nothing was changed.' },
+  areas: { tech: 'project refused: kept=areas, its rows in sensitive_areas were changed', plain: 'The sensitive areas of this project were changed, so it was kept. Nothing was undone.' },
+  rules: { tech: 'project refused: kept=rules, its rows in assign_rules were changed', plain: 'The rules for who gets what were changed in this project, so it was kept. Nothing was undone.' },
+  lessons: { tech: 'project refused: kept=lessons, it has rows in lessons', plain: 'A lesson was saved for this project, so it was kept. Nothing was changed.' },
+  people: { tech: 'project refused: kept=people, its rows in people were changed', plain: 'The people of this project were changed, so it was kept. Nothing was undone.' },
+  setup: { tech: 'project refused: kept=setup, a setup row in jobs is leased', plain: 'A computer is still working on the setup of this project, so it was kept. Nothing was changed. Try again when it is done.' },
+};
+export type KeptProject = keyof typeof KEPT_PROJECT;
+const keptProject = (v: unknown) => (Object.hasOwn(KEPT_PROJECT, String(v)) ? KEPT_PROJECT[String(v) as KeptProject] : undefined);
+
 export const PROJECTS_WORDS_1 = {
   // ---------- why nobody is at work, or nothing waits (the figures on Now) ----------
   idle_no_loop: {
@@ -72,7 +84,11 @@ export const PROJECTS_WORDS_6 = {
     tech: (p) => `not saved: a save got no answer or was refused without a reason, ${p.again ? 'make the change again and ' : ''}press ${text(p.button, 'Next')}`,
     plain: (p) => `That could not be saved. Check the connection${p.again ? ', make the change again' : ''} and press ${text(p.button, 'Next')}.`,
   },
-  project_has_work: { tech: () => 'project refused: it holds goals, ideas, tasks, people or sensitive areas, or its rows cannot be removed', plain: () => 'This project already has goals, ideas or tasks, so it was kept. Nothing was changed.' },
+  // kept: what kept the project (a key of KEPT_PROJECT). Without it: goals, ideas or tasks, or rows that cannot be removed.
+  project_has_work: {
+    tech: (p) => keptProject(p.kept)?.tech ?? 'project refused: it holds goals, ideas, tasks, people or sensitive areas, or its rows cannot be removed',
+    plain: (p) => keptProject(p.kept)?.plain ?? 'This project already has goals, ideas or tasks, so it was kept. Nothing was changed.',
+  },
   // plain: name (the first such loop).
   project_has_loop: {
     tech: () => 'project refused: it has a loop the owner added or changed',

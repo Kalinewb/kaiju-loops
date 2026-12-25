@@ -235,10 +235,10 @@ test('Undo of the draft removes rounds that are queued, failed or lost', async (
 });
 
 /** Undo of the draft is refused as work, and the project, its jobs and its costs stay as they were. */
-async function assertKept(w: World) {
+async function assertKept(w: World, params: WordParams = { kept: 'setup' }) {
   const state = () => JSON.stringify([w.jobs(), runs(w), count(w, 'projects'), count(w, 'loops'), count(w, 'changes')]);
   const before = state();
-  assertRefused(await w.s.call('POST', `/api/undo/${w.addChange}`), 409, 'project_has_work');
+  assertRefused(await w.s.call('POST', `/api/undo/${w.addChange}`), 409, 'project_has_work', params);
   assert.equal(state(), before);
 }
 
@@ -261,6 +261,6 @@ test('Undo of the draft is still refused for a project with another kind of job'
     w.spend(job, 0.02);
     w.finish(job, ASKS);
     w.s.db.prepare("INSERT INTO jobs (id, kind, project_id, payload, state, created_at) VALUES ('other',?,?,?,'done',1)").run(kind, w.id, JSON.stringify(payload));
-    await assertKept(w);
+    await assertKept(w, {});
   }
 });

@@ -338,7 +338,7 @@ test('a project that has plan items is not removed by undoing its creation', asy
   assert.equal(made.status, 201);
   const id = one<{ id: string }>(s.db, "SELECT id FROM projects WHERE name='Paper'").id;
   addPlanItems(s.ctx, id, [{ kind: 'promise', text: 'Works offline', askedBy: 'owner' }], BY);
-  refused(await s.call('POST', `/api/undo/${made.headers.get('x-change-id')}`), 409, 'project_has_work');
+  refused(await s.call('POST', `/api/undo/${made.headers.get('x-change-id')}`), 409, 'project_has_work', { kept: 'plan' });
   assert.equal(one<{ n: number }>(s.db, 'SELECT count(*) AS n FROM plan_items WHERE project_id=?', id).n, 1);
 });
 

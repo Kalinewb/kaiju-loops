@@ -24,6 +24,7 @@ import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
 import { words } from '../../shared/words.ts';
+import type { KeptProject } from '../../shared/words-projects.ts';
 
 /** The project fields of the settings schema, as stored. */
 export interface ProjectValues {
@@ -146,7 +147,7 @@ const SETUP_JOBS = `((${START_JOBS}) OR (${READ_JOBS}) OR (${LOOKS_JOBS}) OR (${
  * no job, so the money spent still counts. One running on a machine is work, so it keeps the project. Call in a transaction.
  */
 function removeStartTalk(db: DatabaseSync, id: string): void {
-  if (db.prepare(`SELECT 1 FROM jobs WHERE project_id=? AND ${SETUP_JOBS} AND state='leased'`).get(id)) throw refusal(409, 'project_has_work');
+  if (db.prepare(`SELECT 1 FROM jobs WHERE project_id=? AND ${SETUP_JOBS} AND state='leased'`).get(id)) throw refusal(409, 'project_has_work', { kept: 'setup' });
   db.prepare(`UPDATE model_runs SET job_id=NULL, project_id=NULL WHERE job_id IN (SELECT id FROM jobs WHERE project_id=? AND ${SETUP_JOBS})`).run(id);
   db.prepare(`DELETE FROM jobs WHERE project_id=? AND ${SETUP_JOBS}`).run(id);
 }
@@ -213,18 +214,25 @@ function putStartBack(db: DatabaseSync, id: string): boolean {
   return true;
 }
 
+/**
+ * The tables whose rows keep a new project, in the order they are looked at, each with what the refusal names. Goals, ideas
+ * and tasks have no name of their own: the usual sentence says them.
+ */
+const KEEPS: readonly (readonly [string, KeptProject?])[] = [
+  ['tasks'], ['goals'], ['ideas'], ['sensitive_areas', 'areas'], ['assign_rules', 'rules'], ['lessons', 'lessons'], ['plan_items', 'plan'],
+];
+
 function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
   if (row === null) {
     // Removing it would lose what was planned or done for it.
     // The team its preset gave, with nothing changed, is not work: finishing the setup makes it again.
     const has = (t: string) => !!db.prepare(`SELECT 1 FROM ${t} WHERE project_id=?`).get(id);
-    const used = ['tasks', 'goals', 'ideas', 'sensitive_areas', 'assign_rules', 'lessons', 'plan_items']
-      .some((t) => has(t) && !(t === 'sensitive_areas' && areasAreUntouched(db, id)) && !(t === 'assign_rules' && rulesAreUntouched(db, id)));
-    if (used) throw refusal(409, 'project_has_work');
+    const used = KEEPS.find(([t]) => has(t) && !(t === 'sensitive_areas' && areasAreUntouched(db, id)) && !(t === 'assign_rules' && rulesAreUntouched(db, id)));
+    if (used) throw refusal(409, 'project_has_work', { kept: used[1] });
     // Asked before the people: somebody in an added loop is that loop's, not a goal, idea or task.
     const theirs = ownersLoop(db, id);
     if (theirs !== null) throw refusal(409, 'project_has_loop', { name: theirs });
-    if (has('people') && !teamIsUntouched(db, id)) throw refusal(409, 'project_has_work');
+    if (has('people') && !teamIsUntouched(db, id)) throw refusal(409, 'project_has_work', { kept: 'people' });
     // A later refusal rolls these two back with the rest of the Undo.
     keepStart(db, id);
     removeStartTalk(db, id);

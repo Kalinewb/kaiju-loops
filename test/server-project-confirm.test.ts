@@ -301,7 +301,7 @@ test('Undo of adding a project with plan items is refused and keeps them', async
   const w = await ready(t);
   await w.confirmed();
   const items = w.items();
-  assertRefused(await w.s.call('POST', `/api/undo/${w.addChange}`), 409, 'project_has_work');
+  assertRefused(await w.s.call('POST', `/api/undo/${w.addChange}`), 409, 'project_has_work', { kept: 'plan' });
   assert.deepEqual(w.items(), items);
   assert.equal((await w.view()).state, 'confirmed');
 });
