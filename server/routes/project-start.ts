@@ -4,7 +4,8 @@
 // undo line: taking back the draft project takes the talk too (server/routes/projects.ts). Using the summary fills in the
 // project and makes its first steps goals, with one undo line. A first step an earlier use made and the new summary no
 // longer has is taken off Plan in the same line, as long as nobody has touched it. A step whose goal an earlier use made and
-// the owner has finished or dropped since is not added again.
+// the owner has finished or dropped since is not added again, and neither is one whose goal is still open and renamed: that
+// goal stands for the step, under the owner's title, unless the new title is itself a step of the summary.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
@@ -154,17 +155,27 @@ function outdatedGoals(db: DatabaseSync, left: Record<string, Row | null>, steps
 }
 
 /**
- * The titles of goals that a use left open and the owner has finished or dropped since. The title a use gave counts, so a
- * goal renamed before it was closed counts too.
+ * The goals a use left open that are there now: each with the title the use gave and the goal as it reads today. A goal
+ * that a use took off Plan, or that is gone, is not among them.
  */
-function closedSteps(db: DatabaseSync, left: Record<string, Row | null>): Set<string> {
-  const out = new Set<string>();
-  for (const [id, goal] of Object.entries(left)) {
-    if (goal?.state !== 'open') continue;
-    const now = readGoal(db, id);
-    if (now && now.state !== 'open') out.add(goal.title as string);
-  }
-  return out;
+function leftOpen(db: DatabaseSync, left: Record<string, Row | null>): { title: string; now: Row }[] {
+  return Object.entries(left).flatMap(([id, goal]) => {
+    const now = goal?.state === 'open' ? readGoal(db, id) : null;
+    return now ? [{ title: goal!.title as string, now }] : [];
+  });
+}
+
+/**
+ * The titles of goals that the owner has renamed and kept open. A goal stands for one step only, so one whose new title is
+ * itself a step does not count for its old one.
+ */
+function renamedSteps(open: ReturnType<typeof leftOpen>, steps: Set<string>): Set<string> {
+  return new Set(open.filter(({ title, now }) => now.state === 'open' && now.title !== title && !steps.has(now.title as string)).map((g) => g.title));
+}
+
+/** The titles of goals the owner has finished or dropped since. The title a use gave counts, also for a renamed goal. */
+function closedSteps(open: ReturnType<typeof leftOpen>): Set<string> {
+  return new Set(open.filter(({ now }) => now.state !== 'open').map((g) => g.title));
 }
 
 /** Fills the project in from the talk's summary. Call in a transaction. Makes no task, idea or job. */
@@ -177,11 +188,13 @@ function useSummary(db: DatabaseSync, projectId: string, by: { actor: string; vi
   const has = db.prepare("SELECT 1 FROM goals WHERE project_id=? AND state='open' AND title=?");
   const steps = new Set(summary.first_steps.map((step) => step.replace(/\s+/g, ' ')));
   const left = leftByUses(db, projectId);
-  const done = closedSteps(db, left);
+  const open = leftOpen(db, left);
+  const renamed = renamedSteps(open, steps);
+  const done = closedSteps(open);
   let closed = 0;
   const made: Record<string, Row> = {};
   for (const title of steps) {
-    if (has.get(projectId, title)) continue;
+    if (has.get(projectId, title) || renamed.has(title)) continue; // it has an open goal, so it is not a closed step
     if (done.has(title)) {
       closed++;
       continue;
