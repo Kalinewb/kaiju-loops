@@ -355,11 +355,28 @@ function untestedLines(db: DatabaseSync, now: number, project: string | null): R
   });
 }
 
-/** How many tasks are in this wait, with the cause of the one that has waited longest, one whose computer answers first. */
-function waiting(tasks: TaskRow[], now: number, stage: BoardStage, phase: string, only: (t: TaskRow) => boolean = () => true): Waiting {
+/**
+ * The project to name in front of a reason, `from` being the one it speaks of: only when none is chosen and there are
+ * several. Undefined otherwise.
+ */
+function projectNamed(db: DatabaseSync, from: string | null, project: string | null): Words | undefined {
+  if (project !== null || from === null || (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n < 2) return undefined;
+  const p = db.prepare('SELECT key, name FROM projects WHERE id=?').get(from) as { key: string; name: string };
+  return { tech: p.key, plain: p.name };
+}
+
+/**
+ * How many tasks are in this wait, with the cause of the one that has waited longest, one whose computer answers first,
+ * and the project that cause is of (projectNamed).
+ */
+function waiting(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null, stage: BoardStage, phase: string, only: (t: TaskRow) => boolean = () => true): Waiting {
   const all = tasks.filter((t) => t.stage === stage && t.phase === phase && !t.assignee_owner && only(t)).sort((a, b) => a.phase_since! - b.phase_since!);
   const first = all.find((t) => !awayWhy(t, now)) ?? all[0];
-  return { count: all.length, cause: first ? awayWhy(first, now) ?? waitOf(first) : say('waiting_nothing') };
+  if (!first) return { count: 0, cause: say('waiting_nothing') };
+  const whyOf = (t: TaskRow) => awayWhy(t, now) ?? waitOf(t);
+  const { why, from } = speaksOf(whyOf(first), all.map((t) => ({ t, why: whyOf(t) })));
+  const named = projectNamed(db, from, project);
+  return { count: all.length, cause: why, ...(named && { project: named }) };
 }
 
 /** An idle reason and the id of the one project it speaks of; null for a general one and for one that speaks for several. */
@@ -540,14 +557,13 @@ function idleOf(db: DatabaseSync, tasks: TaskRow[], now: number, project: string
 export const idleWhy = (db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words => idleOf(db, tasks, now, project).why;
 
 /**
- * Why nobody is at work, with the project the reason is of when it has to be said: none is chosen and there are several.
+ * Why nobody is at work, with the project the reason is of when it has to be said (projectNamed).
  * Now's figures and Ask's first line both use it.
  */
 export function idleNamed(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null): Pick<NowFigures, 'idle' | 'idleProject'> {
   const { why, from } = idleOf(db, tasks, now, project);
-  if (project !== null || from === null || (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n < 2) return { idle: why };
-  const p = db.prepare('SELECT key, name FROM projects WHERE id=?').get(from) as { key: string; name: string };
-  return { idle: why, idleProject: { tech: p.key, plain: p.name } };
+  const named = projectNamed(db, from, project);
+  return { idle: why, ...(named && { idleProject: named }) };
 }
 
 /**
@@ -587,9 +603,9 @@ export function figures(db: DatabaseSync, tasks: TaskRow[], now: number, project
     // With engineers at work only in loops that are stopping, idleWhy says they are stopping.
     ...(!atWork ? idleNamed(db, tasks, now, project)
       : { idle: workStates(db, project).includes('running') ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks, now, project) }),
-    tests: waiting(tasks, now, 'tests', 'waiting_tests'),
+    tests: waiting(db, tasks, now, project, 'tests', 'waiting_tests'),
     // A ready task whose loop is not running, or whose computer is away or not chosen, waits for that, which its card says; not for an engineer.
-    slot: waiting(tasks, now, 'ready', 'waiting_slot', (t) => loopWhy(t) === null && !noMachineWhy(t) && !awayWhy(t, now)),
+    slot: waiting(db, tasks, now, project, 'ready', 'waiting_slot', (t) => loopWhy(t) === null && !noMachineWhy(t) && !awayWhy(t, now)),
     mergedToday: tasks.filter((t) => t.stage === 'merged').length,
   };
 }

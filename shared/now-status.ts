@@ -12,7 +12,12 @@ export interface RedMain {
   why: Words;
 }
 
-export interface Waiting { count: number; cause: Words }
+export interface Waiting {
+  count: number;
+  cause: Words;
+  /** The project `cause` speaks of, as `idleProject` for the idle line. */
+  project?: Words;
+}
 
 export interface NowFigures {
   atWork: number;
@@ -47,9 +52,9 @@ export const CAUSE_UNKNOWN: Words & { code: string } = {
 };
 
 const caused = (w: Words): Words => ({ tech: w.tech.trim() || CAUSE_UNKNOWN.tech, plain: w.plain.trim() || CAUSE_UNKNOWN.plain });
-const waiting = (label: string, w: Waiting): Figure => ({ label, value: String(w.count), ...(w.count > 0 && { cause: caused(w.cause) }) });
+const waiting = (label: string, w: Waiting): Figure => ({ label, value: String(w.count), ...(w.count > 0 && { cause: namedIdle(caused(w.cause), w.project) }) });
 
-/** The idle reason with its project in front, as the team's moves name theirs under "All projects". */
+/** A reason (the idle line's, or a waiting figure's) with its project in front, as the team's moves name theirs under "All projects". */
 export const namedIdle = (idle: Words, project?: Words): Words =>
   project ? { tech: `${project.tech}: ${idle.tech}`, plain: `${project.plain}: ${idle.plain}` } : idle;
 
