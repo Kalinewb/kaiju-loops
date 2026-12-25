@@ -24,6 +24,7 @@ import { Checks } from './Checks.tsx';
 import { Areas } from './Areas.tsx';
 import type { AreaEdit, AreaRow } from './Areas.tsx';
 import { changePerson } from './changePerson.ts';
+import { forgetRule, readRule } from './kept-rule.ts';
 import { LoopSettings } from './LoopSettings.tsx';
 import { MyPresets } from './MyPresets.tsx';
 import { People } from './People.tsx';
@@ -118,8 +119,10 @@ export function LoopTeamScreen() {
   const url = `/api/projects/${encodeURIComponent(project)}/rules`;
   const rules = useResource<{ rules: (RuleRow & RuleFull)[] }>(url, TOPICS);
   // null: no form; 'new': adding; otherwise the id of the rule being edited. It belongs to the project it was asked on.
-  const [open, setOpen] = useState<{ project: string; form: string | null }>({ project, form: null });
-  if (open.project !== project) setOpen({ project, form: null });
+  // A project with an unfinished new rule shows it again by itself; the keyboard stays where it is.
+  const atFirst = (): { project: string; form: string | null } => ({ project, form: readRule(project) ? 'new' : null });
+  const [open, setOpen] = useState(atFirst);
+  if (open.project !== project) setOpen(atFirst());
   const form = open.project === project ? open.form : null;
   const setForm = (next: string | null) => setOpen({ project, form: next });
   const rows = rules.data?.rules.map(({ id, labelPlain, labelTech, note }) => ({ id, labelPlain, labelTech, note }));
@@ -173,7 +176,7 @@ export function LoopTeamScreen() {
       {(rules.error || !rows) && <LoadState what="the rules" error={rules.error} problem={rules.problem} onRetry={rules.reload} />}
       {rows && <Rules rows={rows} onMove={move} onRemove={remove} onAdd={() => setForm('new')} onEdit={setForm} />}
       {gone && <RuleFormGone onClose={() => setForm(null)} />}
-      {asked && !people.data && <RuleFormUnread editing={editing !== undefined} people={unread(people)} onClose={() => setForm(null)} />}
+      {asked && !people.data && <RuleFormUnread editing={editing !== undefined} people={unread(people)} onClose={() => { if (form === 'new') forgetRule(project); setForm(null); }} />}
       {asked && people.data && (
         <RuleForm key={form} rule={editing} people={people.data.people} areas={areas.data ? areas.data.areas.map((a) => a.name) : unread(areas)}
           onSave={(body) => saveRule(editing?.id ?? null, body)} onClose={() => setForm(null)} />

@@ -9,7 +9,8 @@
 // sentence under "Which area" for the sensitive areas), never with a second alert. With no areas yet, the form says they
 // are added on the Checks and approvals page and links there.
 // Only a press of save that cannot go through is answered with the form's alert.
-import { useState } from 'react';
+// A new rule that is not saved yet is kept per project (kept-rule.ts) until "Close" or a save; an edit is not kept.
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { matchTech } from '../../../../shared/assign.ts';
 import { TIER_OPTIONS, tierWord } from '../../../../shared/setup-schema.ts';
@@ -17,6 +18,8 @@ import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Said } from '../../components/Words.tsx';
 import { bothWords } from '../../lib/api.ts';
+import { RULE_START, forgetRule, keepRule, openForm, readRule, ruleOnTheWay, sendRule } from './kept-rule.ts';
+import type { KeptRule } from './kept-rule.ts';
 
 export interface RuleFull {
   id: string;
@@ -115,20 +118,44 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
   onClose: () => void;
 }) {
   const start = rule?.match ?? {};
-  const [when, setWhen] = useState<When>(rule ? whenOf(start) : 'all');
-  const [picked, setArea] = useState(start.area ?? '');
+  const { project = '' } = useParams();
+  type Choices = Omit<KeptRule, 'when'> & { when: When };
+  const [choices, setChoices] = useState<Choices>(() => (rule
+    ? {
+      when: whenOf(start), area: start.area ?? '', failed: String(start.failedMin ?? 2), words: (start.words ?? []).join(', '),
+      person: rule.personId ?? '', tier: rule.tier ?? '', then: rule.thenPersonId ?? '', more: Boolean(rule.thenPersonId),
+    }
+    : readRule(project) ?? RULE_START));
+  // The newest choices, also between a change and the next drawing.
+  const latest = useRef(choices);
+  const change = (part: Partial<Choices>) => {
+    latest.current = { ...latest.current, ...part };
+    setChoices(latest.current);
+    // Only an edit can say 'kept', and an edit is not kept.
+    if (!rule) keepRule(project, latest.current as KeptRule);
+  };
+  const { when, area: picked, failed, words, person, tier, then, more } = choices;
+  const setWhen = (value: When) => change({ when: value });
+  const setArea = (value: string) => change({ area: value });
+  const setFailed = (value: string) => change({ failed: value });
+  const setWords = (value: string) => change({ words: value });
+  const setPerson = (value: string) => change({ person: value });
+  const setTier = (value: string) => change({ tier: value });
+  const setThen = (value: string) => change({ then: value });
+  const setMore = (value: boolean) => change({ more: value });
   const names = Array.isArray(areas) ? areas : null;
   // Until one is chosen, the first in the list is shown, so it is also the one that is saved.
   const area = picked || (names?.[0] ?? '');
   /** The listed area the chosen name means; none while the areas are not read, or when it is gone. */
   const listed = names?.find((n) => areaKey(n) === areaKey(area));
-  const [failed, setFailed] = useState(String(start.failedMin ?? 2));
-  const [words, setWords] = useState((start.words ?? []).join(', '));
-  const [person, setPerson] = useState(rule?.personId ?? '');
-  const [tier, setTier] = useState(rule ? (rule.tier ?? '') : 'standard');
-  const [then, setThen] = useState(rule?.thenPersonId ?? '');
-  const [more, setMore] = useState(Boolean(rule?.thenPersonId));
-  const [busy, setBusy] = useState(false);
+  // A save that began before this form was opened again is still on its way, so it cannot be sent twice.
+  const [busy, setBusy] = useState(() => !rule && ruleOnTheWay(project));
+  const close = useRef(onClose);
+  close.current = onClose;
+  const adding = !rule;
+  useLayoutEffect(() => (adding
+    ? openForm(project, { current: () => latest.current as KeptRule, sending: setBusy, close: () => close.current() })
+    : undefined), [adding, project]);
   const [problem, setProblem] = useState<string | Refusal | typeof NO_AREAS | null>(null);
   const noAreas = Array.isArray(areas) ? null : areas.failed
     ? 'The sensitive areas cannot be read, so none can be chosen. Press "Try again" under "Which area".'
@@ -184,10 +211,13 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
       if (Object.keys(body).length) Object.assign(body, wording(made.match));
     }
     setBusy(true);
-    let why: Refusal | null;
-    try { why = await onSave(body); } catch (x) { why = bothWords(x); }
+    const send = async () => {
+      try { return await onSave(body); } catch (x) { return bothWords(x); }
+    };
+    // A new rule that was made closes its form through `sendRule`, which also forgets what was kept.
+    const why = rule ? await send() : await sendRule(project, latest.current as KeptRule, send);
     setBusy(false);
-    if (why === null) onClose(); else setProblem(why);
+    if (why !== null) setProblem(why); else if (rule) onClose();
   }
 
   return (
@@ -266,7 +296,7 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
       {said && <p role="alert" className="text-sm text-bad">{typeof said === 'string' ? said : <Said {...said} />}</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="filled" disabled={busy} onClick={(e) => { e.preventDefault(); void save(); }}>{rule ? 'Save this rule' : 'Add this rule'}</Button>
-        <Button variant="quiet" onClick={onClose}>Close</Button>
+        <Button variant="quiet" onClick={() => { if (!rule) forgetRule(project); onClose(); }}>Close</Button>
       </div>
     </form>
   );
