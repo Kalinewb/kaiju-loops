@@ -354,12 +354,27 @@ function waiting(tasks: TaskRow[], now: number, stage: BoardStage, phase: string
   return { count: all.length, cause: first ? awayWhy(first, now) ?? waitOf(first) : say('waiting_nothing') };
 }
 
+/** An idle reason and the id of the one project it speaks of; null for a general one and for one that speaks for several. */
+interface Idle { why: Words; from: string | null }
+
+/** The id when all of them are the same one; else null. */
+const sole = (ids: string[]): string | null => new Set(ids).size === 1 ? ids[0]! : null;
+
+/**
+ * A reason picked from these tasks' reasons. It is one project's own unless a task of another project gives the very
+ * same words (one computer that serves both is away), and then it speaks for both.
+ */
+const speaksOf = (why: Words, all: { t: TaskRow; why: Words | null }[]): Idle =>
+  ({ why, from: sole(all.filter((a) => a.why?.tech === why.tech && a.why.plain === why.plain).map((a) => a.t.project_id)) });
+
 /**
  * Why started work stands still when all of it, in loops that run or are stopping, waits for a computer that is away: the
  * reason of the one that has waited longest. Null when there is none, or when any of it does not wait for that.
  */
-function startedAway(tasks: TaskRow[], now: number): Words | null {
-  return longestAway(longestWaiting(startedWork(tasks)).map((t) => awayWhy(t, now)));
+function startedAway(tasks: TaskRow[], now: number): Idle | null {
+  const all = longestWaiting(startedWork(tasks)).map((t) => ({ t, why: awayWhy(t, now) }));
+  const why = longestAway(all.map((a) => a.why));
+  return why && speaksOf(why, all);
 }
 
 /** These tasks, the one that has waited longest first. */
@@ -388,10 +403,11 @@ const STARTED_WAITS = [...HELD_UP, 'waiting_retry_kept', 'waiting_tests', 'waiti
  * The reason to say when every one of these tasks is held up: that of one whose computer answers, else of the first in
  * the order given. Null when there is none, or when any has no reason.
  */
-const heldUpWhy = (held: { t: TaskRow; why: Words | null }[]): Words | null => {
+const heldUpWhy = (held: { t: TaskRow; why: Words | null }[]): Idle | null => {
   const answers = ({ t }: { t: TaskRow }) => Number(t.machine_id !== null && t.machine_state !== 'asleep');
   // The sort keeps the given order within each of the two.
-  return longestAway(held.sort((a, b) => answers(b) - answers(a)).map((h) => h.why));
+  const why = longestAway(held.sort((a, b) => answers(b) - answers(a)).map((h) => h.why));
+  return why && speaksOf(why, held);
 };
 
 /**
@@ -405,14 +421,14 @@ const heldUpWhy = (held: { t: TaskRow; why: Words | null }[]): Words | null => {
  * shaping has stopped (NOT_WAITING_FOR_MACHINE) is not among those; it is named only when there is no other. A held task
  * that does not wait to be split, such as one whose split has stopped and asked the owner, is not looked at (idleWhy).
  */
-function shapingWhy(db: DatabaseSync, now: number, project: string | null): Words | null {
+function shapingWhy(db: DatabaseSync, now: number, project: string | null): Idle | null {
   const rows = db.prepare(`${TASK_COLUMNS} WHERE (t.stage='held' OR (t.stage='triage' AND t.assignee_owner=0
       AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.task_id=t.id AND ${TRIAGE_JOBS} AND jobs.state='queued')))
       AND (? IS NULL OR t.project_id=?) ORDER BY t.stage_since, t.id`).all(project, project) as unknown as TaskRow[];
   /** The tasks whose job the product manager has now. */
   const leased = new Set((db.prepare(`SELECT task_id FROM jobs WHERE ${TRIAGE_JOBS} AND state='leased'`).all() as { task_id: string }[]).map((j) => j.task_id));
   const open = rows.filter((t) => t.stage === 'triage' ? t.loop_state === 'running' : t.others_run && splitNotBegun(db, t.id));
-  if (open.some((t) => leased.has(t.id) && t.machine_state !== 'asleep')) return say('idle_shaping');
+  if (open.some((t) => leased.has(t.id) && t.machine_state !== 'asleep')) return { why: say('idle_shaping'), from: null };
   const stopped = (t: TaskRow) => t.stage === 'triage' && !leased.has(t.id) && NOT_WAITING_FOR_MACHINE.includes(t.cause_code ?? '');
   const reasons = open.filter((t) => !stopped(t)).map((t) => ({
     t,
@@ -420,7 +436,7 @@ function shapingWhy(db: DatabaseSync, now: number, project: string | null): Word
   }));
   if (reasons.length) return heldUpWhy(reasons);
   const first = open.find(stopped);
-  return first ? say('idle_shaping_stopped', { other: first.id, otherTitle: first.title }) : null;
+  return first ? { why: say('idle_shaping_stopped', { other: first.id, otherTitle: first.title }), from: first.project_id } : null;
 }
 
 /**
@@ -440,15 +456,20 @@ const checksRun = (db: DatabaseSync, project: string | null): boolean =>
  * STARTED_WAITS: that of one whose computer answers, else of the one that has waited longest. Null when there is no
  * started work or any of it has no such cause.
  */
-const startedWhy = (tasks: TaskRow[], now: number): Words | null =>
+const startedWhy = (tasks: TaskRow[], now: number): Idle | null =>
   heldUpWhy(longestWaiting(startedWork(tasks)).map((t) => ({ t, why: awayWhy(t, now) ?? (STARTED_WAITS.includes(t.cause_code ?? '') ? causeOf(t) : null) })));
 
 /** A stopping loop: it finishes what it has started, and what that work waits for when all of it stands still. */
-function stoppingWhy(tasks: TaskRow[], now: number): Words {
+function stoppingWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null): Idle {
   const away = startedAway(tasks, now);
   if (away) return away;
-  const stopping = say('loop_stopping'), why = startedWhy(tasks, now);
-  return why ? { tech: `${stopping.tech} · ${why.tech}`, plain: `${stopping.plain} ${why.plain}` } : stopping;
+  const loops = db.prepare(`SELECT id, project_id FROM loops WHERE job IN ${WORK_JOBS} AND state='stopping' AND (? IS NULL OR project_id=?)`)
+    .all(project, project) as { id: string; project_id: string }[];
+  const held = startedHeld(db, loops);
+  // The projects whose started work the sentence is about: each of them alone would say it too.
+  if (held) return { why: say('loop_stopping_held', held), from: sole(loops.filter((l) => startedHeld(db, [l])).map((l) => l.project_id)) };
+  const stopping = say('loop_stopping'), why = startedWhy(tasks, now)?.why, from = sole(loops.map((l) => l.project_id));
+  return { why: why ? { tech: `${stopping.tech} · ${why.tech}`, plain: `${stopping.plain} ${why.plain}` } : stopping, from };
 }
 
 /**
@@ -456,32 +477,29 @@ function stoppingWhy(tasks: TaskRow[], now: number): Words {
  * the order they are taken. Null when there is none. One of a project that is still being set up, with no loop of its own
  * that takes work, waits for the setup and not for a loop, so it is not spoken of.
  */
-const waitsForLoop = (tasks: TaskRow[]): Words | null => {
-  const first = tasks.find((t) => t.stage === 'ready' && !t.assignee_owner && t.loop_state !== 'running' && (t.others_run || t.setup_state === 'ready'));
-  return first ? loopWhy(first) : null;
+const waitsForLoop = (tasks: TaskRow[]): Idle | null => {
+  const all = tasks.filter((t) => t.stage === 'ready' && !t.assignee_owner && t.loop_state !== 'running' && (t.others_run || t.setup_state === 'ready'))
+    .map((t) => ({ t, why: loopWhy(t) }));
+  const why = all[0]?.why;
+  return why ? speaksOf(why, all) : null;
 };
 
 /**
- * Why nobody is at work. `tasks` has the ready ones in the order they are taken. When no task is ready and there is
- * started work, what holds it up is said if all of it is held up: by a computer that is away (awayWhy) or by a recorded
- * wait, in the words its card uses (startedWhy, also after the words of a loop that is stopping).
+ * Why nobody is at work, and the project that reason is of. `tasks` has the ready ones in the order they are taken. When no
+ * task is ready and there is started work, what holds it up is said if all of it is held up: by a computer that is away
+ * (awayWhy) or by a recorded wait, in the words its card uses (startedWhy, also after the words of a loop that is stopping).
  * When nothing else explains why no task is ready, and there is no started work, the tasks an open question holds are
  * said: the next move is the owner's.
  * A ready task that no running loop takes, while some other loop runs (also one that only looks around), gives its own
  * reason (waitsForLoop): "nothing is ready" is said only when that is true.
  */
-export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words {
+function idleOf(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null): Idle {
+  const general = (why: Words): Idle => ({ why, from: null });
   const states = workStates(db, project);
   if (!states.includes('running')) {
-    if (states.includes('stopping')) {
-      const away = startedAway(tasks, now);
-      if (away) return away;
-      const held = startedHeld(db, db.prepare(`SELECT id, project_id FROM loops WHERE job IN ${WORK_JOBS} AND state='stopping' AND (? IS NULL OR project_id=?)`)
-        .all(project, project) as { id: string; project_id: string }[]);
-      return held ? say('loop_stopping_held', held) : stoppingWhy(tasks, now);
-    }
-    if (!checksRun(db, project)) return say('idle_no_loop');
-    return waitsForLoop(tasks) ?? say('idle_only_checks');
+    if (states.includes('stopping')) return stoppingWhy(db, tasks, now, project);
+    if (!checksRun(db, project)) return general(say('idle_no_loop'));
+    return waitsForLoop(tasks) ?? general(say('idle_only_checks'));
   }
   const ready = tasks.filter((t) => t.stage === 'ready' && t.loop_state === 'running' && !t.assignee_owner);
   // One whose computer answers says more about what happens next than one whose computer is away, and either of those
@@ -492,17 +510,33 @@ export function idleWhy(db: DatabaseSync, tasks: TaskRow[], now: number, project
   const chosen = pool.filter((t) => t.machine_id !== null);
   const next = chosen.find((t) => t.machine_state !== 'asleep') ?? chosen[0] ?? pool[0];
   if (next) {
-    const still = () => sampleStillWhy(db, next, { project: next.project_name, n: ready.filter((t) => t.project_id === next.project_id).length });
-    return awayWhy(next, now) ?? noMachineWhy(next) ?? still() ?? waitOf(next);
+    const whyOf = (t: TaskRow) => awayWhy(t, now) ?? noMachineWhy(t);
+    const still = whyOf(next) ? null : sampleStillWhy(db, next, { project: next.project_name, n: ready.filter((t) => t.project_id === next.project_id).length });
+    // The sample sentence names its project itself.
+    return still ? general(still) : speaksOf(whyOf(next) ?? waitOf(next), pool.map((t) => ({ t, why: whyOf(t) ?? waitOf(t) })));
   }
   const stands = startedAway(tasks, now) ?? waitsForLoop(tasks);
   if (stands) return stands;
   // Started work is not explained by what holds shaping, a split or an answer. Any of it that moves keeps the usual line.
-  if (startedWork(tasks).length) return startedWhy(tasks, now) ?? say('idle_nothing_ready');
+  if (startedWork(tasks).length) return startedWhy(tasks, now) ?? general(say('idle_nothing_ready'));
   const unshaped = shapingWhy(db, now, project);
   if (unshaped) return unshaped;
   const held = tasksHeldByQuestion(db, project);
-  return held ? say('idle_needs_you', { n: held }) : say('idle_nothing_ready');
+  return general(held ? say('idle_needs_you', { n: held }) : say('idle_nothing_ready'));
+}
+
+/** Why nobody is at work, in words alone. */
+export const idleWhy = (db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null = null): Words => idleOf(db, tasks, now, project).why;
+
+/**
+ * Why nobody is at work, with the project the reason is of when it has to be said: none is chosen and there are several.
+ * Now's figures and Ask's first line both use it.
+ */
+export function idleNamed(db: DatabaseSync, tasks: TaskRow[], now: number, project: string | null): Pick<NowFigures, 'idle' | 'idleProject'> {
+  const { why, from } = idleOf(db, tasks, now, project);
+  if (project !== null || from === null || (db.prepare('SELECT count(*) AS n FROM projects').get() as { n: number }).n < 2) return { idle: why };
+  const p = db.prepare('SELECT key, name FROM projects WHERE id=?').get(from) as { key: string; name: string };
+  return { idle: why, idleProject: { tech: p.key, plain: p.name } };
 }
 
 /**
@@ -540,7 +574,8 @@ export function figures(db: DatabaseSync, tasks: TaskRow[], now: number, project
   return {
     atWork, engineers, ...(note && { note }),
     // With engineers at work only in loops that are stopping, idleWhy says they are stopping.
-    idle: atWork && workStates(db, project).includes('running') ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks, now, project),
+    ...(!atWork ? idleNamed(db, tasks, now, project)
+      : { idle: workStates(db, project).includes('running') ? say('loop_running', { engineers: atWork }) : idleWhy(db, tasks, now, project) }),
     tests: waiting(tasks, now, 'tests', 'waiting_tests'),
     // A ready task whose loop is not running, or whose computer is away or not chosen, waits for that, which its card says; not for an engineer.
     slot: waiting(tasks, now, 'ready', 'waiting_slot', (t) => loopWhy(t) === null && !noMachineWhy(t) && !awayWhy(t, now)),

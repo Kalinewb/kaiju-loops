@@ -13,7 +13,8 @@ import { refusal } from '../http/refusal.ts';
 import { words } from '../../shared/words.ts';
 import type { Env } from '../http/guard.ts';
 import { projectId } from './plan.ts';
-import { LOOP_FIELDS, MERGE_QUEUED, atWorkOf, awayWhy, boardTasks, idleWhy, loopWhy, noMachineWhy, recorded, sampleStillWhy, say, splitWhy, startOfDay } from './now.ts';
+import { namedIdle } from '../../shared/now-status.ts';
+import { LOOP_FIELDS, MERGE_QUEUED, atWorkOf, awayWhy, boardTasks, idleNamed, loopWhy, noMachineWhy, recorded, sampleStillWhy, say, splitWhy, startOfDay } from './now.ts';
 import type { LoopFields } from './now.ts';
 
 /** The plain text of `ask_bad_question`. */
@@ -143,7 +144,8 @@ export function askRoutes(app: Hono<Env>, ctx: EngineContext) {
     const waiting = groups.reduce((n, g) => n + g.count, 0);
     // Nobody waiting and nobody at work: say why nobody is at work.
     const board = waiting === 0 ? boardTasks(db, since, project) : [];
-    const idle = waiting === 0 && atWorkOf(board) === 0 ? idleWhy(db, board, now, project) : null;
+    const why = waiting === 0 && atWorkOf(board) === 0 ? idleNamed(db, board, now, project) : null;
+    const idle = why && namedIdle(why.idle, why.idleProject);
     return c.json({ q, lead: waitingLead(waiting, idle), groups } satisfies AskAnswer);
   });
 }

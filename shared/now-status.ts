@@ -19,6 +19,8 @@ export interface NowFigures {
   engineers: number;
   /** Why nobody is at work. Read only when `atWork` is 0. */
   idle: Words;
+  /** The project `idle` speaks of (tech: its key, plain: its name), when several are shown and it is one project's reason. */
+  idleProject?: Words;
   tests: Waiting;
   slot: Waiting;
   mergedToday: number;
@@ -47,10 +49,14 @@ export const CAUSE_UNKNOWN: Words & { code: string } = {
 const caused = (w: Words): Words => ({ tech: w.tech.trim() || CAUSE_UNKNOWN.tech, plain: w.plain.trim() || CAUSE_UNKNOWN.plain });
 const waiting = (label: string, w: Waiting): Figure => ({ label, value: String(w.count), ...(w.count > 0 && { cause: caused(w.cause) }) });
 
+/** The idle reason with its project in front, as the team's moves name theirs under "All projects". */
+export const namedIdle = (idle: Words, project?: Words): Words =>
+  project ? { tech: `${project.tech}: ${idle.tech}`, plain: `${project.plain}: ${idle.plain}` } : idle;
+
 /** The four figures, in the order the design gives them. */
 export function nowFigures(f: NowFigures): Figure[] {
   return [
-    { label: 'Engineers at work', value: `${f.atWork} of ${f.engineers}`, ...(f.atWork === 0 && { cause: caused(f.idle) }) },
+    { label: 'Engineers at work', value: `${f.atWork} of ${f.engineers}`, ...(f.atWork === 0 && { cause: namedIdle(caused(f.idle), f.idleProject) }) },
     waiting('Waiting for the tests', f.tests),
     waiting('Waiting for a slot', f.slot),
     { label: 'Merged today', value: String(f.mergedToday) },
