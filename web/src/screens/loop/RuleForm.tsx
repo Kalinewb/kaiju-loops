@@ -1,4 +1,4 @@
-// "Add a rule" and "Edit" on the Loop page: one small form for both. "When" picks what a task must be like (one choice,
+// "Add a rule" and "Edit" on the Team page: one small form for both. "When" picks what a task must be like (one choice,
 // with the one extra field it needs), "Give it to" and "On" say who and how strong a model; "Then" (a second person) waits
 // behind "More choices". It sends exactly the body the rule routes accept and is given `onSave`, which resolves to both
 // wordings of a refusal (shown beside the form, typed values kept) or null when it was saved.
@@ -6,9 +6,11 @@
 // every rule gets both its wordings written from what was chosen: a plain sentence, and a technical line made of the
 // stored values. A sensitive area is only ever chosen, never typed: a name that matches nothing would protect nothing.
 // A read that is waiting or failed is always said where the answer was asked for (`RuleFormUnread` for the people, a
-// sentence under "Which area" for the sensitive areas), never with a second alert: the page's own section raises that one.
+// sentence under "Which area" for the sensitive areas), never with a second alert. With no areas yet, the form says they
+// are added on the Checks and approvals page and links there.
 // Only a press of save that cannot go through is answered with the form's alert.
 import { useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import { matchTech } from '../../../../shared/assign.ts';
 import { TIER_OPTIONS, tierWord } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
@@ -83,6 +85,17 @@ export function RuleFormUnread({ editing, people, onClose }: { editing: boolean;
 }
 
 /** Stands where the form was when the rule being edited is no longer there, so it never just disappears. */
+/** Sensitive areas are added on another page of the project, so the way there is offered with the sentence. */
+function NoAreas() {
+  const { project = '' } = useParams();
+  return (
+    <>
+      <p role="status" className="text-sm text-mut">There are no sensitive areas yet. Add one under "Sensitive areas" on the Checks and approvals page, then choose it here.</p>
+      <Link to={`/loop/${encodeURIComponent(project)}/checks`} className="inline-flex min-h-target items-center underline">Open Checks and approvals</Link>
+    </>
+  );
+}
+
 export function RuleFormGone({ onClose }: { onClose: () => void }) {
   return (
     <section className="box space-y-3 p-4" aria-label="Edit a rule">
@@ -203,7 +216,7 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
             <p className="font-medium">Which area</p>
             {area && <p className="[overflow-wrap:anywhere]">{area}</p>}
             {Array.isArray(areas)
-              ? <p role="status" className="text-sm text-mut">There are no sensitive areas yet. Add one under "Sensitive areas" on this page, then choose it here.</p>
+              ? <NoAreas />
               : (
                 <>
                   <p role="status" className="text-sm text-mut">{areas.failed ? 'The sensitive areas cannot be read.' : 'Loading the sensitive areas.'}</p>

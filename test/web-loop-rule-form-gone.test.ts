@@ -221,7 +221,7 @@ test("going to another project's loop with \"Edit\" open does not say its rule w
   const m = await loop(t);
   m.net.on('GET /api/projects/p2/rules', () => ({ rules: [] }));
   await press(button(m, EDIT));
-  await m.go('/projects/p2/loop');
+  await m.go('/loop/p2/team');
   await m.settle();
   assert.ok(box(m, 'Edit a rule') === undefined);
   assert.ok(form(m, 'Edit a rule') === undefined);

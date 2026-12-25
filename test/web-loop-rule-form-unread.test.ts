@@ -180,7 +180,10 @@ test('a list that was read and is empty says so and shows no text box', async (t
   await press(button(m, 'Add a rule'));
   await set(labelled(form(m, 'Add a rule'), 'When')!, 'area');
   const f = form(m, 'Add a rule');
-  assert.ok(find(f, (n) => n.attributes.role === 'status' && n.textContent === 'There are no sensitive areas yet. Add one under "Sensitive areas" on this page, then choose it here.'));
+  assert.ok(find(f, (n) => n.attributes.role === 'status' && n.textContent === 'There are no sensitive areas yet. Add one under "Sensitive areas" on the Checks and approvals page, then choose it here.'));
+  const way = find(f, (n) => n.nodeName === 'A' && n.textContent === 'Open Checks and approvals')!;
+  assert.equal(way.attributes.href, '/loop/p1/checks', 'a way to where areas are added');
+  assert.ok(way.attributes.class!.split(' ').includes('min-h-target'), 'at least 44 px');
   assert.equal(all(f).some((n) => n.nodeName === 'INPUT'), false);
   assert.equal(dialogs(m.box).length, 0);
 });

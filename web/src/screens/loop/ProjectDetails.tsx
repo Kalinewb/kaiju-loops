@@ -1,4 +1,4 @@
-// "The project" on the Loop page: the address, name, machine and the rest of what was entered in the setup, so a
+// "The project" on the Settings page: the address, name, machine and the rest of what was entered in the setup, so a
 // mistake or a lost machine can be put right. Folded until asked for (Hick's Law: rare settings wait), in one box of its
 // own (Law of Common Region). Each change is one PATCH with only that field, acts at once and offers Undo. The stage is
 // not here: Stage and risk has it.
@@ -48,7 +48,7 @@ function Fields({ project, values, choices, reload }: { project: string; values:
 export function ProjectDetails({ project, asked, onAnswered }: { project: string; asked: boolean; onAnswered: () => void }) {
   const heading = useId();
   const [open, setOpen] = useState(false);
-  // The same address Stage and risk reads, so it is asked once. That section also says when the read failed.
+  // The Settings page reads this address too, so it is asked once. That page says when the read failed.
   const answer = useResource<Projects>('/api/projects', ['loops', 'machines']);
   const found = answer.data?.projects.find((p) => p.id === project);
   const ready = found?.setup_state === 'ready';
