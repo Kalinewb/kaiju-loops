@@ -206,6 +206,17 @@ export const TASKS_WORDS_4 = {
     tech: (p) => `${attempt(p.n)} went on from the unfinished work kept from the attempt before it, on top of the main line`,
     plain: () => 'It goes on from where the last try was cut off.',
   },
+  // The line in a task's story when a build was to go on from kept work and started from the beginning (server/engine/apply.ts).
+  // tech: n, cause (BuildResult.clean_start).  plain: the same.
+  work_not_used: {
+    tech: (p) => `${attempt(p.n)} started from the main line without the unfinished work of the attempt before it: ${
+      p.cause === 'conflict' ? 'merge conflict with the main line'
+        : p.cause === 'nothing_kept' ? 'no kept ref of that work on this machine, or one older than it is kept for'
+          : 'git could not put that work into the worktree (see the job log)'}`,
+    plain: (p) => `${count(p.n) === undefined ? 'This attempt' : `Attempt ${count(p.n)}`} could not use the unfinished work of the last try${
+      p.cause === 'conflict' ? ', because the project has changed in the same places since'
+        : p.cause === 'nothing_kept' ? ', because it is not on this computer any more' : ''}. It started from the beginning.`,
+  },
 } satisfies Record<string, Template>;
 
 /** What the plain words say was failing, by failure code. Any other code adds nothing. */

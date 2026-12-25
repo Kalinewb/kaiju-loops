@@ -15,6 +15,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { printError } from './console.ts';
 import { exec, gitEnv, serial } from './process.ts';
 import { shownPath } from '../shared/shown-path.ts';
+import type { CleanStart } from '../shared/runner-api.ts';
 
 export { gitEnv };
 export { shownPath } from '../shared/shown-path.ts';
@@ -660,20 +661,20 @@ async function removeDeleted(dir: string, deleted: string[]): Promise<void> {
  * deletes is still there and cannot be removed (removeDeleted). Then the files are put back first (backToHead), and the
  * installed files and links that stood where the kept work adds one are put back from copies made before the write
  * (saveFiles). When a copy cannot be made, nothing is written. It throws only when putting back fails: the files are then
- * mixed, and no engineer may start on them.
+ * mixed, and no engineer may start on them. When it returns false, `startedClean` is told which kind of reason it was.
  */
-export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, log: (text: string) => void): Promise<boolean> {
+export function resumeWork(home: RunnerHome, p: ProjectRef, taskId: string, n: number, now: number, log: (text: string) => void, startedClean?: (cause: CleanStart) => void): Promise<boolean> {
   const repo = home.repoDir(p), dir = home.worktreeDir(p, taskId, n);
-  const clean = (why: string) => { log(`${why}, so this attempt starts clean\n`); return false; };
+  const clean = (why: string, cause: CleanStart = 'failed') => { log(`${why}, so this attempt starts clean\n`); startedClean?.(cause); return false; };
   return serial(repo, async () => {
     let kept: string | null;
     try { kept = await keptWork(repo, taskId, n - 1, now); } catch (e) {
       return clean(`git could not read whether the last attempt left unfinished work (${oneLine((e as Error).message)})`);
     }
-    if (!kept) return clean('no unfinished work of the last attempt is kept on this machine');
+    if (!kept) return clean('no unfinished work of the last attempt is kept on this machine', 'nothing_kept');
     // merge-tree works out the result without touching any file, so a conflict leaves nothing behind.
     const merged = await git(dir, [...QUIET, 'merge-tree', '--write-tree', '--no-messages', 'HEAD', kept], { allowFail: true, maxBytes: MANY_BYTES });
-    if (merged.code === 1) return clean('the unfinished work of the last attempt conflicts with the main line');
+    if (merged.code === 1) return clean('the unfinished work of the last attempt conflicts with the main line', 'conflict');
     if (merged.code !== 0) return clean(`the unfinished work of the last attempt could not be put on the main line (${merged.err.trim()})`);
     const tree = merged.out.split('\n')[0];
     if (tree === (await git(dir, ['rev-parse', 'HEAD^{tree}'])).out) return clean('the last attempt left nothing that the main line does not have');

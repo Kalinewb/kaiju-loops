@@ -259,7 +259,8 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
   }
   // After the install, which removes whatever no commit holds. When the kept work cannot be written, the files are put back
   // to the main line; when even that fails, this throws, the build fails on this computer and no engineer starts.
-  const resumed = p.resume ? await resumeWork(env.home, ref, p.task.id, p.attempt.n, env.now(), env.log) : false;
+  let cleanStart: BuildResult['clean_start'];
+  const resumed = p.resume ? await resumeWork(env.home, ref, p.task.id, p.attempt.n, env.now(), env.log, (cause) => { cleanStart = cause; }) : false;
   // From here on what is in the files is this attempt's own work, also when this runner is killed. Not before resumeWork has
   // returned: a half written copy of the kept work must not be committed and take the place of the whole one. Only after
   // the mark is the passed-on name removed, so that a cut at any point leaves the whole work under one of the two.
@@ -300,7 +301,8 @@ async function buildIn(env: JobEnv, p: BuildPayload, chosen: { adapter: Provider
   // A failure of the computer after the kept work was written, as when the engineer could not be started: the passed-on
   // name is gone by now, so what is in the files is committed to be found again. The server decides whether it is used.
   else await discard(env, ref, p, CUT_OFF.includes(result.outcome) || (resumed && result.outcome === 'env_failed') ? env.log : undefined);
-  return resumed ? { ...result, resumed } : result;
+  if (resumed) return { ...result, resumed };
+  return cleanStart ? { ...result, clean_start: cleanStart } : result;
 }
 
 /** Holds the attempt against the change rules. Returns the result that ends the job, or null when the change is clean. */

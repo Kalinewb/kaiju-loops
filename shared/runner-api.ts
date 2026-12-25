@@ -436,6 +436,12 @@ export type NotRunCause = (typeof NOT_RUN_CAUSES)[number];
  */
 export const MERGE_CAUSES = [...NOT_RUN_CAUSES, 'push_refused', 'main_moving', 'code_unreachable'] as const;
 export type MergeCause = (typeof MERGE_CAUSES)[number];
+/**
+ * Why an attempt that was asked to go on from kept work started from the beginning: the work does not fit on the main line
+ * any more, nothing is kept on this computer (or it is too old), or it could not be put back for another reason.
+ */
+export const CLEAN_STARTS = ['conflict', 'nothing_kept', 'failed'] as const;
+export type CleanStart = (typeof CLEAN_STARTS)[number];
 export interface BuildResult {
   outcome: 'ok' | 'no_change' | 'needs_you' | 'limit' | 'error' | 'timeout' | 'budget' | 'aborted' | 'env_failed';
   head_sha?: string; base_sha?: string; files_changed: string[];
@@ -446,6 +452,8 @@ export interface BuildResult {
   detail?: string;
   /** The run started with the unfinished work of the attempt before it in its files. */
   resumed?: true;
+  /** The server asked for that work, and the run started without it. */
+  clean_start?: CleanStart;
   /** env_failed: why the packages could not be installed. */
   cause?: NotRunCause;
 }
@@ -713,6 +721,8 @@ export function parseResult(kind: JobKind | 'role', raw: unknown): Parsed<JobRes
     if (raw.detail !== undefined) value.detail = raw.detail as string;
     if (limit) value.limit = limit;
     if (raw.resumed === true) value.resumed = true;
+    // As with the cause below: one this server does not know is left out.
+    if (oneOf(raw.clean_start, CLEAN_STARTS)) value.clean_start = raw.clean_start;
     // A cause this server does not know is left out, not refused: the runner may be older or newer.
     if (oneOf(raw.cause, NOT_RUN_CAUSES)) value.cause = raw.cause;
     return { ok: true, value };
