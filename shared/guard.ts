@@ -82,11 +82,14 @@ const OWN_OBJECT = /^\s*\{/;
 /** The `?` of a choice, not of `?.` or `??`. */
 const CHOICE = /(?<!\?)\?(?![?.])/y;
 
-/** A line that begins with a branch of a choice that is an object, also in brackets: `? { …`, `: ({ …`. */
-const BRANCH_OBJECT = /^\s*[?:](?:\s*\()*\s*\{/;
+/** A line that begins with a branch of a choice, or with `&&`, and an object, also in brackets: `? { …`, `&& ({ …`. */
+const BRANCH_OBJECT = /^\s*(?:[?:]|&&)(?:\s*\()*\s*\{/;
 
-/** A line that goes on with an object's keys: `timeout: 5, …`. */
-const OWN_KEYS = /^\s*['"]?[\w$]*['"]?\s*:/;
+/** A line that begins with a spread, inside an object. `...rows: Row[]` is a parameter and its type. */
+const SPREAD_LINE = /^\s*\.\.\.(?![\w$]+\s*(?:\?\s*)?:)/;
+
+/** A line that goes on with an object's keys: `timeout: 5, …`, `['skip']: …`. */
+const OWN_KEYS = /^\s*(?:['"]?[\w$]*['"]?|\[\s*(['"`])[\w$]*\1\s*\])\s*:/;
 
 /** Where the bracket at `open` closes, or -1 when that is not on the line. */
 function closing(code: string, open: number): number {
@@ -95,6 +98,23 @@ function closing(code: string, open: number): number {
     else if (')]}'.includes(code[i]) && --depth === 0) return i;
   }
   return -1;
+}
+
+/** `closing` for every bracket of the line at once, so that a very long line is read only one time. */
+function closings(code: string): Map<number, number> {
+  const ends = new Map<number, number>();
+  const opened: number[] = [];
+  for (let i = 0; i < code.length; i++) {
+    if ('([{'.includes(code[i])) opened.push(i);
+    else if (')]}'.includes(code[i]) && opened.length) ends.set(opened.pop()!, i);
+  }
+  return ends;
+}
+
+/** The last few signs before `at`, without the space between: enough to tell what may begin there. */
+function signsBefore(code: string, at: number): string {
+  while (at > 0 && /\s/.test(code[at - 1])) at--;
+  return code.slice(Math.max(0, at - 3), at);
 }
 
 /** Where a type that begins at `at` ends: at a `,`, a `;` or a closing bracket that is not the type's own. */
@@ -134,17 +154,19 @@ function keyInArguments(code: string, from: number, key: RegExp, inside: boolean
   const open: ('object' | 'spreading' | 'group' | 'spread' | 'other')[] = inside ? ['object'] : [];
   const keyAt = (at: number) => { key.lastIndex = at; return key.test(code); };
   if (inside && keyAt(from)) return true;
+  const ends = closings(code);
   // The choices among the arguments that still wait for their `:`.
   let choices = 0;
   for (let i = from; i < code.length; i++) {
     const c = code[i];
-    const among = open.every((o) => o === 'group');
+    // Brackets that group are only opened inside others that group, so the last one tells for all of them.
+    const among = (open.at(-1) ?? 'group') === 'group';
     if ('([{'.includes(c)) {
       const spread = open.at(-1) === 'spreading' || open.at(-1) === 'spread';
-      const argument = (among || spread) && (spread ? SPREAD_VALUE : BEFORE_VALUE).test(code.slice(0, i).trimEnd());
+      const argument = (among || spread) && (spread ? SPREAD_VALUE : BEFORE_VALUE).test(signsBefore(code, i));
       // Brackets followed by a body or a type hold parameters, such as `({ skip }) => …`. In a choice, a `:` is no type,
       // and what is spread is most often in a choice.
-      const end = argument && c === '(' ? closing(code, i) : -1;
+      const end = argument && c === '(' ? ends.get(i) ?? -1 : -1;
       const parameters = end >= 0 && (choices || spread ? /^\s*(?:=>|\{)/ : /^\s*(?:=>|\{|:)/).test(code.slice(end + 1));
       open.push(argument && c === '{' ? 'object' : argument && c === '(' && !parameters ? (spread ? 'spread' : 'group') : 'other');
     } else if (')]}'.includes(c)) {
@@ -168,14 +190,18 @@ function keyInArguments(code: string, from: number, key: RegExp, inside: boolean
 }
 
 /**
- * skip, only or todo as an option: in the arguments of a test call, after its body, or in an object on a line of its own
- * or after the `?` or `:` that begins one.
+ * skip, only or todo as an option: in the arguments of a test call, after its body, in an object on a line of its own or
+ * after the `?`, `:` or `&&` that begins one, or on a line that goes on with an object's keys or a spread. The name may
+ * be written in quotes, or as `['skip']`.
  */
 function jsOptions(names: string): Switch['form'] {
   // `off` is what may follow the `:` of a key that switches nothing off.
-  const keyUnless = (off: string) => new RegExp(String.raw`\s*['"]?(?:${names})['"]?\s*(?::(?!\s*(?:${off}))|(?=[,}]|$))`, 'y');
+  // In square brackets only with a `:`, as `['skip']` alone is a list.
+  const computed = String.raw`\[\s*['"${'`'}](?:${names})['"${'`'}]\s*\]\s*(?=:)`;
+  const plain = String.raw`['"]?(?:${names})['"]?\s*(?=[:,}]|$)`;
+  const keyUnless = (off: string) => new RegExp(String.raw`\s*(?:${computed}|${plain})(?!:\s*(?:${off}))`, 'y');
   const key = keyUnless(String.raw`false\b`);
-  // Pages of a list are often written as the two branches of a choice, so there a plain number is data.
+  // Pages of a list are often written as the branches of a choice or spread in, so there a plain number is data.
   const branchKey = keyUnless(String.raw`false\b|-?\d[\w.]*\s*(?:[,}]|$)`);
   return {
     test(code) {
@@ -195,6 +221,7 @@ function jsOptions(names: string): Switch['form'] {
       if (object) return keyInArguments(code, object[0].length, key, true);
       // Read from the start of the line, so that its `?` is known to be a choice.
       if (BRANCH_OBJECT.test(code) && keyInArguments(code, 0, branchKey, false)) return true;
+      if (SPREAD_LINE.test(code) && keyInArguments(code, 0, branchKey, true)) return true;
       // Without braces only a key that is set starts such a line: a lone `skip,` could be anything.
       return OWN_KEYS.test(code) && keyInArguments(code, 0, key, true);
     },
@@ -283,9 +310,11 @@ function codeOf(line: string, { comments, strings = QUOTED, patterns }: Language
     if (pattern) { code += '//'; i += pattern.length - 1; continue; }
     const string = strings.exec(rest)?.[0];
     if (!string) { code += rest[0]; continue; }
-    // A quoted name of an option stays readable: `{ 'skip': true }`.
-    const inside = string.slice(1, -1);
-    code += /^(?:skip|only|todo)$/.test(inside) && /^\s*:/.test(rest.slice(string.length)) ? string : string[0] + string.at(-1);
+    // A quoted name of an option stays readable: `{ 'skip': true }`, `{ ['skip']: true }`.
+    const after = rest.slice(string.length);
+    const named = /^(?:skip|only|todo)$/.test(string.slice(1, -1))
+      && (/^\s*:/.test(after) || (/^\s*\]\s*:/.test(after) && signsBefore(line, i).endsWith('[')));
+    code += named ? string : string[0] + string.at(-1);
     i += string.length - 1;
   }
   return code;
