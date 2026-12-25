@@ -271,8 +271,8 @@ const isOpen = (open: Open, id: string, what: 'change' | 'people') => typeof ope
 
 /**
  * `ready` says whether the project's setup is finished; undefined while that is not known. `onChooseMachine` is given
- * only while a finished project has no machine: it leads to the machine field on the Settings page. `startNote` is what the setup
- * left unsent, as the server says it; it stands in the Build loop's row.
+ * only while a finished project has no machine: it leads to the machine field on the Settings page. `startNote` is what
+ * the setup left unsent, as the server says it; it stands in the Build loop's row.
  */
 export function ProjectLoops({ project, ready, startNote, onChooseMachine }: { project: string; ready: boolean | undefined; startNote?: Wording; onChooseMachine?: () => void }) {
   const heading = useId();

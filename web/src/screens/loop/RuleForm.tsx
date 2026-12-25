@@ -84,7 +84,6 @@ export function RuleFormUnread({ editing, people, onClose }: { editing: boolean;
   );
 }
 
-/** Stands where the form was when the rule being edited is no longer there, so it never just disappears. */
 /** Sensitive areas are added on another page of the project, so the way there is offered with the sentence. */
 function NoAreas() {
   const { project = '' } = useParams();
@@ -96,6 +95,7 @@ function NoAreas() {
   );
 }
 
+/** Stands where the form was when the rule being edited is no longer there, so it never just disappears. */
 export function RuleFormGone({ onClose }: { onClose: () => void }) {
   return (
     <section className="box space-y-3 p-4" aria-label="Edit a rule">
