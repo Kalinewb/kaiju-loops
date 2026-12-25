@@ -147,7 +147,6 @@ test('an answer with a text is not undone after a later hint', async (t) => {
 const IGNORED: [string, string, string, { choices?: object[]; stage?: string }][] = [
   ['with "Drop this task"', 'question_attempts_cap', 'Drop this task', {}],
   ['to a question about a machine that failed', 'question_env_cap', 'Try again', {}],
-  ['to an approval', 'question_needs_ok', 'Send it back', { choices: [{ label: 'Merge it', action: 'approve', primary: true }, { label: 'Send it back', action: 'retry' }] }],
   ['to a task that is too big', 'triage_too_big_question', 'Try again', {}],
   ['about a task that has moved on', 'question_attempts_cap', 'Try again', { stage: 'merged' }],
 ];
@@ -193,13 +192,13 @@ for (const text of ['   \n ', 7, null]) {
   });
 }
 
-test('the list says which questions take a text: those four kinds, while the task is on hold', async (t) => {
+test('the list says which questions take a text: those five kinds, while the task is on hold', async (t) => {
   const w = await world(t);
-  const takes = ['question_engineer_asks', 'needs_you', 'question_attempts_cap', 'question_cannot_split'];
-  for (const code of [...takes, 'question_env_cap', 'question_needs_ok', 'triage_too_big_question']) w.put(code, code);
+  const takes = ['question_engineer_asks', 'needs_you', 'question_attempts_cap', 'question_cannot_split', 'question_needs_ok'];
+  for (const code of [...takes, 'question_env_cap', 'triage_too_big_question']) w.put(code, code);
   w.put('no-retry', 'question_attempts_cap', { choices: [{ label: 'Drop this task', action: 'drop' }] });
   for (const code of takes) assert.equal((await w.listed(code)).takesAnswer, true, code);
-  for (const id of ['question_env_cap', 'question_needs_ok', 'triage_too_big_question', 'no-retry']) assert.equal('takesAnswer' in await w.listed(id), false, id);
+  for (const id of ['question_env_cap', 'triage_too_big_question', 'no-retry']) assert.equal('takesAnswer' in await w.listed(id), false, id);
 
   w.s.db.prepare("UPDATE tasks SET stage='ready' WHERE id='N-1'").run();
   for (const code of takes) assert.equal('takesAnswer' in await w.listed(code), false, code);

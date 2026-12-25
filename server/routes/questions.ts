@@ -3,7 +3,9 @@
 // `drop` (the task is dropped), `approve` (a task held for the owner's OK starts its merge) and `dismiss`; any other choice
 // is recorded on the question for whoever asked.
 // A question the engineers wait on for words (`takesAnswer`) also takes a `text` with `retry`: it is stored as the task's
-// hint, which the next build is sent. For an engineer's own question the hint also says what was asked.
+// hint, which the next build is sent. For an engineer's own question the hint also says what was asked. These are an
+// engineer's question, a task out of attempts, a task that could not be split, and a finished change that waits for the
+// owner's OK, where the words go with "Send it back" and say what should be different.
 // On a sample project that stands still nothing follows an answer, so the reply to one also says that, as `note`.
 // Each change is one line in the undo log, and Undo puts back the question and, when it moved, its task. A task held for an
 // OK still has its attempt open: `retry` and `drop` end it (stopped, not counted) and Undo opens it again, so the line's row
@@ -49,12 +51,20 @@ const holdsTask = (q: QuestionRow) => q.task_stage === 'held' && choicesOf(q).so
 
 /** The questions an engineer asked, the second code for those stored before the first one existed. */
 const ENGINEER_ASKED = ['question_engineer_asks', 'needs_you'];
-/** The questions whose answer is words for the next engineer: what was asked, or what to try next. */
-const ANSWERED_IN_WORDS = [...ENGINEER_ASKED, 'question_attempts_cap', 'question_cannot_split'];
+/** The question that holds a finished change for the owner's OK; its `retry` choice is "Send it back". */
+const NEEDS_OK = 'question_needs_ok';
+/** The questions whose answer is words for the next engineer: what was asked, what to try next, or what should be different. */
+const ANSWERED_IN_WORDS = [...ENGINEER_ASKED, 'question_attempts_cap', 'question_cannot_split', NEEDS_OK];
 const takesAnswer = (q: QuestionRow) => holdsTask(q) && choicesOf(q).some((c) => c.action === 'retry') && ANSWERED_IN_WORDS.includes(q.body_code ?? '');
 
-/** The task's hint for a text the owner answered with. A build that goes on from kept work is not told what was asked, so the hint says it. */
-const hintFor = (q: QuestionRow, text: string) => (ENGINEER_ASKED.includes(q.body_code ?? '') ? `The question was: ${q.body_tech ?? q.body_code}\nThe owner answered: ${text}` : text);
+/**
+ * The task's hint for a text the owner answered with. A build that goes on from kept work is not told what was asked, and
+ * the one after a change sent back starts clean, so there the hint says it.
+ */
+function hintFor(q: QuestionRow, text: string): string {
+  if (q.body_code === NEEDS_OK) return `The owner looked at the finished change and sent it back. What should be different: ${text}`;
+  return ENGINEER_ASKED.includes(q.body_code ?? '') ? `The question was: ${q.body_tech ?? q.body_code}\nThe owner answered: ${text}` : text;
+}
 
 /**
  * How many different tasks are on hold until the owner answers an open question (holdsTask), in projects where a loop that
