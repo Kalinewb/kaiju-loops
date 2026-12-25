@@ -29,16 +29,18 @@ From the architecture review of 2026-12-20 (Opus, read-only). Paths under `/home
   - `POST /api/runner/hello`: machine facts, versions, providers it can use, attempts in flight.
   - `POST /api/runner/heartbeat` every 15 s: extends leases, returns commands (stop job X, pause, update).
   - `POST /api/runner/claim` with free engineer slots and free test slots: returns a job and a lease.
+  - `POST /api/runner/worktrees`: the runner lists the worktrees it kept; the server answers which belong to attempts that are over (a task stopped or dropped while its change waited), and the runner clears them, keeping the commits under `refs/attempts`. It may also say which it cannot remove.
   - `POST /api/runner/jobs/:id/events`: batched; each event has a uuid, so a replay changes nothing.
   - `PUT /api/runner/jobs/:id/log?offset=`: appends log text.
   - `POST /api/runner/jobs/:id/finish`: a second finish is ignored.
+- **A finished change is kept** when its review does not decide: a usage limit, a failed run or a lost lease. Only a refusal throws the change away. The task stays in review, its attempt stays open and the same commit is queued again. It waits for the reset, or goes at once when the Reviewer is moved to another provider. After a failed run or a lost lease it goes again after a rest, up to `ENV_FAILED_CAP` (3) times. Hours spent waiting for a limit do not make a task "stuck". (Built as V-676; the build loop's note called it V-641.)
 - **Auth**:
   - "Add a machine" makes a one-time join code (10 minutes). The install line is `curl -fsSL https://<server>/install-runner.sh | VIBMNGR_JOIN_CODE=CODE VIBMNGR_SERVER=https://<server> bash`. The code travels in the environment, so the process list never shows it.
   - The runner trades the code for a machine token `vmr_…`, stored hashed in the existing `api_tokens` table with a new scope `runner`.
   - `tokenMay('runner', …)` allows only `/api/runner/*`.
   - The existing rule that tokens need HTTPS unless on a private address is kept (`app.ts:282`).
 - **Offline or asleep**:
-  - A lease expires after 120 s without a heartbeat. The attempt ends as `lost`, is not counted, and is recorded as an "asleep" phase with the cause "This laptop has not answered since 01:22".
+  - A lease expires after 120 s without a heartbeat. The attempt ends as `lost`, is not counted, and is recorded as an "asleep" phase with the cause "This laptop has not answered since 01:22". The exception is the tests and the merge: a lease that expires there keeps the attempt open, the task stays in its stage, and only that step runs again after a rest. The review, the tests and the merge share one cap (`ENV_FAILED_CAP`), and a runner that is closing uses none of it (V-658).
   - Projects are pinned to one machine, so their tasks wait with that cause and do not move elsewhere.
   - On waking, the runner's `hello` lists what it was doing. The server answers resume (only checks and merge jobs, which are idempotent) or discard. A discarded attempt's commits are kept under `refs/attempts/<task>/<time>` for 14 days (ported from `run.sh` header).
   - While the server is unreachable, the runner finishes its current jobs, spools events to `$RUNNER_HOME/spool/*.jsonl`, claims nothing new, and replays the spool in order.
@@ -113,6 +115,7 @@ Conventions:
 - `check_runs(id, job_id, attempt_id, batch_id, layer static|own|affected|full, cmd, tree_sha, exit int, ok int, cached int, flaky int, queued_ms, duration_ms, log_ref)`.
 - `batches(id, project_id, sha, from_sha, started_at, ended_at, result green|red, failures json, culprit_task_id, revert_sha)`.
 - `questions(id, project_id, task_id, kind question|out_of_reach|limit|decision, blocks_text, body (tp), choices json [{label, action, primary}], state open|answered|dismissed, answer, answered_at)`.
+- `plan_items(id, project_id, kind part|promise|not_included, text, asked_by owner|ai, slice int (required for a part, empty for not_included), state open|done|dropped, drop_suggested, rank, created_at)` (schema 12). Parts are the slices of the plan, promises are what the whole app must do, and not_included is what it does not. Only the owner drops an item or changes its text; the engine can only suggest a drop (`drop_suggested`), and the owner's "no" is `keep`.
 - `feedback(id, polarity good|bad, about last_change|task|screen, task_id, screen_ref json {screen, element, label}, text, outcome lesson|task|rule, outcome_ref, created_at)`.
 - `lessons(id, project_id, text, source feedback|learned|review, source_ref, active int, used int)`. Replaces `progress.md` `LEARNED:` lines; active lessons go into prompts.
 
@@ -231,7 +234,7 @@ interface ProviderAdapter {
 - Each run has a runaway cost cap (`maxUsd`).
 
 **Crash recovery:**
-- Server: on start, leased jobs past their `lease_until` are marked `lost`.
+- Server: on start, leased jobs past their `lease_until` are first given one more lease length to be heard (a report, `hello` or a heartbeat), because no computer could be heard while the server was off; no computer is marked asleep for being quiet in that time. Only then are the ones still silent marked `lost`. A job ended by putting a safety copy back (`lease_until` 0) is lost at once (V-920).
 - Runner: `hello` reconciles what it was doing. A merge checks whether `head_sha` is already on the main line before acting. Each job runs exactly once by job id.
 
 **Port, redesign, drop:**
@@ -268,7 +271,7 @@ interface ProviderAdapter {
   - `GET /api/tasks/:id`: strip, attempts, assignment and reason.
   - `POST /api/tasks/:id/hint|top|stop|assign`.
   - `GET /api/jobs/:id/log`.
-  - `POST /api/questions/:id/answer {choice}`.
+  - `POST /api/questions/:id/answer {choice, text?}`: `text` is optional and counts only with the `retry` choice of a question that takes words (the list marks it `takesAnswer`). It is stored as the task's hint, together with what was asked when an engineer asked, so the next engineer is told; one Undo takes back the answer and the hint (V-1139).
   - `POST /api/questions/:id/dismiss`.
 - **Idea and feedback:**
   - `POST /api/ideas`.
@@ -279,12 +282,13 @@ interface ProviderAdapter {
   - `POST /api/goals`, `PATCH /api/goals/:id`, `POST /api/goals/:id/move {dir}`.
   - `POST /api/ideas/:id/shape|drop`.
   - `GET /api/queue`.
+  - `GET|POST /api/projects/:project/plan-items`, `PATCH /api/plan-items/:id` (text or slice), `POST /api/plan-items/:id/move {dir}`, `/drop`, `/keep`, `/open` (`server/routes/plan-items.ts`). Every change is one Undo.
 - **Insights:** `GET /api/insights?since=&project=`.
 - **Loops:**
   - `GET /api/loops`.
   - `POST /api/loops/:project/start|stop`.
-  - `GET|POST|PATCH /api/providers`.
-  - `POST /api/providers/:id/check`.
+  - `GET /api/providers`, `POST /api/providers/connect`, `PATCH|DELETE /api/providers/:id`.
+  - `PUT|DELETE /api/providers/:id/key`, `GET|PUT /api/providers/:id/models`.
   - `GET /api/machines`.
   - `POST /api/machines/join-code`.
   - `PATCH /api/machines/:id`.

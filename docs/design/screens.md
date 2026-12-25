@@ -52,6 +52,9 @@ joins the queue." with a "Close" button.
 
 **Now** (default tab). One screen answers: is it working, what is stuck, what needs me.
 - Top line: "Today: 36 merged (Notch 6, Kaiju Planner 30) · 1 thing waits for you".
+- While today's safety copy could not be made, a warning box under it (amber, no close button, because it is true until a
+  copy works): "Warning: " and the server's sentence about why, with a button "See the safety copies" that opens the
+  Account page's copies. It is not drawn when copies work.
 - A red status line: "Notch: the tests fail on its main line since 01:22. 2 checks fail: 'no QML errors anywhere in the
   run', 'no QML errors in any of it'. Only Critical tasks run until it is green; the repair N-154 is being built."
   with a "Why?" link.
@@ -60,8 +63,8 @@ joins the queue." with a "Close" button.
     Camera and mic light. Create them?" Buttons: "Create all three" (primary), "Choose", "Not now".
   - Card "Out of reach · Kaiju Planner": "The planner at 192.168.10.142:3210 could not be reached from the laptop, so
     the last sync was skipped." Buttons: "Try again" (primary), "Change address", "Dismiss".
-  - Under them, an "Ask" box: input "Ask, or add an idea…" and three chips: "Why is it waiting?", "Merged today",
-    "Failed today".
+  - Under them, a fold "Ask", closed at first (a details/summary line, at least 44 px, no motion). Open it and there is
+    the input "Ask, or add an idea…" and three chips: "Why is it waiting?", "Merged today", "Failed today".
 - The board, five columns with counts (columns wrap to fewer per row on narrow screens). Each card is a `<button>`:
   id (mono) and a priority letter chip (C red, H amber, M accent, with the full word as title/aria-label), the title,
   one status line "repo · what happens · how long", and a red problem line when the last attempt failed.
@@ -86,8 +89,11 @@ joins the queue." with a "Close" button.
   current step marked, then for N-153 its attempts: "Attempt 1 · built · tests failed after 25 seconds",
   "Attempt 2 · built · tests failed: ./dev/hosting.sh (exit 1)", "Attempt 3 · waiting for the tests". Buttons:
   "Give a hint", "Move to top", "Stop", "Open the log". For other cards show the strip and the buttons only.
-- Bottom line of figures: "Engineers at work 1 of 6 · Waiting for the tests 6 · Waiting for a slot 1 · Merged today 6".
-  With the note: "Why so many wait: one test run takes about 43 minutes and only one runs at a time."
+- Under the board, two folds, closed at first: "Figures" and "Team's moves" (with the number of moves). The browser keeps
+  whether a fold is open, so new data does not close it. What needs the owner, what is broken and the board stay open,
+  in the same order on wide and narrow screens.
+  - "Figures" holds: "Engineers at work 1 of 6 · Waiting for the tests 6 · Waiting for a slot 1 · Merged today 6".
+    With the note: "Why so many wait: one test run takes about 43 minutes and only one runs at a time."
 
 **Plan**. Steering by goals and ideas, not by single tasks.
 - "Goals, in order" (each row: rank, title, one line of progress, "Move up" / "Move down" buttons):
@@ -100,13 +106,18 @@ joins the queue." with a "Close" button.
   7. Remove the approval gate, the confirmations, the labels and the experimental switches — "decided, not started"
 - "Queue" (the next tasks in the order they will be taken; rows: position, id, title, project, priority, a "Top" button):
   the four Ready cards above.
+- Below the lists, a button "Show 2 closed goals" ("Hide" when open; it is not drawn with none). It opens the goals
+  marked Done or Dropped, newest first, five to a page: title, "Project · Dropped" and a button "Open again". Open again
+  puts the goal back at the end of the list at once and offers Undo, so a wrong press on "Dropped" is never out of reach.
 - "Ideas" (what the owner typed, newest first; each with "Shape it" primary and "Drop"):
   "Set a goal per loop: done fast, or consistent"; "Team presets, and my own presets"; "Set up new people in a loop:
   audits and more"; "Appearances: Light, Dark, AMOLED, E-ink"; "Risk level from whether a project is in development or
   maintained".
 
 **Insights** (heading line: "Since 15 Dec · Notch 174 attempts, Kaiju Planner 165 attempts · the time includes hours
-the laptop slept"). Every chart's title is the question it answers.
+the laptop slept"). Every chart's title is the question it answers. The tiles and the finding box stay open; each of the
+four charts below is a fold, closed at first and titled with its question. A chart that was opened stays open over a new
+time range or new data.
 - Four tiles: "Merged" 137 (Notch 43 · Kaiju Planner 94); "Attempts that ended in a merge" Notch 25% · Kaiju Planner
   57%; "Cost per merged task" Notch $5.26 · Kaiju Planner $2.21; "Spent on work that did not merge" Notch $41 of $118 ·
   Kaiju Planner $2 of $155.
@@ -133,6 +144,14 @@ the laptop slept"). Every chart's title is the question it answers.
 ### 2. `Loop.dc.html` — one project's loop (interactive PAGE, w 1440, `expand: "fill"`)
 
 Title "Kaiju Planner · loop". Same appearance switcher. A back link `<a href="Main.dc.html">` "Back to the app".
+
+**The page is short.** `/loop/:project` holds the back link, the project's loops (start, pause, add a loop) and three
+large links, each with one line: "Team" (who gets what work, who is in this loop and your own presets), "Checks and
+approvals" (what waits for your OK, how changes are tested, sensitive areas and how careful the loop is) and "Settings"
+(the preset, goal and pace, how setup opens and the project's details). Each opens its own page (`/loop/:project/team`,
+`/checks`, `/settings`) with only its sections and a link "Back to the project". The sections below are unchanged:
+Preset and Goal are on Settings, Stage and risk is on Checks, People, "Who gets what" and presets are on Team.
+
 Four sections, top to bottom. Selecting a preset, a goal or a stage is live (`state`), and the page shows what the
 choice changes.
 
@@ -185,7 +204,8 @@ choice changes.
     - Templates (chips): Security auditor, Accessibility auditor, Performance auditor, Docs writer, Dependency
       updater, Release manager, Translator, Database reviewer.
     - "May" (radio): Read and report · Open tasks · Change code.
-    - "Runs" (select): On every change · After every 5 merges · Daily · When I ask.
+    - No "Runs" choice: a person has no schedule of their own, the loop decides when work happens. People who look
+      around on a schedule sit in the team's checking loops. The lead, reviewer and product manager show theirs as text.
     - "Model" (select): Haiku · Sonnet · Opus.
     - "Share of the spend" (select): 2% · 5% · 10%.
     - Button "Write the instructions for me" (primary) and the note: "You get the full instructions to read and edit
