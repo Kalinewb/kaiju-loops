@@ -19,6 +19,9 @@ export const offers = (part: Part, kind: PlanItemKind, numbers: readonly number[
 /** The number that is sent for a choice. */
 export const sliceOf = (part: Part, next: number) => (part === 'whole' ? null : part === 'new' ? next : part);
 
+/** A choice in words, as the select gives it. `next` is the number of a new part. */
+export const partName = (part: Part, next: number) => (part === 'whole' ? 'The whole app' : part === 'new' ? `A new part (${next})` : `Part ${part}`);
+
 interface Props { kind: PlanItemKind; numbers: readonly number[]; next: number; value: Part; disabled: boolean; onChange: (part: Part) => void }
 
 export function PartField({ kind, numbers, next, value, disabled, onChange }: Props) {
@@ -26,9 +29,9 @@ export function PartField({ kind, numbers, next, value, disabled, onChange }: Pr
     <Field label="Which part?">
       {(c) => (
         <select {...c} disabled={disabled} value={String(value)} onChange={(e) => onChange(e.target.value === 'whole' || e.target.value === 'new' ? e.target.value : Number(e.target.value))}>
-          {kind === 'promise' && <option value="whole">The whole app</option>}
-          {numbers.map((n) => <option key={n} value={String(n)}>Part {n}</option>)}
-          <option value="new">A new part ({next})</option>
+          {kind === 'promise' && <option value="whole">{partName('whole', next)}</option>}
+          {numbers.map((n) => <option key={n} value={String(n)}>{partName(n, next)}</option>)}
+          <option value="new">{partName('new', next)}</option>
         </select>
       )}
     </Field>

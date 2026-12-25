@@ -16,11 +16,11 @@
 // its own "Save" and "Cancel", when another one is opened, and "Change" on its own row leaves it as it is. A form in which
 // nothing was changed closes. Each form is named after its item, so several are told apart.
 // An item can stop being open while its form is (dropped elsewhere, marked done, taken back). If the text or the part had
-// been changed, a note under the heading says which and shows what was typed until "Close" (Zeigarnik; Postel: what was
-// written is kept). The form comes back when the item is open again. An unchanged form just goes. A keyboard that was in
-// the form goes to the note, else to the heading (to the heading after the owner's own "Drop"). The same holds for a
-// refused or unanswered "Save" whose item is no longer open. "Change" on another item leaves such notes and their texts
-// alone. A read that failed or has not come takes nothing away.
+// been changed, a note under the heading says which until "Close". It names the part if another was chosen and shows the
+// text if that was changed (Zeigarnik; Postel: what a person put in is kept). The form comes back when the item is open
+// again. An unchanged form just goes. A keyboard that was in the form goes to the note, else to the heading (to the heading
+// after the owner's own "Drop"). The same holds for a refused or unanswered "Save" whose item is no longer open. "Change"
+// on another item leaves such notes and their texts alone. A read that failed or has not come takes nothing away.
 // When the plan is empty the section leaves the page. A keyboard that was in it, its heading too, goes to the heading
 // `headingWhenGone` gives (Flow: nobody has to find their place again). Elsewhere it stays. When the whole component goes,
 // with another project or another page, nothing is focused.
@@ -40,7 +40,7 @@ import { toast } from '../../lib/toast.ts';
 import { useOnce } from '../../lib/ui.ts';
 import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { AddPlanItem } from './AddPlanItem.tsx';
-import { PartField, offers, partsOf, sliceOf } from './PartField.tsx';
+import { PartField, offers, partName, partsOf, sliceOf } from './PartField.tsx';
 import type { Part } from './PartField.tsx';
 
 // A merge changes how far a part has got and announces only 'tasks'.
@@ -75,7 +75,9 @@ function groups(items: PlanItem[]): Group[] {
 /** A form opened by "Change", with what the item said and where it was then. */
 interface Edit { id: string; text: string; part?: Part; blank?: boolean; was: string; slice: Part }
 
-const changed = (f: Edit) => f.text !== f.was || (f.part !== undefined && f.part !== f.slice);
+/** Another part was chosen than the one the item was in. */
+const moved = (f: Edit): f is Edit & { part: Part } => f.part !== undefined && f.part !== f.slice;
+const changed = (f: Edit) => f.text !== f.was || moved(f);
 
 /** What became of an item that is no longer open, as its note says it. `now` is undefined when it is not in the plan. */
 function happened(name: string, now: PlanItem | undefined): string {
@@ -356,7 +358,8 @@ export function PlanItems({ read, headingWhenGone }: {
               place={(node) => { if (node) notes.current.set(f.id, node); else notes.current.delete(f.id); }}>
               <div role="status" className="space-y-1">
                 <p>{happened(name, listed.get(f.id))}</p>
-                <p className="select-text whitespace-pre-wrap">What you wrote: {f.text}</p>
+                {moved(f) && <p>Which part you chose: {partName(f.part, next)}</p>}
+                {f.text !== f.was && <p className="select-text whitespace-pre-wrap">What you wrote: {f.text}</p>}
               </div>
               <Button aria-label={`Close: ${name}`} onClick={() => { heading.current?.focus(); remove(f.id); }}>Close</Button>
             </Held>
