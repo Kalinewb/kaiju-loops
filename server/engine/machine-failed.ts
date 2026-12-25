@@ -3,6 +3,12 @@
 // until it is changed (its `updated_at` moves).
 import type { DatabaseSync } from 'node:sqlite';
 
+/** A job's stored result. One that is missing, or valid JSON but not an object, counts as none: it has no fields. */
+export function storedResult(raw: string | null | undefined): Record<string, unknown> {
+  const parsed = raw ? JSON.parse(raw) as unknown : undefined;
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+}
+
 /**
  * How many runs of one kind of role job for this task ended in a failure of the machine in a row, newest first, since the
  * task was last changed: a job that failed, or ended with env_failed. A usable or refused answer ends the row; a usage limit
@@ -17,7 +23,7 @@ export function machineFailedInRow(db: DatabaseSync, taskId: string, jobFilter: 
   let n = 0;
   for (const r of rows) {
     if (r.state === 'failed') { n++; continue; }
-    const outcome = r.result ? (JSON.parse(r.result) as { outcome?: string }).outcome : undefined;
+    const { outcome } = storedResult(r.result);
     if (outcome === 'env_failed') n++;
     else if (outcome !== 'limit') break;
   }

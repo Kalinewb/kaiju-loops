@@ -29,7 +29,7 @@ import { limitedJobHold, providerHold, providerOfWork, retryHold } from './hold.
 import type { Hold } from './hold.ts';
 import { personInstructions } from './instructions.ts';
 import { createJob, getJob, leaseJob } from './jobs.ts';
-import { latestEndedJob, machineFailedInRow as sharedMachineFailedInRow, openJobs } from './machine-failed.ts';
+import { latestEndedJob, machineFailedInRow as sharedMachineFailedInRow, openJobs, storedResult } from './machine-failed.ts';
 import type { JobRow } from './jobs.ts';
 import { jobPriority } from './payload.ts';
 import { SPLIT_JOBS, SPLIT_SCHEMA, buildSplitPrompt, readSplit } from './roles/split.ts';
@@ -133,8 +133,7 @@ export function startSplitJob(ctx: EngineContext, ob: Outbox, task: TaskRow, mac
 /** Marks the job as finished for good, with what was refused, so that it is never read again. */
 function settle(db: DatabaseSync, jobId: string, refused?: { code: string; tech: string; plain?: string }): void {
   const row = getJob(db, jobId);
-  const result = row?.result ? JSON.parse(row.result) as Record<string, unknown> : {};
-  db.prepare('UPDATE jobs SET result=? WHERE id=?').run(JSON.stringify({ ...result, settled: true, ...(refused ? { refused } : {}) }), jobId);
+  db.prepare('UPDATE jobs SET result=? WHERE id=?').run(JSON.stringify({ ...storedResult(row?.result), settled: true, ...(refused ? { refused } : {}) }), jobId);
 }
 
 /**
@@ -144,7 +143,7 @@ function settle(db: DatabaseSync, jobId: string, refused?: { code: string; tech:
 export function finishSplit(ctx: EngineContext, ob: Outbox, job: JobRow, done: Done): void {
   const { db } = ctx;
   const fresh = getJob(db, job.id);
-  if (fresh?.result && (JSON.parse(fresh.result) as { settled?: boolean }).settled) return;
+  if (storedResult(fresh?.result).settled) return;
   const task = job.task_id ? getTask(db, job.task_id) : undefined;
   // Sorted by hand while the product manager worked (dropped, answered, moved): nothing to write.
   // Taken by the owner meanwhile: the answer is not used, and the task stays theirs.
@@ -187,13 +186,13 @@ export function finishSplit(ctx: EngineContext, ob: Outbox, job: JobRow, done: D
       db.exec('RELEASE apply_split');
       const detail = (e instanceof Error ? e.message : String(e)).slice(0, 300);
       const failed = words('split_failed', { detail });
-      askOwner(ctx, ob, task, key, { code: 'question_cannot_split', params: { n: task.attempts_count, last: lastFailure(db, task.id), reason: words('split_failed').plain, detail: failed.tech } }, 'the split could not be written');
+      askOwner(ctx, ob, task, key, { code: 'question_cannot_split', params: { n: task.attempts_count, ...lastTry(db, task.id), reason: words('split_failed').plain, detail: failed.tech } }, 'the split could not be written');
       settle(db, job.id, { code: failed.code, tech: failed.tech, plain: failed.plain });
     }
     return;
   }
   const refusal = words(read.code, read.params);
-  askOwner(ctx, ob, task, key, { code: 'question_cannot_split', params: { n: task.attempts_count, last: lastFailure(db, task.id), reason: read.why, detail: refusal.tech } }, read.code);
+  askOwner(ctx, ob, task, key, { code: 'question_cannot_split', params: { n: task.attempts_count, ...lastTry(db, task.id), reason: read.why, detail: refusal.tech } }, read.code);
   settle(db, job.id, { code: read.code, tech: refusal.tech });
 }
 
@@ -213,10 +212,15 @@ function waitAfter(db: DatabaseSync, task: TaskRow, job: JobRow, result: RoleJob
   return providerHold([limit], providerOfWork(db, pm.id, pm.role.provider_kind))?.phase ?? splitWaiting(task.attempts_count);
 }
 
-/** The failure of the task's latest counted attempt (attempt-failure.ts), short and on one line, for the technical wording. */
-function lastFailure(db: DatabaseSync, taskId: string): string | undefined {
-  const a = db.prepare('SELECT id, outcome, fail_tech, review_verdict FROM attempts WHERE task_id=? AND counted=1 AND fail_tech IS NOT NULL ORDER BY n DESC LIMIT 1').get(taskId) as FailedAttempt | undefined;
-  return a && shortFailure(attemptFailure(db, a).parts, LAST_FAILURE_CHARS).replace(/\s+/g, ' ').trim();
+/**
+ * The task's latest counted attempt that failed, for the question: `last` is its failure (attempt-failure.ts), short and on one
+ * line, for the technical wording, and `last_code` the code it ended with, which the plain wording turns into a sentence.
+ */
+function lastTry(db: DatabaseSync, taskId: string): { last?: string; last_code?: string } {
+  const a = db.prepare('SELECT id, outcome, fail_code, fail_tech, review_verdict FROM attempts WHERE task_id=? AND counted=1 AND fail_tech IS NOT NULL ORDER BY n DESC LIMIT 1')
+    .get(taskId) as (FailedAttempt & { fail_code: string | null }) | undefined;
+  if (!a) return {};
+  return { last: shortFailure(attemptFailure(db, a).parts, LAST_FAILURE_CHARS).replace(/\s+/g, ' ').trim(), last_code: a.fail_code ?? undefined };
 }
 
 /** The task cannot be split: the owner is asked what the cap asks, and `body` says why the split did not happen. */
