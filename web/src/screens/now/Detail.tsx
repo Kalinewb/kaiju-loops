@@ -14,6 +14,7 @@ import type { Stage } from '../../../../shared/flow.ts';
 import { words } from '../../../../shared/words.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
+import { Fold } from '../../components/Fold.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { SidePanel } from '../../components/SidePanel.tsx';
@@ -119,12 +120,14 @@ function Body({ task, onAssign, onHint, onTop, onStop, onStart, onLog, log, onFe
         </div>
       )}
       {task.attempts.length > 0 && (
-        <section className="space-y-2 [&_nav]:flex-wrap">
-          <h3 className="text-lg">Attempts</h3>
-          <Paged items={task.attempts} pageSize={5} label="Attempts">
-            {(a) => <p key={a.n} className={simple ? undefined : 'mono'}>{say(a.text)}</p>}
-          </Paged>
-        </section>
+        // Folded, so what can be done stays in sight (Cognitive Load: the current state first, the past one press away).
+        <Fold title="Attempts" count={task.attempts.length}>
+          <div className="[&_nav]:flex-wrap">
+            <Paged items={task.attempts} pageSize={5} label="Attempts">
+              {(a) => <p key={a.n} className={simple ? undefined : 'mono'}>{say(a.text)}</p>}
+            </Paged>
+          </div>
+        </Fold>
       )}
       {onAssign ? (
         <Field label="Assigned to" hint={say(task.reason)}>
