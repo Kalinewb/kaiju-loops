@@ -51,6 +51,8 @@ const CHOOSE_AREA = 'Choose which sensitive area.';
 const field = 'min-h-target w-full rounded-ui border border-field bg-panel px-3';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** An area's name as the engine compares it: letter case and spaces around it do not count. */
+const areaKey = (name: string) => name.trim().toLowerCase();
 const wordsOf = (text: string) => text.split(',').map((w) => w.trim()).filter(Boolean);
 
 /** Which "When" choice shows a match: a match the form cannot express is kept as it is, never rewritten. */
@@ -105,6 +107,8 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
   const names = Array.isArray(areas) ? areas : null;
   // Until one is chosen, the first in the list is shown, so it is also the one that is saved.
   const area = picked || (names?.[0] ?? '');
+  /** The listed area the chosen name means; none while the areas are not read, or when it is gone. */
+  const listed = names?.find((n) => areaKey(n) === areaKey(area));
   const [failed, setFailed] = useState(String(start.failedMin ?? 2));
   const [words, setWords] = useState((start.words ?? []).join(', '));
   const [person, setPerson] = useState(rule?.personId ?? '');
@@ -126,6 +130,8 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
   function matchOf(): { match: RuleFull['match'] } | { error: string | typeof NO_AREAS } {
     if (when === 'kept') return { match: start };
     if (when === 'all') return { match: {} };
+    // An area left as the rule has it is not sent again, however it is spelled.
+    if (when === 'area' && whenOf(start) === 'area' && picked === start.area) return { match: start };
     if (when === 'area') return area.trim() ? { match: { area: area.trim() } } : { error: names ? CHOOSE_AREA : NO_AREAS };
     if (when === 'failed') {
       const n = Number(failed);
@@ -183,10 +189,10 @@ export function RuleForm({ rule, people, areas, onSave, onClose }: {
       </Field>
       {when === 'area' && (names && (names.length || area)
         ? (
-          <Field label="Which area">
+          <Field label="Which area" hint={listed === undefined ? 'There is no such area now, so this rule matches nothing. Choose another one.' : undefined}>
             {(c) => (
-              <select {...c} className={field} value={area} onChange={(e) => setArea(e.target.value)}>
-                {!names.includes(area) && <option value={area}>{area}</option>}
+              <select {...c} className={field} value={listed ?? area} onChange={(e) => setArea(e.target.value)}>
+                {listed === undefined && <option value={area}>{area}</option>}
                 {names.map((a) => <option key={a} value={a}>{a}</option>)}
               </select>
             )}

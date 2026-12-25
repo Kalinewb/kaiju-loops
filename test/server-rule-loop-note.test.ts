@@ -80,10 +80,10 @@ test('the note follows the person to another loop and the loop\'s new name', asy
   assert.equal('note' in (await p.rules())[0], false);
 });
 
-test('both codes have both wordings, and the plain one holds no id, command, path or model name', () => {
-  assert.deepEqual([...RULE_ROW_NOTE_CODES], ['rule_other_loop', 'rule_no_loop']);
+test('every code has both wordings, and the plain one holds no id, command, path or model name', () => {
+  assert.deepEqual([...RULE_ROW_NOTE_CODES], ['rule_other_loop', 'rule_no_loop', 'rule_area_gone']);
   for (const code of RULE_ROW_NOTE_CODES) {
-    const w = words(code, { person: 'Tester', loop: 'Look after' });
+    const w = words(code, { person: 'Tester', loop: 'Look after', area: 'Payments' });
     assert.equal(w.code, code);
     assert.ok(w.tech.trim() && w.plain.trim(), code);
     assert.notEqual(w.tech, w.plain);

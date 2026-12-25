@@ -12,10 +12,10 @@ export const RULES_WORDS_1 = {
 export const RULES_WORDS_2 = {
   rule_no_wording: { tech: () => 'rule refused: labelTech or labelPlain is missing or empty', plain: () => 'Write the rule in both ways: a short technical line and a plain sentence. Nothing was changed.' },
   rule_person_elsewhere: { tech: () => 'rule refused: personId or thenPersonId names a person who is not in this project', plain: () => 'That person does not work on this project. Choose someone from this project. Nothing was changed.' },
-  rule_bad_match: { tech: () => 'rule refused: match is not an object, or holds a key or value other than area, kind, failedMin, size or words', plain: () => 'The "match" must be an object that may hold area, kind, failedMin, size and words. Nothing was changed.' },
+  rule_bad_match: { tech: () => 'rule refused: match is not an object, or holds a key or value other than area, kind, failedMin, size or words', plain: () => 'VibMngr cannot read when this rule should count. A rule can look at the sensitive area, the kind of task, how often it failed, its size and words in its title. Nothing was changed.' },
   rule_no_person: { tech: () => 'rule refused: personId is missing or empty', plain: () => 'Choose who gets the task. Nothing was changed.' },
-  rule_bad_tier: { tech: () => 'rule refused: tier is not small, standard or strong', plain: () => 'The model level must be small, standard or strong. Nothing was changed.' },
-  rule_bad_place: { tech: (p) => `rule move refused: to is not an integer from 1 to ${count(p.n) ?? 0}`, plain: (p) => `Send "to" as a place in the list, from 1 to ${count(p.n) ?? 0}. Nothing was changed.` },
+  rule_bad_tier: { tech: () => 'rule refused: tier is not small, standard or strong', plain: () => 'Choose how strong the model should be: Lighter, Standard or Stronger. Nothing was changed.' },
+  rule_bad_place: { tech: (p) => `rule move refused: to is not an integer from 1 to ${count(p.n) ?? 0}`, plain: (p) => `Choose a place in the list, from 1 to ${count(p.n) ?? 0}. Nothing was changed.` },
   rule_added: { tech: (p) => `rule ${String(p.id ?? '')} added at ${count(p.n) ?? 0}`, plain: () => 'Rule added at the end of the list.' },
   rule_same: { tech: (p) => `rule ${String(p.id ?? '')} already looks like that`, plain: () => 'The rule already looks like that.' },
   rule_changed: { tech: (p) => `rule ${String(p.id ?? '')} changed`, plain: () => 'Rule changed.' },
@@ -25,6 +25,8 @@ export const RULES_WORDS_2 = {
   // Shown in a rule's row. (plain) person, loop.
   rule_other_loop: { tech: (p) => `rule person ${text(p.person, 'not named')} is in loop ${text(p.loop, 'not named')}: only that loop's picks go by this rule`, plain: (p) => `Only the loop "${text(p.loop, 'of that person')}" goes by this rule, because ${who(p.person, 'that person')} works there.` },
   rule_no_loop: { tech: (p) => `rule person ${text(p.person, 'not named')} is in a loop with job check: no loop goes by this rule`, plain: (p) => `No work is given by this rule, because ${who(p.person, 'that person')} only looks around and takes no tasks.` },
+  // Also shown in a rule's row. area.
+  rule_area_gone: { tech: (p) => `rule area "${text(p.area, 'not named')}" is not a sensitive area of this project: the rule's match can never hold`, plain: (p) => `There is no sensitive area "${text(p.area, '')}" in this project now, so this rule matches nothing.` },
   preset_name_taken: { tech: (p) => `preset refused: a preset is already called "${String(p.name ?? '')}" (letter case ignored)`, plain: () => 'There is already a preset with this name. Choose another name. Nothing was changed.' },
   preset_nobody: { tech: () => 'preset refused: the project has no working person made from a ready-made job', plain: () => 'There is nobody to save. A preset needs at least one working person with a ready-made job. Nothing was changed.' },
   preset_unknown_field: { tech: () => 'preset refused: the body holds a key other than name and line', plain: () => 'Only a name and a short line can be sent. Nothing was changed.' },
@@ -55,8 +57,8 @@ export const RULES_WORDS_2 = {
 export const PEOPLE_RULES_REFUSAL_CODES = ['refusal_project_gone', 'refusal_person_gone', 'refusal_person_in_use', 'refusal_rule_gone'] as const satisfies readonly (keyof typeof RULES_WORDS_1 | keyof typeof RULES_WORDS_2)[];
 /** The notes the 'Who gets what' routes answer with when a rule is added, changed, moved or removed. */
 export const RULE_NOTE_CODES = ['rule_added', 'rule_same', 'rule_changed', 'rule_at_place', 'rule_moved', 'rule_removed'] as const satisfies readonly (keyof typeof RULES_WORDS_1 | keyof typeof RULES_WORDS_2)[];
-/** What a rule's row says when the Build loop does not go by the rule. */
-export const RULE_ROW_NOTE_CODES = ['rule_other_loop', 'rule_no_loop'] as const satisfies readonly (keyof typeof RULES_WORDS_1 | keyof typeof RULES_WORDS_2)[];
+/** What a rule's row says when the Build loop does not go by the rule, or the rule matches nothing. */
+export const RULE_ROW_NOTE_CODES = ['rule_other_loop', 'rule_no_loop', 'rule_area_gone'] as const satisfies readonly (keyof typeof RULES_WORDS_1 | keyof typeof RULES_WORDS_2)[];
 /** The six reasons the "Who gets what" rule form refuses what was sent. */
 export const RULES_FORM_REFUSAL_CODES = ['rule_no_wording', 'rule_person_elsewhere', 'rule_bad_match', 'rule_no_person', 'rule_bad_tier', 'rule_bad_place'] as const satisfies readonly (keyof typeof RULES_WORDS_1 | keyof typeof RULES_WORDS_2)[];
 /** The reasons the routes that save, import, export and remove the owner's presets refuse (a refused name carries the schema's own code). */

@@ -8,7 +8,7 @@ import type { AssignMatch } from '../../shared/assign.ts';
 import { record, registerUndoable } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
-import { ruleLoop } from '../engine/assign.ts';
+import { readMatch, ruleLoop } from '../engine/assign.ts';
 import type { EngineContext } from '../engine/context.ts';
 import type { Env } from '../http/guard.ts';
 import { jsonObject } from '../http/errors.ts';
@@ -23,7 +23,7 @@ export interface RuleView {
   tier: string | null;
   thenPersonId: string | null; thenPerson: string | null;
   labelTech: string; labelPlain: string;
-  /** Said only when the Build loop does not go by this rule. */
+  /** Said only when the Build loop does not go by this rule, or it names a sensitive area the project does not have. */
   note?: { code: string } & Words;
 }
 export interface RuleChanged { changeId: string | null; note: { code: string } & Words }
@@ -73,11 +73,21 @@ function list(db: DatabaseSync, project: string): RuleView[] {
   const rows = db.prepare(`SELECT r.id, r.sort, r.match, r.person_id, p.name AS person, r.tier, r.then_person_id, q.name AS then_person, r.label_tech, r.label_plain
     FROM assign_rules r LEFT JOIN people p ON p.id=r.person_id LEFT JOIN people q ON q.id=r.then_person_id
     WHERE r.project_id=? ORDER BY r.sort, r.rowid`).all(project) as unknown as Record<string, any>[];
+  const areas = new Set((db.prepare('SELECT name FROM sensitive_areas WHERE project_id=?').all(project) as { name: string }[]).map((a) => a.name.trim().toLowerCase()));
   return rows.map((r) => ({
     id: r.id, sort: r.sort, match: JSON.parse(r.match) as AssignMatch, personId: r.person_id, person: r.person, tier: r.tier,
     thenPersonId: r.then_person_id, thenPerson: r.then_person, labelTech: r.label_tech, labelPlain: r.label_plain,
-    ...loopNote(db, r.person_id, r.person),
+    // A rule that matches nothing says that first, whoever it names.
+    ...(areaNote(areas, r.match) ?? loopNote(db, r.person_id, r.person)),
   }));
+}
+
+/** `areas` holds the project's area names trimmed and in lower case, which is how readMatch gives the rule's. */
+function areaNote(areas: Set<string>, stored: string): Pick<RuleView, 'note'> | null {
+  const area = readMatch(stored)?.area;
+  if (area === undefined || areas.has(area)) return null;
+  // Named as the rule spells it.
+  return { note: words('rule_area_gone', { area: (JSON.parse(stored) as { area: string }).area.trim() }) };
 }
 
 function loopNote(db: DatabaseSync, personId: string | null, person: string): Pick<RuleView, 'note'> {
