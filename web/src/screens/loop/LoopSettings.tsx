@@ -12,6 +12,7 @@ import { useResource } from '../../lib/resource.ts';
 import { useSetupView } from '../../lib/setup-view.ts';
 import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
+import type { Sentence } from '../../lib/toast.ts';
 import { SettingsForm } from '../../setup/SettingsForm.tsx';
 import { Wizard } from '../../setup/Wizard.tsx';
 
@@ -60,8 +61,9 @@ export function LoopSettings({ project }: { project: string }) {
   // comes back. `failed` is told what was thrown, and whether no answer came in time, for the caller that has more to say.
   const change = async (what: SettingsChange, failed?: (x: unknown, unanswered: boolean) => void): Promise<boolean> => {
     try {
-      const { changeId } = await recorded('PATCH', path, what, 'action_no_answer');
-      tellChange(changeId, SAID[Object.keys(what)[0]] ?? 'Changed the loop.', 'Nothing was changed.');
+      // `note` says more than the key sent: who another preset added, put to rest or woke.
+      const { reply, changeId } = await recorded<{ note?: Sentence }>('PATCH', path, what, 'action_no_answer');
+      tellChange(changeId, reply.note ?? SAID[Object.keys(what)[0]] ?? 'Changed the loop.', 'Nothing was changed.');
       settings.reload();
       return true;
     } catch (x) {

@@ -63,6 +63,34 @@ const loadLimit = (p: WordParams): number | undefined => {
   return max !== undefined && max >= (count(p.n) ?? 0) && max > 0 ? max : undefined;
 };
 
+/** One person of a list in `loop_team_swapped`: [id, name], and for another count also the new and the old one. */
+type Swapped = [string, string, number?, number?];
+/** The four lists of 'loop_team_swapped', each a JSON text of `Swapped` entries, with the words that lead them. */
+const SWAPPED = [
+  { key: 'added', tech: 'added', plain: 'Added' },
+  { key: 'resting', tech: 'resting', plain: 'Resting now' },
+  { key: 'back', tech: 'working again', plain: 'Working again' },
+  { key: 'counts', tech: 'count', plain: 'How many changed' },
+] as const;
+const swapped = (v: unknown): Swapped[] => {
+  try {
+    const list: unknown = JSON.parse(text(v, '[]'));
+    return Array.isArray(list) ? list.filter((e): e is Swapped => Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'string') : [];
+  } catch { return []; }
+};
+/** The sentences of 'loop_team_swapped' with at most `most` names in each list and each name at most `long` characters. */
+const swappedPlain = (p: WordParams, most: number, long: number): string =>
+  ['Changed the preset.', ...SWAPPED.flatMap(({ key, plain }) => {
+    const all = swapped(p[key]);
+    if (!all.length) return [];
+    const shown = all.slice(0, most).map(([, name, now, was]) => {
+      const short = name.length > long ? `${name.slice(0, long).trimEnd()}…` : name;
+      return key === 'counts' ? `${short}, ${now} in place of ${was}` : short;
+    });
+    const more = all.length > shown.length ? ` and ${all.length - shown.length} more` : '';
+    return [`${plain}: ${shown.join(key === 'counts' ? '; ' : ', ')}${more}.`];
+  })].join(' ');
+
 export const LOOPS_WORDS_1 = {
   // ---------- why a loop is in its state (loops.state_reason) ----------
   // tech: engineers (at work now), or else max (how many may work) and slots (only when the machine is the limit).
@@ -300,6 +328,15 @@ export const LOOPS_WORDS_3 = {
 export const LOOPS_WORDS_4 = {
   loop_finish_hidden: { tech: () => 'loop settings refused: finish_by sent while goal is not fast', plain: () => 'A finish date only applies when the loop goes fast. Nothing was changed.' },
   loop_share_hidden: { tech: () => 'loop settings refused: week_share sent while goal is not steady', plain: () => 'A share of the week only applies when the loop goes steady. Nothing was changed.' },
+  // What another preset did to the team. tech and plain: added, resting, back and counts (`SWAPPED`); tech names ids, plain
+  // the people's names. Long lists and then long names are cut so that the plain text stays short enough to read.
+  loop_team_swapped: {
+    tech: (p) => ['preset changed', ...SWAPPED.flatMap(({ key, tech }) => {
+      const all = swapped(p[key]).map(([id, , now, was]) => (key === 'counts' ? `${id} ${was}→${now}` : id));
+      return all.length ? [`${tech}: ${all.join(', ')}`] : [];
+    })].join(' · '),
+    plain: (p) => [4, 3, 2, 1].map((most) => swappedPlain(p, most, Infinity)).find((s) => s.length < 400) ?? swappedPlain(p, 1, 40),
+  },
   // The line under "Who is in this loop". n, max (plain): figures; who (plain): the person's name. A plain text starts
   // with a capital, so the figures come after the words.
   load_engineers: {

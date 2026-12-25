@@ -6,9 +6,11 @@
 // its `team` holds each touched person before and after, so the same Undo takes the people back with the settings.
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Context, Hono } from 'hono';
+import type { Words } from '../../shared/api.ts';
 import { SETUP, isShown, validateChange } from '../../shared/setup-schema.ts';
 import type { Option, SettingsChange } from '../../shared/setup-schema.ts';
 import { BUILTIN_PRESETS, presetPeopleLine } from '../../shared/presets.ts';
+import { words } from '../../shared/words.ts';
 import { record, registerUndoable, standingLines } from '../changes.ts';
 import type { Row } from '../changes.ts';
 import { transaction } from '../db.ts';
@@ -25,7 +27,8 @@ export interface LoopSettingsValues {
   engineers_max: number; max_attempts: number; batch_merges: number; batch_age_s: number;
   stuck_failures: number | null; stuck_hours: number | null;
 }
-export interface LoopSettingsView { values: LoopSettingsValues; choices: { presets: Option[] } }
+/** `note` is only in the answer to a change of preset that changed the people: who was added, rests or works again. */
+export interface LoopSettingsView { values: LoopSettingsValues; choices: { presets: Option[] }; note?: Words }
 
 
 
@@ -67,6 +70,22 @@ const readTeam = (db: DatabaseSync, ids: string[], recorded?: Team): Team => Obj
 
 const wholeTeam = (db: DatabaseSync, project: string): Team =>
   readTeam(db, (db.prepare('SELECT id FROM people WHERE project_id=? ORDER BY sort, rowid').all(project) as { id: string }[]).map((p) => p.id));
+
+/** What a change of preset did to the people, from each touched person before and after; undefined when nothing to tell. */
+function swapNote(before: Team, after: Team): Words | undefined {
+  const added: unknown[] = [], resting: unknown[] = [], back: unknown[] = [], counts: unknown[] = [];
+  for (const [id, now] of Object.entries(after)) {
+    const was = before[id];
+    const who = [id, now!.name];
+    if (!was) added.push(who);
+    else if (was.working !== now!.working) (now!.working ? back : resting).push(who);
+    else if (was.count !== now!.count) counts.push([...who, now!.count, was.count]);
+  }
+  if (![added, resting, back, counts].some((l) => l.length)) return undefined; // a person may only have moved to another loop
+  return words('loop_team_swapped', {
+    added: JSON.stringify(added), resting: JSON.stringify(resting), back: JSON.stringify(back), counts: JSON.stringify(counts),
+  });
+}
 
 /** What Undo compares with a recorded line: the settings, and the same people when the line has people. */
 function readRecorded(db: DatabaseSync, project: string, recorded?: Row | null): Row | null {
@@ -131,6 +150,8 @@ export function loopSettingsRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db'
       throw new HttpError(400, first.plain, { code: first.code, tech: first.tech });
     }
     const given: SettingsChange = result.change;
+    const teamBefore: Team = {};
+    const teamAfter: Team = {};
     const changeId = transaction(db, () => {
       const before = find(db, project);
       const keys = Object.keys(given);
@@ -142,8 +163,6 @@ export function loopSettingsRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db'
         }
       }
       if (keys.length) db.prepare(`UPDATE loops SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`).run(...keys.map((k) => given[k] as SQLInputValue), project);
-      const teamBefore: Team = {};
-      const teamAfter: Team = {};
       if (Object.hasOwn(given, 'preset_id') && given.preset_id !== before.preset_id) {
         const was = wholeTeam(db, project);
         swapTeam(db, project, before.preset_id as string | null, given.preset_id as string | null, !Object.hasOwn(given, 'engineers_max'),
@@ -168,6 +187,7 @@ export function loopSettingsRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db'
       ctx.publish({ topic: 'loops' });
       c.header('X-Change-Id', changeId);
     }
-    return c.json(view(project));
+    const note = swapNote(teamBefore, teamAfter);
+    return c.json({ ...view(project), ...(note ? { note } : {}) });
   });
 }
