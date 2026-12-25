@@ -126,7 +126,7 @@ function Outdated({ name, said }: { name: string; said: NonNullable<MachineEntry
 
   return (
     <div className="space-y-2">
-      <Words t={said} />
+      <Words t={said} explains={`older version on ${name}`} />
       <div><Button aria-label={`Show the update line for ${name}`} onClick={() => void show()}>Show the update line</Button></div>
       <Refusal words={refusal} />
       {line !== null && (
@@ -188,9 +188,9 @@ function MachineRow({ m, reload }: { m: MachineEntry; reload: () => void }) {
   return (
     <li className="space-y-1">
       <p className="font-medium">{m.name}</p>
-      <Words t={m.status} />
-      {m.leftovers && <Words t={m.leftovers} />}
-      {m.limits && <Words t={m.limits} />}
+      <Words t={m.status} explains={`state of ${m.name}`} />
+      {m.leftovers && <Words t={m.leftovers} explains={`files of finished tries on ${m.name}`} />}
+      {m.limits && <Words t={m.limits} explains={`what keeps the AI inside the project folder on ${m.name}`} />}
       {m.outdated && <Outdated name={m.name} said={m.outdated} />}
       {m.detail && <p className="text-mut">{m.detail}</p>}
       <p className="text-mut">{m.runs.length ? `Runs ${m.runs.join(', ')}` : 'Runs no project yet.'}</p>

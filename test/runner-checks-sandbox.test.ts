@@ -295,7 +295,7 @@ test('on Linux without a sandbox no check runs: could_not_run with both wordings
 test('allowUnsandboxed lifts the refusal, and on macOS and Windows checks start directly, which the job log says', async (t) => {
   const w = await world(t);
   for (const [options, said] of [
-    [{ platform: 'linux', available: () => false, allowUnsandboxed: true }, /sandbox_off: no sandbox .*refused/],
+    [{ platform: 'linux', available: () => false, allowUnsandboxed: true }, /sandbox_off: no sandbox .*processes start directly/],
     [{ platform: 'darwin' }, /sandbox_off: no sandbox \(no sandbox on darwin\): processes start directly/],
     [{ platform: 'win32' }, /no sandbox on win32\): processes start directly/],
   ] as const) {

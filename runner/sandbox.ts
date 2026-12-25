@@ -5,7 +5,7 @@
 // nothing outlives it. The behaviour is ported from sandbox_wrap in the loop scripts. Where bubblewrap cannot start,
 // createSandboxSpawner says what is refused (on Linux, unless allowed: a build, the checks, and a reading run with
 // network, start no process) and what is started directly (other systems, a reading run without network), and
-// sandboxStatus() says that there is no sandbox and, on Linux, what that refuses. Provider details do not belong here,
+// sandboxStatus() says that there is no sandbox and, on Linux, what that refuses or that the owner allowed it. Provider details do not belong here,
 // beyond the list of where secrets are kept: what a provider needs for its sign-in arrives in `placed`.
 //
 // bwrap can pass the check made here and still fail on a later, real call: a folder that cannot be mounted, a path that
@@ -68,11 +68,11 @@ export interface SandboxCheck {
   bwrap?: string;
   /** The home folder to hide from the reason; the real one when left out. */
   home?: string;
+  /** Lets a run that changes files, or one with network, go ahead on Linux without a sandbox. */
+  allowUnsandboxed?: boolean;
 }
 
 export interface SandboxOptions extends Partial<SandboxMachine>, SandboxCheck {
-  /** Lets a run that changes files, or one with network, go ahead on Linux without a sandbox. */
-  allowUnsandboxed?: boolean;
   /** The commands are a task's checks, or the install before them, with no AI in them, so a refusal speaks of the tests. */
   checks?: boolean;
   /** More read-only folders, looked up again at each start, for what is written after the Spawner was made. */
@@ -398,6 +398,8 @@ export function sandboxStatus(check: SandboxCheck = {}): SandboxStatus {
 
 function statusOf({ ok, why }: Probe, check: SandboxCheck): SandboxStatus {
   const linux = (check.platform ?? process.platform) === 'linux';
+  // Linux refuses only without the owner's permission; with it, and on other systems, processes start directly.
+  const refuses = linux && !check.allowUnsandboxed;
   return ok
     ? {
         code: 'sandbox_on',
@@ -408,10 +410,10 @@ function statusOf({ ok, why }: Probe, check: SandboxCheck): SandboxStatus {
     : {
         code: 'sandbox_off',
         sandboxed: false,
-        tech: linux
+        tech: refuses
           ? `no sandbox (${why}): builds, checks and reading runs that start a process are refused; a provider that starts no process still works`
-          : `no sandbox (${why}): processes start directly`,
-        plain: linux
+          : `no sandbox (${why}): ${linux ? 'allowed by the owner, ' : ''}processes start directly`,
+        plain: refuses
           ? 'This machine cannot keep the AI inside the project folder, so nothing is built or tested here, and a review that needs the internet is refused. Ask whoever looks after the machine to set that up.'
           : 'On this machine nothing keeps the AI inside the project folder, so only its own permissions limit it.',
       };
