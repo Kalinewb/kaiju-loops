@@ -3,6 +3,8 @@
 // at once and offers Undo (no confirmation); a refusal keeps the form open with what was typed and shows the server's words.
 // While the title is on its way, "Save" is off without losing the keyboard. A form that closes hands the keyboard back to
 // the goal's "Rename" button, unless the owner has put it somewhere else. PlanLists puts it in the input on opening.
+// A form that has left the page (cancelled, or on another E-ink page) leaves the keyboard alone when its answer comes late;
+// the Undo note or the refusal is still told.
 import { useId, useRef, useState } from 'react';
 import type { FormEvent, Ref } from 'react';
 import type { Changed } from '../../../../shared/plan.ts';
@@ -35,7 +37,8 @@ export function RenameGoal({ goalId, title, onRename, onUndo, onClose, inputRef,
   const form = useRef<HTMLFormElement>(null);
   const close = () => {
     const here = document.activeElement;
-    const ours = !here || here === document.body || !!form.current?.contains(here);
+    // No form on the page: its late answer has no keyboard to hand back.
+    const ours = !!form.current && (!here || here === document.body || form.current.contains(here));
     onClose();
     if (ours) opener()?.focus();
   };

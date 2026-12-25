@@ -8,9 +8,10 @@
 // moved once the new order is drawn (to its other move button at the first or last place, to the heading when it is on
 // another E-ink page). "Top" disables its own button, so the keyboard goes to the queue's heading. A refused or
 // unanswered change gives the keyboard back to the pressed button. A keyboard the owner has put somewhere else in the
-// meantime stays there. Goals and ideas are drawn by what they are, not by their place, so a list read again never
-// leaves the keyboard on the "Drop" of another one.
-// "Rename" opens its form with the keyboard in the input. "Add a goal" keeps the keyboard while it is on its way.
+// meantime stays there. Goals, queued tasks and ideas are drawn by what they are, not by their place, so a list read again
+// never leaves the keyboard on the "Top" or "Drop" of another one.
+// "Rename" opens its form with the keyboard in the input. Each opening is its own: a late answer closes only the form it
+// was sent from, never one opened since. "Add a goal" keeps the keyboard while it is on its way.
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode, RefObject } from 'react';
 import type { Words } from '../../../../shared/api.ts';
@@ -133,7 +134,9 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
   const eink = useAppearance()[0] === 'eink';
   const [busy, once] = useOnce();
   const [all, setAll] = useState(false);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  // The goal whose rename form is open, and which opening this is: the same goal may be opened again.
+  const [renaming, setRenaming] = useState<{ id: string; open: number } | null>(null);
+  const openings = useRef(0);
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const goalsHeading = useRef<HTMLHeadingElement>(null);
   const ideasHeading = useRef<HTMLHeadingElement>(null);
@@ -207,11 +210,11 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
               </div>
               <Button ref={keep(`up:${g.id}`)} disabled={busy || i === 0} aria-label={`Move up: ${g.title}`} onClick={(e) => change(() => onMove(g.id, 'up'), { from: { key: 'up', id: g.id, from: i, node: e.currentTarget } })}>Move up</Button>
               <Button ref={keep(`down:${g.id}`)} disabled={busy || i === goals.length - 1} aria-label={`Move down: ${g.title}`} onClick={(e) => change(() => onMove(g.id, 'down'), { from: { key: 'down', id: g.id, from: i, node: e.currentTarget } })}>Move down</Button>
-              {onRename && <Button ref={keep(`rename:${g.id}`)} aria-label={`Rename: ${g.title}`} aria-expanded={renaming === g.id} onClick={() => { setRenaming(g.id); if (renaming === g.id) renameField.current?.focus(); }}>Rename</Button>}
+              {onRename && <Button ref={keep(`rename:${g.id}`)} aria-label={`Rename: ${g.title}`} aria-expanded={renaming?.id === g.id} onClick={() => { if (renaming?.id === g.id) renameField.current?.focus(); else setRenaming({ id: g.id, open: ++openings.current }); }}>Rename</Button>}
               {onClose && <Button ref={keep(`done:${g.id}`)} disabled={busy} aria-label={`Mark done: ${g.title}`} onClick={(e) => change(() => onClose(g.id, 'done'), { focus: goalsHeading, from: { key: 'done', id: g.id, node: e.currentTarget } })}>Mark done</Button>}
               {onClose && <Button ref={keep(`drop:${g.id}`)} disabled={busy} aria-label={`Drop: ${g.title}`} onClick={(e) => change(() => onClose(g.id, 'dropped'), { focus: goalsHeading, from: { key: 'drop', id: g.id, node: e.currentTarget } })}>Drop goal</Button>}
-              {onRename && renaming === g.id && (
-                <RenameGoal key={g.id} goalId={g.id} title={g.title} onRename={onRename} onUndo={onUndo} onClose={() => setRenaming((r) => (r === g.id ? null : r))}
+              {onRename && renaming?.id === g.id && (
+                <RenameGoal key={g.id} goalId={g.id} title={g.title} onRename={onRename} onUndo={onUndo} onClose={() => setRenaming((r) => (r?.open === renaming.open ? null : r))}
                   inputRef={renameField} opener={() => buttons.current.get(`rename:${g.id}`)} />
               )}
             </div>
@@ -220,7 +223,7 @@ export function PlanLists({ goals, queue, ideas, projects, onAddGoal, goalDraft,
       </Region>
 
       <Region title="Queue" empty="Nothing is waiting in the queue." count={queue.length} headingRef={queueHeading}>
-        <Paged items={(eink || all ? queue : queue.slice(0, QUEUE_SHOWN)).map((t, i) => ({ t, i }))} pageSize={4} label="Queue">
+        <Paged items={(eink || all ? queue : queue.slice(0, QUEUE_SHOWN)).map((t, i) => ({ t, i }))} pageSize={4} label="Queue" keyOf={({ t }) => t.id}>
           {({ t, i }) => (
             <div className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
               <span className="figures w-6 text-mut">{i + 1}</span>
