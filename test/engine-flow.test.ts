@@ -36,7 +36,7 @@ const rows: Row[] = [
     assert.equal(t.phase?.phase, 'held');
     assert.ok(t.phase?.cause);
     assert.equal(t.question?.kind, 'question');
-    assert.equal(t.question?.body.code, 'needs_you');
+    assert.equal(t.question?.body.code, 'question_engineer_asks');
     assert.deepEqual(t.attemptEnd?.counted, false);
     assert.equal(t.attemptEnd?.outcome, 'needs_you');
     assert.deepEqual(t.events.map((e) => e.kind), ['question']);

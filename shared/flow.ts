@@ -353,7 +353,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
           stage: 'held', jobs: [], phase: { phase: 'held', cause: { code: 'held', params: { why: r.question } } },
           events: [{ kind: 'question', text: body, data: { attempt: attempt.n } }],
           attemptEnd: { outcome: 'needs_you', counted: false, fail: body }, task: {},
-          question: { kind: 'question', blocksText: 'This task waits for your answer. Nothing else on it runs until then.', body, choices: [{ label: 'I answered it', action: 'retry', primary: true }, { label: 'Drop this task', action: 'drop' }] },
+          question: { kind: 'question', blocksText: 'This task waits for your answer. Nothing else on it runs until then.', body: { code: 'question_engineer_asks', params: { n: attempt.n, question: r.question, asked: r.question } }, choices: [{ label: 'I answered it', action: 'retry', primary: true }, { label: 'Drop this task', action: 'drop' }] },
         };
       }
       return buildFailure(task, attempt, policy, r);

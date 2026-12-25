@@ -68,7 +68,7 @@ const hiddenCut = (text: string, hide: readonly string[] | undefined, limit: num
 /** What the engineer is told to produce when the run may answer as data: a one-line summary, or a question for the owner. */
 export const BUILD_SCHEMA = {
   title: 'build', type: 'object', additionalProperties: false, required: ['summary'],
-  properties: { summary: { type: 'string' }, needs_you: { type: 'string', description: 'Only when you cannot go on without an answer from the owner.' } },
+  properties: { summary: { type: 'string' }, needs_you: { type: 'string', description: 'Only when you cannot go on without an answer from the owner. One question, in plain words that a person with no technical knowledge understands, without commands, file names or ids.' } },
 };
 export const REVIEW_SCHEMA = {
   title: 'review', type: 'object', additionalProperties: false, required: ['pass', 'summary', 'findings'],

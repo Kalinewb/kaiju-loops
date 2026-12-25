@@ -31,6 +31,16 @@ const BROKE: Record<string, string> = {
   append_only_exit: 'it added an early stop to a file that may only grow, so the rest of that file would no longer run. It was stopped and goes back to be redone without it.',
 };
 
+/** The technical line for an attempt that ended with a question: in the history, on the attempt and on the question's card. */
+const needsTech: Template['tech'] = (p) => `${attempt(p.n)} needs the owner${p.question ? `: ${text(p.question, '')}` : ''}`;
+
+/** What the engineer asked, as one whole line that ends like a sentence, or that it is not known. */
+const itAsks = (v: unknown): string => {
+  const asked = text(v, '').replace(/\s+/g, ' ');
+  if (!asked) return 'What it asked was not recorded.';
+  return `It asks: ${asked}${/[.!?]$/.test(asked) ? '' : '.'}`;
+};
+
 export const ATTEMPTS_WORDS = {
   // ---------- why an attempt ended without a merge: the attempt's failure (attempts.outcome) ----------
   // tech: cmd, exit, n.  plain: n.
@@ -71,7 +81,7 @@ export const ATTEMPTS_WORDS = {
   },
   // tech: question.  plain: n.
   needs_you: {
-    tech: (p) => `${attempt(p.n)} needs the owner${p.question ? `: ${text(p.question, '')}` : ''}`,
+    tech: needsTech,
     plain: (p) => `${attempt(p.n)} cannot go on without an answer from you. The question is waiting under "Needs you".`,
   },
   // tech: by.  plain: n.
@@ -151,6 +161,11 @@ export const ATTEMPTS_WORDS = {
   merged: {
     tech: (p) => `merged${p.sha ? ` ${text(p.sha, '').slice(0, 12)}` : ''} on attempt ${count(p.n) ?? '?'}`,
     plain: (p) => `${attempt(p.n)} passed its tests${p.reviewed === false ? '' : ' and the review'}, and the change is now part of the project.`,
+  },
+  // The question an engineer asks, as its card under "Needs you" says it. tech: n, question.  plain: n, asked.
+  question_engineer_asks: {
+    tech: needsTech,
+    plain: (p) => `${attempt(p.n)} cannot go on without an answer from you. ${itAsks(p.asked)}`,
   },
   // The question asked when a task used up its tries. tech: n, last.  plain: n, last_code (the code the last counted try ended with).
   question_attempts_cap: {

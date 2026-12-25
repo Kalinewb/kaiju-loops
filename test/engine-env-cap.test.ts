@@ -196,7 +196,7 @@ test('a question about the task, whatever it was about, also starts the row agai
   assert.equal(w.stage(), 'ready', 'two failures after the question');
   w.envFailure();
   assert.equal(w.stage(), 'held');
-  assert.deepEqual(w.questions().map((q) => q.body_code), ['needs_you', 'question_env_cap']);
+  assert.deepEqual(w.questions().map((q) => q.body_code), ['question_engineer_asks', 'question_env_cap']);
 });
 
 for (const by of ['build', 'checks', 'review', 'merge', 'job'] as const) {
