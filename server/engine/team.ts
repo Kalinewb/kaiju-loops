@@ -169,12 +169,18 @@ const TAKEN = ['state', 'goal', 'week_share', 'started_at', 'state_reason_code',
 type BuildLoop = Record<(typeof TAKEN)[number], string | number | null>;
 
 /**
+ * The one rule for which loops are shown to the owner, as an SQL condition on a `loops` row named `l`: every loop but a
+ * team's checking loop with nobody in it. Resting people count as somebody.
+ */
+export const SHOWN_LOOP = '(l.of_team=0 OR EXISTS (SELECT 1 FROM people sl WHERE sl.loop_id=l.id))';
+
+/**
  * The id of the team's checking loop with this rule, made when there is none. A loop that is made, or that was left with
  * nobody, takes the Build loop's state, goal, share of the week and start time. A check has nothing to finish, so a
  * stopping Build loop gives a stopped one.
  */
 function teamLoop(db: DatabaseSync, projectId: string, build: BuildLoop, rule: ReturnType<typeof checkRuleOf>): string {
-  const found = db.prepare(`SELECT l.id, EXISTS (SELECT 1 FROM people p WHERE p.loop_id=l.id) AS used FROM loops l
+  const found = db.prepare(`SELECT l.id, ${SHOWN_LOOP} AS used FROM loops l
     WHERE l.project_id=? AND l.of_team=1 AND l.job='check' AND l.wakes=? AND l.wakes_arg IS ? ORDER BY l.sort, l.id LIMIT 1`)
     .get(projectId, rule.wakes, rule.wakes_arg) as { id: string; used: number } | undefined;
   if (found?.used) return found.id;
@@ -370,19 +376,18 @@ export function teamIsUntouched(db: DatabaseSync, projectId: string): boolean {
 const LOOP_TABLES = ['project_loops', 'loops'] as const;
 
 /**
- * True when the owner added no loop to the project and changed none beside Build, which is judged on its own. A team's
- * checking loop with nobody in it (resting people count as somebody) is not listed, so it counts as untouched whatever was
+ * The name of the first loop, in the list's order, that the owner added to the project or changed, beside Build, which is
+ * judged on its own; null when there is none. A loop that is not shown (`SHOWN_LOOP`) counts as untouched whatever was
  * done to it. Of the others, a loop with a change still standing in the undo log is the owner's, and every loop they added
  * has one. So is a loop that is not a team's checking loop and is not as `addLookAfterLoop` makes it. Its person is
  * `teamIsUntouched`'s to judge.
  */
-export function loopsAreUntouched(db: DatabaseSync, projectId: string): boolean {
-  const loops = db.prepare('SELECT * FROM loops WHERE project_id=? AND id<>project_id').all(projectId) as Record<string, unknown>[];
-  return loops.every((loop) => {
-    const id = loop.id as string;
-    if (loop.of_team === 1 && !db.prepare('SELECT 1 FROM people WHERE project_id=? AND loop_id=?').get(projectId, id)) return true;
-    if (LOOP_TABLES.some((table) => standingLines(db, table, id).length > 0)) return false;
-    if (loop.of_team === 1) return true;
-    return Object.entries(LOOK_AFTER).every(([k, v]) => loop[k] === v);
+export function ownersLoop(db: DatabaseSync, projectId: string): string | null {
+  const loops = db.prepare(`SELECT * FROM loops l WHERE l.project_id=? AND l.id<>l.project_id AND ${SHOWN_LOOP} ORDER BY l.sort, l.id`)
+    .all(projectId) as Record<string, unknown>[];
+  const found = loops.find((loop) => {
+    if (LOOP_TABLES.some((table) => standingLines(db, table, loop.id as string).length > 0)) return true;
+    return loop.of_team !== 1 && !Object.entries(LOOK_AFTER).every(([k, v]) => loop[k] === v);
   });
+  return found ? (found.name as string) : null;
 }

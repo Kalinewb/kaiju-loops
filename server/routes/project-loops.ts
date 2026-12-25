@@ -29,7 +29,7 @@ import type { EngineContext } from '../engine/context.ts';
 import { limitedJobHold, personProvider, providerHold, providerHolds, providerOfWork } from '../engine/hold.ts';
 import type { ProviderHold, WorkProvider } from '../engine/hold.ts';
 import { LOOK_JOBS, askedLookers, dueLookers, nextLook, nextTry, openLookJobs, retryLookers } from '../engine/look-job.ts';
-import { addLoopPerson, insertLoop, looksAround } from '../engine/team.ts';
+import { addLoopPerson, insertLoop, looksAround, SHOWN_LOOP } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
@@ -462,9 +462,8 @@ export function projectLoopRoutes(app: Hono<Env>, ctx: Pick<EngineContext, 'db' 
 
   app.get('/api/projects/:project/loops', (c) => {
     const project = projectOf(db, c.req.param('project'));
-    const rows = db.prepare(`${SELECT} WHERE l.project_id=? ORDER BY l.id=l.project_id DESC, l.sort, l.rowid`).all(project) as unknown as ViewRow[];
-    const loops = rows.map((r) => ({ team: r.of_team, loop: entry(ctx, r) })).filter((r) => !r.team || r.loop.people.length).map((r) => r.loop);
-    return c.json({ loops } satisfies ProjectLoopsAnswer);
+    const rows = db.prepare(`${SELECT} WHERE l.project_id=? AND ${SHOWN_LOOP} ORDER BY l.id=l.project_id DESC, l.sort, l.rowid`).all(project) as unknown as ViewRow[];
+    return c.json({ loops: rows.map((r) => entry(ctx, r)) } satisfies ProjectLoopsAnswer);
   });
 
   app.post('/api/projects/:project/loops', limit, async (c) => {

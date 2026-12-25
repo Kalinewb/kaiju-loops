@@ -23,6 +23,7 @@ import { WORK_JOBS, hasWorkLoop, taskLoopSql } from '../engine/project-loops.ts'
 import { checkDurations, median, queuedChecks } from '../engine/queue.ts';
 import { standsStill } from '../engine/sample-projects.ts';
 import { splitNotBegun } from '../engine/split.ts';
+import { SHOWN_LOOP } from '../engine/team.ts';
 import { limitWait, taskStuckLimitsReader } from '../engine/stuck-limits.ts';
 import { TRIAGE_JOBS, gaveUp } from '../engine/triage.ts';
 import type { Env } from '../http/guard.ts';
@@ -446,10 +447,10 @@ function shapingWhy(db: DatabaseSync, now: number, project: string | null): Idle
 const workStates = (db: DatabaseSync, project: string | null): string[] =>
   (db.prepare(`SELECT DISTINCT state FROM loops WHERE job IN ${WORK_JOBS} AND (? IS NULL OR project_id=?)`).all(project, project) as { state: string }[]).map((l) => l.state);
 
-/** Does a checking loop run? A team's own that nobody is in is not shown to the owner, so it does not count. */
+/** Does a checking loop run that the owner is shown? */
 const checksRun = (db: DatabaseSync, project: string | null): boolean =>
   db.prepare(`SELECT 1 FROM loops l WHERE l.job='check' AND l.state='running' AND (? IS NULL OR l.project_id=?)
-    AND (l.of_team=0 OR EXISTS (SELECT 1 FROM people p WHERE p.loop_id=l.id))`).get(project, project) !== undefined;
+    AND ${SHOWN_LOOP}`).get(project, project) !== undefined;
 
 /**
  * Why the started work stands still, when every piece of it waits for a computer that is away or has a recorded wait of

@@ -73,7 +73,11 @@ export const PROJECTS_WORDS_6 = {
     plain: (p) => `That could not be saved. Check the connection${p.again ? ', make the change again' : ''} and press ${text(p.button, 'Next')}.`,
   },
   project_has_work: { tech: () => 'project refused: it holds goals, ideas, tasks, people or sensitive areas, or its rows cannot be removed', plain: () => 'This project already has goals, ideas or tasks, so it was kept. Nothing was changed.' },
-  project_has_loop: { tech: () => 'project refused: it has a loop the owner added or changed', plain: () => 'You added or changed a loop in this project, so it was kept. Nothing was changed.' },
+  // plain: name (the first such loop).
+  project_has_loop: {
+    tech: () => 'project refused: it has a loop the owner added or changed',
+    plain: (p) => `You added or changed ${text(p.name, '') ? `the loop "${text(p.name, '')}"` : 'a loop'} in this project, so it was kept. Nothing was changed.`,
+  },
   project_needs_repo: { tech: () => 'project finish refused: repo_url is empty', plain: () => 'Say where the code is before you finish: add the web address of the repository, or the folder on the machine. Nothing was changed.' },
   project_needs_name: { tech: () => 'project finish refused: name is empty or still the draft name', plain: () => 'Give the project a name before you finish. Nothing was changed.' },
   // The page says it before anything is sent, when there is no draft yet.

@@ -19,7 +19,7 @@ import { dropStaleRead, READ_JOBS } from '../engine/read-job.ts';
 import { giveRulesIfNone, rulesAreUntouched } from '../engine/rules-default.ts';
 import { readSampleMarker, sampleMachines } from '../engine/sample-projects.ts';
 import { START_JOBS, startNote } from '../engine/start-job.ts';
-import { addLookAfterLoop, giveTeamIfNone, loopsAreUntouched, OF_TEAM, teamIsUntouched } from '../engine/team.ts';
+import { addLookAfterLoop, giveTeamIfNone, OF_TEAM, ownersLoop, teamIsUntouched } from '../engine/team.ts';
 import type { Env } from '../http/guard.ts';
 import { HttpError, jsonObject, optionalBody } from '../http/errors.ts';
 import { refusal } from '../http/refusal.ts';
@@ -222,7 +222,8 @@ function writeProject(db: DatabaseSync, id: string, row: Row | null): void {
       .some((t) => has(t) && !(t === 'sensitive_areas' && areasAreUntouched(db, id)) && !(t === 'assign_rules' && rulesAreUntouched(db, id)));
     if (used) throw refusal(409, 'project_has_work');
     // Asked before the people: somebody in an added loop is that loop's, not a goal, idea or task.
-    if (!loopsAreUntouched(db, id)) throw refusal(409, 'project_has_loop');
+    const theirs = ownersLoop(db, id);
+    if (theirs !== null) throw refusal(409, 'project_has_loop', { name: theirs });
     if (has('people') && !teamIsUntouched(db, id)) throw refusal(409, 'project_has_work');
     // A later refusal rolls these two back with the rest of the Undo.
     keepStart(db, id);

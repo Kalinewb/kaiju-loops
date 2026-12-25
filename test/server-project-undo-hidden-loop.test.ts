@@ -8,7 +8,7 @@ import { all, joinMachine } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
 import type { Reply } from './helpers/server.ts';
 
-const PLAIN = 'You added or changed a loop in this project, so it was kept. Nothing was changed.';
+const PLAIN = (name: string) => `You added or changed the loop "${name}" in this project, so it was kept. Nothing was changed.`;
 /** The loop made for a translator, who looks at every 10 merges: no checking loop of the team has that moment. */
 const MADE = 'Checks every 10 merges';
 
@@ -41,11 +41,11 @@ async function server(t: TestContext) {
   const withLooker = async () => addLooker(await make());
   const rename = (loop: string) => ok(s.call('PATCH', `/api/project-loops/${loop}`, { name: 'Words' }));
   const stored = () => ['projects', 'loops', 'people', 'changes'].map((table) => all(s.db, `SELECT * FROM ${table} ORDER BY id`));
-  const refused = async (changeId: string) => {
+  const refused = async (changeId: string, name: string) => {
     const before = stored();
     const r = await undo(changeId);
     assert.equal(r.status, 409, JSON.stringify(r.json));
-    assert.deepEqual([r.json.code, r.json.error], ['project_has_loop', PLAIN]);
+    assert.deepEqual([r.json.code, r.json.error], ['project_has_loop', PLAIN(name)]);
     assert.deepEqual(stored(), before, 'a refusal changes nothing');
   };
   const gone = async (changeId: string) => {
@@ -86,7 +86,7 @@ test('the renamed checking loop stops the Undo while somebody is in it', async (
   const s = await server(t);
   const p = await s.withLooker();
   await s.rename(p.loop);
-  await s.refused(p.start);
+  await s.refused(p.start, 'Words');
 });
 
 test('a resting person counts as somebody in the loop', async (t) => {
@@ -94,7 +94,7 @@ test('a resting person counts as somebody in the loop', async (t) => {
   const p = await s.withLooker();
   await s.rename(p.loop);
   await s.ok(s.call('PATCH', `/api/people/${p.person}`, { working: false }));
-  await s.refused(p.start);
+  await s.refused(p.start, 'Words');
 });
 
 test('a renamed checking loop that came with the team and has its people stops the Undo', async (t) => {
@@ -105,12 +105,12 @@ test('a renamed checking loop that came with the team and has its people stops t
   assert.ok(loop.people.length);
   await s.rename(loop.id);
   await s.ok(s.call('POST', `/api/undo/${finished.headers.get('x-change-id')}`));
-  await s.refused(p.start);
+  await s.refused(p.start, 'Words');
 });
 
 test('an empty loop the owner added still stops the Undo', async (t) => {
   const s = await server(t);
   const p = await s.make();
   await s.ok(s.call('POST', `/api/projects/${p.id}/loops`, { name: 'Errands', job: 'maintain' }));
-  await s.refused(p.start);
+  await s.refused(p.start, 'Errands');
 });

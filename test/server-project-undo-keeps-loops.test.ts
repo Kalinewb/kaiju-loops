@@ -8,7 +8,7 @@ import { all, joinMachine } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
 import type { Reply } from './helpers/server.ts';
 
-const PLAIN = 'You added or changed a loop in this project, so it was kept. Nothing was changed.';
+const PLAIN = (name: string) => `You added or changed the loop "${name}" in this project, so it was kept. Nothing was changed.`;
 
 async function server(t: TestContext) {
   const s = setup();
@@ -40,11 +40,11 @@ async function server(t: TestContext) {
   const lookAfter = async (id: string) =>
     ((await s.call('GET', `/api/projects/${id}/loops`)).json.loops as any[]).find((l) => l.job === 'maintain');
   const stored = () => ['projects', 'loops', 'people', 'changes'].map((t2) => all(s.db, `SELECT * FROM ${t2} ORDER BY id`));
-  const refused = async (changeId: string) => {
+  const refused = async (changeId: string, name: string) => {
     const before = stored();
     const r = await undo(changeId);
     assert.equal(r.status, 409, JSON.stringify(r.json));
-    assert.deepEqual([r.json.code, r.json.tech, r.json.error], ['project_has_loop', 'project refused: it has a loop the owner added or changed', PLAIN]);
+    assert.deepEqual([r.json.code, r.json.tech, r.json.error], ['project_has_loop', 'project refused: it has a loop the owner added or changed', PLAIN(name)]);
     assert.deepEqual(stored(), before, 'a refusal changes nothing');
   };
   const gone = async (changeId: string) => {
@@ -58,7 +58,7 @@ test('a loop the owner added with nobody in it stops the Undo; once removed the 
   const s = await server(t);
   const p = await s.make();
   const added = (await s.ok(s.call('POST', `/api/projects/${p.id}/loops`, { name: 'Errands', job: 'maintain' }))).json;
-  await s.refused(p.start);
+  await s.refused(p.start, 'Errands');
   await s.ok(s.call('DELETE', `/api/project-loops/${added.id}`));
   await s.gone(p.start);
 });
@@ -67,7 +67,7 @@ test('a loop with people the owner added is named as a loop, not as goals, ideas
   const s = await server(t);
   const p = await s.make();
   await s.ok(s.call('POST', `/api/projects/${p.id}/loops`, { name: 'Errands', job: 'maintain', people: [{ template: 'engineer', count: 1 }] }));
-  await s.refused(p.start);
+  await s.refused(p.start, 'Errands');
 });
 
 test('the untouched automatic loop goes away with the project, also after the Build loop was changed', async (t) => {
@@ -84,7 +84,7 @@ test('the automatic loop the owner changed stops the Undo, and taking the change
     const p = await s.setUp(async (id) => {
       changed = s.change(await s.ok(s.call('PATCH', `/api/project-loops/${(await s.lookAfter(id)).id}`, body)));
     });
-    await s.refused(p.start);
+    await s.refused(p.start, 'name' in body ? 'Repairs' : 'Look after');
     await s.ok(s.undo(changed));
     await s.gone(p.start);
   }
@@ -97,7 +97,7 @@ test('the automatic loop the owner started and paused stops the Undo', async (t)
     await s.ok(s.call('POST', `/api/project-loops/${loop}/start`));
     await s.ok(s.call('POST', `/api/project-loops/${loop}/stop`));
   });
-  await s.refused(p.start);
+  await s.refused(p.start, 'Look after');
 });
 
 test('the automatic loop the owner removed does not stop the Undo', async (t) => {
