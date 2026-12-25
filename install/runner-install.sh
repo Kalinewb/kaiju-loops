@@ -70,11 +70,16 @@ trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]
 JOIN="$(trim "$JOIN")"; SERVER="$(trim "$SERVER")"
 [ -n "$SERVER" ] || fail "I do not know where VibMngr is." "Add --server with the address you open VibMngr at, for example --server https://vibmngr.example.com"
 case "$SERVER" in *://*) ;; *) SERVER="https://$SERVER" ;; esac
+# A sign-in in the address cannot be used, and the lines below would show it: stop here, without repeating the address.
+AUTHORITY="${SERVER#*://}"
+case "${AUTHORITY%%/*}" in
+  *@*) fail "The address of VibMngr has a sign-in in it (a name or password before the \"@\"), and that cannot be used here." "Take that part out, so that the address starts with http:// or https:// and goes straight on to the name of the computer, then run this again." ;;
+esac
 SERVER="${SERVER%/}"
 case "$SERVER" in http://*|https://*) ;; *) fail "The address \"$SERVER\" does not start with http:// or https://." "Use the address you open VibMngr at in your browser." ;; esac
 
 # Plain http is only for this machine or a private network.
-HOSTPART="${SERVER#*://}"; HOSTPART="${HOSTPART%%/*}"; HOSTPART="${HOSTPART##*@}"
+HOSTPART="${SERVER#*://}"; HOSTPART="${HOSTPART%%/*}"
 case "$HOSTPART" in \[*\]*) HOSTONLY="${HOSTPART%%\]*}"; HOSTONLY="${HOSTONLY#\[}" ;; *) HOSTONLY="${HOSTPART%%:*}" ;; esac
 HOSTONLY="$(printf '%s' "$HOSTONLY" | tr 'A-Z' 'a-z')"
 is_private_host() {

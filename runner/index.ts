@@ -62,6 +62,16 @@ function somethingElseAnswers(e: unknown): boolean {
 }
 /** The server's address as it may be printed: without a user name or password in it, however badly it was typed. */
 const shownAddress = (server: string) => server.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/i, '$1').replace(/\/+$/, '');
+/**
+ * Whether an address holds a sign-in, which fetch refuses to send a request to. An address that cannot be read as http or
+ * https (no scheme, or a '/' in the password) is taken to hold one when it has an '@'.
+ */
+export function hasSignIn(address: string): boolean {
+  let url: URL | undefined;
+  try { url = new URL(address); } catch { /* judged by its '@' below */ }
+  if (url?.protocol !== 'http:' && url?.protocol !== 'https:') return address.includes('@');
+  return url.username !== '' || url.password !== '';
+}
 /** What is said of an address where something else answers: what to check. */
 const wrongAddressText = (server: string) => words('runner_wrong_address', { address: shownAddress(server) }).plain;
 
@@ -757,6 +767,12 @@ export class Runner {
 
 async function main() {
   const { config, join: code, checkKey } = configFromArgs(process.argv.slice(2));
+  // Before anything is sent, so no join code is used up. Exit code 1, never KEY_REFUSED_EXIT: the key was not asked about.
+  if (hasSignIn(config.server)) {
+    printError(words('runner_address_sign_in').plain);
+    process.exitCode = 1;
+    return;
+  }
   if (code && !checkKey) {
     await joinServer(config, code);
     console.log(hideForConsole(`Joined ${config.server} as "${config.name}". The token is in ${config.tokenFile}. Start the runner again without a join code to begin.`));
