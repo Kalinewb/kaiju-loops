@@ -130,12 +130,12 @@ test('an empty answer, null, a list, a text, a number and cut-off JSON count the
   }
 });
 
-test('an object without the expected fields is an answer: the report counts as taken', async (t) => {
+test('an object without the expected fields is no answer: the report is kept', async (t) => {
   const w = world(); t.after(w.close);
   w.net.st.inTheWay = () => json(200, {});
   await w.client.finish('j1', { result: { outcome: 'passed' } });
-  assert.equal(w.client.pending(), 0);
-  assert.deepEqual(await w.client.heartbeat([]), {});
+  assert.equal(w.client.pending(), 1);
+  await assert.rejects(w.client.heartbeat([]), NotAnAnswer);
 });
 
 test('hello, claim, heartbeat, worktrees and join say something else answered, without the page or a sign-in', async (t) => {

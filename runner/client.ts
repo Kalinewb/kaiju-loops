@@ -22,7 +22,8 @@ import type {
 /** The server did not answer (offline, asleep, restarting). Nothing is wrong with the request. */
 export class Unreachable extends Error {}
 /**
- * Something answered as if all went well, but not VibMngr: a network's sign-in page, a proxy's page, another web service.
+ * Something answered as if all went well, but not VibMngr: a network's sign-in page, a proxy's page, another web service,
+ * also one that answers with JSON of its own.
  * The server heard nothing, so it counts as away. The message never holds what that answer said.
  */
 export class NotAnAnswer extends Unreachable {}
@@ -102,6 +103,15 @@ function isKeptState(v: unknown): v is KeptState {
   return Object.values(v.failing).every((since) => Number.isFinite(since))
     && Object.values(v.lost).every((l) => isObject(l) && Number.isInteger(l.noteAt) && Number.isInteger(l.shift));
 }
+/**
+ * Whether an object is VibMngr's answer to a call: it has the field that call's route always sends. No other field is
+ * looked at, so an older or a newer server keeps working.
+ */
+type Expected = (answer: Record<string, unknown>) => boolean;
+const reportTaken: Expected = (a) => a.ok === true;
+const hasList = (field: string): Expected => (a) => Array.isArray(a[field]);
+const jobOrNone: Expected = (a) => a.job === null || (isObject(a.job) && typeof a.job.id === 'string' && isObject(a.job.payload));
+const hasToken: Expected = (a) => typeof a.token === 'string' && a.token !== '';
 const linesOf = (file: string) => readFileSync(file, 'utf8').split('\n').filter(Boolean);
 
 /**
@@ -199,7 +209,7 @@ export class RunnerClient {
     this.now = o.now ?? Date.now;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown, raw?: string): Promise<T> {
+  private async request<T>(method: string, path: string, expected: Expected, body?: unknown, raw?: string): Promise<T> {
     const headers: Record<string, string> = {};
     if (this.token) headers.authorization = `Bearer ${this.token}`;
     if (raw === undefined && body !== undefined) headers['content-type'] = 'application/json';
@@ -217,8 +227,9 @@ export class RunnerClient {
       const j = (json ?? {}) as Record<string, unknown>;
       throw new ApiError(res.status, typeof j.error === 'string' ? j.error : `The server refused the request (${res.status}).`, j);
     }
-    // Every runner route answers with an object. Anything else must not count as a report that was taken.
-    if (!isObject(json)) {
+    // Every runner route answers with an object that holds what was asked for. Anything else must not count as a report
+    // that was taken, or be read as the server's word.
+    if (!isObject(json) || !expected(json)) {
       const address = this.base.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/i, '$1'); // without a sign-in in it
       throw new NotAnAnswer(`Something other than VibMngr answered at ${address}.`);
     }
@@ -227,13 +238,13 @@ export class RunnerClient {
 
   /** Trades the one-time join code for this machine's token. The only call that needs no token. */
   static async join(baseUrl: string, req: JoinRequest, doFetch?: typeof fetch): Promise<JoinResponse> {
-    return new RunnerClient({ baseUrl, spoolDir: '', fetch: doFetch }).request<JoinResponse>('POST', '/api/runner/join', req);
+    return new RunnerClient({ baseUrl, spoolDir: '', fetch: doFetch }).request<JoinResponse>('POST', '/api/runner/join', hasToken, req);
   }
 
-  hello(req: HelloRequest) { return this.request<HelloResponse>('POST', '/api/runner/hello', req); }
-  heartbeat(running: string[]) { return this.request<HeartbeatResponse>('POST', '/api/runner/heartbeat', { running }); }
-  worktrees(kept: KeptAttempt[], stuck?: KeptAttempt[]) { return this.request<WorktreesResponse>('POST', '/api/runner/worktrees', { kept, stuck }); }
-  claim(req: ClaimRequest) { return this.request<ClaimResponse>('POST', '/api/runner/claim', req); }
+  hello(req: HelloRequest) { return this.request<HelloResponse>('POST', '/api/runner/hello', hasList('discard'), req); }
+  heartbeat(running: string[]) { return this.request<HeartbeatResponse>('POST', '/api/runner/heartbeat', hasList('commands'), { running }); }
+  worktrees(kept: KeptAttempt[], stuck?: KeptAttempt[]) { return this.request<WorktreesResponse>('POST', '/api/runner/worktrees', hasList('discard'), { kept, stuck }); }
+  claim(req: ClaimRequest) { return this.request<ClaimResponse>('POST', '/api/runner/claim', jobOrNone, req); }
 
   // ---------- what a job reports: sent now, or kept when the server is away ----------
 
@@ -281,9 +292,9 @@ export class RunnerClient {
   private send(item: Spooled): Promise<unknown> {
     const j = encodeURIComponent(item.job);
     switch (item.op) {
-      case 'events': return this.request<EventsResponse>('POST', `/api/runner/jobs/${j}/events`, { events: item.events });
+      case 'events': return this.request<EventsResponse>('POST', `/api/runner/jobs/${j}/events`, reportTaken, { events: item.events });
       case 'log': return this.sendLog(j, item);
-      case 'finish': return this.request<FinishResponse>('POST', `/api/runner/jobs/${j}/finish`, item.body);
+      case 'finish': return this.request<FinishResponse>('POST', `/api/runner/jobs/${j}/finish`, reportTaken, item.body);
     }
   }
 
@@ -292,7 +303,7 @@ export class RunnerClient {
    * the server's log ends, once for each job, and the piece right after it. The piece is sent again at most once.
    */
   private async sendLog(j: string, item: LogPiece): Promise<LogResponse> {
-    const put = (at: number, text: string) => this.request<LogResponse>('PUT', `/api/runner/jobs/${j}/log?offset=${at}`, undefined, text);
+    const put = (at: number, text: string) => this.request<LogResponse>('PUT', `/api/runner/jobs/${j}/log?offset=${at}`, reportTaken, undefined, text);
     this.readState();
     const lost = this.lostText.get(item.job);
     const at = item.offset + (lost?.shift ?? 0);
