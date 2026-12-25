@@ -95,7 +95,7 @@ function Questions({ toNeedsYou }: { toNeedsYou: RefObject<boolean> }) {
       {scoped && (
         <NeedsYou questions={scoped.shown} hidden={scoped.hidden} headingRef={heading}
           onShowAll={() => { toNeedsYou.current = true; choose(ALL_PROJECTS); }}
-          onAnswer={(id, choice) => { void send(id, 'answer', { choice }, words('question_answered', { choice })); }}
+          onAnswer={(id, choice, text) => { void send(id, 'answer', { choice, ...(text ? { text } : {}) }, words('question_answered', { choice })); }}
           onDismiss={(id) => { void send(id, 'dismiss', {}, words('question_dismissed')); }} />
       )}
     </div>
