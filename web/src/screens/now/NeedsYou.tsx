@@ -4,7 +4,8 @@
 // A question that takes a typed answer (`takesAnswer`) has its field on the card (Law of Proximity: the answer stands
 // beside its question). The `retry` button and Enter send the trimmed text with their choice, no other button does, and
 // an empty field sends the choice alone (Postel's Law). Over the limit nothing is cut off and neither sends. What was
-// typed is held here by question id, so it outlives a re-read, another E-ink page, a refusal and an Undo.
+// typed is held here by question id, so it outlives a re-read, another E-ink page, a refusal and an Undo, and is also
+// kept on this device (`kept-answers.ts`), so it is still there after another screen, project or page load.
 // A finished change that waits for an OK (an `approve` choice beside `retry`) asks what should be different. "Merge it"
 // leaves the words out, so while the field holds text the `retry` button is the filled one and stands first (Von
 // Restorff), and Enter in an empty field does nothing, so a stray key never sends the change back. Buttons are keyed by
@@ -20,6 +21,7 @@ import { Field } from '../../components/Field.tsx';
 import { Paged } from '../../components/Paged.tsx';
 import { Words } from '../../components/Words.tsx';
 import { useMode } from '../../lib/mode.ts';
+import { readAnswers, withAnswer, writeAnswers } from './kept-answers.ts';
 
 const KIND: Record<QuestionKind, string> = { question: 'Question', out_of_reach: 'Out of reach', limit: 'Usage limit', decision: 'Decision' };
 const SHOWN = 3;
@@ -93,7 +95,12 @@ export function NeedsYou({ questions, hidden = 0, onShowAll, headingRef, onAnswe
   const heading = useId();
   const elsewhere = elsewhereLine(hidden);
   // By question id. Kept after sending: a refused answer, or one taken back with Undo, is still there.
-  const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
+  const [typed, setTyped] = useState(readAnswers);
+  const keep = (id: string, text: string) => {
+    const next = withAnswer(typed, id, text);
+    setTyped(next);
+    writeAnswers(next);
+  };
   return (
     <section aria-labelledby={heading} data-pick="the Needs you list" className="min-w-0 space-y-2 [&_nav]:flex-wrap">
       <h2 id={heading} ref={headingRef} tabIndex={-1} className="text-lg">Needs you <span className="figures">({questions.length})</span></h2>
@@ -103,7 +110,7 @@ export function NeedsYou({ questions, hidden = 0, onShowAll, headingRef, onAnswe
           <Paged items={questions} pageSize={SHOWN} label="Needs you" keyOf={(q) => q.id}>
             {(q) => (
               <QuestionCard question={q} onAnswer={onAnswer} onDismiss={onDismiss}
-                text={typed[q.id] ?? ''} onText={(text) => setTyped((all) => ({ ...all, [q.id]: text }))} />
+                text={typed.get(q.id) ?? ''} onText={(text) => keep(q.id, text)} />
             )}
           </Paged>
         )}
