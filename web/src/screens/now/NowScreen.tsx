@@ -2,9 +2,10 @@
 // UX: on a wide screen what is broken comes first, then what needs the owner (Von Restorff: a column beside the board) and
 // a board that flows left to right (Jakob's Law). On a phone what needs the owner comes first and what is broken right after
 // it (Serial Position Effect: the first thing on a small screen is what is seen). Ask, the figures and the team's moves are
-// folded away until wanted (Hick's Law), so what stays open is what needs the owner, what is broken and the board.
+// folded away until wanted (Hick's Law), so what stays open is what needs the owner, what is broken and the board. While
+// another project or a new day is read the screen keeps its place, open folds and all (Doherty Threshold: it answers at
+// once and does not jump).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { RefObject } from 'react';
 import type { Words as Wording } from '../../../../shared/api.ts';
 import type { NowAnswer } from '../../../../shared/now.ts';
 import { STOPPABLE } from '../../../../shared/flow.ts';
@@ -59,23 +60,16 @@ function useSend() {
 
 /**
  * The chosen project's open questions, answered or dismissed at once: each change offers Undo, and a refusal says why.
- * `toNeedsYou` is set by "Show all projects" until the heading has taken the keyboard.
+ * "Show all projects" goes away when pressed. This part stays on the page while all projects are read, so the keyboard
+ * goes to the heading at once.
  */
-function Questions({ toNeedsYou }: { toNeedsYou: RefObject<boolean> }) {
+function Questions() {
   const { data, error, problem, reload } = useResource<{ questions: OpenQuestion[] }>('/api/questions', QUESTION_TOPICS);
   const once = useSend();
   // All of them are read; the project chosen in the top bar only decides which are drawn.
   const [scope, choose] = useScope();
   const scoped = data && questionsInScope(data.questions, scope);
-  // The pressed button goes away with its line. All projects may still have to be read, and then this whole part is drawn
-  // anew, so the wish to move the keyboard is kept above it. Focus the person has moved elsewhere meanwhile is left there.
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (!toNeedsYou.current || !heading.current) return;
-    toNeedsYou.current = false;
-    const at = document.activeElement;
-    if (!at?.isConnected || at === document.body) heading.current.focus();
-  });
 
   const send = (id: string, path: 'answer' | 'dismiss', body: unknown, done: Wording) => once(id, async () => {
     try {
@@ -96,7 +90,7 @@ function Questions({ toNeedsYou }: { toNeedsYou: RefObject<boolean> }) {
       {(error || !data) && <LoadState error={error} problem={problem} onRetry={reload} />}
       {scoped && (
         <NeedsYou questions={scoped.shown} hidden={scoped.hidden} headingRef={heading}
-          onShowAll={() => { toNeedsYou.current = true; choose(ALL_PROJECTS); }}
+          onShowAll={() => { heading.current?.focus(); choose(ALL_PROJECTS); }}
           onAnswer={(id, choice, text) => { void send(id, 'answer', { choice, ...(text ? { text } : {}) }, words('question_answered', { choice })); }}
           onDismiss={(id) => { void send(id, 'dismiss', {}, words('question_dismissed')); }} />
       )}
@@ -192,14 +186,22 @@ export function NowScreen() {
   const query = new URLSearchParams({ since: String(since) });
   if (scope !== ALL_PROJECTS) query.set('project', scope);
   const { data, error, problem, reload } = useResource<NowAnswer>(`/api/now?${query}`, TOPICS);
-  // A project chosen again before the heading took the keyboard ends that wish.
-  const toNeedsYou = useRef(false);
-  useEffect(() => { if (scope !== ALL_PROJECTS) toNeedsYou.current = false; }, [scope]);
+  // The last answer drawn, with the project and the `since` it was asked with.
+  const last = useRef<{ answer: NowAnswer; scope: string; since: number } | null>(null);
+  useEffect(() => { if (data) last.current = { answer: data, scope, since }; }, [data, scope, since]);
+  // It stands in only while the address has no answer yet, and never for the empty page.
+  const kept = !data && last.current && last.current.answer.projects !== 0 ? last.current : null;
+  // What the board and the rest of this read are drawn from, with its own day: on a new day the old one stays until the new
+  // one arrives. Another project's is never drawn as the chosen one's; only the frame around it stays.
+  const read = data ? { answer: data, since } : kept?.scope === scope ? kept : null;
+  const framed = Boolean(data || kept);
+  // A fold with nothing to show yet. No role: the one status line where the board will be says it aloud.
+  const waiting = !error && <p className="text-mut">Loading…</p>;
   const [open, setOpen] = useState<{ id: string; title: string } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   // The title comes from the list that was pressed, so the panel can name the task before it has been read.
   const show = (id: string) => {
-    const pressed = data?.cards.find((c) => c.id === id) ?? data?.unshaped?.find((t) => t.id === id);
+    const pressed = read?.answer.cards.find((c) => c.id === id) ?? read?.answer.unshaped?.find((t) => t.id === id);
     opener.current = document.activeElement as HTMLElement | null;
     setOpen({ id, title: pressed?.title ?? '' });
   };
@@ -216,27 +218,27 @@ export function NowScreen() {
   return (
     <Page title="Now" headingRef={heading}>
       {/* When only the latest read failed, what was read before stays on screen under the reason. */}
-      {(error || !data) && <LoadState error={error} problem={problem} onRetry={reload} />}
-      {data && (data.projects === 0 ? <EmptyHome onAccepted={toHeading} /> : (
+      {(error || !framed) && <LoadState error={error} problem={problem} onRetry={reload} />}
+      {framed && (data?.projects === 0 ? <EmptyHome onAccepted={toHeading} /> : (
         <>
           <SampleBar onAccepted={toHeading} />
           <CopyNotice />
-          <TodayLine cards={data.cards} since={since} />
-          {!narrow && <RedLine red={data.red} />}
-          {!narrow && <UntestedLine untested={data.untested} />}
+          {read && <TodayLine cards={read.answer.cards} since={read.since} />}
+          {!narrow && read && <RedLine red={read.answer.red} />}
+          {!narrow && read && <UntestedLine untested={read.answer.untested} />}
           <div className="grid items-start gap-4 wide:grid-cols-[18.75rem_minmax(0,1fr)]">
             <div className="min-w-0 space-y-4">
-              <Questions toNeedsYou={toNeedsYou} />
-              {narrow && <RedLine red={data.red} />}
-              {narrow && <UntestedLine untested={data.untested} />}
-              <Unshaped tasks={data.unshaped} onOpen={show} />
-              <Stopped tasks={data.stopped} reload={reload} />
+              <Questions />
+              {narrow && read && <RedLine red={read.answer.red} />}
+              {narrow && read && <UntestedLine untested={read.answer.untested} />}
+              {read && <Unshaped tasks={read.answer.unshaped} onOpen={show} />}
+              {read && <Stopped tasks={read.answer.stopped} reload={reload} />}
               <Fold title="Ask"><Ask since={since} titled={false} /></Fold>
             </div>
-            <Board cards={data.cards} onOpen={show} since={since} />
+            {read ? <Board cards={read.answer.cards} onOpen={show} since={read.since} /> : !error && <LoadState error={null} />}
           </div>
-          <Fold title="Figures"><Figures figures={data.figures} /></Fold>
-          <Fold title="Team's moves" count={data.moves.length}><TeamMoves moves={data.moves} since={since} titled={false} /></Fold>
+          <Fold title="Figures">{read ? <Figures figures={read.answer.figures} /> : waiting}</Fold>
+          <Fold title="Team's moves" count={read?.answer.moves.length}>{read ? <TeamMoves moves={read.answer.moves} since={read.since} titled={false} /> : waiting}</Fold>
         </>
       ))}
       {open && <CardDetail key={open.id} id={open.id} title={open.title} onClose={close} />}
