@@ -10,7 +10,7 @@ import type { FormEvent } from 'react';
 import type { Words } from '../../../../shared/api.ts';
 import { ASK_BUTTONS, ASK_QUESTIONS, UNKNOWN_QUESTION, classifyTyped } from '../../../../shared/ask.ts';
 import type { AskAnswer, AskGroup, AskQuestion } from '../../../../shared/ask.ts';
-import { IDEA_SAVED } from '../../app/IdeaPanel.tsx';
+import { SentenceText, ideaSentence } from '../../app/IdeaPanel.tsx';
 import { Button } from '../../components/Button.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Paged } from '../../components/Paged.tsx';
@@ -18,6 +18,7 @@ import { Said } from '../../components/Words.tsx';
 import { useAppearance } from '../../lib/appearance.ts';
 import { useMode } from '../../lib/mode.ts';
 import { api, bothWords } from '../../lib/api.ts';
+import type { Sentence } from '../../lib/drafts.ts';
 import { useResource } from '../../lib/resource.ts';
 import { ALL_PROJECTS, useProjectChoices, useScope } from '../../lib/scope.ts';
 import { useOnce } from '../../lib/ui.ts';
@@ -99,7 +100,7 @@ export function Ask({ since }: { since: number }) {
   const [asked, setAsked] = useState(false);
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState<ReturnType<typeof bothWords> | null>(null);
-  const [saved, setSaved] = useState(''); // the sentence after a sent idea; empty when there is none
+  const [saved, setSaved] = useState<Sentence | null>(null); // the sentence after a sent idea; null when there is none
   // The words of an idea taken back by Undo while the input held other words: shown under the input until put back.
   const [back, setBack] = useState('');
   const [sending, once] = useOnce();
@@ -117,13 +118,13 @@ export function Ask({ since }: { since: number }) {
       const { reply, changeId } = await api.sendIdea(scope === ALL_PROJECTS ? { text: sent } : { text: sent, project: scope });
       // Only what was sent is cleared away: other words in the input were not sent, so they stay and nothing says "Saved".
       if (typed.current !== idea) return;
-      write(''); setAsked(false); setNote(''); setShown(null); setSaved(reply.note?.plain ?? IDEA_SAVED); setBack('');
+      write(''); setAsked(false); setNote(''); setShown(null); setSaved(ideaSentence(reply.note)); setBack('');
       // Undo takes the idea back and puts the words back in the input. If other words are there, they stay and the idea's
       // words wait on a line under the input (replacing any earlier one), so neither is lost.
       if (changeId) offerUndo('Idea added.', async () => {
         await undoChange(changeId);
         if (typed.current.trim()) setBack(sent); else { write(sent); setBack(''); }
-        setSaved('');
+        setSaved(null);
       }, 'Idea taken back.');
     } catch (x) { setProblem(bothWords(x)); }
   });
@@ -132,7 +133,7 @@ export function Ask({ since }: { since: number }) {
     e.preventDefault();
     if (sending) return;
     const t = classifyTyped(text);
-    setSaved(''); setProblem(null);
+    setSaved(null); setProblem(null);
     if (t.kind === 'empty') return;
     if (t.kind !== 'idea') setBack('');
     if (t.kind === 'idea') { void addIdea(text); return; }
@@ -142,7 +143,7 @@ export function Ask({ since }: { since: number }) {
   };
 
   const chip = (q: AskQuestion) => (
-    <Button key={q} ref={(el) => { openers.current[q] = el; }} aria-expanded={shown === q} onClick={() => { setSaved(''); open(q); }}>{ASK_BUTTONS[q]}</Button>
+    <Button key={q} ref={(el) => { openers.current[q] = el; }} aria-expanded={shown === q} onClick={() => { setSaved(null); open(q); }}>{ASK_BUTTONS[q]}</Button>
   );
 
   return (
@@ -161,7 +162,7 @@ export function Ask({ since }: { since: number }) {
       {note && <p role="status" className="text-sm">{note}</p>}
       {/* This button goes away once the idea is saved, so the keyboard moves to the input first. */}
       {asked && <Button onClick={() => { input.current?.focus(); void addIdea(text); }}>Add it as an idea</Button>}
-      {saved && <p role="status">{saved}</p>}
+      {saved && <p role="status"><SentenceText s={saved} /></p>}
       {/* The idea's line is a polite live region that is always in the page (empty and out of the layout until an idea is
           taken back), so a screen reader says the words when they appear. The button sits beside it, not inside it. */}
       <div className={back ? 'flex flex-wrap items-center gap-2' : 'sr-only'}>

@@ -145,12 +145,12 @@ export function FeedbackPanel({ onClose }: { onClose: () => void }) {
     setReply(sentence);
     // Undo takes the feedback back, and the form comes back with what was chosen, to change or send again.
     if (changeId) offerUndo('Feedback sent.', async () => { await undoChange(changeId); feedbackDraft.restore(sent); }, 'Feedback taken back.');
-    return sentence;
+    return { plain: sentence };
   }, (x) => (x instanceof ApiError && x.status === 404 ? { plain: NOT_BUILT, tech: NOT_BUILT } : bothWords(x)));
 
   return (
     <SidePanel title="Tell the team" onClose={onClose} scrim={!picking} trap={!picking} docked={docked}>
-      {said && !reply && !docked && <p role="status" className="mb-5">{said}</p>}
+      {said && !reply && !docked && <p role="status" className="mb-5">{said.plain}</p>}
       {reply ? (
         <div className="space-y-4"><p role="status">{reply}</p><Button variant="plain" onClick={onClose}>Close</Button></div>
       ) : (

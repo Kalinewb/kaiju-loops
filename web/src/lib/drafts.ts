@@ -17,8 +17,11 @@ export interface FeedbackDraft { verdict: 'good' | 'bad' | null; about: 'last' |
 
 interface OpenPanel<T> { current: () => T; put: (draft: T, restored: boolean) => void }
 
+/** What is said about an accepted send. It holds both wordings where the server gave both, so the one shown follows the mode. */
+export interface Sentence { plain: string; tech?: string }
+
 /** `said` is the sentence of an accepted send, for an open panel that did not send it. */
-interface Sending { busy: boolean; problem: ReturnType<typeof bothWords> | null; said: string | null }
+interface Sending { busy: boolean; problem: ReturnType<typeof bothWords> | null; said: Sentence | null }
 const IDLE: Sending = { busy: false, problem: null, said: null };
 const forgets: (() => void)[] = [];
 /** Forgets every send on its way and every failure, as loading the page again does. For tests. */
@@ -36,13 +39,13 @@ function sender(panels: ReadonlySet<unknown>) {
     /** The person has moved on from the sentence of the accepted send. */
     hush() { if (state.said !== null) set({ ...state, said: null }); },
     /** `job` sends, and resolves with the sentence about what was accepted. */
-    async run(job: () => Promise<string | void>, explain: (x: unknown) => NonNullable<Sending['problem']>) {
+    async run(job: () => Promise<Sentence | void>, explain: (x: unknown) => NonNullable<Sending['problem']>) {
       if (state.busy) return; // also a second press before the button is drawn as off
       const mine: Sending = { ...IDLE, busy: true };
       set(mine);
       const from = [...panels].at(-1);
       let problem: Sending['problem'] = null;
-      let sentence: string | void = undefined;
+      let sentence: Sentence | void = undefined;
       try { sentence = await job(); } catch (x) { problem = explain(x); }
       // The panel that sent says it itself; another one that is open now is told here.
       const said = sentence && [...panels].some((p) => p !== from) ? sentence : null;

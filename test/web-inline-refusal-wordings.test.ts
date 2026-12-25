@@ -124,7 +124,7 @@ const CASES: Case[] = [
   },
   {
     name: 'sending an idea', modes: ['simple', 'advanced'], element: () => createElement(Ask, { since: 0 }), reads: {},
-    write: 'POST /api/ideas', success: kept({ id: 'i1', note: w('n', 'n', 'Your idea is saved.') }),
+    write: 'POST /api/ideas', success: kept({ id: 'i1', note: w('n', 'Your idea is saved.', 'Your idea is saved.') }),
     fill: (m) => type(labelled(m, 'Ask, or add an idea…'), 'Add a dark theme'),
     send: async (m) => {
       await act(async () => { props(find(m.box, (n) => n.nodeName === 'FORM')!).onSubmit({ preventDefault() {} }); });
