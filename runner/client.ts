@@ -60,14 +60,18 @@ const HOLD_JOB_MS = 60 * 60 * 1000;
 
 /**
  * What an error from sending a report means for it. 'server': no report would be taken now (away, token refused, too many
- * calls). 'report': the server failed on this one, and may still take others. 'refused': it will never be taken.
+ * calls). 'report': this one was not taken and may be later, while others may still be taken: the server failed on it, or
+ * something else (a proxy, another web service) refused it. 'refused': it will never be taken: VibMngr refused it, or it
+ * is too large, whoever says so. VibMngr's own refusals have a text in `error`, also those of an older server.
  * Null when the error is not about the server's answer at all.
  */
 function troubleOf(e: unknown): 'server' | 'report' | 'refused' | null {
   if (e instanceof Unreachable) return 'server';
   if (!(e instanceof ApiError)) return null;
   if (e.status === 401 || e.status === 403 || e.status === 429) return 'server';
-  return e.status === 408 || e.status >= 500 ? 'report' : 'refused';
+  if (e.status === 408 || e.status >= 500) return 'report';
+  if (e.status === 413) return 'refused'; // the same report would be too large again
+  return isObject(e.extra) && typeof e.extra.error === 'string' ? 'refused' : 'report';
 }
 const fingerprint = (line: string) => createHash('sha256').update(line).digest('hex');
 
@@ -171,7 +175,7 @@ export class RunnerClient {
   private now: () => number;
   private flushing: Promise<Flushed> | null = null;
   /**
-   * When the server first failed on each report that it has not taken since, by the report's fingerprint. Kept in
+   * When the server first failed on each report (or something else first refused it) that it has not taken since, by the report's fingerprint. Kept in
    * `state.json` too: a restart does not start a report's hour, or its 24 hours, again.
    */
   private failingSince = new Map<string, number>();
@@ -328,8 +332,8 @@ export class RunnerClient {
    * reports of its own job still wait there; another job's failing report does not hold it up. When the job's own kept file
    * cannot be read, events and the finish are sent live, but a log piece waits behind that file: sent before the earlier
    * text in it, it would make the server take that text for lost. A log piece that must wait and cannot be added to the
-   * file is held in memory (see `keepOrHold`). Throws only when the server refuses the report for good, or when events or
-   * the finish can be neither sent nor kept.
+   * file is held in memory (see `keepOrHold`). A refusal that is not VibMngr's own keeps the report too (see `troubleOf`).
+   * Throws only when the report is refused for good, or when events or the finish can be neither sent nor kept.
    */
   private async report(item: Spooled): Promise<void> {
     this.readState();
@@ -554,9 +558,10 @@ export class RunnerClient {
   /**
    * Sends what the spool holds, one job's file after another, each in its own order. Stops at the first report when the
    * server takes nothing now (away, token refused, too many calls) and keeps it and everything after it. When the server
-   * fails on one report (408, 500 and the like), that report and the rest of its job are kept and the other jobs are
-   * still sent; after 24 hours of that the report is dropped. A report the server refuses for good (the job is gone, the
-   * text is wrong) cannot ever be sent, so it is dropped. So is a kept line that holds no usable report (see `readLine`), for
+   * fails on one report (408, 500 and the like), or something other than VibMngr refuses it (a page with 404, say), that
+   * report and the rest of its job are kept and the other jobs are still sent; after 24 hours of that the report is
+   * dropped. A report VibMngr refuses for good (the job is gone, the text is wrong), or one that is too large, cannot ever
+   * be sent, so it is dropped. So is a kept line that holds no usable report (see `readLine`), for
    * example one cut short by a full disk. Each drop prints one line, without the report's contents. A log
    * piece that would start past the end of the server's log is not dropped: a note takes the lost text's place and the
    * piece follows it (see `sendLog`). A file that cannot be written again is said, and the others are still sent (see
@@ -601,7 +606,7 @@ export class RunnerClient {
   }
   /**
    * Sends one waiting report, kept as `line`. 'sent' when it no longer waits: taken, or dropped for good and said. 'held'
-   * when the server failed on this one, 'stopped' when it takes nothing now.
+   * when this one was not taken but may be later (see `troubleOf`), 'stopped' when the server takes nothing now.
    */
   private async sendWaiting(item: Spooled, line: string): Promise<Flushed> {
     try { await this.send(item); } catch (e) {

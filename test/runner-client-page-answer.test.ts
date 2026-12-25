@@ -165,17 +165,17 @@ test('joining through such a page says what to check about the address, and save
   assert.equal(existsSync(config.tokenFile), false);
 });
 
-test('an error answer with a web page is handled as before', async (t) => {
+test('an error answer with a web page is an error for a call, and keeps a report', async (t) => {
   const w = world(); t.after(w.close);
   w.net.st.inTheWay = () => page(404);
   const refused = (e: unknown) => e instanceof ApiError && !(e instanceof Unreachable) && e.status === 404 && e.message === 'The server refused the request (404).';
   await assert.rejects(w.client.claim({ free_engineer_slots: 1, free_test_slots: 1 }), refused);
-  await assert.rejects(w.client.finish('j1', { error: 'x' }), refused);
-  assert.equal(w.client.pending(), 0, 'a report refused for good is not kept');
+  await w.client.finish('j1', { error: 'x' });
+  assert.equal(w.client.pending(), 1, 'a report refused by a page is kept');
   w.net.st.inTheWay = () => page(500);
   await assert.rejects(w.client.heartbeat([]), (e: unknown) => e instanceof ApiError && e.status === 500);
   await w.client.finish('j1', { error: 'x' });
-  assert.equal(w.client.pending(), 1, 'a report the server failed on is kept');
+  assert.equal(w.client.pending(), 2, 'a report the server failed on is kept');
 });
 
 test('a runner whose claims meet such pages says once what to check, says hello again when the server is back, and gets its job', async (t) => {
