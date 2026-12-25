@@ -74,14 +74,23 @@ export async function open(t: TestContext, s: ReturnType<typeof setup>, path: st
   await act(async () => { setMe({ user: { id: 'u', name: 'Owner' }, mode, setup: setUp }); show(); });
   await settle();
 
-  /** Judges what is on screen now. */
-  const check = (where: string) => {
+  /** Judges what is on screen now. `failed` is the section of the step that failed: its words and its one "Try again" are
+   *  then expected there, and everything else is judged the same. */
+  const check = (where: string, failed?: Node_) => {
     assert.ok(asked.length > 0, `${where}: nothing was asked`);
     assert.deepEqual(asked.filter((a) => Number(a.split(' ').at(-1)) >= 400), [], `${where}: failed requests`);
     assert.equal(els(m.box).filter((n) => n.attributes.role === 'alert').length, 0, `${where}: a failure is on screen`);
     // An "Out of reach" question offers "Try again" as its answer; that one is not about a failed read.
     const questions = tag(m.box, 'ARTICLE').filter((a) => a.attributes['data-state'] === 'needs').flatMap((a) => tag(a, 'BUTTON'));
-    assert.ok([...buttons(m.box, 'Try again'), ...buttons(m.box, 'Check again')].every((b) => questions.includes(b)), `${where}: a read offers to be tried again`);
+    const again = buttons(m.box, 'Try again').filter((b) => !questions.includes(b));
+    assert.ok(buttons(m.box, 'Check again').every((b) => questions.includes(b)), `${where}: a read offers to be tried again`);
+    // The button of a failed read on /setup.
+    assert.equal(buttons(m.box, 'Load again').length, 0, `${where}: a read offers to be loaded again`);
+    if (failed) {
+      assert.equal(again.length, 1, `${where}: the failed step offers one "Try again", and nothing else does`);
+      assert.ok(els(failed).includes(again[0]!), `${where}: "Try again" is not in the failed step`);
+      assert.ok(els(failed).some((n) => n.attributes.role === 'status' && n.textContent.trim()), `${where}: the failed step does not say what happened`);
+    } else assert.equal(again.length, 0, `${where}: a read offers to be tried again`);
 
     const seen = read(m.box);
     assert.doesNotMatch(seen, /\b(undefined|null|NaN)\b|\[object|Invalid Date|Loading/, where);

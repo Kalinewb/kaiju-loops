@@ -152,12 +152,12 @@ export async function world(t: TestContext, options: WorldOptions = {}) {
 }
 export type World = Awaited<ReturnType<typeof world>>;
 
-/** A step is judged (`check` in sample-walk.ts) unless it says not: the judge refuses the 'Try again' of a failed step. */
-export interface Step { judged?: boolean }
+/** Every page is judged (`check` in sample-walk.ts). `failed` names the step (one of STEPS) that has failed on it. */
+export interface Step { failed?: string }
 
 /** Opens /setup, against the server itself, and gives what a person can do there. At a phone's width every button pressed
  *  must be a target of at least 44 px. */
-export async function visit(w: World, mode: Mode, { width, judged = true }: Step & { width?: number } = {}) {
+export async function visit(w: World, mode: Mode, { width, failed }: Step & { width?: number } = {}) {
   const m = await open({ after: (f: () => unknown) => { w.leaving.push(f); } } as unknown as TestContext, w.s, '/setup', mode, width);
   const phone = width !== undefined && width < 760;
   const part = (id: string) => find(m.box, (n) => n.nodeName === 'SECTION' && n.attributes['aria-labelledby'] === id);
@@ -165,7 +165,11 @@ export async function visit(w: World, mode: Mode, { width, judged = true }: Step
   const shown = () => STEPS.filter((id) => part(id));
   const nameOf = (n: Node_) => n.attributes['aria-label'] ?? n.textContent.trim();
   const button = (name: string, box: Node_ = m.box) => find(box, (n) => n.nodeName === 'BUTTON' && nameOf(n) === name);
-  const settled = async (where: string, { judged: judge = true }: Step = {}) => { await m.settle(); if (judge) m.check(`${mode}: ${where}`); };
+  const settled = async (where: string, { failed }: Step = {}) => {
+    await m.settle();
+    if (failed) assert.ok(part(failed), `${mode}: ${where}: no section "${failed}"`);
+    m.check(`${mode}: ${where}`, failed ? part(failed) : undefined);
+  };
   const click = async (name: string, box?: Node_, step?: Step) => {
     const b = button(name, box);
     assert.ok(b, `no button "${name}"`);
@@ -206,7 +210,7 @@ export async function visit(w: World, mode: Mode, { width, judged = true }: Step
     assert.ok(frame, 'no mock is shown');
     return props(frame).srcDoc;
   };
-  await settled('the page as opened', { judged });
+  await settled('the page as opened', { failed });
   return { ...m, mode, part, text, shown, button, click, field, type, work, reread, costIn, mockShown, settled };
 }
 

@@ -58,7 +58,7 @@ async function walk(t: TestContext, mode: Mode) {
 
   // The first mock ends with a usage limit. The page says so, and everything made before is still there.
   await p.click('Make the mock');
-  await p.work('the usage limit', { judged: false });
+  await p.work('the usage limit', { failed: 'try-mock' });
   const { failure } = await mockNow();
   assert.equal(failure.code, 'mock_limit');
   assert.match(failure[wording], /limit/);
@@ -77,7 +77,7 @@ async function walk(t: TestContext, mode: Mode) {
   // 2. The server restarts. The page opened again shows the same, and opening it sends nothing but reads.
   await w.leave();
   await w.restart();
-  p = await visit(w, mode, { width, judged: false });
+  p = await visit(w, mode, { width, failed: 'try-mock' });
   failedPage();
   assert.deepEqual(STEPS.map(p.text), before);
   assert.equal(props(idea()).value, IDEA);
