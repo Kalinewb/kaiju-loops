@@ -9,7 +9,7 @@ import { Link, useParams } from 'react-router-dom';
 import { LoadState } from '../../components/LoadState.tsx';
 import { SampleNote } from '../../components/SampleNote.tsx';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
-import { bothWords, recorded, req } from '../../lib/api.ts';
+import { bothWords, recorded, req, rereadIfUnanswered } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
 import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { Page } from '../Page.tsx';
@@ -66,11 +66,12 @@ export function LoopScreen() {
   // Adding records one change, so Undo removes the person again; a refusal keeps the form and says why.
   const add = async (values: SettingsChange): Promise<boolean> => {
     try {
-      const { reply, changeId } = await recorded<{ name?: string }>('POST', `/projects/${encodeURIComponent(project)}/people`, values);
+      const { reply, changeId } = await recorded<{ name?: string }>('POST', `/projects/${encodeURIComponent(project)}/people`, values, 'action_no_answer');
       tellChange(changeId, `Added ${reply?.name ?? String(values.name ?? 'the person')}.`);
       return true;
     } catch (x) {
       tellRefusal(x);
+      rereadIfUnanswered(x);
       return false;
     }
   };
@@ -83,28 +84,31 @@ export function LoopScreen() {
       return done;
     } catch (x) {
       tellRefusal(x);
+      rereadIfUnanswered(x);
       return null;
     }
   };
-  const move = (id: string, place: number) => changed(req<Changed>('POST', `/rules/${encodeURIComponent(id)}/move`, { to: place + 1 }));
-  const remove = (id: string) => changed(req<Changed>('DELETE', `/rules/${encodeURIComponent(id)}`));
+  const send = (method: string, path: string, body?: unknown) => changed(req<Changed>(method, path, body, 'action_no_answer'));
+  const move = (id: string, place: number) => send('POST', `/rules/${encodeURIComponent(id)}/move`, { to: place + 1 });
+  const remove = (id: string) => send('DELETE', `/rules/${encodeURIComponent(id)}`);
 
   // A removal that recorded nothing removed nothing, so its button is to work again.
-  const removeArea = async (id: string) => !!(await changed(req<Changed>('DELETE', `/areas/${encodeURIComponent(id)}`)))?.changeId;
+  const removeArea = async (id: string) => !!(await send('DELETE', `/areas/${encodeURIComponent(id)}`))?.changeId;
   // Adding and changing say what the server said; a refusal keeps the form and its text.
-  const addArea = async (name: string, globs: string[]) => (await changed(req<Changed>('POST', `/projects/${encodeURIComponent(project)}/areas`, { name, globs }))) !== null;
-  const changeArea = async (id: string, edit: AreaEdit) => (await changed(req<Changed>('PATCH', `/areas/${encodeURIComponent(id)}`, edit))) !== null;
+  const addArea = async (name: string, globs: string[]) => (await send('POST', `/projects/${encodeURIComponent(project)}/areas`, { name, globs })) !== null;
+  const changeArea = async (id: string, edit: AreaEdit) => (await send('PATCH', `/areas/${encodeURIComponent(id)}`, edit)) !== null;
 
   // A save posts or patches; the server's note is told, and a refusal comes back in both wordings for the form to show.
   const saveRule = async (id: string | null, body: RuleBody): Promise<ReturnType<typeof bothWords> | null> => {
     try {
       const done = await (id === null
-        ? req<Changed>('POST', `/projects/${encodeURIComponent(project)}/rules`, body)
-        : req<Changed>('PATCH', `/rules/${encodeURIComponent(id)}`, body));
+        ? req<Changed>('POST', `/projects/${encodeURIComponent(project)}/rules`, body, 'action_no_answer')
+        : req<Changed>('PATCH', `/rules/${encodeURIComponent(id)}`, body, 'action_no_answer'));
       tellChange(done.changeId ?? undefined, done.note.plain);
       rules.reload();
       return null;
     } catch (x) {
+      rereadIfUnanswered(x);
       return bothWords(x);
     }
   };

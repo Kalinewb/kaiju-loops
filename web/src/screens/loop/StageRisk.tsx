@@ -56,7 +56,7 @@ export function StageRisk({ project }: { project: string }) {
   const chosen = saves.value ?? stored;
 
   const choose = (stage: Stage) => saves.save(() => stage, async () => {
-    const { changeId } = await recorded('PATCH', `/projects/${encodeURIComponent(project)}`, { stage });
+    const { changeId } = await recorded('PATCH', `/projects/${encodeURIComponent(project)}`, { stage }, 'action_no_answer');
     tellChange(changeId, 'Changed how careful the loop is.', 'Nothing was changed.');
   });
 

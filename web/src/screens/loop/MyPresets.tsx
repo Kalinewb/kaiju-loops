@@ -10,7 +10,7 @@ import { Field } from '../../components/Field.tsx';
 import { ReadAgain } from '../../components/ReadAgain.tsx';
 import { Saving, offWhile } from '../../components/Saving.tsx';
 import { Said } from '../../components/Words.tsx';
-import { bothWords, req } from '../../lib/api.ts';
+import { bothWords, req, rereadIfUnanswered } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
 import { tellRefusal } from '../../lib/tell.ts';
 import { cx, useOnce } from '../../lib/ui.ts';
@@ -51,10 +51,11 @@ function SaveForm({ project, onClose }: { project: string; onClose: () => void }
     setSending(true);
     try {
       told(await req<PresetChanged>('POST', `/projects/${encodeURIComponent(project)}/presets`,
-        given.line ? given : { name: given.name }));
+        given.line ? given : { name: given.name }, 'action_no_answer'));
       onClose();
     } catch (x) {
       setRefusal(bothWords(x));
+      rereadIfUnanswered(x);
     } finally {
       setSending(false);
     }
@@ -103,9 +104,10 @@ function ImportFile() {
       return;
     }
     try {
-      told(await req<PresetChanged>('POST', '/presets/import', { file }));
+      told(await req<PresetChanged>('POST', '/presets/import', { file }, 'action_no_answer'));
     } catch (x) {
       setRefusal(bothWords(x));
+      rereadIfUnanswered(x);
     }
   });
 
@@ -146,10 +148,11 @@ export function MyPresets({ project }: { project: string }) {
   const remove = (id: string) => once(async () => {
     setRemoving(id);
     try {
-      told(await req<PresetChanged>('DELETE', `/presets/${encodeURIComponent(id)}`));
+      told(await req<PresetChanged>('DELETE', `/presets/${encodeURIComponent(id)}`, undefined, 'action_no_answer'));
       heading.current?.focus();
     } catch (x) {
       tellRefusal(x);
+      rereadIfUnanswered(x);
     } finally {
       setRemoving(null);
     }

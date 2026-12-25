@@ -7,7 +7,7 @@ import { SETUP } from '../../../../shared/setup-schema.ts';
 import type { Choices, SettingsChange } from '../../../../shared/setup-schema.ts';
 import { Button } from '../../components/Button.tsx';
 import { NoMachine } from '../../components/NoMachine.tsx';
-import { recorded } from '../../lib/api.ts';
+import { recorded, rereadIfUnanswered } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
 import { tellRefusal } from '../../lib/tell.ts';
 import { toast } from '../../lib/toast.ts';
@@ -26,14 +26,15 @@ function Fields({ project, values, choices, reload }: { project: string; values:
   // A refusal says why and returns false: a choice goes back to the stored one, typed text stays in its box.
   const change = async (what: SettingsChange): Promise<boolean> => {
     try {
-      const { changeId } = await recorded('PATCH', `/projects/${encodeURIComponent(project)}`, what);
+      const { changeId } = await recorded('PATCH', `/projects/${encodeURIComponent(project)}`, what, 'action_no_answer');
       if (changeId) offerUndo("Changed the project's details.", () => undoChange(changeId));
       else toast('Nothing was changed.');
       reload();
       return true;
     } catch (x) {
       tellRefusal(x);
-      reload();
+      // No answer in time reads every list again, this one among them.
+      if (!rereadIfUnanswered(x)) reload();
       return false;
     }
   };

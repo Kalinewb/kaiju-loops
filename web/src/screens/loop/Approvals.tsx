@@ -45,7 +45,7 @@ export function Approvals({ project }: { project: string }) {
   const change = (kind: ApprovalKind, on: boolean) => list.save(
     (base) => withBox(base, kind, on),
     async (approvals) => {
-      const { changeId } = await recorded('PATCH', path, { approvals });
+      const { changeId } = await recorded('PATCH', path, { approvals }, 'action_no_answer');
       if (changeId) offerUndo('Changed what waits for your OK.', () => takeBack(changeId, kind, !on));
       else toast('Nothing was changed.');
     },

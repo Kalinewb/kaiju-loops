@@ -7,7 +7,7 @@ import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { Said } from '../../components/Words.tsx';
-import { bothWords, recorded } from '../../lib/api.ts';
+import { bothWords, recorded, rereadIfUnanswered } from '../../lib/api.ts';
 import { useMode } from '../../lib/mode.ts';
 import { useResource } from '../../lib/resource.ts';
 import { toast } from '../../lib/toast.ts';
@@ -46,7 +46,7 @@ function Form({ stored, path, onClose, onSaved }: { stored: Answer; path: string
     if (Object.keys(body).length === 0) { toast('Nothing was changed.'); onClose(); return; }
     setBusy(true);
     try {
-      const { changeId } = await recorded('PATCH', path, body);
+      const { changeId } = await recorded('PATCH', path, body, 'action_no_answer');
       if (changeId) offerUndo('How it is tested is saved.', () => undoChange(changeId));
       else toast('Nothing was changed.');
       onClose();
@@ -54,6 +54,7 @@ function Form({ stored, path, onClose, onSaved }: { stored: Answer; path: string
     } catch (x) {
       setProblem(bothWords(x));
       setBusy(false);
+      rereadIfUnanswered(x);
     }
   }
 
