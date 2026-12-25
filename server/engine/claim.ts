@@ -12,6 +12,7 @@
 // Builds, reviews, the lead, triage, splits, that planning, that looking and those words wait while their provider's limit
 // lasts, and a task rests after a failure of the machine (hold.ts), as does the step of a built change (tests,
 // review or merge) that did not finish.
+// A machine that says it cannot keep the AI inside the project folder is handed no build and no tests (waiting_sandbox).
 // A project can have several loops (shared/loop-work.ts). A ready task is taken for the one loop its kind names, and that
 // loop's engineers, gradual start and pace decide; the machine's slots and the overlap with running work are shared by all.
 // The project's own jobs (lead, triage, split, the tests of the main line, releases) are made once per project, under the
@@ -51,7 +52,7 @@ import { providerKey } from './keys.ts';
 import { leadDue, startLeadJob } from './lead-job.ts';
 import { dueLookers, openCheckLooks, openLookJobs, startLookJob } from './look-job.ts';
 import type { Looker } from './look-job.ts';
-import { editsKey } from './machines.ts';
+import { editsKey, sandboxOf } from './machines.ts';
 import { startPlainJob } from './plain-job.ts';
 import { builtBySql, hasWorkLoop, loopsOf, projectLoopOf, runningProjects } from './project-loops.ts';
 import type { EngineLoop } from './project-loops.ts';
@@ -219,12 +220,27 @@ function readerHold(db: DatabaseSync, machineId: string, personId: string | null
   return reported?.value === '0' ? { phase: 'waiting_start', cause: { code: 'waiting_reader', params: { person: p.name, kind: p.kind } } } : undefined;
 }
 
+/**
+ * The wait of the builds and tests of a machine that says it cannot keep the AI inside the project folder: it would refuse
+ * them, so none is handed to it. Undefined for any other report, and when nothing is known. It is in the phase the work
+ * waits in: to start, or for its tests.
+ */
+function sandboxWait(db: DatabaseSync, machineId: string, phase: 'waiting_start' | 'waiting_tests'): PhaseSpec | undefined {
+  const report = sandboxOf(db, machineId);
+  if (report?.state !== 'refuses') return undefined;
+  const { name } = db.prepare('SELECT name FROM machines WHERE id=?').get(machineId) as { name: string };
+  return { phase, cause: { code: 'waiting_sandbox', params: { machine: name, machineName: name, why: report.tech } } };
+}
+
 /** Does the task still show a hold, a pace wait or a reader wait included? Asked once the hold is over, so that a wait never names a time that has passed. */
 const showsHold = (db: DatabaseSync, taskId: string): boolean =>
-  showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_pace','waiting_reader','waiting_red','waiting_reserve','waiting_build_loop')").get(taskId) !== undefined;
+  showsLimitHold(db, taskId) || db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code IN ('waiting_pace','waiting_reader','waiting_red','waiting_reserve','waiting_build_loop','waiting_sandbox')").get(taskId) !== undefined;
 
 /** Does the task still say its computer stopped answering? A review queued again after a lost lease does, until that computer asks for work. */
 const showsAsleep = (db: DatabaseSync, taskId: string): boolean => db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code='asleep'").get(taskId) !== undefined;
+
+/** Does the task still say its computer cannot keep the AI inside the project folder? Its queued tests do, until the report changes. */
+const showsRefusal = (db: DatabaseSync, taskId: string): boolean => db.prepare("SELECT 1 FROM phases WHERE task_id=? AND ended_at IS NULL AND cause_code='waiting_sandbox'").get(taskId) !== undefined;
 
 /** Of two holds, the one that lasts longer. */
 const longer = (a: Hold | undefined, b: Hold | undefined): Hold | undefined => (a && b ? (b.until > a.until ? b : a) : a ?? b);
@@ -232,9 +248,11 @@ const longer = (a: Hold | undefined, b: Hold | undefined): Hold | undefined => (
 /**
  * Takes the next queued tests or merge job for the machine, in the order of leaseNext, skipping (and losing) any that no
  * longer fit their task. One that rests after a run that did not finish (hold.ts) stays queued and holds back no other.
+ * A machine that cannot keep the AI inside the project folder is handed no tests: they all stay queued.
  */
 function takeQueued(ctx: EngineContext, ob: Outbox, machineId: string, kind: 'checks' | 'merge'): JobRow | null {
   const { db } = ctx;
+  if (kind === 'checks' && sandboxOf(db, machineId)?.state === 'refuses') return null;
   const queued = db.prepare("SELECT * FROM jobs WHERE state='queued' AND machine_id=? AND kind=? ORDER BY priority DESC, created_at ASC, id ASC").all(machineId, kind) as unknown as JobRow[];
   for (const job of queued) {
     if (job.attempt_id && stepRetryHold(db, job.attempt_id, ctx.now(), kind === 'checks' ? 'tests' : 'merge')) continue;
@@ -259,18 +277,25 @@ function takeQueued(ctx: EngineContext, ob: Outbox, machineId: string, kind: 'ch
 /**
  * What the tasks whose tests or merge are queued for this machine say: one that rests says until when its step runs again,
  * and once the rest is over, or its computer is back, it waits like any other, so that no wait names a time that has passed.
+ * While the computer cannot keep the AI inside the project folder, its tests say that, resting or not; once it can, they are
+ * in line again.
  */
 function showKeptSteps(ctx: EngineContext, machineId: string): void {
   const { db } = ctx;
   const now = ctx.now();
   let inLineAgain = false;
+  const refused = sandboxWait(db, machineId, 'waiting_tests');
   for (const job of db.prepare("SELECT * FROM jobs WHERE state='queued' AND machine_id=? AND kind IN ('checks','merge')").all(machineId) as unknown as JobRow[]) {
     const stage = job.kind === 'checks' ? 'tests' : 'merging';
     const task = job.task_id ? getTask(db, job.task_id) : undefined;
     if (!task || task.stage !== stage || !job.attempt_id) continue;
+    if (refused && stage === 'tests') {
+      setPhase(db, task, refused, now, job.attempt_id);
+      continue;
+    }
     const hold = stepRetryHold(db, job.attempt_id, now, KEPT_STEPS[stage].step);
     if (hold) setPhase(db, task, hold.phase, now, job.attempt_id);
-    else if (showsLimitHold(db, task.id) || showsAsleep(db, task.id)) {
+    else if (showsLimitHold(db, task.id) || showsAsleep(db, task.id) || showsRefusal(db, task.id)) {
       setPhase(db, task, queuedPhase(stage), now, job.attempt_id);
       inLineAgain ||= stage === 'tests';
     }
@@ -603,6 +628,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     const proj = db.prepare('SELECT name, stage, red_since FROM projects WHERE id=?').get(projectId) as { name: string; stage: string; red_since: number | null };
     const redHeld = proj.red_since !== null && proj.stage !== 'prototype';
     const needed = redHeld ? neededWhileRed(db, projectId) : new Set<string>();
+    const refused = sandboxWait(db, machine.id, 'waiting_start');
     // Held tasks are set aside first, so no other wait is written over theirs.
     const ready: ReadyRow[] = [];
     /** The id of the loop that takes each ready task. */
@@ -612,6 +638,11 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
       // Only a new feature while the Build loop does not run has nobody to build it here.
       if (!loop) {
         setPhase(db, t, { phase: 'waiting_start', cause: { code: 'waiting_build_loop', params: {} } }, ctx.now());
+        continue;
+      }
+      // No time ends this, so it goes before the red main line and every hold.
+      if (refused) {
+        setPhase(db, t, refused, ctx.now());
         continue;
       }
       if (redHeld && t.priority !== 'critical' && t.kind !== 'repair' && !needed.has(t.id)) {

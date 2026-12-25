@@ -164,6 +164,12 @@ export const WAITS_WORDS_2 = {
     tech: (p) => `${text(p.person, 'the assigned person')} uses provider ${text(p.kind, 'unknown')}, which reads but does not edit files, so no build can start`,
     plain: () => 'Waiting: the person given this task uses an AI that can read but not change files. Give the task to someone else, or change that person\'s AI.',
   },
+  // The computer says it cannot keep the AI inside the project folder, so no build or tests are handed to it (server/engine/claim.ts).
+  // No time ends this: someone has to set the computer up.  tech: machine, why.  plain: machineName.
+  waiting_sandbox: {
+    tech: (p) => `machine ${text(p.machine, 'unknown')} reported sandbox state 'refuses', so no build or checks job is handed to it${p.why ? `: ${text(p.why, '')}` : ''}`,
+    plain: (p) => `Waiting: ${text(p.machineName, 'the computer this project runs on')} cannot keep the AI inside the project folder, so nothing is built or tested there. Ask whoever looks after that computer to set that up. The work then starts by itself.`,
+  },
   // tech: machine, state, since.  plain: machineName, since.
   waiting_machine: {
     tech: (p) => `machine ${text(p.machine, 'unknown')} is ${text(p.state, 'not available')}${since(p.since)}`,

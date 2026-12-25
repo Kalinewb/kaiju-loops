@@ -273,6 +273,8 @@ export class Runner {
   private forgotten = 0;
   private active = new Map<string, Active>();
   private connected = false;
+  /** What the last hello that went through said about the sandbox. */
+  private sandboxSaid?: SandboxReport['state'];
   /** The server refused this runner's token, and has answered no claim or heartbeat normally since. */
   private tokenRefused = false;
   /** The text of the lasting refusal (403) that was last met, until a claim or heartbeat is answered normally. */
@@ -339,11 +341,13 @@ export class Runner {
       // The text of a check, passed or not, can be a tool's own output, with a sign-in in an address that no list knows.
       providers.push({ kind: a.kind, ...c, tech: hideForConsole(c.tech), edits: a.capabilities.edits });
     }
+    const sandbox = this.sandboxReport();
     const req: HelloRequest = {
       version: SENT_VERSION, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), providers,
-      in_flight: this.held().map((job_id) => ({ job_id })), sandbox: this.sandboxReport(),
+      in_flight: this.held().map((job_id) => ({ job_id })), sandbox,
     };
     const res = await this.client.hello(req);
+    this.sandboxSaid = sandbox.state;
     // A hello that goes through ends this only when it was hello that was refused: one precedes every claim that is tried again.
     if (this.wrongAddress === 'hello') this.wrongAddress = undefined;
     this.told = '[]'; // a hello clears the list of stuck attempts on the server
@@ -362,6 +366,14 @@ export class Runner {
     const { sandboxed, tech } = sandboxStatus(options);
     const refuses = (options.platform ?? platform()) === 'linux' && !options.allowUnsandboxed;
     return { state: sandboxed ? 'on' : refuses ? 'refuses' : 'open', tech: tech.slice(0, MAX_SANDBOX_TECH) };
+  }
+
+  /**
+   * The server hands no build or tests to a computer that said it refuses them, and hello is said only on connecting. So
+   * while that stands, each heartbeat looks again, and a different answer makes the next claim say hello first.
+   */
+  private lookAgain() {
+    if (this.sandboxSaid === 'refuses' && this.sandboxReport().state !== 'refuses') this.connected = false;
   }
 
   /** For hello and claim alike: a usable folder replaces the known one. An older server sends none, and nothing unusable stops the hiding. */
@@ -507,6 +519,7 @@ export class Runner {
       this.keepSlots(answer);
       const { commands } = answer;
       for (const c of commands) if (c.type === 'stop') this.active.get(c.job_id)?.abort.abort();
+      this.lookAgain();
       await this.client.flush();
       await this.clearEnded(); // what is left over is asked about again at the next heartbeat
     } catch (e) {

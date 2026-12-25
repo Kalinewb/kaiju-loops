@@ -4,10 +4,10 @@
 import type { Hono } from 'hono';
 import { SLOT_REFUSAL_CODE, isSlotCount } from '../../shared/machines.ts';
 import type { JoinCodeAnswer, MachineEntry, MachineSettings, MachineState, MachinesAnswer } from '../../shared/machines.ts';
-import { parseWorktrees, sandboxReport } from '../../shared/runner-api.ts';
+import { parseWorktrees } from '../../shared/runner-api.ts';
 import { words } from '../../shared/words.ts';
 import type { EngineContext } from '../engine/context.ts';
-import { createJoinCode, leftoversKey, sandboxKey } from '../engine/machines.ts';
+import { createJoinCode, leftoversKey, sandboxOf } from '../engine/machines.ts';
 import type { Env } from '../http/guard.ts';
 import { sampleMachines } from '../engine/start-job.ts';
 import { servedCodeMark } from './runner-package.ts';
@@ -43,13 +43,9 @@ function outdated(version: string | null, mark: string | null): MachineEntry['ou
   return words('machine_outdated', { version, mark });
 }
 
-/** What the computer's last hello said it cannot do to keep the AI in. A stored value that cannot be read says nothing. */
+/** What the computer's last hello said it cannot do to keep the AI in. */
 function limits(db: DatabaseSync, id: string): MachineEntry['limits'] {
-  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(sandboxKey(id)) as { value: string } | undefined;
-  if (!row) return undefined;
-  let stored: unknown;
-  try { stored = JSON.parse(row.value); } catch { return undefined; }
-  const report = sandboxReport(stored);
+  const report = sandboxOf(db, id);
   return report && report.state !== 'on' ? words(`machine_sandbox_${report.state}`, { tech: report.tech }) : undefined;
 }
 

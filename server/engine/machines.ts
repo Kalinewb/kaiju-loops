@@ -4,8 +4,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { ApiTokens } from '../auth.ts';
 import { transaction } from '../db.ts';
 import { JOIN_CODE_MS } from '../../shared/machines.ts';
-import { HEARTBEAT_SECONDS, LEASE_SECONDS } from '../../shared/runner-api.ts';
-import type { Command, HelloRequest, HelloResponse, JoinRequest, JoinResponse, DiscardAttempt, KeptAttempt, MachineSlots } from '../../shared/runner-api.ts';
+import { HEARTBEAT_SECONDS, LEASE_SECONDS, sandboxReport } from '../../shared/runner-api.ts';
+import type { Command, HelloRequest, HelloResponse, JoinRequest, JoinResponse, DiscardAttempt, KeptAttempt, MachineSlots, SandboxReport } from '../../shared/runner-api.ts';
 import { extendLeases, getJob } from './jobs.ts';
 
 /** A join code works once, for JOIN_CODE_MS (defined in shared/machines.ts). */
@@ -79,6 +79,13 @@ export const editsKey = (machineId: string, kind: string): string => `provider_e
 
 /** The settings key that holds what a machine last said about its sandbox. */
 export const sandboxKey = (machineId: string): string => `machine_sandbox:${machineId}`;
+
+/** What a machine's last hello said about its sandbox. Undefined when nothing is known: no report, or a stored value that cannot be read. */
+export function sandboxOf(db: DatabaseSync, machineId: string): SandboxReport | undefined {
+  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(sandboxKey(machineId)) as { value: string } | undefined;
+  if (!row) return undefined;
+  try { return sandboxReport(JSON.parse(row.value)); } catch { return undefined; }
+}
 
 /** The settings key that holds the ended attempts whose files a machine says it cannot remove. */
 export const leftoversKey = (machineId: string): string => `machine_leftovers:${machineId}`;

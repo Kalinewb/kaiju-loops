@@ -139,6 +139,7 @@ test("a product manager's job whose adapter throws leaves one run of the product
 
 test('a run for which the sandbox cannot be made leaves no run', async (t) => {
   const w = await world(t);
+  await w.runner.connect();
   w.sandbox.allowUnsandboxed = false;
   await w.job();
   assert.equal(w.seen.length, 0, 'no engineer started');

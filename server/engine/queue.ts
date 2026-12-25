@@ -3,6 +3,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { words } from '../../shared/words.ts';
 import { stepRetryHold } from './hold.ts';
+import { sandboxOf } from './machines.ts';
 
 export interface QueuedCheck {
   id: string;
@@ -60,9 +61,11 @@ export function checkDurations(db: DatabaseSync, projectId: string): number[] {
 
 /**
  * The queued checks jobs of a machine, in the order they should run. A run that rests after one that did not finish
- * (hold.ts) is not in line yet: it has no place, goes before nobody and keeps nothing else waiting.
+ * (hold.ts) is not in line yet: it has no place, goes before nobody and keeps nothing else waiting. Nothing is in line on a
+ * machine that cannot keep the AI inside the project folder, since it is handed no tests (claim.ts).
  */
 export function queuedChecks(db: DatabaseSync, machineId: string, now: number = Date.now()): QueuedCheck[] {
+  if (sandboxOf(db, machineId)?.state === 'refuses') return [];
   const rows = db.prepare(`SELECT j.id, j.task_id, j.project_id, j.attempt_id, j.created_at, (t.kind = 'repair' OR t.priority = 'critical') AS urgent
     FROM jobs j LEFT JOIN tasks t ON t.id = j.task_id WHERE j.state='queued' AND j.kind='checks' AND j.machine_id=?`).all(machineId) as
     { id: string; task_id: string | null; project_id: string; attempt_id: string | null; created_at: number; urgent: number | null }[];

@@ -247,7 +247,13 @@ for (const [what, refused, tech, plain] of [
     const { bwrap, calls } = standIn(folder(t, tmpdir()));
     let runs = 0;
     const adapter: ProviderAdapter = { ...fakeAdapter, run: (r) => { runs++; return fakeAdapter.run(r); } };
-    const w = await world(t, { adapter, sandbox: { ...refused, extraWritable: 'extraWritable' in refused ? [...refused.extraWritable] : [], platform: 'linux', bwrap } });
+    const sandbox: SandboxOptions = { ...refused, extraWritable: 'extraWritable' in refused ? [...refused.extraWritable] : [], platform: 'linux', bwrap };
+    // A computer that says it refuses builds is given none. So it says hello while it may still go on without a sandbox,
+    // and the permission is then taken away.
+    sandbox.allowUnsandboxed = true;
+    const w = await world(t, { adapter, sandbox });
+    await w.runner.connect();
+    delete sandbox.allowUnsandboxed;
     assert.equal(await w.runner.runOnce(), true);
 
     const result = JSON.parse(one<any>(w.db, 'SELECT result FROM jobs').result);
