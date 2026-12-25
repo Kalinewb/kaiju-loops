@@ -41,7 +41,7 @@ test('a refusal with the main line standing still has the cause, and git\'s reas
   assert.equal(remoteMain(remote.remote), remote.seed);
 });
 
-test('a main line that moves before every push gives no cause', async (t) => {
+test('a main line that moves before every push has its own cause', async (t) => {
   // Git keeps a hook from moving a ref while the pushed objects are set aside, so the hook leaves that state first.
   const { result } = await merge(t, [
     'unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES',
@@ -49,7 +49,7 @@ test('a main line that moves before every push gives no cause', async (t) => {
     'exit 1',
   ].join('\n'));
   assert.match(result.detail!, /kept moving/);
-  assert.equal('cause' in result, false);
+  assert.equal(result.cause, 'main_moving');
 });
 
 test('a main line that cannot be fetched after the last push gives no cause', async (t) => {

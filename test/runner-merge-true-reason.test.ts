@@ -86,7 +86,7 @@ test('a main line that moves before each push is still called a moving main line
     'exit 1',
   ].join('\n'));
   const r = await mergeAttempt(w.home, w.payload(head), w.log);
-  assert.deepEqual(r, { outcome: 'error', detail: 'The push to main was refused 3 times because the main line kept moving.' });
+  assert.deepEqual(r, { outcome: 'error', detail: 'The push to main was refused 3 times because the main line kept moving.', cause: 'main_moving' });
   assert.equal(sh(w.remote.remote, 'rev-list', '--count', 'refs/heads/main'), '4', 'the line moved once before each try');
 });
 

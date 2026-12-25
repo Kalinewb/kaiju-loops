@@ -225,7 +225,7 @@ test('three pushes of a merge that do not arrive, the main line moving: the erro
   const w = await attempted(t);
   losePushes(w.dir, 0, { refused: moveLine(w.remote) });
   const r = await w.merge();
-  assert.deepEqual(r, { outcome: 'error', detail: 'The push to main was refused 3 times because the main line kept moving.' });
+  assert.deepEqual(r, { outcome: 'error', detail: 'The push to main was refused 3 times because the main line kept moving.', cause: 'main_moving' });
   assert.ok(!w.onMain().includes('built.txt'));
   assert.equal(existsSync(w.dir), true);
 });

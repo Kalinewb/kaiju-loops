@@ -44,6 +44,8 @@ const NOT_RUN: Record<MergeCause, string> = {
   no_sandbox: 'The computer cannot keep the tests inside the project folder, so they were not run. Ask whoever looks after it to set that up.',
   packages: 'The project\'s packages could not be installed. Check how they are installed, under "How it is tested" on the Loop page.',
   push_refused: 'The place where the code is kept did not accept the finished change, although nobody else had changed the main line. Its rules, or what this computer is allowed to do there, have to be changed first.',
+  main_moving: 'Other changes kept reaching the main line while this finished change was being added, so it did not get in.',
+  code_unreachable: 'The place where the code is kept did not answer, or did not let this computer in, so the finished change could not be added.',
 };
 /** The sentence for a cause, or nothing when there is none or it is not one of these. */
 export const notRun = (v: unknown): string | undefined => (typeof v === 'string' && Object.hasOwn(NOT_RUN, v) ? NOT_RUN[v as MergeCause] : undefined);

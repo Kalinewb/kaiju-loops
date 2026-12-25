@@ -24,6 +24,7 @@
 // out, nothing is pushed, as it may have been taken out for breaking the tests. When nothing is left to add and it is all
 // there, the answer names the newest commit on the main line that makes the same change as one of the attempt's commits,
 // and the newest commit of all when none does.
+import { existsSync } from 'node:fs';
 import { posix } from 'node:path';
 import type { CheckSpec, ChecksResult, MergePayload, MergeResult } from '../shared/runner-api.ts';
 import { installCause, runChecks } from './checks.ts';
@@ -39,6 +40,8 @@ const PUSH_TRIES = 3;
 /** For a job that a server queued without the project's limit. */
 const CHECK_TIMEOUT_S = 600;
 const RERUNS = 2;
+/** How long the server the code is kept on has to answer, when it is asked whether it can be reached at all. */
+const LOOK_TIMEOUT_MS = 30_000;
 /** The longest detail a merge answers with. */
 const DETAIL_MAX = 4000;
 /** The longest list of clashing files that is read, the same as for git's other lists of names. */
@@ -181,7 +184,20 @@ export async function mergeAttempt(
   const main = p.project.main_branch;
   const remoteMain = `refs/remotes/origin/${main}`;
   let repo: string;
-  try { repo = await ensureClone(home, p.project); } catch (e) { return { outcome: 'error', detail: hidden((e as Error).message, hide) }; }
+  /**
+   * The cause when the clone could not be brought up to date: 'code_unreachable' when the server does not answer one more
+   * short question either. When it does, the fault is on this computer (a damaged clone, a full disk) and there is no
+   * cause. What git prints here may quote the address, so it is neither logged nor answered. A stopped job is not asked about.
+   */
+  const whyNotFetched = async (): Promise<Pick<MergeResult, 'cause'>> => {
+    const url = p.project.repo_url;
+    const clone = home.repoDir(p.project);
+    // Without an address only the clone knows one, and without a clone there is nobody to ask.
+    if (signal?.aborted || (!url && !existsSync(clone))) return {};
+    const look = await git(url ? undefined : clone, ['ls-remote', '--heads', '--', url || 'origin'], { allowFail: true, timeoutMs: LOOK_TIMEOUT_MS });
+    return look.code === 0 || signal?.aborted ? {} : { cause: 'code_unreachable' };
+  };
+  try { repo = await ensureClone(home, p.project); } catch (e) { return { outcome: 'error', detail: hidden((e as Error).message, hide), ...(await whyNotFetched()) }; }
   const wt = await ensureWorktree(home, p.project, p.task.id, p.attempt.n, p.head_sha).catch((e: Error) => e);
   if (wt instanceof Error) return { outcome: 'error', detail: hidden(wt.message, hide) };
   // Set once the files were seen at the built commit, before the merge moves them itself, and kept until it is merged:
@@ -288,7 +304,12 @@ export async function mergeAttempt(
       await removeKilledLocks(wt.dir, branchFor(p.task.id, p.attempt.n));
       sent.push(...await serial(repo, () => pushedCommits(repo, p.task.id, p.attempt.n, p.head_sha)));
       for (let tries = 0; tries < PUSH_TRIES; tries++) {
-        const tip = await fetchMain();
+        let tip: string;
+        try {
+          tip = await fetchMain();
+        } catch (e) {
+          return { outcome: 'error', detail: hidden((e as Error).message, hide), ...(await whyNotFetched()) };
+        }
         // A commit that was pushed before. Before the files are touched: later work on the same lines would make the rebase
         // of what arrived clash. And before the built commit is looked for: one pushed as it was may be taken out by now.
         const earlier = await arrived(tip);
@@ -399,7 +420,7 @@ export async function mergeAttempt(
         if (now === tip) return { outcome: 'error', detail: withReason(`${refused}, although the main line did not move: `, reason), cause: 'push_refused' };
         break;
       }
-      return { outcome: 'error', detail: `The push to ${main} was refused ${PUSH_TRIES} times because the main line kept moving.` };
+      return { outcome: 'error', detail: `The push to ${main} was refused ${PUSH_TRIES} times because the main line kept moving.`, cause: 'main_moving' };
     } catch (e) {
       return { outcome: 'error', detail: hidden((e as Error).message, hide) };
     }

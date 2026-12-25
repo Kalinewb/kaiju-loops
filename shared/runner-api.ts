@@ -430,8 +430,11 @@ export interface ClaimedJob<P extends JobPayload = Exclude<JobPayload, BatchPayl
 /** Why the tests or the install could not run. The plain wording of the failure is chosen by it (shared/words-attempts.ts). */
 export const NOT_RUN_CAUSES = ['memory', 'shutdown', 'too_long', 'no_start', 'no_sandbox', 'packages'] as const;
 export type NotRunCause = (typeof NOT_RUN_CAUSES)[number];
-/** A merge can also fail because the server the code is pushed to refused it, with nobody else having changed the main line. */
-export const MERGE_CAUSES = [...NOT_RUN_CAUSES, 'push_refused'] as const;
+/**
+ * A merge can also fail because the server the code is pushed to refused it, with nobody else having changed the main line,
+ * because other changes kept reaching the main line, or because that server did not answer or did not let this computer in.
+ */
+export const MERGE_CAUSES = [...NOT_RUN_CAUSES, 'push_refused', 'main_moving', 'code_unreachable'] as const;
 export type MergeCause = (typeof MERGE_CAUSES)[number];
 export interface BuildResult {
   outcome: 'ok' | 'no_change' | 'needs_you' | 'limit' | 'error' | 'timeout' | 'budget' | 'aborted' | 'env_failed';
