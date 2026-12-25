@@ -11,9 +11,7 @@ import { SampleNote } from '../../components/SampleNote.tsx';
 import { SetupViewSwitch } from '../../components/SetupViewSwitch.tsx';
 import { bothWords, recorded, req } from '../../lib/api.ts';
 import { useResource } from '../../lib/resource.ts';
-import { tellRefusal } from '../../lib/tell.ts';
-import { toast } from '../../lib/toast.ts';
-import { offerUndo, undoChange } from '../../lib/undo.ts';
+import { tellChange, tellRefusal } from '../../lib/tell.ts';
 import { Page } from '../Page.tsx';
 import { AddPerson } from './AddPerson.tsx';
 import { Approvals } from './Approvals.tsx';
@@ -69,9 +67,7 @@ export function LoopScreen() {
   const add = async (values: SettingsChange): Promise<boolean> => {
     try {
       const { reply, changeId } = await recorded<{ name?: string }>('POST', `/projects/${encodeURIComponent(project)}/people`, values);
-      const text = `Added ${reply?.name ?? String(values.name ?? 'the person')}.`;
-      if (changeId) offerUndo(text, () => undoChange(changeId));
-      else toast(text);
+      tellChange(changeId, `Added ${reply?.name ?? String(values.name ?? 'the person')}.`);
       return true;
     } catch (x) {
       tellRefusal(x);
@@ -79,47 +75,25 @@ export function LoopScreen() {
     }
   };
 
-  // The server's answer is what is told; Undo is offered only when something changed.
-  const changed = async (call: Promise<Changed>) => {
+  // The server's answer is what is told; Undo is offered only when something changed. Null: refused, and that was told.
+  const changed = async (call: Promise<Changed>): Promise<Changed | null> => {
     try {
       const done = await call;
-      const changeId = done.changeId;
-      if (changeId) offerUndo(done.note.plain, () => undoChange(changeId));
-      else toast(done.note.plain);
+      tellChange(done.changeId ?? undefined, done.note.plain);
+      return done;
     } catch (x) {
       tellRefusal(x);
+      return null;
     }
   };
   const move = (id: string, place: number) => changed(req<Changed>('POST', `/rules/${encodeURIComponent(id)}/move`, { to: place + 1 }));
   const remove = (id: string) => changed(req<Changed>('DELETE', `/rules/${encodeURIComponent(id)}`));
 
-  const removeArea = (id: string) => changed(req<Changed>('DELETE', `/areas/${encodeURIComponent(id)}`));
-  // Adding says what the server said; a refusal keeps the form and its text.
-  const addArea = async (name: string, globs: string[]): Promise<boolean> => {
-    try {
-      const done = await req<Changed>('POST', `/projects/${encodeURIComponent(project)}/areas`, { name, globs });
-      const changeId = done.changeId;
-      if (changeId) offerUndo(done.note.plain, () => undoChange(changeId));
-      else toast(done.note.plain);
-      return true;
-    } catch (x) {
-      tellRefusal(x);
-      return false;
-    }
-  };
-
-  const changeArea = async (id: string, edit: AreaEdit): Promise<boolean> => {
-    try {
-      const done = await req<Changed>('PATCH', `/areas/${encodeURIComponent(id)}`, edit);
-      const changeId = done.changeId;
-      if (changeId) offerUndo(done.note.plain, () => undoChange(changeId));
-      else toast(done.note.plain);
-      return true;
-    } catch (x) {
-      tellRefusal(x);
-      return false;
-    }
-  };
+  // A removal that recorded nothing removed nothing, so its button is to work again.
+  const removeArea = async (id: string) => !!(await changed(req<Changed>('DELETE', `/areas/${encodeURIComponent(id)}`)))?.changeId;
+  // Adding and changing say what the server said; a refusal keeps the form and its text.
+  const addArea = async (name: string, globs: string[]) => (await changed(req<Changed>('POST', `/projects/${encodeURIComponent(project)}/areas`, { name, globs }))) !== null;
+  const changeArea = async (id: string, edit: AreaEdit) => (await changed(req<Changed>('PATCH', `/areas/${encodeURIComponent(id)}`, edit))) !== null;
 
   // A save posts or patches; the server's note is told, and a refusal comes back in both wordings for the form to show.
   const saveRule = async (id: string | null, body: RuleBody): Promise<ReturnType<typeof bothWords> | null> => {
@@ -127,9 +101,7 @@ export function LoopScreen() {
       const done = await (id === null
         ? req<Changed>('POST', `/projects/${encodeURIComponent(project)}/rules`, body)
         : req<Changed>('PATCH', `/rules/${encodeURIComponent(id)}`, body));
-      const changeId = done.changeId;
-      if (changeId) offerUndo(done.note.plain, () => undoChange(changeId));
-      else toast(done.note.plain);
+      tellChange(done.changeId ?? undefined, done.note.plain);
       rules.reload();
       return null;
     } catch (x) {

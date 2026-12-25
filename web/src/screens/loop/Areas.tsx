@@ -2,7 +2,8 @@
 // each with Change and Remove, and "Add an area". Change and Add open the same small form, one at a time. It is given its
 // rows and reports what was pressed; it fetches nothing. UX: Remove and Save act at once and the caller offers Undo,
 // never a dialog (user control and freedom); the buttons sit by their area (Law of Proximity); 44 px targets (Fitts's law).
-import { useEffect, useId, useRef, useState } from 'react';
+// The keyboard keeps its place when an area is added or removed (Flow), and a Remove pressed twice asks once (Postel's Law).
+import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { Button } from '../../components/Button.tsx';
 import { Chip } from '../../components/Chip.tsx';
@@ -37,7 +38,7 @@ function Form({ area, onSend, onClose, formRef }: {
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => {
     here.current = true;
-    if (opened) first.current?.focus();
+    first.current?.focus();
     return () => { here.current = false; };
   }, [opened]);
 
@@ -96,7 +97,8 @@ function free(form: HTMLFormElement | null): boolean {
 
 export function Areas({ rows, onRemove, onAdd, onChange }: {
   rows: AreaRow[];
-  onRemove: (id: string) => void;
+  /** Resolves to false when nothing was removed, whether it was refused or there was nothing to record. */
+  onRemove: (id: string) => Promise<boolean> | boolean;
   /** Resolves to false when the area was not added: the form and what was typed stay. */
   onAdd: (name: string, globs: string[]) => Promise<boolean> | boolean;
   /** Resolves to false when the area was not changed: the form and what was typed stay. */
@@ -112,6 +114,38 @@ export function Areas({ rows, onRemove, onAdd, onChange }: {
   const title = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const removers = useRef(new Map<string, HTMLButtonElement>());
+  const addButton = useRef<HTMLButtonElement>(null);
+  const toAdd = useRef(false);
+  // The areas whose Remove is off: null while its request is on the way, then the list shown when the removal was recorded.
+  // A ref, so that a second press before the next drawing sees it.
+  const off = useRef(new Map<string, AreaRow[] | null>());
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const isOff = (id: string) => off.current.get(id) === null || off.current.get(id) === rows;
+  const latest = useRef(rows);
+  // The keyboard was on this area's Remove when it was pressed. `order` is the list as it was then.
+  const kept = useRef<{ id: string; order: string[] } | null>(null);
+
+  // Declared before the effect for `gone`: after a removal the keyboard goes to a neighbour, not to the heading.
+  useEffect(() => {
+    latest.current = rows;
+    const was = kept.current;
+    if (!was) return;
+    const listed = rows.some((r) => r.id === was.id);
+    if (listed && isOff(was.id)) return;
+    kept.current = null;
+    if (!free(null)) return;
+    if (listed) { removers.current.get(was.id)?.focus(); return; }
+    const i = was.order.indexOf(was.id);
+    const near = [...was.order.slice(i + 1), ...was.order.slice(0, i).reverse()].find((id) => buttons.current.has(id));
+    (near === undefined ? title.current : buttons.current.get(near))?.focus();
+  });
+
+  useEffect(() => {
+    if (open || !toAdd.current) return;
+    toAdd.current = false;
+    addButton.current?.focus();
+  }, [open]);
 
   useEffect(() => {
     if (!gone) return;
@@ -124,6 +158,25 @@ export function Areas({ rows, onRemove, onAdd, onChange }: {
   function closeChange(id: string) {
     if (free(form.current)) (buttons.current.get(id) ?? title.current)?.focus();
     setOpen(null);
+  }
+
+  /** The same for the add form. Its button is on the page again only after the next drawing. */
+  function closeAdd() {
+    toAdd.current = free(form.current);
+    setOpen(null);
+  }
+
+  async function remove(id: string, button: HTMLButtonElement) {
+    if (isOff(id)) return;
+    off.current.set(id, null);
+    // Noted before the button is switched off, which takes the keyboard off it.
+    kept.current = document.activeElement === button ? { id, order: rows.map((r) => r.id) } : null;
+    redraw();
+    let ok = false;
+    try { ok = (await onRemove(id)) !== false; } catch { ok = false; }
+    if (ok) off.current.set(id, latest.current);
+    else off.current.delete(id);
+    redraw();
   }
 
   return (
@@ -141,15 +194,15 @@ export function Areas({ rows, onRemove, onAdd, onChange }: {
                   {advanced && <span className="mono ml-2 text-mut">{row.globs.join(', ')}</span>}
                 </Chip>
                 <Button ref={(n) => { if (n) buttons.current.set(row.id, n); else buttons.current.delete(row.id); }} onClick={() => setOpen({ id: row.id })} aria-label={`Change: ${row.name}`}>Change</Button>
-                <Button variant="danger" onClick={() => onRemove(row.id)} aria-label={`Remove: ${row.name}`}>Remove</Button>
+                <Button ref={(n) => { if (n) removers.current.set(row.id, n); else removers.current.delete(row.id); }} variant="danger" disabled={isOff(row.id)} onClick={(e) => void remove(row.id, e.currentTarget)} aria-label={`Remove: ${row.name}`}>Remove</Button>
               </li>
             ))}
           </ul>
         )}
       {edited && <Form key={edited.id} formRef={form} area={edited} onSend={(_name, _globs, edit) => onChange(edited.id, edit)} onClose={() => closeChange(edited.id)} />}
       {open && 'add' in open
-        ? <Form key="add" formRef={form} onSend={onAdd} onClose={() => setOpen(null)} />
-        : <Button onClick={() => setOpen({ add: true })}>Add an area</Button>}
+        ? <Form key="add" formRef={form} onSend={onAdd} onClose={closeAdd} />
+        : <Button ref={addButton} onClick={() => setOpen({ add: true })}>Add an area</Button>}
     </section>
   );
 }
