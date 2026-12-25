@@ -1,22 +1,24 @@
 // Wordings: why an attempt ended, the questions about it, and what the team did.
 import type { Template } from './words-parts.ts';
-import { text, count, plural, attempt, who, project, okTech, okPlain, keptStep, lastTry, notRun } from './words-parts.ts';
+import { text, count, plural, attempt, who, project, okTech, okPlain, keptStep, lastTry, notRun, RULE_FOUND } from './words-parts.ts';
 
-/** What a change rule (GuardRule in shared/guard.ts) found. A rule without its own entry gets the general sentence. */
-const TESTS_REMOVED = 'it removed existing tests or parts of them, so it was stopped. It goes back to be redone with the tests kept.';
-const LINES_REMOVED = 'it removed lines from a file that may only grow, so it was stopped. It goes back to be redone with those lines kept.';
-const BROKE: Record<string, string> = {
-  owner_only_path: 'it changed a file that only you may change, so it was stopped. It goes back to be redone with that file left alone.',
-  protected_path: 'it changed a protected file, so it was stopped. It goes back to be redone with that file left alone.',
-  test_deleted: TESTS_REMOVED,
-  test_lines_removed: TESTS_REMOVED,
-  test_switched_off: 'it switched tests off or let only some of them run, so it was stopped. It goes back to be redone with all tests running.',
-  uncommitted: 'it left part of its work unsaved, so it was stopped. It goes back to be redone with all of its work saved.',
-  version_changed: 'it changed the project\'s version number, which only a release may do, so it was stopped. It goes back to be redone with the version left alone.',
-  dotfile_committed: 'it added a personal settings file that does not belong in the project, so it was stopped. It goes back to be redone without that file.',
-  append_only_lost: LINES_REMOVED,
-  ledger_removed: LINES_REMOVED,
-  append_only_exit: 'it added an early stop to a file that may only grow, so the rest of that file would no longer run. It was stopped and goes back to be redone without it.',
+/** What follows what a change rule found (RULE_FOUND), in the task's history: that the try was stopped, and how it is redone. */
+const redone = (how: string) => `, so it was stopped. It goes back to be redone ${how}.`;
+const FILE_ALONE = redone('with that file left alone');
+const TESTS_KEPT = redone('with the tests kept');
+const LINES_KEPT = redone('with those lines kept');
+const REDONE: Record<string, string> = {
+  owner_only_path: FILE_ALONE,
+  protected_path: FILE_ALONE,
+  test_deleted: TESTS_KEPT,
+  test_lines_removed: TESTS_KEPT,
+  test_switched_off: redone('with all tests running'),
+  uncommitted: redone('with all of its work saved'),
+  version_changed: redone('with the version left alone'),
+  dotfile_committed: redone('without that file'),
+  append_only_lost: LINES_KEPT,
+  ledger_removed: LINES_KEPT,
+  append_only_exit: '. It was stopped and goes back to be redone without it.',
 };
 
 /** The technical line for an attempt that ended with a question: in the history, on the attempt and on the question's card. */
@@ -46,7 +48,7 @@ export const ATTEMPTS_WORDS = {
     tech: (p) => `${attempt(p.n)} refused by the change rules: ${text(p.rule, 'a rule')}${p.path ? ` (${text(p.path, '')})` : ''}`,
     plain: (p) => {
       const broke = `${attempt(p.n)} broke one of the project's rules for changes`;
-      if (typeof p.rule === 'string' && Object.hasOwn(BROKE, p.rule)) return `${broke}: ${BROKE[p.rule]}`;
+      if (typeof p.rule === 'string' && Object.hasOwn(RULE_FOUND, p.rule)) return `${broke}: ${RULE_FOUND[p.rule]}${REDONE[p.rule]}`;
       return `${broke}, such as touching something it may not touch, so it was stopped. It goes back to be redone within the rules.`;
     },
   },
@@ -155,10 +157,10 @@ export const ATTEMPTS_WORDS = {
     tech: needsTech,
     plain: (p) => `${attempt(p.n)} cannot go on without an answer from you. ${itAsks(p.asked)}`,
   },
-  // The question asked when a task used up its tries. tech: n, last.  plain: n, last_code (the code the last counted try ended with).
+  // The question asked when a task used up its tries. tech: n, last.  plain: n, last_code (the code the last counted try ended with), last_rule (the change rule it broke).
   question_attempts_cap: {
     tech: (p) => `attempt cap reached after ${count(p.n) ?? '?'} counted attempts${p.last ? `; last: ${text(p.last, '')}` : ''}`,
-    plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working.${lastTry(p.last_code)} Tell them what to try next, or drop the task.`,
+    plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working.${lastTry(p.last_code, p.last_rule)} Tell them what to try next, or drop the task.`,
   },
 
   // The question asked when the machine failed several times in a row. tech: n, last.  plain: cause.

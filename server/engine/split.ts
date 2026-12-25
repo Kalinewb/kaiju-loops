@@ -215,12 +215,17 @@ function waitAfter(db: DatabaseSync, task: TaskRow, job: JobRow, result: RoleJob
 /**
  * The task's latest counted attempt that failed, for the question: `last` is its failure (attempt-failure.ts), short and on one
  * line, for the technical wording, and `last_code` the code it ended with, which the plain wording turns into a sentence.
+ * `last_rule` is the change rule a refused try broke, which that sentence names.
  */
-function lastTry(db: DatabaseSync, taskId: string): { last?: string; last_code?: string } {
+function lastTry(db: DatabaseSync, taskId: string): { last?: string; last_code?: string; last_rule?: string } {
   const a = db.prepare('SELECT id, outcome, fail_code, fail_tech, review_verdict FROM attempts WHERE task_id=? AND counted=1 AND fail_tech IS NOT NULL ORDER BY n DESC LIMIT 1')
     .get(taskId) as (FailedAttempt & { fail_code: string | null }) | undefined;
   if (!a) return {};
-  return { last: shortFailure(attemptFailure(db, a).parts, LAST_FAILURE_CHARS).replace(/\s+/g, ' ').trim(), last_code: a.fail_code ?? undefined };
+  const failure = attemptFailure(db, a);
+  return {
+    last: shortFailure(failure.parts, LAST_FAILURE_CHARS).replace(/\s+/g, ' ').trim(), last_code: a.fail_code ?? undefined,
+    ...(a.fail_code === 'guard_blocked' && failure.rule ? { last_rule: failure.rule } : {}),
+  };
 }
 
 /** The task cannot be split: the owner is asked what the cap asks, and `body` says why the split did not happen. */

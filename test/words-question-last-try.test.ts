@@ -31,7 +31,7 @@ for (const [name, code, stage, event] of ENDINGS) {
     assert.ok(t?.question);
     assert.equal(t.question.body.code, 'question_attempts_cap');
     const { plain, tech } = words(t.question.body.code, t.question.body.params);
-    assert.equal(plain, `${OPENING} ${SENTENCES[code]} ${NEXT_STEP}`);
+    assert.equal(plain, `${OPENING} ${code === 'guard_blocked' ? 'The last try broke one of the project\'s rules for changes: it removed existing tests or parts of them.' : SENTENCES[code]} ${NEXT_STEP}`);
     assert.doesNotMatch(plain, /npm|expected 3|src\/|test\/|origin|theirs|refreshed|deleted|_/);
     const { last_code: _, ...without } = t.question.body.params;
     assert.equal(tech, words('question_attempts_cap', without).tech);

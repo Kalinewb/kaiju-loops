@@ -20,7 +20,7 @@ const SENTENCES = {
   checks_failed: 'In the last try the change was built, but the tests did not pass.',
   build_failed: 'The last try produced no usable change.',
   review_blocked: 'In the last try the reviewer found problems that had to be fixed first.',
-  guard_blocked: 'The last try broke one of the project\'s rules for changes.',
+  guard_blocked: 'The last try broke one of the project\'s rules for changes: it removed existing tests or parts of them.',
   conflict: 'The change from the last try could not be added to the main line.',
 };
 const DECLINE = { outcome: 'ok', answer: { can_split: false, reason: 'One file.', children: [] } };

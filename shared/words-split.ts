@@ -81,10 +81,10 @@ export const SPLIT_WORDS_2 = {
       ? 'Two of the product manager\'s parts would touch the same files, so they could not be built side by side.'
       : `The product manager's part ${count(p.a)} and part ${count(p.b)} would touch the same files, so they could not be built side by side.`,
   },
-  // The question asked when a task used up its tries and could not be split. tech: n, last, detail.  plain: n, last_code (the code the last counted try ended with), reason (the refusal's own plain text).
+  // The question asked when a task used up its tries and could not be split. tech: n, last, detail.  plain: n, last_code (the code the last counted try ended with), last_rule (the change rule it broke), reason (the refusal's own plain text).
   question_cannot_split: {
     tech: (p) => `attempt cap reached after ${count(p.n) ?? '?'} counted attempts${p.last ? `; last: ${text(p.last, '')}` : ''}; split not possible${p.detail ? `: ${text(p.detail, '')}` : ''}`,
-    plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working, and splitting it into smaller parts did not work either.${lastTry(p.last_code)}${text(p.reason, '') ? ` ${text(p.reason, '')}` : ''} Tell them what to try next, or drop the task.`,
+    plain: (p) => `The engineers tried ${count(p.n) === undefined ? 'several times' : plural(count(p.n)!, 'time', 'times')} and did not get it working, and splitting it into smaller parts did not work either.${lastTry(p.last_code, p.last_rule)}${text(p.reason, '') ? ` ${text(p.reason, '')}` : ''} Tell them what to try next, or drop the task.`,
   },
 } satisfies Record<string, Template>;
 

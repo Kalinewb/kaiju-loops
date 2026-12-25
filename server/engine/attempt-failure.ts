@@ -3,6 +3,7 @@
 // product manager's split (roles/split.ts) and the question when a task cannot be split (split.ts) read it here. It is a
 // file of its own because apply.ts imports roles/split.ts, so that file cannot import payload.ts.
 import type { DatabaseSync } from 'node:sqlite';
+import { byImportance } from '../../shared/guard.ts';
 import type { ChecksResult } from '../../shared/runner-api.ts';
 
 /** How many characters the broken rules of one failure may take before the later ones go without their lost lines. */
@@ -13,10 +14,11 @@ const SHORT_HEAD_CHARS = 200;
 export interface FailedAttempt { id: string; outcome: string | null; fail_tech: string; review_verdict: string | null }
 
 /**
- * The parts of one attempt's failure, the technical text first. `rules` says that broken change rules are among them. A job
- * result or a verdict that cannot be read counts as none.
+ * The parts of one attempt's failure, the technical text first. `rules` says that broken change rules are among them, and
+ * `rule` names the one that matters most (shared/guard.ts `byImportance`). A job result or a verdict that cannot be read
+ * counts as none.
  */
-export function attemptFailure(db: DatabaseSync, a: FailedAttempt): { parts: string[]; rules: boolean } {
+export function attemptFailure(db: DatabaseSync, a: FailedAttempt): { parts: string[]; rules: boolean; rule?: string } {
   const parts = [a.fail_tech];
   // A change the merge sent back had passed its checks: what failed since is in the merge job's result.
   const job = db.prepare('SELECT result FROM jobs WHERE attempt_id=? AND kind=? AND result IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1')
@@ -47,7 +49,8 @@ export function attemptFailure(db: DatabaseSync, a: FailedAttempt): { parts: str
       if (f?.severity === 'blocking' && typeof f.text === 'string') parts.push(`Reviewer: ${f.text}`);
     }
   }
-  return { parts, rules: blocks.length > 0 };
+  const named = (blocks as { rule?: unknown }[]).filter((b): b is { rule: string } => typeof b.rule === 'string');
+  return { parts, rules: blocks.length > 0, rule: byImportance(named)[0]?.rule };
 }
 
 /**

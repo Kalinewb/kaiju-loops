@@ -71,6 +71,23 @@ export const okPlain = (v: unknown) => `This change is ready. It waits for your 
 /** "a sensitive area: login and tokens". `areas` is the names already listed, `count` how many there are. */
 export const sensitive = (p: WordParams) => `${(count(p.count) ?? 1) === 1 ? 'a sensitive area' : 'sensitive areas'}${text(p.areas, '') ? `: ${text(p.areas, '')}` : ''}`;
 
+/** What a change rule (GuardRule in shared/guard.ts) found, for the task's history and the questions about the last try. */
+const TESTS_REMOVED = 'it removed existing tests or parts of them';
+const LINES_REMOVED = 'it removed lines from a file that may only grow';
+export const RULE_FOUND: Record<string, string> = {
+  owner_only_path: 'it changed a file that only you may change',
+  protected_path: 'it changed a protected file',
+  test_deleted: TESTS_REMOVED,
+  test_lines_removed: TESTS_REMOVED,
+  test_switched_off: 'it switched tests off or let only some of them run',
+  uncommitted: 'it left part of its work unsaved',
+  version_changed: 'it changed the project\'s version number, which only a release may do',
+  dotfile_committed: 'it added a personal settings file that does not belong in the project',
+  append_only_lost: LINES_REMOVED,
+  ledger_removed: LINES_REMOVED,
+  append_only_exit: 'it added an early stop to a file that may only grow, so the rest of that file would no longer run',
+};
+
 /** How the last counted try ended, by its code: one plain sentence for the questions to the owner. Any other code has none. */
 const LAST_TRY: Record<string, string> = {
   checks_failed: 'In the last try the change was built, but the tests did not pass.',
@@ -80,7 +97,13 @@ const LAST_TRY: Record<string, string> = {
   // True for a clash, for tests that failed together with newer work, and for a change that was taken back out.
   conflict: 'The change from the last try could not be added to the main line.',
 };
-export const lastTry = (v: unknown) => (Object.hasOwn(LAST_TRY, text(v, '')) ? ` ${LAST_TRY[text(v, '')]}` : '');
+/** `rule` is the change rule the try broke; it is said only after `guard_blocked`, and only when it is a known one. */
+export const lastTry = (v: unknown, rule?: unknown) => {
+  const code = text(v, '');
+  if (!Object.hasOwn(LAST_TRY, code)) return '';
+  const found = code === 'guard_blocked' && typeof rule === 'string' && Object.hasOwn(RULE_FOUND, rule) ? RULE_FOUND[rule] : undefined;
+  return ` ${found ? `${LAST_TRY[code]!.slice(0, -1)}: ${found}.` : LAST_TRY[code]}`;
+};
 
 // ---------- a job that waits or did not come (looks, mock, promises, reading the project, start talk) ----------
 // `job` is how the technical text names it. The other arguments are the plain text's own words.
