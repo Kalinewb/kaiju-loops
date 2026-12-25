@@ -63,12 +63,13 @@ export const START_TALK_WORDS_2 = {
     plain: () => 'Your last answers were not sent on, because the setup was finished first. To have your idea built, send it with "+ Idea".',
   },
   // ---------- using the summary of the start talk (server/routes/project-start.ts) ----------
-  // tech: goals, added, kept, dropped.  plain: goals (how many first steps are on Plan), kept (the owner's own name
-  // stays), dropped (how many first steps of an earlier summary were taken off Plan; left out when none were).
+  // tech: goals, added, kept, dropped, closed.  plain: goals (how many first steps stand open on Plan), kept (the owner's
+  // own name stays), dropped (how many first steps of an earlier summary were taken off Plan; left out when none were),
+  // closed (how many first steps were not added again because the owner had finished or dropped them; left out when none).
   start_talk_no_summary: { tech: () => 'start talk use refused: the talk has no summary', plain: () => 'There is no summary to use yet. Nothing was changed.' },
   start_talk_used: {
-    tech: (p) => `start talk summary used: ${count(p.added) ?? 0} goals added for ${count(p.goals) ?? 0} first steps, name ${p.kept ? 'kept' : 'from the summary'}${count(p.dropped) ? `, ${count(p.dropped)} earlier first steps taken off` : ''}`,
-    plain: (p) => `The summary is filled in, and ${count(p.goals) === 1 ? 'its first step is a goal' : `its ${count(p.goals) === undefined ? '' : `${count(p.goals)} `}first steps are goals`} on Plan. Nothing was started.${p.kept ? ' The name you gave the project stays.' : ''}${count(p.dropped) ? ` ${count(p.dropped)} first step${count(p.dropped) === 1 ? '' : 's'} of the earlier summary ${count(p.dropped) === 1 ? 'was' : 'were'} taken off Plan.` : ''}`,
+    tech: (p) => `start talk summary used: ${count(p.added) ?? 0} goals added for ${count(p.goals) ?? 0} first steps, name ${p.kept ? 'kept' : 'from the summary'}${count(p.dropped) ? `, ${count(p.dropped)} earlier first steps taken off` : ''}${count(p.closed) ? `, ${count(p.closed)} already closed first steps left out` : ''}`,
+    plain: (p) => `The summary is filled in${count(p.goals) === 0 ? '' : `, and ${count(p.goals) === 1 ? 'its first step is a goal' : `its ${count(p.goals) === undefined ? '' : `${count(p.goals)} `}first steps are goals`} on Plan`}. Nothing was started.${p.kept ? ' The name you gave the project stays.' : ''}${count(p.dropped) ? ` ${count(p.dropped)} first step${count(p.dropped) === 1 ? '' : 's'} of the earlier summary ${count(p.dropped) === 1 ? 'was' : 'were'} taken off Plan.` : ''}${count(p.closed) ? ` ${count(p.closed)} first step${count(p.closed) === 1 ? '' : 's'} you had already finished or dropped ${count(p.closed) === 1 ? 'was' : 'were'} not added again.` : ''}`,
   },
   start_talk_used_same: { tech: () => 'start talk summary already used: no change', plain: () => 'The summary is already filled in, so nothing was changed.' },
 } satisfies Record<string, Template>;

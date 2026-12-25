@@ -3,7 +3,8 @@
 // that still waits. A round is one question job (server/engine/start-job.ts) and nothing else is made, so a round has no
 // undo line: taking back the draft project takes the talk too (server/routes/projects.ts). Using the summary fills in the
 // project and makes its first steps goals, with one undo line. A first step an earlier use made and the new summary no
-// longer has is taken off Plan in the same line, as long as nobody has touched it.
+// longer has is taken off Plan in the same line, as long as nobody has touched it. A step whose goal an earlier use made and
+// the owner has finished or dropped since is not added again.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
@@ -128,20 +129,40 @@ function writeUse(db: DatabaseSync, projectId: string, row: Row | null): void {
 registerUndoable('start_use', { topic: 'loops', read: readUse, write: writeUse });
 
 /**
- * The goals an earlier use made that are no longer among the steps and that nobody has touched: still open, not renamed,
- * without recorded progress and with no task. The newest standing line of a goal says how a use left it, so a goal the
- * owner opened again after a use took it off stays. A goal's place in the list is not part of its row.
+ * Each goal a standing use made or took off, as the newest standing line that holds it left it (null while it was not
+ * there), so a goal the owner opened again after a use took it off stays. A goal's place in the list is not part of its row.
  */
-function outdatedGoals(db: DatabaseSync, projectId: string, steps: Set<string>): Record<string, Row> {
+function leftByUses(db: DatabaseSync, projectId: string): Record<string, Row | null> {
   const left: Record<string, Row | null> = {};
   for (const line of standingLines(db, 'start_use', projectId)) {
-    for (const [id, goal] of Object.entries((JSON.parse(line.after!) as Used).goals)) left[id] ??= goal as Row;
+    for (const [id, goal] of Object.entries((JSON.parse(line.after!) as Used).goals)) left[id] ??= goal;
   }
+  return left;
+}
+
+/**
+ * The goals an earlier use made that are no longer among the steps and that nobody has touched: still open, not renamed,
+ * without recorded progress and with no task. */
+function outdatedGoals(db: DatabaseSync, left: Record<string, Row | null>, steps: Set<string>): Record<string, Row> {
   const served = db.prepare('SELECT 1 FROM tasks WHERE goal_id=?');
   const out: Record<string, Row> = {};
   for (const [id, goal] of Object.entries(left)) {
     if (!goal || goal.state !== 'open' || steps.has(goal.title as string)) continue;
     if (isDeepStrictEqual(readGoal(db, id), goal) && !served.get(id)) out[id] = goal;
+  }
+  return out;
+}
+
+/**
+ * The titles of goals that a use left open and the owner has finished or dropped since. The title a use gave counts, so a
+ * goal renamed before it was closed counts too.
+ */
+function closedSteps(db: DatabaseSync, left: Record<string, Row | null>): Set<string> {
+  const out = new Set<string>();
+  for (const [id, goal] of Object.entries(left)) {
+    if (goal?.state !== 'open') continue;
+    const now = readGoal(db, id);
+    if (now && now.state !== 'open') out.add(goal.title as string);
   }
   return out;
 }
@@ -155,9 +176,16 @@ function useSummary(db: DatabaseSync, projectId: string, by: { actor: string; vi
   const name = old.name === DRAFT_NAME ? summary.name : old.name;
   const has = db.prepare("SELECT 1 FROM goals WHERE project_id=? AND state='open' AND title=?");
   const steps = new Set(summary.first_steps.map((step) => step.replace(/\s+/g, ' ')));
+  const left = leftByUses(db, projectId);
+  const done = closedSteps(db, left);
+  let closed = 0;
   const made: Record<string, Row> = {};
   for (const title of steps) {
     if (has.get(projectId, title)) continue;
+    if (done.has(title)) {
+      closed++;
+      continue;
+    }
     const id = randomUUID();
     writeGoal(db, id, {
       project_id: projectId, title, state: 'open', progress_code: null, progress_tech: null, progress_plain: null, progress_plain_by: null, created_at: now,
@@ -165,7 +193,7 @@ function useSummary(db: DatabaseSync, projectId: string, by: { actor: string; vi
     made[id] = readGoal(db, id)!;
   }
   const ids = Object.keys(made);
-  const outdated = outdatedGoals(db, projectId, steps);
+  const outdated = outdatedGoals(db, left, steps);
   const dropped: Record<string, Row> = {};
   for (const [id, goal] of Object.entries(outdated)) {
     writeGoal(db, id, { ...goal, state: 'dropped' });
@@ -177,7 +205,9 @@ function useSummary(db: DatabaseSync, projectId: string, by: { actor: string; vi
   const before: Used = { ...old, goals: { ...Object.fromEntries(ids.map((id) => [id, null])), ...outdated } };
   const after: Used = { name, stage: summary.stage, goals: { ...made, ...dropped } };
   const changeId = record(db, { ...by, table: 'start_use', rowId: projectId, before, after });
-  return { changeId, note: words('start_talk_used', { goals: steps.size, added: ids.length, kept: name !== summary.name, dropped: off || undefined }) };
+  return { changeId, note: words('start_talk_used', {
+    goals: steps.size - closed, added: ids.length, kept: name !== summary.name, dropped: off || undefined, closed: closed || undefined,
+  }) };
 }
 
 export function projectStartRoutes(app: Hono<Env>, ctx: EngineContext): void {
