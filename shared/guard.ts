@@ -1,8 +1,11 @@
 // The rules for what one attempt may change, ported from the loop's guard.sh (docs/ARCHITECTURE.md section 5):
 // protected paths, existing tests, append-only files, versions, home dotfiles and uncommitted work.
 // Pure: the runner reads the facts from git and passes them in; nothing here touches a file.
+// A reason writes a file name with shownPath(); a block's `path` and the rules keep the exact one.
 //
 // No plain wording is written here. The server writes it from the `guard_blocked` words with the rule and the path.
+
+import { shownPath } from './shown-path.ts';
 
 export type GuardRule =
   | 'owner_only_path' | 'protected_path' | 'test_deleted' | 'test_lines_removed' | 'test_switched_off' | 'ledger_removed'
@@ -335,12 +338,12 @@ function switchedOff(path: string, addedLines: string[], isNew: boolean): string
   });
 }
 
-/** Makes a line of the change ready to be quoted, such as with its keys hidden. The rules judge the line as it is. */
+/** Makes a line or a file name of the change ready to be written, such as with its keys hidden. The rules judge it as it is. */
 export type ShowLine = (line: string) => string;
 
 /**
- * Every rule the attempt breaks, in the order of its changes. An empty list means it is clean. `show` is for the lines
- * a reason quotes, and is used before a line is cut.
+ * Every rule the attempt breaks, in the order of its changes. An empty list means it is clean. `show` is for the names
+ * and lines a reason writes, and is used before a name is escaped or a line is cut.
  */
 export function checkGuard({ changes, versions = [], uncommitted, task, config }: GuardInput, show: ShowLine = (line) => line): Block[] {
   const blocks: Block[] = [];
@@ -349,39 +352,41 @@ export function checkGuard({ changes, versions = [], uncommitted, task, config }
   for (const { status, path, removedLines = [], addedLines = [] } of changes) {
     const ownerOpened = matchesAny(path, task.ownerAllowPaths);
     const removed = removedLines.length;
+    // Hidden before it is escaped: a key with a quote or a backslash would no longer be recognised afterwards.
+    const name = shownPath(show(path));
 
     // The first of these that fits decides; the order is what lets a task open one kind of path and not another.
     if (ownerOpened) {
       // The owner opened it.
     } else if (matchesAny(path, config.ownerOnlyGlobs)) {
-      block('owner_only_path', path, `owner-only path changed (${status}): ${path}`);
+      block('owner_only_path', path, `owner-only path changed (${status}): ${name}`);
     } else if (matchesAny(path, task.allowPaths)) {
       // The task opened it.
     } else if (status === 'M' && matchesAny(path, config.appendOnlyGlobs)) {
-      if (removed > 0) block('append_only_lost', path, `append-only runner lost ${removed} line(s): ${path}${lost(removedLines, show)}`);
+      if (removed > 0) block('append_only_lost', path, `append-only runner lost ${removed} line(s): ${name}${lost(removedLines, show)}`);
       // An exit at the top level would cut the run short, so the cases after it would never run.
-      if (addedLines.some((line) => /^(exit|return)\b/.test(line))) block('append_only_exit', path, `append-only runner gained a top-level exit/return: ${path}`);
+      if (addedLines.some((line) => /^(exit|return)\b/.test(line))) block('append_only_exit', path, `append-only runner gained a top-level exit/return: ${name}`);
     } else if (status === 'D' && matchesAny(path, config.appendOnlyGlobs) && !matchesAny(path, config.protectedGlobs)
       && !(task.allowTestEdits !== true && matchesAny(path, config.testGlobs))) {
       // Deleting (or renaming: the diff has renames off) takes every line. Protected paths and the test rule below report their own block.
-      block('append_only_lost', path, `append-only file deleted, all its lines lost: ${path}`);
+      block('append_only_lost', path, `append-only file deleted, all its lines lost: ${name}`);
     } else if (matchesAny(path, config.protectedGlobs)) {
-      block('protected_path', path, `protected path changed (${status}): ${path}`);
+      block('protected_path', path, `protected path changed (${status}): ${name}`);
     }
 
     // An existing test stays whole and stays on. A test file the owner opened may be rewritten.
     if (!ownerOpened && task.allowTestEdits !== true && matchesAny(path, config.testGlobs)) {
-      if (status === 'D') block('test_deleted', path, `existing test deleted: ${path}`);
-      else if (status === 'M' && removed > 0) block('test_lines_removed', path, `existing test lost ${removed} line(s): ${path}${lost(removedLines, show)}`);
+      if (status === 'D') block('test_deleted', path, `existing test deleted: ${name}`);
+      else if (status === 'M' && removed > 0) block('test_lines_removed', path, `existing test lost ${removed} line(s): ${name}${lost(removedLines, show)}`);
 
       const off = status === 'D' ? [] : switchedOff(path, addedLines, status === 'A');
       if (off.length) {
         const what = status === 'A' ? 'new test file runs only some tests' : 'existing test file switches tests off';
-        block('test_switched_off', path, `${what}: ${path}${quoted('added', off, show)}`);
+        block('test_switched_off', path, `${what}: ${name}${quoted('added', off, show)}`);
       }
     }
 
-    if (matchesAny(path, HOME_DOTFILES)) block('dotfile_committed', path, `home dotfile committed: ${path}`);
+    if (matchesAny(path, HOME_DOTFILES)) block('dotfile_committed', path, `home dotfile committed: ${name}`);
 
     if (path === LEDGER) {
       if (status === 'D') block('ledger_removed', path, `${LEDGER} is append-only and was deleted`);
@@ -391,7 +396,7 @@ export function checkGuard({ changes, versions = [], uncommitted, task, config }
     // Releases are the owner's: a version moves only when they move it.
     if (status === 'M' && (path === 'manifest.json' || path.endsWith('/manifest.json'))) {
       const version = versions.find((v) => v.path === path);
-      if (version && version.before !== version.after) block('version_changed', path, `version changed in ${path}: ${version.before} -> ${version.after}`);
+      if (version && version.before !== version.after) block('version_changed', path, `version changed in ${name}: ${version.before} -> ${version.after}`);
     }
   }
 

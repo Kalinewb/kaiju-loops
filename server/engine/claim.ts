@@ -27,6 +27,7 @@ import { PACE_MODES, decidePaceMode } from '../../shared/pace-modes.ts';
 import type { PaceMode } from '../../shared/pace-modes.ts';
 import { pickNext } from '../../shared/pick.ts';
 import { RAMP_STEP_MIN, rampEngineers } from '../../shared/ramp.ts';
+import { shownPath } from '../../shared/shown-path.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
 import { words } from '../../shared/words.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
@@ -702,7 +703,7 @@ function startAttempt(ctx: EngineContext, ob: Outbox, machine: MachineRow, holds
     const { task, skipped } = pickNext(open.map((t) => toPick(db, t)), running);
     for (const s of skipped) {
       const row = open.find((t) => t.id === s.task.id)!;
-      setPhase(db, row, { phase: 'waiting_overlap', cause: { code: 'waiting_overlap', params: { other: s.other.id, otherTitle: s.other.title, files: s.on } } }, ctx.now());
+      setPhase(db, row, { phase: 'waiting_overlap', cause: { code: 'waiting_overlap', params: { other: s.other.id, otherTitle: s.other.title, files: s.on === undefined ? undefined : shownPath(s.on) } } }, ctx.now());
     }
     if (!task) continue;
     // A task whose hold is over, but whose turn it is not yet, waits for its turn like any other.

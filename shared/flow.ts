@@ -378,7 +378,7 @@ export function next(task: FlowTask, attempt: FlowAttempt | null, event: FlowEve
       if (r.outcome === 'blocked') {
         // One sentence is said about a refused change: tests switched off matter most, then tests removed.
         const block = byImportance(r.blocks ?? [])[0];
-        return ended(task, attempt, policy, { outcome: 'guard_blocked', code: 'guard_blocked', params: { rule: block?.rule, path: block?.path }, counted: true });
+        return ended(task, attempt, policy, { outcome: 'guard_blocked', code: 'guard_blocked', params: { rule: block?.rule, path: block?.path === undefined ? undefined : shownPath(block.path) }, counted: true });
       }
       return r.stopped ? stepStopped('tests', attempt) : stepFailed('tests', task, attempt, policy, r.detail ?? 'the checks could not run', undefined, r.cause);
     }
