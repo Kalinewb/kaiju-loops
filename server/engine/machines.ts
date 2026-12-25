@@ -7,6 +7,7 @@ import { JOIN_CODE_MS } from '../../shared/machines.ts';
 import { HEARTBEAT_SECONDS, LEASE_SECONDS, sandboxReport } from '../../shared/runner-api.ts';
 import type { Command, HelloRequest, HelloResponse, JoinRequest, JoinResponse, DiscardAttempt, KeptAttempt, MachineSlots, SandboxReport } from '../../shared/runner-api.ts';
 import { extendLeases, getJob } from './jobs.ts';
+import { workingProvider } from './team.ts';
 
 /** A join code works once, for JOIN_CODE_MS (defined in shared/machines.ts). */
 export { JOIN_CODE_MS };
@@ -136,6 +137,9 @@ export function hello(db: DatabaseSync, machineId: string, req: HelloRequest, no
           .run(machineId, id, p.ok ? 1 : 0, now, p.tech, p.plain);
       }
     }
+    // People still without a provider (a team made before any provider worked) get the one that works now.
+    const working = workingProvider(db);
+    if (working) db.prepare("UPDATE people SET provider_id=? WHERE provider_id IS NULL AND project_id NOT LIKE 'sample-%'").run(working);
     // A job it says it is running is its own while the lease still holds; anything else it must drop.
     const resume: string[] = [], discard: string[] = [];
     for (const { job_id } of req.in_flight) {

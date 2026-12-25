@@ -26,11 +26,24 @@ export interface PersonRow {
 }
 
 /**
+ * The provider a person gets when none is chosen: the oldest real provider that a machine reports as working, or null
+ * while there is none (the machine's hello then gives it to everybody still without one, see machines.ts).
+ */
+export function workingProvider(db: DatabaseSync): string | null {
+  const row = db.prepare(`SELECT v.id FROM providers v WHERE v.id NOT LIKE 'sample-%'
+    AND EXISTS (SELECT 1 FROM machine_providers m WHERE m.provider_id = v.id AND m.ok = 1) ORDER BY v.created_at, v.id LIMIT 1`).get() as { id: string } | undefined;
+  return row?.id ?? null;
+}
+
+/**
  * The one insert of a person: takes the next `sort` of the project's people (largest plus one), makes the id, stores the
  * row and returns the id. The people route and a preset's people both add through it.
  */
 export function insertPerson(db: DatabaseSync, projectId: string, row: PersonRow): string {
   const id = randomUUID();
+  // A person made without a provider gets the one that works, so a new team can work at once (it used to fail every job
+  // with "No provider is set" until each person was given one by hand).
+  row = { ...row, provider_id: row.provider_id ?? workingProvider(db) };
   const { n } = db.prepare('SELECT coalesce(max(sort), 0) + 1 AS n FROM people WHERE project_id=?').get(projectId) as { n: number };
   db.prepare(`INSERT INTO people (id, project_id, sort, template, job_line, instructions, name, count, may, runs, runs_arg, working,
       model_tier, provider_id, model_id, effort, spend_share) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -362,7 +375,10 @@ export function teamIsUntouched(db: DatabaseSync, projectId: string): boolean {
   if (!loop?.preset_id) return false;
   const select = `SELECT template, sort, name, job_line, instructions, count, may, runs, runs_arg, working, model_tier, provider_id,
       model_id, effort, spend_share FROM people WHERE`;
-  const same = (row: object, want: object) => JSON.stringify(Object.entries(row).sort()) === JSON.stringify(Object.entries(want).sort());
+  // The provider insertPerson gives by itself (workingProvider) is not the owner's choice, so it counts as none.
+  const auto = workingProvider(db);
+  const own = (row: object) => (auto !== null && (row as { provider_id?: unknown }).provider_id === auto ? { ...row, provider_id: null } : row);
+  const same = (row: object, want: object) => JSON.stringify(Object.entries(own(row)).sort()) === JSON.stringify(Object.entries(want).sort());
   const want = membersOf(db, loop.preset_id).map((m, i) => personValues(m.template, m.count, i + 1));
   const team = db.prepare(`${select} ${OF_TEAM} ORDER BY sort, rowid`).all(projectId);
   if (team.length !== want.length || !team.every((row, i) => same(row, want[i]))) return false;
