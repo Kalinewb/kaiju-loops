@@ -201,7 +201,9 @@ function machineAway(t: LoopFields, now: number): Words | null {
  * goes on in a loop that is stopping: it waits for the computer when it waits for its tests or review, when its queued
  * review is held for a usage limit, the pace or the reserve (only a claim by that computer renews the reason, so the time
  * it names may have passed), when its finished change is kept while one step rests (the recorded time of that step may
- * have passed), and when its merge is queued with no cause recorded (`merge_queued`). A merge that was taken is under way.
+ * have passed), when its merge is queued with no cause recorded (`merge_queued`), and when its tests are not handed out
+ * because that computer said it cannot keep the AI inside the project folder ('waiting_sandbox': only that computer can
+ * say otherwise). A merge that was taken is under way.
  */
 export function awayWhy(t: LoopFields & { stage: string; assignee_owner: number; cause_code: string | null; merge_queued?: number }, now: number): Words | null {
   if (t.assignee_owner || t.cause_code === 'asleep') return null;
@@ -221,6 +223,7 @@ function startedWaits(stage: string, cause: string | null, mergeQueued: boolean)
   if (cause === 'waiting_retry_kept') return true;
   if (stage === 'merging') return cause === null && mergeQueued;
   if (stage === 'review' && HELD_REVIEW.includes(cause ?? '')) return true;
+  if (stage === 'tests' && cause === 'waiting_sandbox') return true;
   return cause === 'waiting_tests' || cause === 'waiting_review';
 }
 
@@ -401,8 +404,11 @@ const longestAway = (reasons: (Words | null)[]): Words | null => reasons.every(B
  */
 const HELD_UP = ['waiting_limit', 'waiting_pace', 'waiting_reserve', 'waiting_retry'];
 
-/** Every recorded wait that says why started work stands still, on the idle line. */
-const STARTED_WAITS = [...HELD_UP, 'waiting_retry_kept', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_reader'];
+/**
+ * Every recorded wait that says why started work stands still, on the idle line. 'waiting_sandbox' is one: tests that are
+ * not handed to a computer that cannot keep the AI inside the project folder.
+ */
+const STARTED_WAITS = [...HELD_UP, 'waiting_retry_kept', 'waiting_tests', 'waiting_review', 'waiting_red', 'waiting_reader', 'waiting_sandbox'];
 
 /**
  * The reason to say when every one of these tasks is held up: that of one whose computer answers, else of the first in
