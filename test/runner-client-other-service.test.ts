@@ -14,6 +14,7 @@ import type { RunnerConfig } from '../runner/index.ts';
 import { registryOf } from '../runner/adapters/index.ts';
 import { fakeAdapter } from '../runner/adapters/fake.ts';
 import type { RunnerEvent } from '../shared/runner-api.ts';
+import { words } from '../shared/words.ts';
 import { makeRemote, tempDir } from './helpers/git.ts';
 import { one, seedProject } from './helpers/engine.ts';
 import { setup } from './helpers/server.ts';
@@ -155,7 +156,7 @@ test("the real server's answers pass for every call", async (t) => {
   assert.equal(client.pending(), 0);
 });
 
-test('a runner that meets empty objects prints no error, and gets its job once the server is back', async (t) => {
+test('a runner that meets empty objects says once what to check, and gets its job once the server is back', async (t) => {
   const logged: string[] = [];
   t.mock.method(console, 'error', (...a: unknown[]) => { logged.push(a.join(' ')); });
   const { s, remote, home, url } = await realServer(t);
@@ -189,5 +190,5 @@ test('a runner that meets empty objects prints no error, and gets its job once t
   await runner.stop();
   assert.deepEqual(met, { hello: 3, claim: 3, heartbeat: 3 });
   assert.equal(one<{ state: string }>(s.db, "SELECT state FROM jobs WHERE kind='build'").state, 'done');
-  assert.deepEqual(logged, []);
+  assert.deepEqual(logged, [words('runner_wrong_address', { address: url }).plain]);
 });

@@ -158,10 +158,10 @@ test('hello, claim, heartbeat, worktrees and join say something else answered, w
   }
 });
 
-test('joining through such a page says VibMngr did not answer, and saves no key', async (t) => {
+test('joining through such a page says what to check about the address, and saves no key', async (t) => {
   const home = tempDir('vibmngr-page-join-'); t.after(() => rmSync(home, { recursive: true, force: true }));
   const config: RunnerConfig = { ...configFromArgs([], { VIBMNGR_SERVER: 'http://server' }).config, home, tokenFile: join(home, 'token'), fetch: async () => page() };
-  await assert.rejects(joinServer(config, 'vmj_code'), /^Error: VibMngr did not answer at http:\/\/server\./);
+  await assert.rejects(joinServer(config, 'vmj_code'), { message: words('runner_wrong_address', { address: 'http://server' }).plain });
   assert.equal(existsSync(config.tokenFile), false);
 });
 
@@ -178,7 +178,7 @@ test('an error answer with a web page is handled as before', async (t) => {
   assert.equal(w.client.pending(), 1, 'a report the server failed on is kept');
 });
 
-test('a runner whose claims meet such pages prints no error, says hello again when the server is back, and gets its job', async (t) => {
+test('a runner whose claims meet such pages says once what to check, says hello again when the server is back, and gets its job', async (t) => {
   const logged: string[] = [];
   t.mock.method(console, 'error', (...a: unknown[]) => { logged.push(a.join(' ')); });
   const s = setup();
@@ -219,11 +219,12 @@ test('a runner whose claims meet such pages prints no error, says hello again wh
   assert.equal(helloAtLastPage, 3, 'each page made it say hello before its next claim');
   assert.equal(count('hello'), helloAtLastPage + 1);
   assert.equal(one<{ state: string }>(s.db, "SELECT state FROM jobs WHERE kind='build'").state, 'done');
-  // A heartbeat that meets a page is silent too, and the next claim says hello first.
+  // A heartbeat that meets a page is said once more, and the next claim says hello first.
   inTheWay = 'heartbeat';
   await runner.beat();
   const hellos = count('hello');
   for (let i = 0; i < 1500 && count('hello') === hellos; i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal(count('hello'), hellos + 1);
-  assert.deepEqual(logged, []);
+  const wrong = words('runner_wrong_address', { address: url }).plain;
+  assert.deepEqual(logged, [wrong, wrong]);
 });

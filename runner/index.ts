@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AdapterRegistry } from './adapters/index.ts';
 import { connectionEnvFor, defaultAdapters, machineSecrets } from './adapters/index.ts';
-import { ApiError, RunnerClient, Unreachable } from './client.ts';
+import { ApiError, NotAnAnswer, RunnerClient, Unreachable } from './client.ts';
 import { codeMark } from './code-mark.ts';
 import { LOOKUP_REACH, hideForConsole, hideInAddresses, hideOnConsole, lookupMessages, mayBecomeLookup, printError } from './console.ts';
 import { RunnerHome, discardAttempt, keptAttempts, pruneAllAttemptRefs, removeLeftoverCheckouts, safeName } from './git.ts';
@@ -50,14 +50,20 @@ const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
 const SAY_AWAY_AFTER_MS = 5 * 60 * 1000;
 /** The answers client.ts counts as no answer: the server is not ready. */
 const NOT_READY = new Set([502, 503, 504]);
-/** A 404 that carries neither a word code of VibMngr's nor a text naming it: another web service, or a wrong path. */
-function notVibMngr(e: unknown): boolean {
+/**
+ * Whether something else answers at the server's address: a 2xx that is not VibMngr's data, or a 404 that carries neither
+ * a word code of VibMngr's nor a text naming it (another web service, or a wrong path).
+ */
+function somethingElseAnswers(e: unknown): boolean {
+  if (e instanceof NotAnAnswer) return true;
   if (!(e instanceof ApiError) || e.status !== 404) return false;
   const { code } = e.extra;
   return !(typeof code === 'string' && Object.hasOwn(RUNNER_WORDS, code)) && !e.message.includes('VibMngr');
 }
 /** The server's address as it may be printed: without a user name or password in it, however badly it was typed. */
 const shownAddress = (server: string) => server.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/i, '$1').replace(/\/+$/, '');
+/** What is said of an address where something else answers: what to check. */
+const wrongAddressText = (server: string) => words('runner_wrong_address', { address: shownAddress(server) }).plain;
 
 export interface RunnerConfig {
   server: string;
@@ -138,6 +144,7 @@ export async function joinServer(config: RunnerConfig, code: string): Promise<vo
   try {
     made = await RunnerClient.join(config.server, { code, name: config.name, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), version: SENT_VERSION }, config.fetch);
   } catch (e) {
+    if (somethingElseAnswers(e)) throw new Error(wrongAddressText(config.server)); // before Unreachable: a page is one too
     if (e instanceof Unreachable) {
       throw new Error(`VibMngr did not answer at ${config.server}. Check that the address is right and that VibMngr is running, then run the join again. If this code no longer works, make a new one with "Add a machine".`);
     }
@@ -164,6 +171,7 @@ async function keyAccepted(config: RunnerConfig): Promise<boolean> {
     return true;
   } catch (e) {
     if (e instanceof ApiError && (e.status === 401 || e.status === 429)) return false;
+    if (somethingElseAnswers(e)) throw new Error(wrongAddressText(config.server));
     throw e;
   }
 }
@@ -316,8 +324,8 @@ export class Runner {
   private tokenRefused = false;
   /** The text of the lasting refusal (403) that was last met, until a claim or heartbeat is answered normally. */
   private forbidden?: string;
-  /** The call that was answered by something that is not VibMngr, once that was said and while that answer stands. */
-  private wrongAddress?: 'hello' | 'claim';
+  /** The calls whose last answer came from something that is not VibMngr. It is said when the first one gets in here. */
+  private wrongCalls = new Set<'hello' | 'claim' | 'heartbeat'>();
   /** When the first request failed since the server last answered one, and whether that absence has been said. */
   private awaySince?: number;
   private awaySaid = false;
@@ -343,12 +351,15 @@ export class Runner {
     this.client = new RunnerClient({ baseUrl: config.server, token, spoolDir: this.home.spoolDir(), fetch: this.watched(config.fetch ?? fetch), now: this.now });
   }
 
-  /** The way to the server, noting for every request whether the server answered it. */
+  /**
+   * The way to the server, noting each request that was not answered, or was refused. A 2xx is noted by `heard` only,
+   * once it is known to be VibMngr's: a sign-in page must not end an absence.
+   */
   private watched(send: typeof fetch): typeof fetch {
     return async (input, init) => {
       let res: Response;
       try { res = await send(input, init); } catch (e) { this.noteAnswer(false); throw e; }
-      this.noteAnswer(!NOT_READY.has(res.status));
+      if (!res.ok) this.noteAnswer(!NOT_READY.has(res.status));
       return res;
     };
   }
@@ -383,10 +394,8 @@ export class Runner {
       version: SENT_VERSION, os: platform(), cores: cpus().length, mem_mb: Math.round(totalmem() / 1048576), providers,
       in_flight: this.held().map((job_id) => ({ job_id })), sandbox,
     };
-    const res = await this.client.hello(req);
+    const res = await this.heard('hello', this.client.hello(req));
     this.sandboxSaid = sandbox.state;
-    // A hello that goes through ends this only when it was hello that was refused: one precedes every claim that is tried again.
-    if (this.wrongAddress === 'hello') this.wrongAddress = undefined;
     this.told = '[]'; // a hello clears the list of stuck attempts on the server
     this.forgotten++;
     for (const id of res.discard) this.active.get(id)?.abort.abort();
@@ -528,30 +537,35 @@ export class Runner {
   }
 
   /**
-   * An address where something else answers is said once while that stands, in place of the raw line. True when nothing
-   * more is to be printed. Any other outcome ends it. A quiet runner is told nothing new.
+   * The outcome of a hello, claim or heartbeat. An address where something else answers is said once for all three, and
+   * again only after each call that was answered so has had another outcome. A quiet runner is told nothing new.
    */
-  private saidWrongAddress(e: unknown, call: 'hello' | 'claim'): boolean {
-    if (!notVibMngr(e) || this.config.quietWhenRefused) {
-      this.wrongAddress = undefined;
-      return false;
+  private async heard<T>(call: 'hello' | 'claim' | 'heartbeat', sent: Promise<T>): Promise<T> {
+    try {
+      const answer = await sent;
+      this.wrongCalls.delete(call);
+      this.noteAnswer(true);
+      return answer;
+    } catch (e) {
+      if (!somethingElseAnswers(e) || this.config.quietWhenRefused) this.wrongCalls.delete(call);
+      else {
+        if (!this.wrongCalls.size) printError(wrongAddressText(this.config.server));
+        this.wrongCalls.add(call);
+      }
+      throw e;
     }
-    if (!this.wrongAddress) printError(words('runner_wrong_address', { address: shownAddress(this.config.server) }).plain);
-    this.wrongAddress = call;
-    return true;
   }
 
   /** A claim or heartbeat was answered normally: a refusal from before is over. */
   private accepted() {
     this.tokenRefused = false;
     this.forbidden = undefined;
-    this.wrongAddress = undefined;
   }
 
   /** One heartbeat: keeps the leases of the jobs it holds, obeys what the server says (stop a job), and tidies up. */
   async beat(): Promise<void> {
     try {
-      const answer = await this.client.heartbeat(this.held());
+      const answer = await this.heard('heartbeat', this.client.heartbeat(this.held()));
       this.accepted();
       this.keepSlots(answer);
       const { commands } = answer;
@@ -560,9 +574,8 @@ export class Runner {
       await this.client.flush();
       await this.clearEnded(); // what is left over is asked about again at the next heartbeat
     } catch (e) {
-      if (!notVibMngr(e)) this.wrongAddress = undefined;
       if (e instanceof Unreachable) this.connected = false; // the next claim says hello again
-      else if (!this.refusedToken(e) && !this.saidForbidden(e)) printError(`heartbeat: ${(e as Error).message}`);
+      else if (!this.wrongCalls.has('heartbeat') && !this.refusedToken(e) && !this.saidForbidden(e)) printError(`heartbeat: ${(e as Error).message}`);
     }
     await this.pruneWhenDue(); // on this machine only, so it is done with the server away too
   }
@@ -584,7 +597,7 @@ export class Runner {
     // answer is a merge or nothing, and the server records why each task waits. Not while a merge already runs here:
     // a full computer merges one change at a time.
     if (room.free_engineer_slots + room.free_test_slots === 0 && [...this.active.values()].some((a) => a.kind === 'merge')) return null;
-    const { job, data_folder } = await this.client.claim(room);
+    const { job, data_folder } = await this.heard('claim', this.client.claim(room));
     this.accepted();
     if (!job) return null;
     this.keepServerData(data_folder); // before the job starts
@@ -719,7 +732,7 @@ export class Runner {
           const a = await this.claimOne();
           if (!a) await sleep(this.config.pollMs, this.stopSignal.signal);
         } catch (e) {
-          const wrong = this.saidWrongAddress(e, this.connected ? 'claim' : 'hello');
+          const wrong = somethingElseAnswers(e) && !this.config.quietWhenRefused; // `heard` has said it
           this.connected = false;
           if (!wrong && !(e instanceof Unreachable) && !this.refusedToken(e) && !this.saidForbidden(e)) printError((e as Error).message);
           await sleep(Math.min(this.config.pollMs * 4, 30_000), this.stopSignal.signal);
