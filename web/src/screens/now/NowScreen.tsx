@@ -1,7 +1,8 @@
 // Now: is it working, what is stuck, what needs me. Until a project exists it says so, and offers the one next step.
 // UX: on a wide screen what is broken comes first, then what needs the owner (Von Restorff: a column beside the board) and
-// a board that flows left to right (Jakob's Law), the figures and the team's moves. On a phone what needs the owner comes
-// first and what is broken right after it (Serial Position Effect: the first thing on a small screen is what is seen).
+// a board that flows left to right (Jakob's Law). On a phone what needs the owner comes first and what is broken right after
+// it (Serial Position Effect: the first thing on a small screen is what is seen). Ask, the figures and the team's moves are
+// folded away until wanted (Hick's Law), so what stays open is what needs the owner, what is broken and the board.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { Words as Wording } from '../../../../shared/api.ts';
@@ -11,6 +12,7 @@ import type { TaskDetail } from '../../../../shared/task-detail.ts';
 import { questionsInScope } from '../../../../shared/questions.ts';
 import type { OpenQuestion } from '../../../../shared/questions.ts';
 import { words } from '../../../../shared/words.ts';
+import { Fold } from '../../components/Fold.tsx';
 import { LoadState } from '../../components/LoadState.tsx';
 import { api, req, recorded } from '../../lib/api.ts';
 import { useNarrow } from '../../lib/narrow.ts';
@@ -229,12 +231,12 @@ export function NowScreen() {
               {narrow && <UntestedLine untested={data.untested} />}
               <Unshaped tasks={data.unshaped} onOpen={show} />
               <Stopped tasks={data.stopped} reload={reload} />
-              <Ask since={since} />
+              <Fold title="Ask"><Ask since={since} titled={false} /></Fold>
             </div>
             <Board cards={data.cards} onOpen={show} since={since} />
           </div>
-          <Figures figures={data.figures} />
-          <TeamMoves moves={data.moves} since={since} />
+          <Fold title="Figures"><Figures figures={data.figures} /></Fold>
+          <Fold title="Team's moves" count={data.moves.length}><TeamMoves moves={data.moves} since={since} titled={false} /></Fold>
         </>
       ))}
       {open && <CardDetail key={open.id} id={open.id} title={open.title} onClose={close} />}

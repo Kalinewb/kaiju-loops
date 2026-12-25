@@ -57,8 +57,8 @@ export function Figures({ figures }: { figures: NowFigures }) {
   );
 }
 
-/** `since` is when "today" began; left out, it is this device's midnight. */
-export function TeamMoves({ moves, since = midnight() }: { moves: readonly TeamMove[]; since?: number }) {
+/** `since` is when "today" began; left out, it is this device's midnight. `titled` is off where a Fold carries the title. */
+export function TeamMoves({ moves, since = midnight(), titled = true }: { moves: readonly TeamMove[]; since?: number; titled?: boolean }) {
   const say = useSay();
   const eink = useAppearance()[0] === 'eink';
   const heading = useId();
@@ -67,8 +67,8 @@ export function TeamMoves({ moves, since = midnight() }: { moves: readonly TeamM
   const listed = eink || open ? all : all.slice(0, MOVES_SHOWN);
   const label = open ? 'Show fewer' : `and ${all.length - MOVES_SHOWN} more`;
   return (
-    <section aria-labelledby={heading} className="space-y-2">
-      <h2 id={heading} className="text-lg">Team's moves</h2>
+    <section aria-labelledby={titled ? heading : undefined} className="space-y-2">
+      {titled && <h2 id={heading} className="text-lg">Team's moves</h2>}
       {all.length === 0
         ? <p className="text-mut">No moves yet. What the team does shows here.</p>
         : (

@@ -87,7 +87,8 @@ function Panel({ q, since, scope, onClose }: { q: AskQuestion; since: number; sc
   );
 }
 
-export function Ask({ since }: { since: number }) {
+/** `titled` is off where a Fold around the box already carries its title. */
+export function Ask({ since, titled = true }: { since: number; titled?: boolean }) {
   const heading = useId();
   // The top bar's choice: questions ask about it and an idea goes to it.
   const [scope] = useScope();
@@ -142,8 +143,8 @@ export function Ask({ since }: { since: number }) {
   );
 
   return (
-    <section aria-labelledby={heading} data-pick="the Ask box" className="min-w-0 space-y-2">
-      <h2 id={heading} className="text-lg">Ask</h2>
+    <section aria-labelledby={titled ? heading : undefined} data-pick="the Ask box" className="min-w-0 space-y-2">
+      {titled && <h2 id={heading} className="text-lg">Ask</h2>}
       <form className="space-y-2" onSubmit={send}>
         <Field label="Ask, or add an idea…" error={problem && <Said {...problem} />}>
           {(c) => <input {...c} ref={input} type="text" readOnly={busy} value={text} onChange={(e) => { write(e.target.value); setAsked(false); setNote(''); }} />}
