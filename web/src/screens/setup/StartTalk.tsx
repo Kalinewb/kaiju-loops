@@ -19,8 +19,8 @@ import { offerUndo, undoChange } from '../../lib/undo.ts';
 import { ChooseLook, costLine, CoversAll, failedCostSaid } from './ChooseLook.tsx';
 import { Confirm } from './Confirm.tsx';
 import { Promises } from './Promises.tsx';
-import { BOX, Reasoned, ReplyField, StartAnswers, toSend } from './StartAnswers.tsx';
-import type { Reply } from './StartAnswers.tsx';
+import { BOX, Reasoned, Refusal, ReplyField, StartAnswers, toSend } from './StartAnswers.tsx';
+import type { Refused, Reply } from './StartAnswers.tsx';
 import { TryMock } from './TryMock.tsx';
 
 /** What GET and POST /api/projects/:id/start-talk answer (server/engine/start-job.ts). */
@@ -42,6 +42,10 @@ interface Used { changeId: string | null; note: { tech: string; plain: string } 
 type Message = { idea: string } | { answers: SentAnswer[] } | { change: { question: string; answer: SentAnswer } } | { again: true };
 
 const NO_REPLY: Reply = { text: '', decide: false };
+
+/** The refusals but the ones that `drop` picks. */
+const without = (all: Record<string, Refused>, drop: (question: string, refused: Refused) => boolean) =>
+  Object.fromEntries(Object.entries(all).filter(([question, refused]) => !drop(question, refused)));
 
 /** The waits that no computer is working through, so the page must not say one is thinking. */
 const HELD = ['start_wait_machine', 'start_wait_slots'];
@@ -99,6 +103,8 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
   // The line under the idea. `stop`: it refused "Take it back", so it is only true until the reply arrives. `unanswered`: a
   // message got no answer, so it is no longer in doubt once a wait that the next read showed has ended.
   const [refused, setRefused] = useState<{ why: Both; stop?: boolean; unanswered?: boolean } | null>(null);
+  // Why a change of an earlier answer was refused, by its question. Each is shown in that answer's line.
+  const [notChanged, setNotChanged] = useState<Record<string, Refused>>({});
   // Why "Use this summary" was refused. A new object each time, so the same words take the keyboard again.
   const [notUsed, setNotUsed] = useState<{ why: Both } | null>(null);
   const notUsedLine = useRef<HTMLParagraphElement>(null);
@@ -130,6 +136,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
     else if (state === 'summary') summaryHeading.current?.focus();
     waited.current = false;
     setRefused((line) => (line?.unanswered ? null : line));
+    setNotChanged((all) => without(all, (_, line) => !!line.unanswered));
   }, [state, asked]);
 
   const ideaBox = useRef<HTMLTextAreaElement>(null);
@@ -164,6 +171,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
       // What was waited for will not come, so its arrival must not move the keyboard.
       waited.current = false;
       setSent({ id, talk: reply, over: latest.current });
+      setNotChanged({});
       // A change of an earlier answer leaves as many answers as there were, one of them different: the old one shows again.
       const undone = waiting.answered.length === reply.answered.length
         ? waiting.answered.find((a, i) => a.answer !== reply.answered[i].answer || a.decide !== reply.answered[i].decide) : undefined;
@@ -188,15 +196,20 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
     setBack(null);
     setRefused(null);
     setNotUsed(null);
+    const change = 'change' in message ? message.change.question : null;
+    if (change !== null) setNotChanged((all) => without(all, (q) => q === change));
     try {
       const id = await ensureDraft();
       const reply = await req<Talk>('POST', `/projects/${encodeURIComponent(id)}/start-talk`, message, 'action_no_answer');
       waited.current = true;
       setSent({ id, talk: reply, over: latest.current });
       if ('answers' in message) setAnswers({});
+      setNotChanged({});
       taken?.();
     } catch (x) {
-      setRefused({ why: bothWords(x), unanswered: rereadIfUnanswered(x) });
+      const line = { why: bothWords(x), unanswered: rereadIfUnanswered(x) };
+      if (change === null) setRefused(line);
+      else setNotChanged((all) => ({ ...all, [change]: { ...line, fresh: true } }));
     }
   });
 
@@ -218,6 +231,8 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
         <p id="start-talk-only" className="text-sm text-mut">Only the question agent runs, on a small model. Nothing else is started.</p>
         <Reasoned why={whyNoAsk} onPress={() => send({ idea })}>Ask me questions</Reasoned>
         {refused && <p ref={refusedLine} role="alert" tabIndex={-1} className="text-bad">{said(refused.why)}</p>}
+        {/* A refused change whose question is gone has no line to stand in, so it is told here. */}
+        {Object.entries(without(notChanged, (q) => !!talk?.answered.some((a) => a.question === q))).map(([q, line]) => <Refusal key={q} refused={line} />)}
         {url && !talk && read.state === 'error' && (
           <div className="flex flex-wrap items-center gap-3">
             <p role="status">The questions about your idea could not be loaded. {read.problem && said(read.problem)}</p>
@@ -246,7 +261,8 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
         {state === 'thinking' && <p>A computer is thinking about what you wrote. This takes at most {START_MAX_SECONDS / 60} minutes. You can leave this page and come back.</p>}
         {!!talk?.answered.length && (
           <StartAnswers answered={talk.answered} busy={busy} thinking={thinking} focusOn={changed} buttonRef={changeButton}
-            onSend={(question, answer, taken) => send({ change: { question, answer } }, taken)} />
+            onSend={(question, answer, taken) => send({ change: { question, answer } }, taken)}
+            refused={notChanged} onKeep={(question) => setNotChanged((all) => without(all, (q) => q === question))} />
         )}
         {state === 'questions' && (
           <div className="space-y-3">
@@ -260,7 +276,7 @@ export function StartTalk({ draftId, ensureDraft }: { draftId: string | null; en
               <>
                 <h3 className="font-medium">What we assumed</h3>
                 <ul className="list-disc pl-6">{talk.summary.assumptions.map((line, i) => <li key={i}>{line}</li>)}</ul>
-                <p>If one is wrong, change your idea above and ask again.</p>
+                <p>{talk.answered.length ? 'If one is wrong, press "Change" at an answer above, or change your idea and ask again.' : 'If one is wrong, change your idea above and ask again.'}</p>
             </>
           )}
           <p>{costLine(talk.cost_usd, talk.cost_partial)}</p>

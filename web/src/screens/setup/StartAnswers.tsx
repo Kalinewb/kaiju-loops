@@ -7,6 +7,8 @@ import { DECIDE_FOR_ME } from '../../../../shared/start-talk.ts';
 import type { Answered, SentAnswer } from '../../../../shared/start-talk.ts';
 import { Button } from '../../components/Button.tsx';
 import { Field } from '../../components/Field.tsx';
+import { Said } from '../../components/Words.tsx';
+import type { Words as Wording } from '../../../../shared/api.ts';
 
 export const BOX = 'w-full min-h-target rounded-ui border border-field bg-panel px-3 py-2';
 
@@ -25,6 +27,23 @@ export function Reasoned({ why, onPress, children }: { why: string | null; onPre
       {why && <span id={id} className="text-sm text-mut">{why}</span>}
     </div>
   );
+}
+
+/** Why a change was refused. `fresh` until its line has been given the keyboard. */
+export interface Refused { why: Wording; fresh: boolean; unanswered?: boolean }
+
+/**
+ * The reason beside what it is about (UX: Law of Proximity). A new one takes the keyboard. One drawn again in another place,
+ * because its question has gone, takes it only when nothing else has it.
+ */
+export function Refusal({ refused }: { refused: Refused }) {
+  const line = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const at = document.activeElement;
+    if (refused.fresh || !at || at === document.body || !at.isConnected) line.current?.focus();
+    refused.fresh = false;
+  }, [refused]);
+  return <p ref={line} role="alert" tabIndex={-1} className="w-full text-bad [overflow-wrap:anywhere]"><Said {...refused.why} /></p>;
 }
 
 /** A question with a box for its answer and the choice to leave it to the app. */
@@ -46,8 +65,9 @@ export function ReplyField({ question, value: { text, decide }, onChange, box }:
 /** Sends a new answer to one question. `taken` is called once the server has it, not when it was refused. */
 type Send = (question: string, answer: SentAnswer, taken: () => void) => void;
 
-function AnswerLine({ was, busy, thinking, waitId, buttonRef, onSend }: {
+function AnswerLine({ was, busy, thinking, waitId, buttonRef, onSend, refused, onKeep }: {
   was: Answered; busy: boolean; thinking: boolean; waitId: string; buttonRef?: RefObject<HTMLButtonElement | null>; onSend: Send;
+  refused?: Refused; onKeep: (question: string) => void;
 }) {
   const { question, answer, decide = false } = was;
   // What is being typed instead of the old answer; null while the line only shows it.
@@ -68,6 +88,7 @@ function AnswerLine({ was, busy, thinking, waitId, buttonRef, onSend }: {
         </div>
         <Button ref={button} aria-label={`Change: ${question}`} disabled={thinking} aria-describedby={thinking ? waitId : undefined}
           onClick={() => { setEdit({ text: decide ? '' : answer, decide }); setMoved({ to: 'box' }); }}>Change</Button>
+        {refused && <Refusal refused={refused} />}
       </li>
     );
   }
@@ -83,15 +104,17 @@ function AnswerLine({ was, busy, thinking, waitId, buttonRef, onSend }: {
       <p className="text-sm text-mut">Your other answers are kept, and the app asks or sums up again. What you already used in the project stays until you use a new summary.</p>
       <div className="flex flex-wrap items-center gap-3">
         <Reasoned why={why} onPress={() => onSend(question, toSend(edit), () => setEdit(null))}>Send the change</Reasoned>
-        <Button variant="quiet" onClick={() => { setEdit(null); setMoved({ to: 'button' }); }}>Keep the old answer</Button>
+        <Button variant="quiet" onClick={() => { onKeep(question); setEdit(null); setMoved({ to: 'button' }); }}>Keep the old answer</Button>
       </div>
+      {refused && <Refusal refused={refused} />}
     </li>
   );
 }
 
-/** `buttonRef` is given the "Change" button of the question `focusOn`. */
-export function StartAnswers({ answered, busy, thinking, focusOn, buttonRef, onSend }: {
+/** `buttonRef` is given the "Change" button of the question `focusOn`. `refused` holds refused changes by their question. */
+export function StartAnswers({ answered, busy, thinking, focusOn, buttonRef, onSend, refused, onKeep }: {
   answered: Answered[]; busy: boolean; thinking: boolean; focusOn: string | null; buttonRef: RefObject<HTMLButtonElement | null>; onSend: Send;
+  refused: Record<string, Refused>; onKeep: (question: string) => void;
 }) {
   const id = useId();
   const waitId = `${id}-wait`;
@@ -102,6 +125,7 @@ export function StartAnswers({ answered, busy, thinking, focusOn, buttonRef, onS
       <ul aria-labelledby={id} className="space-y-3">
         {answered.map((was) => (
           <AnswerLine key={was.question} was={was} busy={busy} thinking={thinking} waitId={waitId} onSend={onSend}
+            refused={refused[was.question]} onKeep={onKeep}
             buttonRef={was.question === focusOn ? buttonRef : undefined} />
         ))}
       </ul>
