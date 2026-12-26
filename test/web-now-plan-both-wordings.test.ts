@@ -2,11 +2,13 @@
 // press away, in the message at the bottom, in the line under the sample data's button and where a screen cannot be read.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { Fragment, act, useState } from 'react';
 import type { ReactElement } from 'react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import type { TestContext } from 'node:test';
+import { tempDir } from './helpers/git.ts';
 import { byText, createElement, find, json, mount, press, props } from './helpers/web-harness.ts';
 import type { Mounted, Node_ } from './helpers/web-harness.ts';
 import type { Mode } from '../shared/api.ts';
@@ -208,10 +210,38 @@ for (const write of ['POST /api/sample', 'DELETE /api/sample']) {
   });
 }
 
+/** Every source file under a folder, real subfolders included. A name that begins with a dot is not source. */
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => !entry.name.startsWith('.'))
+    .flatMap((entry) => (entry.isDirectory() ? sourceFiles(`${dir}/${entry.name}`) : [`${dir}/${entry.name}`]));
+}
+
 test('Now and Plan no longer show the plain sentence alone', () => {
   for (const dir of ['web/src/screens/now', 'web/src/screens/plan']) {
-    for (const file of readdirSync(dir)) {
-      assert.equal(readFileSync(`${dir}/${file}`, 'utf8').includes('toast((x as Error).message'), false, `${dir}/${file}`);
+    const files = sourceFiles(dir);
+    assert.ok(files.length > 0, `${dir} has source files`);
+    for (const file of files) {
+      assert.equal(readFileSync(file, 'utf8').includes('toast((x as Error).message'), false, file);
     }
   }
+});
+
+test('the source files of a folder: real subfolders are read, names that begin with a dot are not', (t) => {
+  const root = tempDir('vibmngr-sources-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (path: string, content: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  };
+  put('Top.tsx', 'export {};');
+  put('parts/deeper/Deep.tsx', 'toast((x as Error).message);');
+  put('.claude/settings.json', '{}');
+  put('.hidden.ts', 'export {};');
+  mkdirSync(join(root, '.stray'));
+
+  const files = sourceFiles(root).sort();
+
+  assert.deepEqual(files, [`${root}/Top.tsx`, `${root}/parts/deeper/Deep.tsx`]);
+  assert.deepEqual(files.filter((file) => readFileSync(file, 'utf8').includes('toast((x as Error).message')), [`${root}/parts/deeper/Deep.tsx`]);
 });
