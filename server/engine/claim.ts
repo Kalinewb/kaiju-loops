@@ -29,6 +29,7 @@ import { pickNext } from '../../shared/pick.ts';
 import { RAMP_STEP_MIN, rampEngineers } from '../../shared/ramp.ts';
 import { shownPath } from '../../shared/shown-path.ts';
 import { timeOfDay } from '../../shared/time-of-day.ts';
+import { limitsFor } from '../../shared/usage-limits.ts';
 import { words } from '../../shared/words.ts';
 import type { PickTask, Priority } from '../../shared/pick.ts';
 import type { ClaimRequest, ClaimedJob, JobPayload, ProviderConnection, ReviewPayload, Tier } from '../../shared/runner-api.ts';
@@ -68,7 +69,7 @@ import { READ_JOBS } from './read-job.ts';
 import { START_JOBS, START_SETTING_UP, moveStartJob } from './start-job.ts';
 import { storedList } from './stored-list.ts';
 import { systemEvent } from './system-event.ts';
-import { usageLimitWait } from './usage-limits.ts';
+import { usageLimitWait, usageLimits } from './usage-limits.ts';
 
 interface MachineRow { id: string; engineer_slots: number; test_slots: number }
 type ReadyRow = TaskRow & { goal_rank: number | null; severity: string | null; files: string };
@@ -139,26 +140,33 @@ export function localTime(ms: number, now: number): string {
  * kind; for no kind either, the highest of each provider's latest. Needs a reset time. A sample provider's figures are made
  * up (sample-runs.ts), so they never hold real work.
  */
-function latestSample(db: DatabaseSync, work: WorkProvider, window: 'week' | 'five_hour'): { used_pct: number; resets_at: number } | undefined {
+function latestSample(db: DatabaseSync, work: WorkProvider, window: 'week' | 'five_hour'): { provider_id: string; used_pct: number; resets_at: number } | undefined {
   const row = work.id !== null
-    ? db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s
+    ? db.prepare(`SELECT s.provider_id, s.used_pct, s.resets_at FROM limit_samples s
         WHERE s.provider_id=? AND s."window"=? AND s.provider_id NOT LIKE 'sample-%' ORDER BY s.at DESC, s.rowid DESC LIMIT 1`).get(work.id, window)
     : work.kind !== null
-    ? db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s JOIN providers p ON p.id = s.provider_id
+    ? db.prepare(`SELECT s.provider_id, s.used_pct, s.resets_at FROM limit_samples s JOIN providers p ON p.id = s.provider_id
         WHERE p.kind=? AND s."window"=? AND p.id NOT LIKE 'sample-%' ORDER BY s.at DESC, s.rowid DESC LIMIT 1`).get(work.kind, window)
-    : db.prepare(`SELECT s.used_pct, s.resets_at FROM limit_samples s WHERE s."window"=? AND s.resets_at IS NOT NULL AND s.provider_id NOT LIKE 'sample-%'
+    : db.prepare(`SELECT s.provider_id, s.used_pct, s.resets_at FROM limit_samples s WHERE s."window"=? AND s.resets_at IS NOT NULL AND s.provider_id NOT LIKE 'sample-%'
         AND s.rowid = (SELECT x.rowid FROM limit_samples x WHERE x.provider_id = s.provider_id AND x."window"=? ORDER BY x.at DESC, x.rowid DESC LIMIT 1)
         ORDER BY s.used_pct DESC LIMIT 1`).get(window, window);
-  const r = row as { used_pct: number; resets_at: number | null } | undefined;
-  return r && r.resets_at !== null ? { used_pct: r.used_pct, resets_at: r.resets_at } : undefined;
+  const r = row as { provider_id: string; used_pct: number; resets_at: number | null } | undefined;
+  return r && r.resets_at !== null ? { provider_id: r.provider_id, used_pct: r.used_pct, resets_at: r.resets_at } : undefined;
 }
+
+/** The percent of the plan's week at which a weekly line ends: the owner's own weekly limit for the provider, else all of it. */
+const weekLineEnd = (db: DatabaseSync, providerId: string): number => Math.min(100, limitsFor(usageLimits(db), providerId).week_pct ?? 100);
 
 const isPaceMode = (goal: string): goal is PaceMode => (PACE_MODES as readonly string[]).includes(goal);
 
 /**
  * Must new work for this provider wait for the loop's pace line, or for a weekly or daily limit of the owner's own
  * (usage-limits.ts)? Of the two waits the longer one is given. The owner's limit holds every loop, also at full speed, and
- * is asked first: it needs no loop row.
+ * is asked first: it needs no loop row. It wins when both end at the same moment, so at or over a weekly limit, where the
+ * line that ends there holds until the reset too, the wait names the limit and not the pace.
+ *
+ * The owner's weekly percent limit also moves the weekly line: it ends at that limit instead of at 100, so that work is
+ * spread up to it. The day limit and the dollar limits move no line.
  */
 export function paceHold(ctx: Pick<EngineContext, 'db' | 'now'>, loopId: string, work: WorkProvider): Hold | undefined {
   return longer(ownLimitHold(ctx, work), loopHold(ctx, loopId, work));
@@ -177,6 +185,9 @@ function ownLimitHold({ db, now }: Pick<EngineContext, 'db' | 'now'>, work: Work
  * share (shared/pace.ts); a loop on one of the four pace modes follows its own line (shared/pace-modes.ts): the 5-hour window
  * for Steady and Leave room for me, the week for Make the week last. No figure, no reset time or a window that has ended
  * holds nothing. A loop that waits for the plan's own reset is shown as a usage limit.
+ *
+ * A weekly line ('steady' and Make the week last) ends at the owner's weekly limit: a loop's share, and what is kept for
+ * another loop, are taken of that lower line.
  *
  * Every loop's line is measured against the provider's total use, so two loops never add up to more than the larger share.
  * So that Build cannot use up what another loop needs, the Build loop's line is lowered by the largest `reserve_pct` of the
@@ -203,7 +214,8 @@ function lineHold(ctx: Pick<EngineContext, 'db' | 'now'>, loop: PacedLoop, work:
   if (isPaceMode(loop.goal)) return modeHold(db, now, loop.goal, work, linePct);
   const sample = latestSample(db, work, 'week');
   if (!sample || now >= sample.resets_at) return undefined;
-  const d = decidePace({ goal: loop.goal as 'fast' | 'steady', weekSharePct: loop.week_share * linePct / 100, now, week: { startsAt: sample.resets_at - WEEK_MS, resetsAt: sample.resets_at }, usedPct: sample.used_pct });
+  const weekSharePct = loop.week_share * linePct / 100 * (weekLineEnd(db, sample.provider_id) / 100);
+  const d = decidePace({ goal: loop.goal as 'fast' | 'steady', weekSharePct, now, week: { startsAt: sample.resets_at - WEEK_MS, resetsAt: sample.resets_at }, usedPct: sample.used_pct });
   if (d.run || !d.cause) return undefined;
   // No time to name (a share of nothing): the sample itself stops holding when its week ends.
   const until = d.until ?? sample.resets_at;
@@ -216,8 +228,10 @@ function lineHold(ctx: Pick<EngineContext, 'db' | 'now'>, loop: PacedLoop, work:
 function modeHold(db: DatabaseSync, now: number, mode: PaceMode, work: WorkProvider, linePct: number): Hold | undefined {
   const w = latestSample(db, work, 'week');
   const f = latestSample(db, work, 'five_hour');
+  // Only Make the week last has a weekly line. The other modes pace the 5-hour window, or nothing.
+  const end = mode === 'week' && w ? weekLineEnd(db, w.provider_id) : 100;
   const d = decidePaceMode({
-    mode, now, linePct,
+    mode, now, linePct: linePct * (end / 100),
     ...(w && { week: { startsAt: w.resets_at - WEEK_MS, resetsAt: w.resets_at, usedPct: w.used_pct } }),
     ...(f && { fiveHour: { startsAt: f.resets_at - FIVE_HOURS_MS, resetsAt: f.resets_at, usedPct: f.used_pct } }),
   });
