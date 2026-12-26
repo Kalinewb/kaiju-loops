@@ -167,7 +167,7 @@ test("Where does an attempt's time go? is one stacked bar per project, and its l
   const w = world(t); seed(w);
   const m = await draw(t, read(w));
   const section = chart(m.box, "Where does an attempt's time go?");
-  assert.match(section.textContent, /Time a machine was asleep is left out\./);
+  assert.doesNotMatch(section.textContent, /Time a machine was asleep is left out\./);
   const bars = find(section, 'div', (n) => n.attributes.role === 'img');
   assert.deepEqual(bars.map((b) => b.attributes['aria-label']), [
     'Notch: Waiting to start 50%, Building 10%, Checks and tests 40%',
@@ -182,12 +182,12 @@ test("Where does an attempt's time go? is one stacked bar per project, and its l
   assert.deepEqual(find(bars[0], 'div', (n) => 'data-group' in n.attributes).map((n) => n.style as unknown as { flex: string }).map((s) => s.flex), ['18000000 1 0%', '3600000 1 0%', '14400000 1 0%']);
 });
 
-test('the time chart says when it includes the hours a machine slept, and names that group', async (t) => {
+test('the time chart names the group of the hours a machine slept', async (t) => {
   const w = world(t); seed(w, { kaiju: false });
   w.phase('n', 'asleep', 2);
   const m = await draw(t, read(w, { asleep: true }));
   const section = chart(m.box, "Where does an attempt's time go?");
-  assert.match(section.textContent, /The time includes hours a machine was asleep\./);
+  assert.doesNotMatch(section.textContent, /The time includes hours a machine was asleep\./);
   assert.ok(items(labelled(section, 'Notch: where the time went')).includes('Machine asleep17%2 h'));
 });
 
@@ -232,7 +232,8 @@ test('Simple shows no ids or technical wording; Advanced shows them', async (t) 
   assert.equal(/\bengineer\b/.test(m.view()), false, 'no template id');
   assert.equal(nodes(m.box).some((n) => 'data-project' in n.attributes), false, 'no project id');
   await act(async () => setMe({ user: { id: 'u', name: 'O' }, mode: 'advanced', setup: 'guided' }));
-  for (const word of ['checks_failed', 'review_blocked', 'requeued_red', 'model_runs', 'merged_at', 'includesAsleep', 'basis:', 'no person', 'engineer', 'waiting_tests 2 h · tests 2 h']) assert.ok(m.view().includes(word), word);
+  for (const word of ['checks_failed', 'review_blocked', 'requeued_red', 'model_runs', 'merged_at', 'basis:', 'no person', 'engineer', 'waiting_tests 2 h · tests 2 h']) assert.ok(m.view().includes(word), word);
+  assert.equal(m.view().includes('includesAsleep'), false, 'the time chart no longer repeats the heading line');
   assert.deepEqual(nodes(m.box).filter((n) => 'data-project' in n.attributes).map((n) => n.attributes['data-project']), ['n', 'k', 'n', 'k', 'n', 'k', 'n', 'k'], 'each project in each of the four charts');
   // The plain words stay in Advanced too, next to the technical ones.
   assert.match(m.view(), /Tests · checks_failed/);

@@ -22,6 +22,15 @@ export interface ChartsProps {
   data: InsightsData;
   /** The plain name of each job (a person's template) for "Who spends the money?", by template. */
   jobNames?: Readonly<Record<string, string>>;
+  /** Which charts are open, kept by whoever may take the charts away and draw them again. */
+  folds?: ChartFolds;
+}
+
+/** A chart's fixed name for remembering it: its title can change with the project and the figures. */
+export type ChartKey = 'time' | 'perDay' | 'failures' | 'spend';
+export interface ChartFolds {
+  isOpen: (chart: ChartKey) => boolean;
+  setOpen: (chart: ChartKey, open: boolean) => void;
 }
 
 /** One line width everywhere (1 px, 2 px in E-ink), so a bar's outline is as strong as the appearance's other lines. */
@@ -45,11 +54,10 @@ function titled(question: string, projects: readonly ProjectRef[], figure?: stri
 /** Whether a name under a titled() title would only repeat it: one project, and in Simple mode no id to add to it. */
 const repeatsTitle = (projects: readonly ProjectRef[], simple: boolean): boolean => simple && projects.length === 1;
 
-function Chart({ title, intro, children }: { title: string; intro?: ReactNode; children: ReactNode }) {
+function Chart({ chart, folds, title, children }: { chart: ChartKey; folds?: ChartFolds; title: string; children: ReactNode }) {
   return (
-    <Fold title={title}>
+    <Fold title={title} startOpen={folds?.isOpen(chart)} onToggle={folds && ((open) => folds.setOpen(chart, open))}>
       <div className="box min-w-0 space-y-3 p-4">
-        {intro && <p className="text-sm text-mut">{intro}</p>}
         {children}
       </div>
     </Fold>
@@ -167,13 +175,10 @@ const GROUP_LOOK: Record<TimeGroup, { fill: string; line: string }> = {
 };
 const look = (group: TimeGroup) => cx('border-mut', GROUP_LOOK[group].fill, GROUP_LOOK[group].line);
 
-function TimeChart({ data }: { data: InsightsData['time'] }) {
+function TimeChart({ data, folds }: { data: InsightsData['time']; folds?: ChartFolds }) {
   const { simple, say } = useSay();
   return (
-    <Chart title={titled("Where does an attempt's time go?", data.projects)}
-      intro={data.includesAsleep
-        ? say('The time includes hours a machine was asleep.', 'includesAsleep: true')
-        : say('Time a machine was asleep is left out.', 'includesAsleep: false')}>
+    <Chart chart="time" folds={folds} title={titled("Where does an attempt's time go?", data.projects)}>
       <PerProject projects={data.projects} inTitle
         basis={(p) => say(`Rests on ${count(p.basis)} recorded stretches of time, ${duration(p.totalMs)} in all.`, `basis: ${p.basis} phases rows, ${duration(p.totalMs)}`)}>
         {(p) => {
@@ -211,10 +216,10 @@ function TimeChart({ data }: { data: InsightsData['time'] }) {
 
 const BAR_PX = 80;
 
-function PerDayChart({ data }: { data: InsightsData['perDay'] }) {
+function PerDayChart({ data, folds }: { data: InsightsData['perDay']; folds?: ChartFolds }) {
   const { say } = useSay();
   return (
-    <Chart title={titled('How many merged each day?', data.projects)}>
+    <Chart chart="perDay" folds={folds} title={titled('How many merged each day?', data.projects)}>
       <PerProject projects={data.projects} inTitle
         basis={(p) => say(`Rests on ${count(p.basis)} merged ${p.basis === 1 ? 'task' : 'tasks'} over ${count(p.days.length)} ${p.days.length === 1 ? 'day' : 'days'}.`, `basis: ${p.basis} tasks with merged_at, ${p.days.length} days`)}>
         {(p) => {
@@ -255,10 +260,10 @@ function BarRow({ label, figures, share }: { label: ReactNode; figures: ReactNod
   );
 }
 
-function FailureChart({ data }: { data: InsightsData['failures'] }) {
+function FailureChart({ data, folds }: { data: InsightsData['failures']; folds?: ChartFolds }) {
   const { simple, say } = useSay();
   return (
-    <Chart title="Why do attempts fail?">
+    <Chart chart="failures" folds={folds} title="Why do attempts fail?">
       <PerProject projects={data.projects}
         basis={(p) => say(`Rests on ${count(p.basis)} failed ${p.basis === 1 ? 'attempt' : 'attempts'}.`, `basis: ${p.basis} failed or requeued attempts`)}>
         {(p) => (
@@ -275,7 +280,7 @@ function FailureChart({ data }: { data: InsightsData['failures'] }) {
   );
 }
 
-function SpendChart({ data, jobNames }: { data: InsightsData['spend']; jobNames: Readonly<Record<string, string>> }) {
+function SpendChart({ data, jobNames, folds }: { data: InsightsData['spend']; jobNames: Readonly<Record<string, string>>; folds?: ChartFolds }) {
   const { simple, say } = useSay();
   const job = (template: string | null): ReactNode => {
     const plain = template === null ? NO_PERSON_PLAIN : Object.hasOwn(jobNames, template) ? jobNames[template] : UNNAMED_JOB_PLAIN;
@@ -284,7 +289,7 @@ function SpendChart({ data, jobNames }: { data: InsightsData['spend']; jobNames:
   // A total with nothing to rest on is left out of the title, as it is out of the chart.
   const [first] = data.projects;
   return (
-    <Chart title={titled('Who spends the money?', data.projects, first && !first.note ? usd(first.totalUsd) : undefined)}>
+    <Chart chart="spend" folds={folds} title={titled('Who spends the money?', data.projects, first && !first.note ? usd(first.totalUsd) : undefined)}>
       <PerProject projects={data.projects} inTitle
         basis={(p) => say(`${usd(p.totalUsd)} in all, from ${count(p.basis)} priced pieces of work.`, `basis: ${usd(p.totalUsd)}, ${p.basis} priced model_runs`)}>
         {(p) => (
@@ -302,14 +307,14 @@ function SpendChart({ data, jobNames }: { data: InsightsData['spend']; jobNames:
 
 // ---- All of it -------------------------------------------------------------------------------------------------------
 
-export function Charts({ data, jobNames = {} }: ChartsProps) {
+export function Charts({ data, jobNames = {}, folds }: ChartsProps) {
   return (
     <div className="min-w-0 space-y-4" data-pick="the Insights charts">
       <Tiles data={data} />
-      <TimeChart data={data.time} />
-      <PerDayChart data={data.perDay} />
-      <FailureChart data={data.failures} />
-      <SpendChart data={data.spend} jobNames={jobNames} />
+      <TimeChart data={data.time} folds={folds} />
+      <PerDayChart data={data.perDay} folds={folds} />
+      <FailureChart data={data.failures} folds={folds} />
+      <SpendChart data={data.spend} jobNames={jobNames} folds={folds} />
       <p className="text-sm text-mut">{DOLLAR_NOTE}</p>
     </div>
   );

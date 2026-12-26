@@ -1,7 +1,8 @@
 // Insights: figures that answer a question, each with how much data it rests on. The charts are drawn by Charts; this
 // screen reads GET /api/insights for the chosen time range (three choices, Hick's law) and keeps the old figures on
 // screen while the new ones arrive. Figures read for another choice leave when that choice cannot be read, so none stand
-// under a button they do not belong to. The range moves on with the clock, so a page left open stays true to its label.
+// under a button they do not belong to. The charts the owner opened are remembered while the page is, so they
+// come back open after that. The range moves on with the clock, so a page left open stays true to its label.
 import { useEffect, useRef, useState } from 'react';
 import { dayMonth } from '../../../../shared/day-month.ts';
 import { count } from '../../../../shared/insights.ts';
@@ -21,6 +22,7 @@ import { useResource } from '../../lib/resource.ts';
 import { ALL_PROJECTS, useScope } from '../../lib/scope.ts';
 import { Page } from '../Page.tsx';
 import { Charts } from './Charts.tsx';
+import type { ChartFolds, ChartKey } from './Charts.tsx';
 
 const HOUR = 3_600_000;
 const RANGES = [
@@ -69,6 +71,12 @@ export function InsightsScreen() {
   if (data) last.current = { answer: data, key: range.key, choice };
   const kept = error && last.current?.choice !== choice ? undefined : last.current;
   const shown = kept?.answer;
+  // Held here, not in Charts, which leaves the page with its figures. Nothing is stored on the device.
+  const opened = useRef(new Set<ChartKey>());
+  const folds: ChartFolds = {
+    isOpen: (chart) => opened.current.has(chart),
+    setOpen: (chart, open) => { if (open) opened.current.add(chart); else opened.current.delete(chart); },
+  };
 
   const advanced = useMode() !== 'simple';
   const finding = shown ? insightsFinding(shown.data.time, shown.testRuns) : null;
@@ -97,7 +105,6 @@ export function InsightsScreen() {
     <Page title="Insights">
       <SampleNote project={scope === ALL_PROJECTS ? undefined : scope} />
       {kept && <p className="figures">{headingLine(kept.answer, tz, kept.key === 'day')}</p>}
-      <p className="text-mut">Each chart is titled with the question it answers and says how much it rests on.</p>
       <div role="group" aria-label="Time range" className="flex flex-wrap gap-2">
         {RANGES.map((r) => (
           <Button key={r.key} variant="plain" aria-pressed={range.key === r.key}
@@ -117,7 +124,7 @@ export function InsightsScreen() {
           {refusal && <p role="alert"><Said {...refusal} /></p>}
         </section>
       )}
-      {shown ? <div aria-busy={refreshing}><Charts data={shown.data} jobNames={shown.jobNames} /></div> : !error && <LoadState error={null} />}
+      {shown ? <div aria-busy={refreshing}><Charts data={shown.data} jobNames={shown.jobNames} folds={folds} /></div> : !error && <LoadState error={null} />}
     </Page>
   );
 }

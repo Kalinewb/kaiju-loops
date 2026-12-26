@@ -47,7 +47,7 @@ test('the screens say what is missing in the product words, with one filled butt
 });
 
 test('each place has its heading and an honest empty state', async (t) => {
-  for (const [at, heading, words] of [['/plan', 'Plan', /goals in order/], ['/insights', 'Insights', /question it answers/], ['/loops', 'Loops', /No loops yet\./]] as const) {
+  for (const [at, heading, words] of [['/plan', 'Plan', /goals in order/], ['/insights', 'Insights', /Count the hours a machine slept/], ['/loops', 'Loops', /No loops yet\./]] as const) {
     const m = await app(t, {}, at);
     assert.equal(find(m.box, (n) => n.nodeName === 'H1')?.textContent, heading);
     assert.match(m.view(), words);
