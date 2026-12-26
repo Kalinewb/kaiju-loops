@@ -385,24 +385,24 @@ export function checkGuard({ changes, versions = [], uncommitted, task, config }
     // The first of these that fits decides; the order is what lets a task open one kind of path and not another.
     if (ownerOpened) {
       // The owner opened it.
-    } else if (matchesAny(path, config.ownerOnlyGlobs)) {
+    } else if (inProjectList(path, config.ownerOnlyGlobs)) {
       block('owner_only_path', path, `owner-only path changed (${status}): ${name}`);
     } else if (matchesAny(path, task.allowPaths)) {
       // The task opened it.
-    } else if (status === 'M' && matchesAny(path, config.appendOnlyGlobs)) {
+    } else if (status === 'M' && inProjectList(path, config.appendOnlyGlobs)) {
       if (removed > 0) block('append_only_lost', path, `append-only runner lost ${removed} line(s): ${name}${lost(removedLines, show)}`);
       // An exit at the top level would cut the run short, so the cases after it would never run.
       if (addedLines.some((line) => /^(exit|return)\b/.test(line))) block('append_only_exit', path, `append-only runner gained a top-level exit/return: ${name}`);
-    } else if (status === 'D' && matchesAny(path, config.appendOnlyGlobs) && !matchesAny(path, config.protectedGlobs)
-      && !(task.allowTestEdits !== true && matchesAny(path, config.testGlobs))) {
+    } else if (status === 'D' && inProjectList(path, config.appendOnlyGlobs) && !inProjectList(path, config.protectedGlobs)
+      && !(task.allowTestEdits !== true && inProjectList(path, config.testGlobs))) {
       // Deleting (or renaming: the diff has renames off) takes every line. Protected paths and the test rule below report their own block.
       block('append_only_lost', path, `append-only file deleted, all its lines lost: ${name}`);
-    } else if (matchesAny(path, config.protectedGlobs)) {
+    } else if (inProjectList(path, config.protectedGlobs)) {
       block('protected_path', path, `protected path changed (${status}): ${name}`);
     }
 
     // An existing test stays whole and stays on. A test file the owner opened may be rewritten.
-    if (!ownerOpened && task.allowTestEdits !== true && matchesAny(path, config.testGlobs)) {
+    if (!ownerOpened && task.allowTestEdits !== true && inProjectList(path, config.testGlobs)) {
       if (status === 'D') block('test_deleted', path, `existing test deleted: ${name}`);
       else if (status === 'M' && removed > 0) block('test_lines_removed', path, `existing test lost ${removed} line(s): ${name}${lost(removedLines, show)}`);
 
@@ -437,6 +437,17 @@ const quoted = (what: 'lost' | 'added', lines: string[], show: ShowLine) => line
 const lost = (lines: string[], show: ShowLine) => quoted('lost', lines, show);
 
 const matchesAny = (path: string, globs: readonly string[] = []) => globs.some((glob) => matchesGlob(path, glob));
+
+/**
+ * Is the path in one of the project's own lists, such as its owner-only paths? An entry also covers the folder it names
+ * and everything in it, with or without the final slash. Not for what a task opens: that is read as it is written.
+ */
+export function inProjectList(path: string, entries: readonly string[] = []): boolean {
+  return entries.some((entry) => {
+    const folder = entry.replace(/\/+$/, '');
+    return matchesGlob(path, folder) || matchesGlob(path, `${folder}/*`);
+  });
+}
 
 /**
  * Does the whole path match the glob, as in bash's `[[ $path == $glob ]]`? `*` is any run of characters, slashes

@@ -3,7 +3,7 @@
 // attempt that could not be read is never taken for a clean one.
 import { execFile } from 'node:child_process';
 import type { ChecksPayload } from '../shared/runner-api.ts';
-import { matchesGlob } from '../shared/guard.ts';
+import { inProjectList } from '../shared/guard.ts';
 import type { GuardChange, GuardInput } from '../shared/guard.ts';
 import { GitError, gitEnv } from './git.ts';
 
@@ -59,7 +59,7 @@ export async function readGuardInput(dir: string, head: string, p: ChecksPayload
   for (const { status, path } of parseNameStatus(await readText(dir, [...DIFF, '--name-status', '-z', base, head], signal))) {
     if (status === 'M') changes.push({ status, path, ...await changedLines(dir, base, head, path, signal) });
     // A new test file is read for what would leave other tests out. As text, so that no attribute can hide its lines.
-    else if (status === 'A' && config.testGlobs.some((glob) => matchesGlob(path, glob))) {
+    else if (status === 'A' && inProjectList(path, config.testGlobs)) {
       changes.push({ status, path, addedLines: (await changedLines(dir, base, head, path, signal, ['--text'])).addedLines });
     } else changes.push({ status, path });
     if (path === 'manifest.json' || path.endsWith('/manifest.json')) {
