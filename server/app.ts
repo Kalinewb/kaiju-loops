@@ -31,6 +31,7 @@ import { planItemRoutes } from './routes/plan-items.ts';
 import './engine/task-undo.ts'; // the one Undo for the tasks table: a pin, and what the product manager and the lead changed
 import { peopleRoutes } from './routes/people.ts';
 import { areaRoutes } from './routes/areas.ts';
+import { lessonRoutes } from './routes/lessons.ts';
 import { approvalRoutes } from './routes/approvals.ts';
 import { projectCheckRoutes } from './routes/project-checks.ts';
 import { ruleRoutes } from './routes/rules.ts';
@@ -152,6 +153,7 @@ export function createApp(o: AppOptions) {
   planItemRoutes(app, engine); // what a project's plan holds, item by item
   ruleRoutes(app, engine);
   areaRoutes(app, engine);
+  lessonRoutes(app, engine); // what every build and review is told
   approvalRoutes(app, engine);
   projectCheckRoutes(app, engine);
   peopleRoutes(app, engine);

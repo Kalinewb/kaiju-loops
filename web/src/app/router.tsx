@@ -1,6 +1,6 @@
 // Routes and the router. The four places are Now, Plan, Insights and Loops (UX: few choices at a time); /setup,
-// /loop/:project and the pages for AI providers and machines open from Loops, /loop/:project/team, /checks and /settings
-// from the project's page, /account from the View panel, /account/password, /copies and /tokens from Account, /how from
+// /loop/:project and the pages for AI providers and machines open from Loops, /loop/:project/team, /checks, /settings and
+// /lessons from the project's page, /account from the View panel, /account/password, /copies and /tokens from Account, /how from
 // Now. One catch-all data route holds the app, so Back can close a panel instead of leaving the page.
 import { createContext, useContext, useEffect } from 'react';
 import type { ReactNode } from 'react';
@@ -14,7 +14,7 @@ import { NowScreen } from '../screens/now/NowScreen.tsx';
 import { PlanScreen } from '../screens/plan/PlanScreen.tsx';
 import { InsightsScreen } from '../screens/insights/InsightsScreen.tsx';
 import { LoopsScreen, MachinesScreen, ProvidersScreen } from '../screens/loops/LoopsScreen.tsx';
-import { LoopChecksScreen, LoopScreen, LoopSettingsScreen, LoopTeamScreen } from '../screens/loop/LoopScreen.tsx';
+import { LoopChecksScreen, LoopLessonsScreen, LoopScreen, LoopSettingsScreen, LoopTeamScreen } from '../screens/loop/LoopScreen.tsx';
 import { SetupScreen } from '../screens/setup/SetupScreen.tsx';
 import { AccountCopiesScreen, AccountPasswordScreen, AccountScreen, AccountTokensScreen } from '../screens/account/AccountScreen.tsx';
 import { TaskFlowScreen } from '../screens/help/TaskFlowScreen.tsx';
@@ -43,6 +43,7 @@ export function AppRoutes() {
       <Route path="loop/:project/team" element={<LoopTeamScreen />} />
       <Route path="loop/:project/checks" element={<LoopChecksScreen />} />
       <Route path="loop/:project/settings" element={<LoopSettingsScreen />} />
+      <Route path="loop/:project/lessons" element={<LoopLessonsScreen />} />
       <Route path="account" element={<AccountScreen />} />
       <Route path="account/password" element={<AccountPasswordScreen />} />
       <Route path="account/copies" element={<AccountCopiesScreen />} />

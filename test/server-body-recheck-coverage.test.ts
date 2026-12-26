@@ -274,6 +274,22 @@ const routes = [
     unchanged: 'Payments', changed: 'Billing',
   },
   {
+    name: 'POST /api/projects/:project/lessons', method: 'POST', path: '/api/projects/p1/lessons',
+    body: { text: 'Keep it small' }, ok: 201,
+    seed: seedPlain,
+    state: (s: Server) => texts(s, 'SELECT text AS v FROM lessons'),
+    unchanged: '', changed: 'Keep it small',
+  },
+  {
+    name: 'PATCH /api/lessons/:id', method: 'PATCH', path: '/api/lessons/l1', body: { text: 'Say why' }, ok: 200,
+    seed: (s: Server) => {
+      seedPlain(s);
+      s.db.prepare("INSERT INTO lessons (id, project_id, text, source) VALUES ('l1','p1','Keep it small','feedback')").run();
+    },
+    state: (s: Server) => texts(s, 'SELECT text AS v FROM lessons'),
+    unchanged: 'Keep it small', changed: 'Say why',
+  },
+  {
     name: 'PATCH /api/projects/:project/approvals', method: 'PATCH', path: '/api/projects/p1/approvals',
     body: { approvals: [] }, ok: 200,
     seed: seedPlain,

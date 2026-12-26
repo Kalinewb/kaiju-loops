@@ -26,6 +26,7 @@ import { START_TALK_WORDS_1, START_TALK_WORDS_2 } from './words-start-talk.ts';
 import { LOOKS_WORDS } from './words-looks.ts';
 import { MOCK_WORDS } from './words-mock.ts';
 import { PROMISES_WORDS } from './words-promises.ts';
+import { LESSONS_WORDS } from './words-lessons.ts';
 
 export type { WordParams } from './words-parts.ts';
 export { ATTEMPT_FAILURE_CODES } from './words-attempts.ts';
@@ -90,6 +91,7 @@ const T = {
   ...LOOKS_WORDS,
   ...MOCK_WORDS,
   ...PROMISES_WORDS,
+  ...LESSONS_WORDS,
   ...START_TALK_WORDS_2,
   ...PLAN_WORDS_4,
 } satisfies Record<string, Template>;

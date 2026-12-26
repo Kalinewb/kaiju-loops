@@ -1,5 +1,5 @@
-// One project's loop, on four short pages. The project's own page lists its loops, with their Start and Stop, and links
-// to the other three: Team ("Who gets what", the people and your own presets), Checks and approvals, and Settings.
+// One project's loop, on five short pages. The project's own page lists its loops, with their Start and Stop, and links
+// to the other four: Team ("Who gets what", the people and your own presets), Checks and approvals, Settings, and Lessons.
 // UX: few choices at a time (Hick's Law) and related things on a page of their own (chunking, Miller's Law).
 // Team: Move and Remove act at once and offer Undo (UX: Flow); a failed call says why and leaves the list as it was.
 // Add a person, Add a rule and Edit each open a form under their list (never a dialog); a save is one recorded change.
@@ -25,6 +25,7 @@ import { Areas } from './Areas.tsx';
 import type { AreaEdit, AreaRow } from './Areas.tsx';
 import { changePerson } from './changePerson.ts';
 import { forgetRule, readRule } from './kept-rule.ts';
+import { Lessons } from './Lessons.tsx';
 import { LoopSettings } from './LoopSettings.tsx';
 import { MyPresets } from './MyPresets.tsx';
 import { People } from './People.tsx';
@@ -48,6 +49,7 @@ const PAGES = {
   team: { title: 'Team', line: 'Who gets what work, who is in this loop and your own presets.' },
   checks: { title: 'Checks and approvals', line: 'What waits for your OK, how changes are tested, sensitive areas and how careful the loop is.' },
   settings: { title: 'Settings', line: 'The preset, goal and pace, how setup opens and the project\u2019s details.' },
+  lessons: { title: 'Lessons', line: 'What the engineers and the reviewer are told before every task.' },
 } as const;
 
 /** What the Settings page is opened with by 'Choose a machine': the keyboard is wanted on the machine field. */
@@ -75,7 +77,7 @@ function useEntry(project: string) {
   return loops.data?.loops.find((l) => l.project_id === project);
 }
 
-/** One of the three pages behind the project's page: a heading, the way back and its sections. */
+/** One of the four pages behind the project's page: a heading, the way back and its sections. */
 function SubPage({ project, page, children }: { project: string; page: keyof typeof PAGES; children: ReactNode }) {
   // The page is titled with the project's name, never its id: just the page's own name until that is known.
   const name = useEntry(project)?.name;
@@ -105,7 +107,7 @@ export function LoopScreen() {
       <Link to="/now" className="inline-flex min-h-target items-center underline">Back to the app</Link>
       <Fragment key={project}>
         <ProjectLoops project={project} ready={entry && entry.setup_state === 'ready'} startNote={entry?.start_note} onChooseMachine={noMachine ? toMachine : undefined} />
-        <p className="text-mut">The three pages below are for the Build loop. Some things on them, like approvals and the project&apos;s details, count for every loop.</p>
+        <p className="text-mut">The pages below are for the Build loop. Some things on them, like approvals and the project&apos;s details, count for every loop.</p>
         <PageLinks label="More about this project" links={Object.entries(PAGES).map(([path, page]) => ({ ...page, to: `${projectPage(project)}/${path}` }))} />
       </Fragment>
     </Page>
@@ -224,6 +226,15 @@ export function LoopSettingsScreen() {
       <LoopSettings project={project} />
       {(details.error || !details.data) && <LoadState what="the project's details" error={details.error} problem={details.problem} onRetry={details.reload} />}
       <ProjectDetails project={project} asked={asked} onAnswered={() => { void navigate(pathname, { replace: true, state: null }); }} />
+    </SubPage>
+  );
+}
+
+export function LoopLessonsScreen() {
+  const { project = '' } = useParams();
+  return (
+    <SubPage project={project} page="lessons">
+      <Lessons project={project} />
     </SubPage>
   );
 }

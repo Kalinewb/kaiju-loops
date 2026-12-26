@@ -44,7 +44,7 @@ const ALL_PAUSED = 'All loops are paused. New ideas are still turned into tasks,
 test('one row per loop with what it does, when it wakes, its reason and one named button', async (t) => {
   const m = await page(t, [BUILD, CARE, LOOK]);
   const view = m.view();
-  for (const s of ['Builds what is planned · all the time', 'Fixes bugs and keeps things up to date · all the time', 'Looks around and reports · daily', 'Stopped by you.', 'The three pages below are for the Build loop.']) assert.ok(view.includes(s), s);
+  for (const s of ['Builds what is planned · all the time', 'Fixes bugs and keeps things up to date · all the time', 'Looks around and reports · daily', 'Stopped by you.', 'The pages below are for the Build loop.']) assert.ok(view.includes(s), s);
   assert.ok(view.indexOf('Fixes bugs') < view.indexOf('Who gets what'), 'the loops come first');
   assert.ok(button(m, 'Pause: Build'));
   assert.equal(button(m, 'Start: Build'), undefined);

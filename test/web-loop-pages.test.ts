@@ -1,4 +1,4 @@
-// A project's page is short: its loops and three links. Team, Checks and approvals, and Settings each hold their own
+// A project's page is short: its loops and four links. Team, Checks and approvals, Settings and Lessons each hold their own
 // sections and lead back (UX: Hick's Law, chunking).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,6 +23,7 @@ const READS: Record<string, object> = {
   '/api/projects/p1/approvals': { approvals: [] },
   '/api/projects/p1/checks': { static: [], full: [], timeout_s: 600 },
   '/api/projects/p1/areas': { areas: [] },
+  '/api/projects/p1/lessons': { lessons: [] },
   '/api/projects': { projects: [{ id: 'p1', setup_state: 'ready', values: STORED }], choices: { machines: [{ value: 'm1', label: 'Laptop' }] } },
   '/api/loops/p1/settings': { values: { preset_id: 'small', goal: 'steady', engineers_max: 2 }, choices: { presets: [{ value: 'small', label: 'Small team' }] } },
 };
@@ -31,6 +32,7 @@ const PAGES = [
   { path: 'team', link: 'Team', title: 'App · team', headings: ['Who gets what', 'Who is in this loop', 'Your own presets'] },
   { path: 'checks', link: 'Checks and approvals', title: 'App · checks and approvals', headings: ['What waits for your OK', 'How it is tested', 'Sensitive areas', 'Stage and risk'] },
   { path: 'settings', link: 'Settings', title: 'App · settings', headings: ['Preset', 'Goal', 'Pace and limits', 'The project'] },
+  { path: 'lessons', link: 'Lessons', title: 'App · lessons', headings: ['Your lessons'] },
 ];
 const MOVED = PAGES.flatMap((p) => p.headings);
 
@@ -66,7 +68,7 @@ test('the project page draws none of the moved sections and asks for none of the
   assert.deepEqual(m.net.sent.map((s) => s.path).filter((p) => p in READS), []);
 });
 
-test('the project page has three large links, each with a line saying what is inside', async (t) => {
+test('the project page has four large links, each with a line saying what is inside', async (t) => {
   const m = await app(t);
   const links = PAGES.map((p) => link(m, `/loop/p1/${p.path}`));
   for (const [i, a] of links.entries()) {
